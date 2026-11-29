@@ -2312,3 +2312,12 @@ Finance cash report (spec `docs/specs/finance.md` §15.4), built on `agent/T-302
 
 **Checks run by the lead on the finished branch:** root script tests 221 of 221; whole `apps/web` suite 183 files, 2506 tests. A stop check during the fix pass failed on three tests of files the builder had open and uncommitted; gone on the finished branch. Earlier the same day the stop check caught `recharts` missing from `scripts/dependency-allowlist.test.mjs` (T-301; builders had not run the root script tests): added on both branches, and builders are now told to run those tests.
 
+## T-303: fonts (one security review, Nov 29, 2026)
+
+Asked by Saurabh on Nov 29, 2026: Public Sans (body, 300 to 700), Newsreader (headings, 300 to 600, Georgia fallback), Geist Mono (code), from a table pasted from another app of his. Built by the lead (six files: `apps/web/app/layout.tsx`, `packages/ui/src/styles/theme.css`, two test files, `docs/design/README.md`, the backlog). A UI change with no data access, so one security review, as for tooling.
+
+- **Security review: nothing at any level.** Confirmed from Next's own documentation that `next/font/google` downloads at build time and self-hosts (no browser request to Google; the preload hint is same-origin); headers and the framing policy untouched (no `font-src` or `style-src` exists to block or loosen); no dependency or lockfile change; nothing but fonts in `layout.tsx`; the new `code, kbd, samp, pre` rule changes the typeface only (every `<pre>` and `<code>` renders escaped text; the email and draft previews set `font-sans` and keep the body font).
+- **Decisions:** weights as asked, as discrete lists (Next's Google loader takes no custom range); Newsreader also in italic for the accent word of page titles, body italics browser-slanted as before; Geist Mono at its full weight range (no weights were asked); the table's Mermaid line does not apply (the portal draws no diagrams).
+- **Not verified:** no production build was run: `pnpm test:bundle` refuses while `apps/web/.env.local` exists, and a direct request to Google's font service from the shell was not permitted. The font names, weights and styles are checked by Next's types (`pnpm typecheck`) and are listed in Next's bundled font data. The first real build is the Vercel preview of the PR. Nobody has seen the fonts on a screen; Public Sans is slightly wider than Inter, so labels and table cells that just fitted may wrap.
+- **Checks run:** typecheck 18 of 18, lint 18 of 18, `packages/ui` 364 tests, root script tests 221 of 221.
+
