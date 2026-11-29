@@ -108,7 +108,7 @@ export const isHoliday = (e: BriefEvent): boolean => /#holiday@group\.v\.calenda
  * Whether two events are one invitation seen through two connected calendars: same title and times, and not two
  * different meeting links. (A calendar page link differs per account, so it is not compared: that would stop the merge.)
  */
-function sameInvitation(a: BriefEvent, b: BriefEvent): boolean {
+export function sameInvitation(a: BriefEvent, b: BriefEvent): boolean {
   if (a.title !== b.title || a.startAt !== b.startAt || a.endAt !== b.endAt) return false;
   return !(a.meetingUrl && b.meetingUrl && a.meetingUrl !== b.meetingUrl);
 }

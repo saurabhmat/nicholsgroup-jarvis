@@ -241,6 +241,25 @@ const HOUR_MS = 3_600_000;
 /** Importance bands, high to low (T-240). Lower number = higher on the list. */
 const BAND = { vip: 0, moneyOrDeadline: 1, waiting: 2, unread: 3, security: 4, failures: 5 } as const;
 
+/**
+ * The importance band of a ranked attention item (0 = highest): priority 0; waiting or unread with a money or deadline flag 1; waiting 2; unread 3; security 4; repeated failures 5.
+ * `rankAttention` itself takes each item's band from this function, so there is one definition. The group Home (T-308) uses it to merge several companies' lists with the same bands.
+ */
+export function attentionBand(a: Pick<AttentionThread, "kind" | "flags">): number {
+  switch (a.kind) {
+    case "priority":
+      return BAND.vip;
+    case "waiting":
+      return a.flags.money !== null || a.flags.deadline ? BAND.moneyOrDeadline : BAND.waiting;
+    case "unread":
+      return a.flags.money !== null || a.flags.deadline ? BAND.moneyOrDeadline : BAND.unread;
+    case "security":
+      return BAND.security;
+    case "repeated_failures":
+      return BAND.failures;
+  }
+}
+
 /** "Waiting on you": the owner's mailbox is in the TO of the latest message AND no reply from the owner came after it. */
 export const waitingOnYou = (t: ThreadRow): boolean => t.lastToOwner === true && !t.lastIsOwner;
 
@@ -252,7 +271,7 @@ export const waitingOnYou = (t: ThreadRow): boolean => t.lastToOwner === true &&
  * are dropped (they do not wait on a reply).
  */
 export function rankAttention(rows: ThreadRow[], r: AttentionRules, now: Date, limit = 5): { top: AttentionThread[]; more: number; stillWaiting: AttentionThread[]; /** T-243: every fresh qualifying thread in rank order (top is its first `limit`), so Home can drop items the summary marks "no reply needed" and promote the next. */ fresh: AttentionThread[] } {
-  const out: { item: AttentionThread; band: number }[] = [];
+  const out: AttentionThread[] = [];
   const old: AttentionThread[] = [];
   const failures = new Map<string, ThreadRow[]>();
   const windowMs = r.freshHours * HOUR_MS;
@@ -279,29 +298,29 @@ export function rankAttention(rows: ThreadRow[], r: AttentionRules, now: Date, l
     const deadline = subjectHas(t.subject, r.deadlineSubjects);
     // "Waiting on you" only for mail from a person (code review M1): an automated security alert addressed to the owner waits on nobody.
     const flags: AttentionFlags = { vip: priority, money, deadline, waitingOnYou: toOwner && person, security: c.security };
-    let item: { band: number; kind: AttentionKind; reason: string } | null = null;
-    if (priority) item = { band: BAND.vip, kind: "priority", reason: `Priority sender${unread ? ", unread" : ", not answered"} \u00b7 ${ago}` };
+    let item: { kind: AttentionKind; reason: string } | null = null;
+    if (priority) item = { kind: "priority", reason: `Priority sender${unread ? ", unread" : ", not answered"} \u00b7 ${ago}` };
     else if (person && (t.ownerReplied || !unread)) {
       // Facts only: the "Waiting on you" chip is shown only when the owner is in the To; the reason says what is known.
       const what = t.ownerReplied ? (toOwner ? "Waiting on your reply" : "New message after your reply") : toOwner ? "Read, not answered" : "Read, no reply from you";
-      item = { band: money || deadline ? BAND.moneyOrDeadline : BAND.waiting, kind: "waiting", reason: `${what} \u00b7 ${ago}` };
-    } else if (person && unread) item = { band: money || deadline ? BAND.moneyOrDeadline : BAND.unread, kind: "unread", reason: `Unread from ${senderLabel(t)} \u00b7 ${ago}` };
-    else if (c.security) item = { band: BAND.security, kind: "security", reason: `Security alert from ${senderLabel(t)} \u00b7 ${ago}` };
+      item = { kind: "waiting", reason: `${what} \u00b7 ${ago}` };
+    } else if (person && unread) item = { kind: "unread", reason: `Unread from ${senderLabel(t)} \u00b7 ${ago}` };
+    else if (c.security) item = { kind: "security", reason: `Security alert from ${senderLabel(t)} \u00b7 ${ago}` };
     if (!item) continue;
     const replyable = item.kind !== "security" && !c.automated && !c.security && !isNoReplyAddress(t.fromAddress);
     const built: AttentionThread = { key: `${t.connectionId}:${t.threadKey}`, kind: item.kind, flags, reason: item.reason, thread: t, replyable };
-    if (isFresh(t.receivedAt)) out.push({ band: item.band, item: built });
+    if (isFresh(t.receivedAt)) out.push(built);
     else if (item.kind === "priority" || item.kind === "waiting" || item.kind === "unread") old.push(built);
   }
   for (const [domain, list] of failures) {
     if (list.length < r.exclusions.bot_failure_repeat) continue;
     const latest = [...list].sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))[0];
     if (!latest || !isFresh(latest.receivedAt)) continue;
-    out.push({ band: BAND.failures, item: { key: `failures:${domain}`, kind: "repeated_failures", flags: { vip: false, money: null, deadline: false, waitingOnYou: false }, reason: `${String(list.length)} failure alerts from ${domain}`, thread: latest, count: list.length, replyable: false } });
+    out.push({ key: `failures:${domain}`, kind: "repeated_failures", flags: { vip: false, money: null, deadline: false, waitingOnYou: false }, reason: `${String(list.length)} failure alerts from ${domain}`, thread: latest, count: list.length, replyable: false });
   }
   const newest = (a: AttentionThread, b: AttentionThread) => Date.parse(b.thread.receivedAt) - Date.parse(a.thread.receivedAt) || a.key.localeCompare(b.key);
-  out.sort((a, b) => a.band - b.band || newest(a.item, b.item));
-  return { top: out.slice(0, limit).map((o) => o.item), more: Math.max(0, out.length - limit), stillWaiting: old.sort(newest), fresh: out.map((o) => o.item) };
+  out.sort((a, b) => attentionBand(a) - attentionBand(b) || newest(a, b));
+  return { top: out.slice(0, limit), more: Math.max(0, out.length - limit), stillWaiting: old.sort(newest), fresh: out };
 }
 
 const MONEY_ORDER: MoneyKind[] = ["failed_payment", "invoice", "bill", "renewal"];

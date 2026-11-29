@@ -10,6 +10,12 @@ vi.mock("@/lib/group-page", () => ({ loadGroup: () => loadGroup() }));
 const firstNameFor = vi.fn();
 vi.mock("@/lib/first-name", () => ({ firstNameFor: (...a: unknown[]) => firstNameFor(...a) }));
 vi.mock("@/lib/guards", () => ({ guards: async () => ({ marker: "guards" }) }));
+// The page starts one read per member through readBriefings (proved in lib/group-home.test.ts); here it answers "nothing readable" for every member.
+const readBriefings = vi.fn();
+vi.mock("@/lib/group-home", async (importActual) => ({ ...(await importActual<typeof import("@/lib/group-home")>()), readBriefings: (...a: unknown[]) => readBriefings(...a) }));
+// The sections are async server components; here a stub records what each was given (each is tested on its own: group-home-*.test.tsx).
+const attentionProps = vi.fn();
+vi.mock("@/components/group-home-attention", () => ({ GroupAttention: (p: { results: unknown[] }) => (attentionProps(p), <section data-testid="stub-attention" aria-label="Needs your attention" />) }));
 const greetingProps = vi.fn();
 vi.mock("@/components/group-greeting", async (importActual) => {
   const actual = await importActual<typeof import("@/components/group-greeting")>();
@@ -31,17 +37,22 @@ beforeEach(() => {
   loadGroup.mockReset().mockResolvedValue(GROUP);
   firstNameFor.mockReset().mockResolvedValue("Sam");
   greetingProps.mockClear();
+  attentionProps.mockClear();
+  readBriefings.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "hidden" })));
 });
 
-describe("group Home (header only)", () => {
-  it("shows the date and the group's name, one h1 with the greeting, and the refresh; nothing else", async () => {
+describe("group Home", () => {
+  it("shows the date and the group's name, one h1 with the greeting, and the refresh, then the merged sections", async () => {
     const { default: Page } = await import("../app/group/page");
     const { container } = render(await Page());
     expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toMatch(/^[A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2} · Sample Group$/);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Good morning, Sam");
     expect(screen.getByTestId("auto-refresh")).toBeTruthy();
-    expect(container.querySelectorAll("section, a, button")).toHaveLength(0); // the merged sections are T-308 to T-310
+    expect(screen.getByTestId("stub-attention")).toBeTruthy();
+    expect(attentionProps.mock.calls[0]?.[0].results).toHaveLength(2); // one read per member
+    expect(readBriefings).toHaveBeenCalledTimes(1);
+    expect(readBriefings.mock.calls[0]?.[0]).toBe(GROUP); // the members come from loadGroup, nothing else
     expect(loadGroup).toHaveBeenCalled(); // the page re-checks access itself
   });
 

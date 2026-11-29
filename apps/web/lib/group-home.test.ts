@@ -3,7 +3,8 @@
 // tests/group-structure.test.ts fails when lib/group-home*.ts exists without this file. Later sections add their own loaders to the section table at the bottom.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthError } from "@nichols/core/auth";
-import { LANE_CODE, hiddenLane, noAccessLane, okLane, perLane, settled, type GroupMember } from "./group-home";
+import type { LaneGate } from "./lane-modules";
+import { HOME_TZ, LANE_CODE, groupFirstName, hiddenLane, noAccessLane, okLane, perLane, readBriefings, settled, type GroupDeps, type GroupMember } from "./group-home";
 
 const members: GroupMember[] = [
   { laneId: "AA", name: "First Co" },
@@ -96,5 +97,154 @@ describe("perLane", () => {
     const loader = vi.fn(async () => okLane(1));
     expect(await settled(perLane({ members: [] }, "t", loader))).toEqual([]);
     expect(loader).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- the section table: every per-company loader, faked
+// Each loader the group Home calls is replaced by a recording fake. `fakeDeps` gives each lane its own client object, so a call that crossed lanes would show up as the wrong client.
+
+const allVisible: LaneGate = { limited: false, visible: () => true, newsShown: true };
+const BRIEF = (laneId: string, over: Record<string, unknown> = {}) => ({ laneId, viewerTz: HOME_TZ, mail: { access: true as const, attention: [], more: 0, fresh: [], stillWaiting: [], money: [], mailboxOf: {} }, coverage: [], coverageLine: "", calendar: { access: true as const, today: [], ahead: [], owners: [] }, config: {}, mailboxes: [], ...over });
+
+function fakeDeps(over: Partial<GroupDeps> = {}) {
+  const calls = {
+    requireLane: [] as unknown[][],
+    requireRole: [] as unknown[][],
+    laneGate: [] as unknown[][],
+    briefingFor: [] as unknown[][],
+    latestBriefing: [] as unknown[][],
+    firstNameFor: [] as unknown[][],
+  };
+  const client = (laneId: string) => ({ marker: `client:${laneId}` });
+  const g = {
+    requireLane: async (...a: unknown[]) => {
+      calls.requireLane.push(a);
+      return { client: client(a[0] as string), session: { userId: "u1" }, laneId: a[0] };
+    },
+    requireRole: async (...a: unknown[]) => {
+      calls.requireRole.push(a);
+      if (a[0] === "BB") throw new AuthError("forbidden");
+      return { client: client(a[0] as string) };
+    },
+  };
+  const deps = {
+    guards: async () => g,
+    firstNameFor: async (...a: unknown[]) => (calls.firstNameFor.push(a), "Sam"),
+    laneGate: async (...a: unknown[]) => (calls.laneGate.push(a), allVisible),
+    briefingFor: async (...a: unknown[]) => (calls.briefingFor.push(a), BRIEF(a[1] as string)),
+    latestBriefing: async (...a: unknown[]) => (calls.latestBriefing.push(a), null),
+    ...over,
+  } as unknown as GroupDeps;
+  return { deps, calls };
+}
+const NOW = new Date("2026-11-12T15:00:00Z");
+// The lane id is the first argument of every loader except briefingFor and latestBriefing, which take the company's client first.
+const lanesOf = (calls: unknown[][], laneIndex = 0) => calls.map((c) => c[laneIndex]);
+
+describe("readBriefings: briefingFor and latestBriefing, once per member, with that member's own client", () => {
+  it("every loader is called exactly once per member, with exactly that member's lane id (and its own client), the shared instant and zone; never a lane outside the members, 'group', an array or undefined", async () => {
+    const { deps, calls } = fakeDeps();
+    const out = await settled(readBriefings(group, NOW, deps));
+    expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "ok"], ["BB", "ok"]]);
+    for (const [name, list] of Object.entries(calls)) {
+      if (name === "firstNameFor") continue;
+      const laneArgs = lanesOf(list, name === "briefingFor" || name === "latestBriefing" ? 1 : 0);
+      expect([...laneArgs].sort(), name).toEqual(["AA", "BB"]);
+      for (const l of laneArgs) {
+        expect(typeof l, name).toBe("string");
+        expect(l, name).not.toBe("group");
+        expect(l, name).not.toBe("CC");
+        expect(l, name).not.toBeUndefined();
+      }
+    }
+    // The two briefing reads get the company's OWN client, and the same instant and zone.
+    for (const c of calls.briefingFor) {
+      expect(c[0]).toEqual({ marker: `client:${String(c[1])}` });
+      expect(c[2]).toBe(NOW);
+      expect(c[3]).toBe("America/New_York");
+      expect(c).toHaveLength(4);
+    }
+    for (const c of calls.latestBriefing) {
+      expect(c[0]).toEqual({ marker: `client:${String(c[1])}` });
+      expect(c).toHaveLength(2);
+    }
+    expect(calls.requireRole.every((c) => JSON.stringify(c[1]) === JSON.stringify(["owner", "admin_technical"]))).toBe(true);
+  });
+
+  it("a person with a third company outside the group: that company is never read", async () => {
+    const { deps, calls } = fakeDeps();
+    await settled(readBriefings({ members: group.members }, NOW, deps));
+    expect(JSON.stringify(calls)).not.toContain("CC");
+  });
+
+  it("the value says whether the company is admin (its own role answer) and which parts it shows", async () => {
+    const { deps } = fakeDeps();
+    const [a, b] = await settled(readBriefings(group, NOW, deps));
+    expect(a).toMatchObject({ laneId: "AA", state: "ok", value: { isAdmin: true, mailShown: true, calendarShown: true } });
+    expect(b).toMatchObject({ laneId: "BB", state: "ok", value: { isAdmin: false } }); // BB's role check refused: that answer is BB's alone
+  });
+
+  it("a company that hides Mail and Calendar is hidden and nothing else of it is read; the other company is complete", async () => {
+    const { deps, calls } = fakeDeps({
+      laneGate: async (id: string) => (id === "AA" ? { limited: true, visible: (m: string) => m !== "comms" && m !== "calendar", newsShown: false } : allVisible),
+    });
+    const out = await settled(readBriefings(group, NOW, deps));
+    expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
+    expect(lanesOf(calls.briefingFor, 1)).toEqual(["BB"]);
+    expect(lanesOf(calls.requireLane)).toEqual(["BB"]);
+  });
+
+  it("a company that hides only Calendar keeps its mail and shows no calendar (and the reverse)", async () => {
+    const { deps } = fakeDeps({ laneGate: async () => ({ limited: true, visible: (m: string) => m !== "calendar", newsShown: false }) });
+    const [a] = await settled(readBriefings({ members: [members[0] as GroupMember] }, NOW, deps));
+    expect(a).toMatchObject({ state: "ok", value: { mailShown: true, calendarShown: false, calendar: { access: false } } });
+    const { deps: d2 } = fakeDeps({ laneGate: async () => ({ limited: true, visible: (m: string) => m !== "comms", newsShown: false }) });
+    const [b] = await settled(readBriefings({ members: [members[0] as GroupMember] }, NOW, d2));
+    expect(b).toMatchObject({ state: "ok", value: { mailShown: false, calendarShown: true, mail: { access: false } } });
+  });
+
+  it("refused mid-request: requireLane rejects for one company after it was listed; that company contributes nothing and the other is complete (spec 13.2 test 3)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps, calls } = fakeDeps();
+    const g = await deps.guards();
+    const real = g.requireLane.bind(g);
+    (g as { requireLane: unknown }).requireLane = async (id: string) => {
+      if (id === "BB") throw new AuthError("forbidden");
+      return real(id);
+    };
+    const out = await settled(readBriefings(group, NOW, deps));
+    expect(out.map((r) => r.state)).toEqual(["ok", "no_access"]);
+    expect(lanesOf(calls.briefingFor, 1)).toEqual(["AA"]);
+  });
+
+  it("an outage in one company (its briefing view says unavailable) is that company's unavailable; the other company is complete", async () => {
+    const { deps } = fakeDeps({ briefingFor: async (_c: unknown, id: string) => BRIEF(id, id === "AA" ? { unavailable: true } : {}) } as unknown as Partial<GroupDeps>);
+    const out = await settled(readBriefings(group, NOW, deps));
+    expect(out.map((r) => r.state)).toEqual(["unavailable", "ok"]);
+  });
+
+  it("a loader that throws is that company's unavailable (logged by lane id and section only)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = fakeDeps({ latestBriefing: async (_c: unknown, id: string) => { if (id === "BB") throw new TypeError("secret subject"); return null; } } as unknown as Partial<GroupDeps>);
+    const out = await settled(readBriefings(group, NOW, deps));
+    expect(out.map((r) => r.state)).toEqual(["ok", "unavailable"]);
+    expect(warn.mock.calls).toEqual([["[group] section unavailable", { laneId: "BB", section: "briefing", error: "TypeError" }]]);
+  });
+});
+
+describe("groupFirstName: one read, through the first member only", () => {
+  it("firstNameFor is called once, with the first member's lane id", async () => {
+    const { deps, calls } = fakeDeps();
+    expect(await groupFirstName(group, deps)).toBe("Sam");
+    expect(calls.firstNameFor).toHaveLength(1);
+    expect(calls.firstNameFor[0]?.[1]).toBe("AA");
+  });
+  it("no member, or an unreadable name: undefined", async () => {
+    const { deps, calls } = fakeDeps();
+    expect(await groupFirstName({ members: [] }, deps)).toBeUndefined();
+    expect(calls.firstNameFor).toHaveLength(0);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps: bad } = fakeDeps({ firstNameFor: async () => { throw new Error("x"); } } as unknown as Partial<GroupDeps>);
+    expect(await groupFirstName(group, bad)).toBeUndefined();
   });
 });

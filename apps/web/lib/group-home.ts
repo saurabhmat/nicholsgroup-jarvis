@@ -7,15 +7,23 @@
 // when its own check refused), logged with the lane id, the section and an error NAME only.
 import { AuthError, type Guards } from "@nichols/core/auth";
 import type { LaneSummary } from "@nichols/core/lanes";
+import { briefingFor, latestBriefing, withSummaryApplied, type BriefingView, type MailSection, type SavedBriefingView } from "./briefing";
 import { firstNameFor } from "./first-name";
 import { guards } from "./guards";
+import { laneGate, type LaneGate } from "./lane-modules";
+
+/** Home shows every time in America/New_York (rule 11), the same zone for every company, so both share one day window. */
+export const HOME_TZ = "America/New_York";
 
 /** The per-company loaders the group Home uses, by name, so a test can replace each with a fake. The real ones are the loaders company Home calls. */
 export type GroupDeps = {
   guards: () => Promise<Guards>;
   firstNameFor: (g: Pick<Guards, "requireLane">, laneId: string) => Promise<string | undefined>;
+  laneGate: (laneId: string) => Promise<LaneGate>;
+  briefingFor: typeof briefingFor;
+  latestBriefing: typeof latestBriefing;
 };
-export const realDeps: GroupDeps = { guards, firstNameFor };
+export const realDeps: GroupDeps = { guards, firstNameFor, laneGate, briefingFor, latestBriefing };
 
 /** A member company as the group sections carry it: its code and display name from the lane record (never from row content). */
 export type GroupMember = Pick<LaneSummary, "laneId" | "name">;
@@ -73,4 +81,52 @@ export async function groupFirstName(group: { readonly members: readonly GroupMe
     }),
   );
   return result?.state === "ok" ? result.value : undefined;
+}
+
+/** What one company's mail, calendar and saved summary reads gave (read ONCE per company; the attention list, Today, Next 7 days and the summaries all use it). */
+export type BriefingRead = {
+  /** The company's own briefing view: its mail, calendar, coverage and config, for the caller's own accounts in that company. */
+  brief: BriefingView;
+  /** The company's latest saved summary (null: none yet, or unreadable). */
+  saved: SavedBriefingView | null;
+  /** The mail section after that company's own summary removed its "no reply needed" items; no access when the company hides Mail. */
+  mail: MailSection;
+  /** The calendar section; no access when the company hides Calendar. */
+  calendar: BriefingView["calendar"];
+  /** The company shows Mail (and so its summary). */
+  mailShown: boolean;
+  calendarShown: boolean;
+  /** The caller is owner or admin_technical in THIS company (company Settings opens for them: the "no mailbox connected" line links there). */
+  isAdmin: boolean;
+};
+
+/**
+ * Per company: its module list (`laneGate`), then, when it shows Mail or Calendar, the SAME two reads company Home makes (`briefingFor`, `latestBriefing`) with that company's client,
+ * the instant `now` and the shared zone. A company that shows neither is `hidden`; a company whose reads failed (`briefingFor` answers an outage view) is `unavailable`.
+ * Returns one promise per company, so a slow company never holds a fast one.
+ */
+export function readBriefings(group: { readonly members: readonly GroupMember[] }, now: Date, deps: GroupDeps = realDeps): Promise<LaneResult<BriefingRead>>[] {
+  return perLane(group, "briefing", async (laneId) => {
+    const gate = await deps.laneGate(laneId);
+    const mailShown = gate.visible("comms");
+    const calendarShown = gate.visible("calendar");
+    if (!mailShown && !calendarShown) return hiddenLane;
+    const g = await deps.guards();
+    const { client } = await g.requireLane(laneId);
+    const [brief, saved, isAdmin] = await Promise.all([
+      deps.briefingFor(client, laneId, now, HOME_TZ),
+      deps.latestBriefing(client, laneId),
+      g.requireRole(laneId, ["owner", "admin_technical"]).then(() => true, () => false),
+    ]);
+    if (brief.unavailable) return { state: "unavailable" };
+    return okLane<BriefingRead>({
+      brief,
+      saved,
+      mail: mailShown ? withSummaryApplied(brief.mail, saved) : { access: false },
+      calendar: calendarShown ? brief.calendar : { access: false },
+      mailShown,
+      calendarShown,
+      isAdmin,
+    });
+  });
 }

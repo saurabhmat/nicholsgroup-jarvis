@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attendeeNames, parseEvents, summarizeAhead } from "./calendar";
+import { attendeeNames, parseEvents, sameInvitation, summarizeAhead } from "./calendar";
 
 const owners = new Set(["me@pubk.test"]);
 const row = (over: Record<string, unknown>) => ({
@@ -101,5 +101,27 @@ describe("summarizeAhead", () => {
     const a = row({ title: "A" });
     const b = row({ title: "B", start_at: "2026-11-12T14:30:00Z", end_at: "2026-11-12T15:30:00Z" });
     expect(summarizeAhead(parseEvents([a, b]), owners)).toEqual({ meetings: 2, clashes: 1 });
+  });
+});
+
+// T-309: `sameInvitation` is exported unchanged so the group Home draws one meeting once across companies by the SAME rule analyzeDay uses inside a company.
+describe("sameInvitation (exported, rule unchanged)", () => {
+  const e = (over: Record<string, unknown> = {}) => {
+    const [ev] = parseEvents([{ calendar_id: "primary", event_id: "x", title: "Standup", start_at: "2026-11-12T14:00:00Z", end_at: "2026-11-12T14:30:00Z", attendees: [], ...over }]);
+    if (!ev) throw new Error("no event");
+    return ev;
+  };
+  it("same title and times is one invitation, whatever the calendar link", () => {
+    expect(sameInvitation(e({ source_url: "https://c.example.test/1" }), e({ source_url: "https://c.example.test/2" }))).toBe(true);
+  });
+  it("a different title or different times is not", () => {
+    expect(sameInvitation(e(), e({ title: "Other" }))).toBe(false);
+    expect(sameInvitation(e(), e({ start_at: "2026-11-12T14:05:00Z" }))).toBe(false);
+    expect(sameInvitation(e(), e({ end_at: "2026-11-12T15:00:00Z" }))).toBe(false);
+  });
+  it("two different meeting links are two meetings; one link missing is still the same invitation", () => {
+    expect(sameInvitation(e({ online_meeting_url: "https://m.example.test/a" }), e({ online_meeting_url: "https://m.example.test/b" }))).toBe(false);
+    expect(sameInvitation(e({ online_meeting_url: "https://m.example.test/a" }), e())).toBe(true);
+    expect(sameInvitation(e({ online_meeting_url: "https://m.example.test/a" }), e({ online_meeting_url: "https://m.example.test/a" }))).toBe(true);
   });
 });

@@ -25,6 +25,7 @@ import {
   sourceLabel,
   type SourceTag,
   type AttentionNote,
+  type AttentionThread,
   type DayEvent,
   type NotableEvent,
 } from "@nichols/briefing/domain";
@@ -274,99 +275,9 @@ export function AttentionSection({ laneId, mail, now, notes, replies, canReply =
   return (
     <div className="flex flex-col gap-3">
       <ol role="list" data-testid="attention-list" className="flex flex-col divide-y divide-border">
-        {mail.attention.map((a, index) => {
-          const t = a.thread;
-          const note = notes?.get(`${t.connectionId}:${t.messageId}`);
-          const mailbox = mail.mailboxOf[t.connectionId];
-          const sourceTag = mail.sourceOf?.[t.connectionId];
-          const who = senderParts(t.fromName, t.fromAddress, AVATAR.length);
-          // T-243: the subject is always shown ("(no subject)" when there is none). Figures stay masked; a mask token reads as an ellipsis.
-          const subject = a.kind === "repeated_failures" ? (fieldText(a.reason, tz) ?? subjectLine(null, maskFigures, tz)) : subjectLine(t.subject, maskFigures, tz);
-          const why = fieldText(note?.why, tz);
-          const next = fieldText(note?.next, tz);
-          const chips = attentionChips({ kind: a.kind, unread: t.unreadCount > 0, vip: a.flags.vip, money: a.flags.money !== null, deadline: a.flags.deadline, waitingOnYou: a.flags.waitingOnYou && !noteSaysNoAction(note) });
-          const age = ageShort(t.receivedAt, now);
-          return (
-            <li key={a.key} data-testid="attention-item" data-kind={a.kind} className={`group relative py-1 ${index >= PHONE_ROWS ? "max-md:hidden" : ""}`}>
-              <div className="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span aria-hidden data-testid="attention-avatar" className={`flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium ${AVATAR[who.slot] ?? AVATAR[0]}`}>
-                    {who.initials}
-                  </span>
-                  <span className="min-w-0 truncate text-body" {...(who.nameIsAddress ? { title: who.name } : {})}>
-                    <span data-testid="attention-sender" className="font-medium text-foreground">{who.name}</span>
-                    {who.company && !who.nameIsAddress ? <span data-testid="attention-company" className="text-muted-foreground">{` \u00b7 ${who.company}`}</span> : null}
-                    {t.fromAddress ? <span className="sr-only">{`, from ${t.fromAddress}`}</span> : null}
-                  </span>
-                  <time data-testid="attention-age" dateTime={t.receivedAt} className="ml-auto shrink-0 text-small text-muted-foreground">
-                    {age}
-                    <span className="sr-only">{age === "now" ? "" : " ago"}</span>
-                  </time>
-                </div>
-                <p data-testid="attention-subject" className="break-words text-body text-foreground">
-                  {subject}
-                </p>
-                {why || next ? (
-                  <p data-testid="attention-note" className="line-clamp-2 text-small text-muted-foreground">
-                    {why ? (
-                      <>
-                        <span className="sr-only">Why it matters: </span>
-                        {why}
-                      </>
-                    ) : null}
-                    {why && next ? (
-                      <>
-                        <span aria-hidden>{" \u2192 "}</span>
-                        <span className="sr-only"> </span>
-                      </>
-                    ) : null}
-                    {next ? (
-                      <>
-                        <span className="sr-only">Next step: </span>
-                        {next}
-                      </>
-                    ) : null}
-                  </p>
-                ) : null}
-                {chips.length > 0 || (labelled ? sourceTag : showMailbox && mailbox) ? (
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    {chips.map((c) => (
-                      <Badge key={c.key} variant={CHIP_TONE[c.tone]} data-testid="attention-chip">
-                        {c.label}
-                      </Badge>
-                    ))}
-                    {labelled ? (
-                      sourceTag ? <SourceLine tag={sourceTag} url={t.sourceUrl} /> : null
-                    ) : showMailbox && mailbox ? (
-                      <span data-testid="attention-mailbox" className="text-small text-muted-foreground">to {mailbox}</span>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-              <div data-testid="attention-actions" className="flex shrink-0 items-center gap-3 max-md:[&_a]:min-h-11 max-md:[&_button]:min-h-11">
-                {/* T-249: no Reply for automated / no-reply senders, security alerts and repeated failures (attention.ts `replyable`). */}
-                {a.kind === "repeated_failures" || a.replyable !== true ? null : labelled && sourceTag?.provider !== "google" && !(sourceTag?.provider === "microsoft" && microsoftReply?.has(t.connectionId) === true) ? (
-                  // T-260, T-262: in a labelled view a row gets Reply only when its own connection is known to be Google's, or is a Microsoft connection that holds the write grant in a lane that allows an email write (`microsoftReply`); anything else (including a row whose connection is missing from Coverage) gets the fixed note, never an error. Fail closed.
-                  <span data-testid="attention-reply-unavailable" className="relative z-[1] text-small text-muted-foreground">{REPLY_NOT_AVAILABLE_YET}</span>
-                ) : (
-                  <span className="relative z-[1] inline-flex">
-                    <ReplyAction canReply={canReply} target={{ laneId, connectionId: t.connectionId, messageId: t.messageId, threadKey: t.threadKey, proposalId: replies?.get(`${t.connectionId}:${t.messageId}`) ?? null }} />
-                  </span>
-                )}
-                <Link
-                  href={inboxHref(laneId, t.messageId)}
-                  data-testid="attention-open"
-                  aria-label={`Open: ${subject}`}
-                  className="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring"
-                >
-                  Open
-                </Link>
-              </div>
-              </div>
-            </li>
-          );
-        })}
+        {mail.attention.map((a, index) => (
+          <AttentionRow key={a.key} laneId={laneId} a={a} index={index} mailbox={mail.mailboxOf[a.thread.connectionId]} sourceTag={mail.sourceOf?.[a.thread.connectionId]} showMailbox={showMailbox} labelled={labelled} now={now} {...(notes ? { notes } : {})} {...(replies ? { replies } : {})} canReply={canReply} {...(microsoftReply ? { microsoftReply } : {})} tz={tz} />
+        ))}
       </ol>
       <Link href={laneHref(laneId, "inbox")} data-testid="attention-view-all" className="self-start py-1 text-small font-medium text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">
         <span className="max-md:hidden">View all in Inbox {"\u00b7"} {total} need attention</span>
@@ -375,4 +286,106 @@ export function AttentionSection({ laneId, mail, now, notes, replies, canReply =
       {stillWaiting}
     </div>
   );
+}
+
+/**
+ * One "Needs your attention" row (taken out of AttentionSection in T-308 so the group Home can draw a row that carries its OWN company; company Home renders it unchanged, which
+ * tests/company-home-snapshots pins). With `company` set (group Home only): the row shows the company's name as a text chip before the account label, its Open link says which company
+ * it opens in its accessible name, and there is no Reply (version 1 of the group Home writes nothing, spec P-4). `laneId` is the row's OWN company: every link goes to `/{laneId}/...`.
+ */
+export function AttentionRow({ laneId, a, index, mailbox, sourceTag, showMailbox, labelled, now, notes, replies, canReply = false, microsoftReply, tz = "America/New_York", company }: { laneId: string; a: AttentionThread; index: number; mailbox: string | undefined; sourceTag: SourceTag | undefined; showMailbox: boolean; labelled: boolean; now: Date; notes?: Map<string, AttentionNote>; replies?: Map<string, string>; canReply?: boolean; microsoftReply?: ReadonlySet<string>; tz?: string; company?: { name: string } }) {
+      const t = a.thread;
+      const note = notes?.get(`${t.connectionId}:${t.messageId}`);
+      const who = senderParts(t.fromName, t.fromAddress, AVATAR.length);
+      // T-243: the subject is always shown ("(no subject)" when there is none). Figures stay masked; a mask token reads as an ellipsis.
+      const subject = a.kind === "repeated_failures" ? (fieldText(a.reason, tz) ?? subjectLine(null, maskFigures, tz)) : subjectLine(t.subject, maskFigures, tz);
+      const why = fieldText(note?.why, tz);
+      const next = fieldText(note?.next, tz);
+      const chips = attentionChips({ kind: a.kind, unread: t.unreadCount > 0, vip: a.flags.vip, money: a.flags.money !== null, deadline: a.flags.deadline, waitingOnYou: a.flags.waitingOnYou && !noteSaysNoAction(note) });
+      const age = ageShort(t.receivedAt, now);
+      return (
+        <li data-testid="attention-item" data-kind={a.kind} {...(company ? { "data-lane": laneId } : {})} className={`group relative py-1 ${index >= PHONE_ROWS ? "max-md:hidden" : ""}`}>
+          <div className="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span aria-hidden data-testid="attention-avatar" className={`flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium ${AVATAR[who.slot] ?? AVATAR[0]}`}>
+                {who.initials}
+              </span>
+              <span className="min-w-0 truncate text-body" {...(who.nameIsAddress ? { title: who.name } : {})}>
+                <span data-testid="attention-sender" className="font-medium text-foreground">{who.name}</span>
+                {who.company && !who.nameIsAddress ? <span data-testid="attention-company" className="text-muted-foreground">{` \u00b7 ${who.company}`}</span> : null}
+                {t.fromAddress ? <span className="sr-only">{`, from ${t.fromAddress}`}</span> : null}
+              </span>
+              <time data-testid="attention-age" dateTime={t.receivedAt} className="ml-auto shrink-0 text-small text-muted-foreground">
+                {age}
+                <span className="sr-only">{age === "now" ? "" : " ago"}</span>
+              </time>
+            </div>
+            <p data-testid="attention-subject" className="break-words text-body text-foreground">
+              {subject}
+            </p>
+            {why || next ? (
+              <p data-testid="attention-note" className="line-clamp-2 text-small text-muted-foreground">
+                {why ? (
+                  <>
+                    <span className="sr-only">Why it matters: </span>
+                    {why}
+                  </>
+                ) : null}
+                {why && next ? (
+                  <>
+                    <span aria-hidden>{" \u2192 "}</span>
+                    <span className="sr-only"> </span>
+                  </>
+                ) : null}
+                {next ? (
+                  <>
+                    <span className="sr-only">Next step: </span>
+                    {next}
+                  </>
+                ) : null}
+              </p>
+            ) : null}
+            {company || chips.length > 0 || (labelled ? sourceTag : showMailbox && mailbox) ? (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                {company ? (
+                  <Badge variant="outline" data-testid="attention-lane-chip" className="whitespace-normal text-left">
+                    {company.name}
+                  </Badge>
+                ) : null}
+                {chips.map((c) => (
+                  <Badge key={c.key} variant={CHIP_TONE[c.tone]} data-testid="attention-chip">
+                    {c.label}
+                  </Badge>
+                ))}
+                {labelled ? (
+                  sourceTag ? <SourceLine tag={sourceTag} url={t.sourceUrl} /> : null
+                ) : showMailbox && mailbox ? (
+                  <span data-testid="attention-mailbox" className="text-small text-muted-foreground">to {mailbox}</span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          <div data-testid="attention-actions" className="flex shrink-0 items-center gap-3 max-md:[&_a]:min-h-11 max-md:[&_button]:min-h-11">
+            {/* T-249: no Reply for automated / no-reply senders, security alerts and repeated failures (attention.ts `replyable`). */}
+            {company || a.kind === "repeated_failures" || a.replyable !== true ? null : labelled && sourceTag?.provider !== "google" && !(sourceTag?.provider === "microsoft" && microsoftReply?.has(t.connectionId) === true) ? (
+              // T-260, T-262: in a labelled view a row gets Reply only when its own connection is known to be Google's, or is a Microsoft connection that holds the write grant in a lane that allows an email write (`microsoftReply`); anything else (including a row whose connection is missing from Coverage) gets the fixed note, never an error. Fail closed.
+              <span data-testid="attention-reply-unavailable" className="relative z-[1] text-small text-muted-foreground">{REPLY_NOT_AVAILABLE_YET}</span>
+            ) : (
+              <span className="relative z-[1] inline-flex">
+                <ReplyAction canReply={canReply} target={{ laneId, connectionId: t.connectionId, messageId: t.messageId, threadKey: t.threadKey, proposalId: replies?.get(`${t.connectionId}:${t.messageId}`) ?? null }} />
+              </span>
+            )}
+            <Link
+              href={inboxHref(laneId, t.messageId)}
+              data-testid="attention-open"
+              aria-label={company ? `Open in ${company.name}: ${subject}` : `Open: ${subject}`}
+              className="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring"
+            >
+              Open
+            </Link>
+          </div>
+          </div>
+        </li>
+      );
 }
