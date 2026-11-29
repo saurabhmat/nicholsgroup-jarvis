@@ -90,6 +90,16 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sections" | "ac
   },
 };
 
+/**
+ * The ONLY names a group file other than lib/group-home.ts may import (as values) from lib/group-home, with how many arguments each may be called with (A2, review M1). `realDeps` and `perLane` stay
+ * inside the fan-out file; a deps override or the wider `group.lanes` cannot be passed from outside. Adding a name is a decision, not an edit.
+ */
+export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1 };
+/** Identifiers no group file but the fan-out file may use at all. */
+export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane"];
+const FANOUT_FILE = "lib/group-home.ts";
+const isGroupHomeModule = (p: string) => p.replace(/\.(?:[cm]?[jt]sx?)$/, "") === "lib/group-home";
+
 export type GroupKind = keyof typeof IMPORT_ALLOW;
 /** The kind of a group file, from its path (relative to apps/web). */
 export function kindOf(rel: string): GroupKind {
@@ -166,7 +176,7 @@ export function startsWithUseServer(text: string): boolean {
   return false;
 }
 
-const RESOLVE_SUFFIXES = ["", ".ts", ".tsx", ".js", ".mjs", "/index.ts", "/index.tsx"];
+const RESOLVE_SUFFIXES = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", "/index.ts", "/index.tsx", "/index.js", "/index.jsx"];
 /** Path (relative to apps/web, no extension handling) of a relative or `@/` import, or null for a package import. */
 export function resolveSpecifier(rel: string, spec: string): string | null {
   const parts: string[] = [];
@@ -236,11 +246,31 @@ export function importViolations(rel: string, source: string, kindOverride?: Gro
   for (const imp of importsOf(sourceFile(rel, source)).imports) {
     if (imp.typeOnly) continue;
     const local = resolveSpecifier(rel, imp.spec);
-    if (local !== null && isGroupLocal(local)) continue;
+    if (local !== null && isGroupLocal(local)) {
+      const last = local.split("/").pop() ?? "";
+      // A group-local import is free only when the target is a file the scan reads: never a test or spec file, never an extension the scan does not read.
+      if (/\.(?:test|spec)(?:\.|$)/.test(last)) out.push(`import of a test file: ${imp.spec}`);
+      else if (/\.[A-Za-z0-9]+$/.test(last) && !EXT.test(last)) out.push(`import of a file the scan does not read: ${imp.spec}`);
+      else if (isGroupHomeModule(local) && rel !== FANOUT_FILE) for (const n of imp.names) if (!Object.hasOwn(GROUP_HOME_PUBLIC, n)) out.push(`import not on the allow-list: ${n} from ${imp.spec} (only ${Object.keys(GROUP_HOME_PUBLIC).join(", ")} and types)`);
+      continue;
+    }
     const key = local ?? imp.spec;
     const allowed = allow[key];
     if (allowed === undefined) out.push(`import not on the allow-list: ${imp.spec}`);
     else if (allowed !== "*") for (const n of imp.names) if (!allowed.includes(n)) out.push(`import not on the allow-list: ${n} from ${imp.spec}`);
+  }
+  return out;
+}
+
+/** Local names under which a file imports value names from lib/group-home (alias → imported name). */
+function groupHomeAliases(sf: ts.SourceFile): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || st.importClause?.isTypeOnly) continue;
+    const local = resolveSpecifier(sf.fileName, st.moduleSpecifier.text);
+    if (local === null || !isGroupHomeModule(local)) continue;
+    const nb = st.importClause?.namedBindings;
+    if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) if (!e.isTypeOnly) out.set(e.name.text, (e.propertyName ?? e.name).text);
   }
   return out;
 }
@@ -254,11 +284,33 @@ export function scanGroupSource(rel: string, source: string): string[] {
     if (!allowedTokens.includes(name)) v.add(`request or storage token ${name}`);
   };
   const inAppGroup = rel.startsWith("app/group/");
+  const takesOnlyChildren = (ps: ts.NodeArray<ts.ParameterDeclaration>) => ps.length === 0 || (ps.length === 1 && ts.isObjectBindingPattern(ps[0]?.name as ts.BindingName) && (ps[0]?.name as ts.ObjectBindingPattern).elements.every((e) => !e.dotDotDotToken && ts.isIdentifier(e.name) && e.name.text === "children" && !e.propertyName));
+  /** The function a default export names (declared in this file); one that is not declared here cannot be read, so it fails. */
+  const checkNamedDefault = (name: string) => {
+    for (const st of sf.statements) {
+      if (ts.isFunctionDeclaration(st) && st.name?.text === name) {
+        if (!takesOnlyChildren(st.parameters)) v.add("a page or layout under app/group takes more than children");
+        return;
+      }
+      if (ts.isVariableStatement(st)) {
+        for (const d of st.declarationList.declarations) {
+          if (ts.isIdentifier(d.name) && d.name.text === name && d.initializer && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))) {
+            if (!takesOnlyChildren(d.initializer.parameters)) v.add("a page or layout under app/group takes more than children");
+            return;
+          }
+        }
+      }
+    }
+    v.add("a default export under app/group that is not a function declared in the file");
+  };
   walkNodes(sf, (n) => {
     if (ts.isIdentifier(n)) {
       const t = n.text;
       if ((REQUEST_IDENTIFIERS as readonly string[]).includes(t)) token(t);
       if (/^formdata$/i.test(t)) token("formData");
+      if (rel !== FANOUT_FILE && FANOUT_ONLY_IDENTIFIERS.includes(t)) v.add(`${t} outside the fan-out file`);
+      if (t === "eval" && ts.isCallExpression(n.parent) && n.parent.expression === n) v.add("eval");
+      if (t === "Function" && ((ts.isNewExpression(n.parent) || ts.isCallExpression(n.parent)) && n.parent.expression === n)) v.add("new Function / Function(");
       if (inAppGroup && t === "props") v.add("a page or layout under app/group touches props");
       if (t === "Reflect") v.add("Reflect");
       if (t === "globalThis" || t === "fetch") {
@@ -292,6 +344,13 @@ export function scanGroupSource(rel: string, source: string): string[] {
     }
     if (ts.isCallExpression(n)) {
       const callee = n.expression;
+      if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && callee.expression.text === "Object" && /^(?:values|entries|keys|getOwnPropertyNames|getOwnPropertyDescriptors?)$/.test(callee.name.text) && /guards|client|deps|lane/i.test(n.arguments[0]?.getText(sf) ?? "")) v.add("enumerates a guards, client or deps object");
+      // Calls of the public group-home functions with their own arguments only (no deps override, no extra argument); aliases of the import are followed.
+      if (rel !== FANOUT_FILE && ts.isIdentifier(callee)) {
+        const imported = groupHomeAliases(sf).get(callee.text);
+        const max = imported !== undefined && Object.hasOwn(GROUP_HOME_PUBLIC, imported) ? GROUP_HOME_PUBLIC[imported] : undefined;
+        if (max !== undefined && n.arguments.length > max) v.add(`${imported} called with more than ${max} argument(s)`);
+      }
       if (ts.isIdentifier(callee) && callee.text === "cookies") token("cookies(");
       if (ts.isIdentifier(callee) && callee.text === "headers") token("headers(");
       const calleeName = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
@@ -306,15 +365,17 @@ export function scanGroupSource(rel: string, source: string): string[] {
         if (/\.name\b|\bname\b|\bsetting\s*[.[]|\.lanes\b|subject|sender|title|\.message\b/.test(text)) v.add("log line with a name, setting or text");
       }
     }
-    // A page or layout (default export) under app/group takes nothing but `children`.
-    if (inAppGroup && ts.isFunctionDeclaration(n) && n.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)) {
-      const ok = n.parameters.length === 0 || (n.parameters.length === 1 && ts.isObjectBindingPattern(n.parameters[0]?.name as ts.BindingName) && (n.parameters[0]?.name as ts.ObjectBindingPattern).elements.every((e) => !e.dotDotDotToken && ts.isIdentifier(e.name) && e.name.text === "children" && !e.propertyName));
-      if (!ok) v.add("a page or layout under app/group takes more than children");
-    }
+    // A page or layout (default export) under app/group takes nothing but `children`: `export default function`, `export default <arrow>`, `export default P` and `export { P as default }`.
+    if (inAppGroup && ts.isFunctionDeclaration(n) && n.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) && !takesOnlyChildren(n.parameters)) v.add("a page or layout under app/group takes more than children");
     if (inAppGroup && ts.isExportAssignment(n) && !n.isExportEquals) {
       const e = n.expression;
-      if ((ts.isArrowFunction(e) || ts.isFunctionExpression(e)) && e.parameters.length > 0) v.add("a page or layout under app/group takes more than children");
+      if ((ts.isArrowFunction(e) || ts.isFunctionExpression(e)) && !takesOnlyChildren(e.parameters)) v.add("a page or layout under app/group takes more than children");
+      if (ts.isIdentifier(e)) checkNamedDefault(e.text);
     }
+    if (inAppGroup && ts.isExportDeclaration(n) && !n.moduleSpecifier && n.exportClause && ts.isNamedExports(n.exportClause)) {
+      for (const e of n.exportClause.elements) if (e.name.text === "default") checkNamedDefault((e.propertyName ?? e.name).text);
+    }
+    if (inAppGroup && ts.isExportDeclaration(n) && n.moduleSpecifier && n.exportClause && ts.isNamedExports(n.exportClause) && n.exportClause.elements.some((e) => e.name.text === "default")) v.add("a page or layout under app/group is re-exported from elsewhere");
     if (ts.isExpressionStatement(n) && ts.isStringLiteral(n.expression) && n.expression.text === "use server") v.add("use server");
   });
   const { imports, computed } = importsOf(sf);
@@ -324,8 +385,8 @@ export function scanGroupSource(rel: string, source: string): string[] {
   return [...v];
 }
 
-const EXT = /\.(ts|tsx|js|mjs)$/;
-const isTest = (n: string) => /\.test\.(ts|tsx|js|mjs)$/.test(n) || /\.spec\.(ts|tsx|js|mjs)$/.test(n);
+const EXT = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
+const isTest = (n: string) => /\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/.test(n);
 /** Whether a path relative to apps/web is a group file: anything under app/group, or any file below lib or components with `group` at the start of a file OR directory name. */
 export function isGroupPath(rel: string): boolean {
   const parts = rel.split("/");
@@ -336,7 +397,7 @@ export function isGroupPath(rel: string): boolean {
 }
 /** Rules about a group file's path alone (a route handler under app/group). */
 export function pathViolations(rel: string): string[] {
-  return rel.startsWith("app/group/") && /(^|\/)route\.(ts|tsx|js|mjs)$/.test(rel) ? ["route handler under app/group"] : [];
+  return rel.startsWith("app/group/") && /(^|\/)route\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/.test(rel) ? ["route handler under app/group"] : [];
 }
 
 function walk(dir: string): string[] {
@@ -431,6 +492,31 @@ describe("the scanner catches each known evasion", () => {
     ["the opener name as a string key", "lib/group-x.ts", 'export const f = (g: any) => g["requireLane"]("AA");'],
     ["a loader imported by a component", "components/group-x.tsx", 'import { waitingCount } from "@/lib/approvals";\nexport const X = waitingCount;'],
     ["a dynamic import of a write module", "lib/group-x.ts", 'export const f = () => import("@/components/reply-drawer");'],
+    // T-311 A2 (review M1): a group file may not reach into the fan-out file beyond its public readers.
+    ["importing realDeps from lib/group-home", "components/group-x.tsx", 'import { realDeps } from "@/lib/group-home";\nexport const f = async () => realDeps.homeFinanceFor(await realDeps.guards(), "NC");'],
+    ["importing perLane from lib/group-home", "components/group-x.tsx", 'import { perLane } from "@/lib/group-home";\nexport const f = (group: any) => perLane({ members: group.lanes }, "s", async () => ({ state: "hidden" }));'],
+    ["a third argument (deps override) to readBriefings", "app/group/page.tsx", 'import { readBriefings } from "@/lib/group-home";\nexport default async function P() { return readBriefings(g, new Date(), { laneGate: async () => ({}) } as any); }'],
+    ["a deps argument to readApprovals", "app/group/page.tsx", 'import { readApprovals } from "@/lib/group-home";\nexport default async function P() { return readApprovals(g, d); }'],
+    ["a deps argument to readFinance through an alias", "app/group/page.tsx", 'import { readFinance as rf } from "@/lib/group-home";\nexport default async function P() { return rf(g, d); }'],
+    ["a second argument to groupFirstName", "components/group-greeting.tsx", 'import { groupFirstName } from "@/lib/group-home";\nexport const f = (m: any, d: any) => groupFirstName({ members: m }, d);'],
+    ["an import * of lib/group-home", "components/group-x.tsx", 'import * as home from "@/lib/group-home";\nexport const f = home;'],
+    ["the identifier realDeps used from a relative import", "lib/group-x.ts", 'import { realDeps } from "./group-home";\nexport const f = realDeps;'],
+    // T-311 A3
+    ["importing a group test file", "components/group-x.tsx", 'import { helper } from "./group-y.test";\nexport const X = helper;'],
+    ["importing a group spec file", "components/group-x.tsx", 'import { helper } from "./group-y.spec";\nexport const X = helper;'],
+    ["importing a group file with an extension the scan does not read", "components/group-x.tsx", 'import data from "./group-y.json";\nexport const X = data;'],
+    ["eval", "lib/group-x.ts", "export const f = (s: string) => eval(s);"],
+    ["new Function", "lib/group-x.ts", 'export const f = (s: string) => new Function("a", s);'],
+    ["Function(", "lib/group-x.ts", 'export const f = (s: string) => Function("a", s);'],
+    ["Object.values on a guards object", "lib/group-x.ts", "export const f = (guards: any) => Object.values(guards);"],
+    ["Object.entries on a client", "lib/group-x.ts", "export const f = (client: any) => Object.entries(client);"],
+    ["Object.getOwnPropertyNames on deps", "lib/group-x.ts", "export const f = (deps: any) => Object.getOwnPropertyNames(deps);"],
+    ["export default P taking props", "app/group/page.tsx", "async function P(props: any) { return props; }\nexport default P;"],
+    ["export default P taking searchParams", "app/group/page.tsx", "async function P({ searchParams }: any) { return searchParams; }\nexport default P;"],
+    ["export { P as default } taking an argument", "app/group/page.tsx", "async function P(a: unknown) { return a; }\nexport { P as default };"],
+    ["export default of a const arrow taking an argument", "app/group/page.tsx", "const P = async (a: unknown) => a;\nexport default P;"],
+    ["export default of an imported page", "app/group/page.tsx", 'import P from "@/components/shell";\nexport default P;'],
+    ["a page re-exported from elsewhere", "app/group/page.tsx", 'export { Shell as default } from "@/components/shell";'],
     // The old text scanner could be fooled; the parser cannot.
     ["a database call after a regex literal containing //", "lib/group-x.ts", 'const re = /a\\/\\//; const u = /https?:\\/\\//;\nexport const f = (c: any) => c.from("t"); // x'],
     ["a database call hidden behind JSX text with //", "components/group-x.tsx", 'export const X = (c: any) => <p>see http://x /* y</p>;\nexport const g = (c: any) => c.rpc("x");\n/* z */'],
@@ -453,6 +539,22 @@ describe("the scanner catches each known evasion", () => {
     for (const e of ["Array.from(x)", "Buffer.from(x)", "Uint8Array.from(x)", "BigInt64Array.from(x)", "Array\n  .from(x)"]) expect(scanGroupSource("lib/group-ok.ts", `export const f = (x: any) => ${e};`), e).toEqual([]);
     // type-only and non-loader imports are fine; a literal-keyed array is not a computed member name.
     expect(scanGroupSource("components/group-ok.tsx", 'import type { BriefingView } from "@/lib/briefing";\nimport { x } from "./group-y";\nexport const f = (a: number[]) => [1, 2].map((n) => a[n + 1]);')).toEqual([]);
+  });
+
+  it("a page that takes nothing, or only children, passes by every spelling of the default export; the public readers with their own arguments are clean", () => {
+    for (const src of ["export default async function P() { return null; }", "export default function L({ children }: { children: unknown }) { return children; }", "async function P() { return null; }\nexport default P;", "const P = ({ children }: any) => children;\nexport default P;", "async function P() { return null; }\nexport { P as default };"]) expect(scanGroupSource("app/group/page.tsx", src), src).toEqual([]);
+    const ok = 'import { readApprovals, readBriefings, readFinance, groupFirstName, settled } from "@/lib/group-home";\nexport default async function P() { const g = await load(); readBriefings(g, new Date()); readApprovals(g); readFinance(g); await groupFirstName(g); return settled([]); }';
+    expect(scanGroupSource("app/group/page.tsx", ok)).toEqual([]);
+    // the fan-out file itself may name realDeps and perLane
+    expect(scanGroupSource("lib/group-home.ts", "export const realDeps = {};\nexport const perLane = () => [];\nexport const x = realDeps;")).toEqual([]);
+  });
+
+  it("the reach rule reads the extensions the scan reads (.jsx .cjs .mts .cts)", () => {
+    const files: Record<string, string> = { "lib/a.cjs": '"use server";\nexport const a = 1;', "lib/b.mts": '"use server";\nexport const b = 1;', "lib/c.cts": '"use server";\nexport const c = 1;', "components/d.jsx": '"use server";\nexport const d = 1;' };
+    const read = (p: string) => files[p] ?? null;
+    for (const [spec, hit] of [["@/lib/a.cjs", "lib/a.cjs"], ["@/lib/b.mts", "lib/b.mts"], ["@/lib/c.cts", "lib/c.cts"], ["@/components/d.jsx", "components/d.jsx"], ["@/lib/a", "lib/a.cjs"], ["@/components/d", "components/d.jsx"]] as const) expect(reachableForbidden("lib/group-x.ts", `import { x } from "${spec}";`, read), spec).toEqual([`lib/group-x.ts > ${hit}`]);
+    for (const p of ["lib/group-a.jsx", "lib/group-a.cjs", "lib/group-a.mts", "lib/group-a.cts", "components/group/x.jsx"]) expect(isGroupPath(p), p).toBe(true);
+    for (const p of ["lib/group-a.test.jsx", "lib/group-a.spec.mts"]) expect(isGroupPath(p), p).toBe(false);
   });
 
   it("the reach rule follows imports through ANY number of levels, non-group files included, and reports the chain", () => {
@@ -529,6 +631,24 @@ describe("the scanner catches each known evasion", () => {
     expect(IMPORT_ALLOW.component["components/attention-rows"]).toEqual(["AttentionRow", "LookAheadRow", "TodayEventRow"]);
     expect(IMPORT_ALLOW.component["components/home-ai-briefing"]).toEqual(["AiBriefing", "notesByMessage"]);
     expect(Object.keys(IMPORT_ALLOW.access).sort()).toEqual(["@nichols/core/auth", "@nichols/core/env/server", "lib/guards", "next/navigation", "next/server", "react"]);
+    expect(IMPORT_ALLOW.page).toEqual({
+      react: "*",
+      "next/link": "*",
+      "@nichols/ui": "*",
+      "next/navigation": ["notFound"],
+      "lib/brand": ["BRAND"],
+      "lib/format-date": ["eyebrowDate"],
+      "lib/home-tz": ["HOME_TZ"],
+      "components/page-skeleton": ["CardSkeleton", "PageSkeleton"],
+      "components/home-auto-refresh": ["HomeAutoRefresh"],
+      "components/shell": ["Shell"],
+      "components/shell-fallback": ["ShellFallback"],
+      "components/sign-out-form": ["SignOutForm"],
+      "components/theme-toggle": ["ThemeToggle"],
+      "app/sign-in/actions": ["signOut"],
+    });
+    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1 });
+    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane"]);
     expect(Object.keys(IMPORT_ALLOW.page).sort()).toEqual(["@nichols/ui", "app/sign-in/actions", "components/home-auto-refresh", "components/page-skeleton", "components/shell", "components/shell-fallback", "components/sign-out-form", "components/theme-toggle", "lib/brand", "lib/format-date", "lib/home-tz", "next/link", "next/navigation", "react"]);
     // only the fan-out kind imports a loader; no other kind lists one
     const LOADERS = ["briefingFor", "latestBriefing", "loadBriefing", "waitingCount", "homeFinanceFor", "homeFinanceDetailFor", "hasFinanceView", "laneGate", "firstNameFor", "homeFor", "inboxFor", "calendarFor", "guards"];
