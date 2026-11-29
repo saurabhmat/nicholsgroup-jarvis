@@ -193,24 +193,36 @@ function resolveFile(rel: string, spec: string, read: (path: string) => string |
   return null;
 }
 
+/** Parsed value imports per file path (module level, so every group file's walk shares them). */
+const PARSED = new Map<string, { text: string; imports: ImportInfo[]; useServer: boolean }>();
+
 /**
  * Everything a group file reaches through value imports, through ANY number of levels (non-group files included), that must not be reachable: a "use server" file other than the pinned
  * sign-out action, or a module on the write deny-list. Returns `"{via chain}"` strings. `read` returns a file's text by path relative to apps/web, or null when there is none.
  */
 export function reachableForbidden(start: string, source: string, read: (path: string) => string | null): string[] {
   const out: string[] = [];
+  const factsOf = (path: string, text: string) => {
+    // The graphs of the group files overlap almost completely; parse each file once (keyed by path, valid only for the same text).
+    const hit = PARSED.get(path);
+    if (hit && hit.text === text) return hit;
+    const imports = importsOf(ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, /\.[jt]sx$/.test(path) ? ts.ScriptKind.TSX : ts.ScriptKind.TS)).imports;
+    const facts = { text, imports, useServer: startsWithUseServer(text) };
+    PARSED.set(path, facts);
+    return facts;
+  };
   const seen = new Set<string>([start]);
   const queue: { path: string; text: string; chain: string[] }[] = [{ path: start, text: source, chain: [start] }];
   while (queue.length > 0) {
     const cur = queue.shift() as { path: string; text: string; chain: string[] };
-    for (const imp of importsOf(sourceFile(cur.path, cur.text)).imports) {
+    for (const imp of factsOf(cur.path, cur.text).imports) {
       if (imp.typeOnly) continue;
       const f = resolveFile(cur.path, imp.spec, read);
       if (!f || seen.has(f.path)) continue;
       seen.add(f.path);
       const chain = [...cur.chain, f.path];
       if (WRITE_MODULE_DENY.test(f.path)) out.push(chain.join(" > "));
-      else if (startsWithUseServer(f.text) && !SERVER_ACTION_REACH_ALLOW.includes(f.path)) out.push(chain.join(" > "));
+      else if (factsOf(f.path, f.text).useServer && !SERVER_ACTION_REACH_ALLOW.includes(f.path)) out.push(chain.join(" > "));
       else queue.push({ path: f.path, text: f.text, chain });
     }
   }
@@ -558,7 +570,7 @@ describe("company openers", () => {
     expect(COMPANY_OPENER_ALLOW).toEqual(["lib/group-home.ts"]);
     for (const rel of groupFiles) if (!COMPANY_OPENER_ALLOW.includes(rel)) expect(scanGroupSource(rel, readFileSync(join(WEB, rel), "utf8")), rel).not.toContain("opens a company (requireLane/requireRole/getLaneClient)");
     expect(existsSync(join(WEB, "lib/group-home.test.ts"))).toBe(true);
-  });
+  }, 30_000);
   it("lib/group-home*.ts exists only together with its fake-loader test, which exercises perLane and the lane-code cases", () => {
     const homeFiles = rels("lib").filter((r) => /^lib\/group-home[^/]*\.ts$/.test(r) && !isTest(r));
     expect(homeFiles, "the fan-out file is part of this check").toContain("lib/group-home.ts");
@@ -573,7 +585,7 @@ describe("company openers", () => {
   };
   it("the whole import graph of every group file (non-group files included) reaches no server action but the pinned sign-out, and none of the write modules", () => {
     for (const rel of groupFiles) expect(reachableForbidden(rel, readFileSync(join(WEB, rel), "utf8"), readApp), rel).toEqual([]);
-  });
+  }, 30_000);
   it("every exported read* function of lib/group-home.ts has a 'called once per member' case in the fake-loader test", () => {
     const exported = [...readFileSync(join(WEB, "lib/group-home.ts"), "utf8").matchAll(/export (?:async )?function (read\w+)/g)].map((m) => m[1] as string);
     expect(exported.length).toBeGreaterThanOrEqual(3);
