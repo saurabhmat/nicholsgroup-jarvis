@@ -30,4 +30,16 @@ describe("GroupSummaryFold", () => {
     expect(set).not.toHaveBeenCalled();
     expect(sessionStorage.length + localStorage.length).toBe(0);
   });
+  it("a visible open/close marker exists inside the summary: aria-hidden, hidden from 768 px, turning when open, and the summary keeps its accessible name", () => {
+    media(false);
+    const { container, getByText } = render(<GroupSummaryFold title="Alpha Co summary">body</GroupSummaryFold>);
+    const summary = container.querySelector("summary") as HTMLElement;
+    const marker = summary.querySelector("svg[data-testid='group-fold-marker']") as SVGElement;
+    expect(marker).not.toBeNull();
+    expect(marker.getAttribute("aria-hidden")).toBe("true");
+    expect(marker.getAttribute("class")).toContain("md:hidden");
+    expect(marker.getAttribute("class")).toContain("[details[open]_&]:rotate-180");
+    expect(summary.textContent).toBe("Alpha Co summary"); // the svg adds no text: the accessible name is still the title
+    expect(getByText("Alpha Co summary").tagName).toBe("H2");
+  });
 });
