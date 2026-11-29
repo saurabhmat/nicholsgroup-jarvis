@@ -1,9 +1,19 @@
 // T-317 (spec 9.7.1, 16 tests 27 to 31): the sum of the companies shown. Exact cents, the eight conditions in their order, exact reason texts. Synthetic data only.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { exactText, toHomeFinance, type HomeFinanceView } from "./home-finance";
 import { centsOf, formatCents, sumShown, type SumRow } from "./group-money-sum";
+
+// The cards are the real ones, except in the one test that takes them away to prove a caveat is decided from the data.
+const cards = vi.hoisted(() => ({ none: false }));
+vi.mock("./home-finance", async (importActual) => {
+  const actual = await importActual<typeof import("./home-finance")>();
+  return { ...actual, financeCards: (...a: Parameters<typeof actual.financeCards>) => (cards.none ? [] : actual.financeCards(...a)) };
+});
+afterEach(() => {
+  cards.none = false;
+});
 
 type Ok = Exclude<HomeFinanceView, { state: "no_access" }>;
 type Over = { cash?: string | null; ar?: string | null; net?: string | null; asOf?: string | null; cashAsOf?: string | null; pnlAsOf?: string | null; start?: string | null; end?: string | null; method?: string | null; shared?: boolean; cashUnmapped?: number; arUnmapped?: number; partial?: boolean; conn?: string | null };
@@ -61,7 +71,64 @@ describe("exact text and cents", () => {
     expect(formatCents(BigInt(5))).toBe("$0.05");
     expect(formatCents(BigInt(-5))).toBe("-$0.05");
   });
-  it("property: for random pairs of 2-decimal texts the shown sum equals the BigInt sum", () => {
+  // An oracle that shares nothing with the code under test: schoolbook addition and subtraction on digit strings and a comma loop. No BigInt, no centsOf, no formatCents.
+  const cents = (t: string) => {
+    const [w = "0", f = ""] = t.replace("-", "").split(".");
+    return { neg: t.startsWith("-"), digits: `${w}${f.padEnd(2, "0")}`.replace(/^0+(?=\d)/, "") };
+  };
+  const digit = (s: string, i: number) => (i >= 0 ? s.charCodeAt(i) - 48 : 0);
+  const bigger = (a: string, b: string) => (a.length !== b.length ? a.length - b.length : a < b ? -1 : a > b ? 1 : 0);
+  const addDigits = (a: string, b: string) => {
+    let out = "";
+    let carry = 0;
+    for (let i = a.length - 1, j = b.length - 1; i >= 0 || j >= 0 || carry > 0; i--, j--) {
+      const d = digit(a, i) + digit(b, j) + carry;
+      out = `${d % 10}${out}`;
+      carry = d >= 10 ? 1 : 0;
+    }
+    return out === "" ? "0" : out;
+  };
+  const subDigits = (a: string, b: string) => {
+    let out = "";
+    let borrow = 0;
+    for (let i = a.length - 1, j = b.length - 1; i >= 0; i--, j--) {
+      let d = digit(a, i) - borrow - digit(b, j);
+      borrow = d < 0 ? 1 : 0;
+      if (d < 0) d += 10;
+      out = `${d}${out}`;
+    }
+    return out.replace(/^0+(?=\d)/, "");
+  };
+  const oracle = (x: string, y: string) => {
+    const a = cents(x);
+    const b = cents(y);
+    const order = bigger(a.digits, b.digits);
+    const mag = a.neg === b.neg ? addDigits(a.digits, b.digits) : order === 0 ? "0" : order > 0 ? subDigits(a.digits, b.digits) : subDigits(b.digits, a.digits);
+    const neg = mag !== "0" && (a.neg === b.neg ? a.neg : order > 0 ? a.neg : b.neg);
+    const padded = mag.padStart(3, "0");
+    const whole = padded.slice(0, -2);
+    let grouped = "";
+    for (let i = 0; i < whole.length; i++) grouped += `${i > 0 && (whole.length - i) % 3 === 0 ? "," : ""}${whole.charAt(i)}`;
+    return `${neg ? "-" : ""}$${grouped}.${padded.slice(-2)}`;
+  };
+  it("the oracle itself, on sums worked by hand", () => {
+    expect(oracle("0.10", "0.20")).toBe("$0.30");
+    expect(oracle("9999999999999.99", "0.01")).toBe("$10,000,000,000,000.00");
+    expect(oracle("-20", "0")).toBe("-$20.00");
+    expect(oracle("1000", "-0.01")).toBe("$999.99");
+    expect(oracle("-1234567.8", "0.3")).toBe("-$1,234,567.50");
+    expect(oracle("-0", "0")).toBe("$0.00");
+  });
+  it("texts with one decimal or none (a JSON number drops trailing zeros) and sums that cross zero, worked by hand", () => {
+    const sum = (x: string, y: string) => shownCols([A(view({ cash: x })), B(view({ cash: y }))])[0];
+    expect(sum("0.1", "0.2")).toBe("$0.30");
+    expect(sum("5", "-0.5")).toBe("$4.50");
+    expect(sum("-0.5", "0.1")).toBe("-$0.40");
+    expect(sum("1234.5", "0.05")).toBe("$1,234.55");
+    expect(sum("999999.99", "0.01")).toBe("$1,000,000.00");
+    expect(sum("-1000000", "0.01")).toBe("-$999,999.99");
+  });
+  it("property: for random pairs of texts with 0, 1 or 2 decimals the shown sum equals the sum worked on the digits (an oracle that shares no code with the sum)", () => {
     let seed = 12345;
     const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
     const text = () => {
@@ -69,14 +136,14 @@ describe("exact text and cents", () => {
       let whole = "";
       for (let i = 0; i < digits; i++) whole += String(Math.floor(rnd() * 10));
       whole = whole.replace(/^0+(?=\d)/, "");
-      const dec = rnd() < 0.5 ? "" : `.${String(Math.floor(rnd() * 100)).padStart(2, "0")}`;
-      return `${rnd() < 0.3 ? "-" : ""}${whole}${dec}`;
+      const kind = rnd();
+      const dec = kind < 0.34 ? "" : kind < 0.67 ? `.${String(Math.floor(rnd() * 10))}` : `.${String(Math.floor(rnd() * 100)).padStart(2, "0")}`;
+      return `${rnd() < 0.4 ? "-" : ""}${whole}${dec}`;
     };
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < 400; i++) {
       const x = text();
       const y = text();
-      const expected = formatCents((centsOf(x) ?? BigInt(0)) + (centsOf(y) ?? BigInt(0)));
-      expect(shownCols([A(view({ cash: x })), B(view({ cash: y }))])[0], `${x} + ${y}`).toBe(expected);
+      expect(shownCols([A(view({ cash: x })), B(view({ cash: y }))])[0], `${x} + ${y}`).toBe(oracle(x, y));
     }
   });
 });
@@ -112,6 +179,21 @@ describe("the conditions, their exact texts, and their order", () => {
     expect(shownCols([A(view({ asOf: null })), B()])).toEqual(["Sum not shown: no as-of time for Alpha Co", "Sum not shown: no as-of time for Alpha Co", "Sum not shown: no as-of time for Alpha Co"]);
     expect(cash([A(view({ asOf: null, cashAsOf: T })), B()])).toBe("$200.00"); // cash.asOf ?? asOf, as the card chooses
   });
+  it("2: an as-of text that is not a time counts as no as-of time (nothing throws)", () => {
+    expect(shownCols([A(view({ asOf: "not a time" })), B()])).toEqual(["Sum not shown: no as-of time for Alpha Co", "Sum not shown: no as-of time for Alpha Co", "Sum not shown: no as-of time for Alpha Co"]);
+    expect(cash([A(view({ cashAsOf: "2026-13-45T99:00:00Z" })), B()])).toBe("Sum not shown: no as-of time for Alpha Co");
+  });
+  it("3: the day is the New York day at midnight and across both clock changes", () => {
+    const same = (x: string, y: string) => cash([A(view({ cashAsOf: x })), B(view({ cashAsOf: y }))]);
+    const apart = "Sum not shown: the figures are not from the same day";
+    expect(same("2026-11-12T04:59:59Z", "2026-11-12T05:00:00Z")).toBe(apart); // 11:59:59 PM and midnight Eastern standard time
+    expect(same("2026-11-12T05:00:00Z", "2026-11-13T04:59:59Z")).toBe("$200.00"); // midnight and 11:59:59 PM of the same day
+    expect(same("2026-11-01T03:59:59Z", "2026-11-01T04:00:00Z")).toBe(apart); // the night the clocks go back: midnight is still daylight time
+    expect(same("2026-11-01T05:30:00Z", "2026-11-01T06:30:00Z")).toBe("$200.00"); // 1:30 AM twice, one day
+    expect(same("2026-11-01T04:00:00Z", "2026-11-02T04:59:59Z")).toBe("$200.00"); // that day is 25 hours long
+    expect(same("2026-03-08T04:59:59Z", "2026-03-08T05:00:00Z")).toBe(apart); // the night the clocks go forward
+    expect(same("2026-03-08T05:00:00Z", "2026-03-09T03:59:59Z")).toBe("$200.00"); // that day is 23 hours long
+  });
   it("3: the as-of times are on different New York calendar days (test 29)", () => {
     expect(cash([A(view({ cashAsOf: "2026-11-12T20:00:00Z" })), B(view({ cashAsOf: "2026-11-13T20:00:00Z" }))])).toBe("Sum not shown: the figures are not from the same day");
     expect(cash([A(view({ cashAsOf: "2026-11-12T20:00:00Z" })), B(view({ cashAsOf: "2026-11-13T03:00:00Z" }))])).toBe("$200.00"); // 10 PM ET the same day
@@ -132,6 +214,13 @@ describe("the conditions, their exact texts, and their order", () => {
     expect(shownCols([A(view({ cashUnmapped: 2 })), B()])).toEqual(["Sum not shown: Alpha Co excludes 2 unmapped accounts", "$40.00", "$60.00"]);
     expect(shownCols([A(), B(view({ arUnmapped: 1, partial: true }))])).toEqual(["$200.00", "Sum not shown: Beta Co excludes 1 invoice with no company", "Sum not shown: Beta Co excludes payroll accounts"]);
     expect(cash([A(view({ cashUnmapped: 1 })), B(view({ cashUnmapped: 3 }))])).toBe("Sum not shown: Alpha Co excludes 1 unmapped account and Beta Co excludes 3 unmapped accounts");
+  });
+  it("7: whether a caveat applies is read from the data: with no card line to quote, the sum is still withheld", () => {
+    cards.none = true;
+    expect(cash([A(view({ cashUnmapped: 2 })), B()])).toBe("Sum not shown: Alpha Co has a caveat on this figure");
+    expect(shownCols([A(view({ arUnmapped: 1 })), B()])[1]).toBe("Sum not shown: Alpha Co has a caveat on this figure");
+    expect(shownCols([A(), B(view({ partial: true }))])[2]).toBe("Sum not shown: Beta Co has a caveat on this figure");
+    expect(cash([A(), B()])).toBe("$200.00");
   });
   it("8: the connection needs attention", () => {
     expect(cash([A(view({ conn: "reconnect_required" })), B()])).toBe("Sum not shown: Alpha Co's QuickBooks figures may be out of date");

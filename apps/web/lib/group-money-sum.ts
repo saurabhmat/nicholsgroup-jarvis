@@ -1,4 +1,4 @@
-// Group Home, "Money by company": the row "Sum of the companies shown" (T-317, docs/specs/group-view.md 9.7.1; Saurabh, Nov 29, 2026, D-72: "D72 - total").
+// Group Home, "Money by company": the row "Sum of the companies shown" (docs/specs/group-view.md 9.7.1).
 // Pure: no I/O, no clock, no log, nothing stored. It adds the figures the section already shows, each company's own SQL figure, in WHOLE CENTS with BigInt from the exact decimal text
 // `toHomeFinance` kept (`totalText`, `over30Text`, `netText`). No floating point anywhere on a figure. Each column is decided on its own: either the exact sum, or "Sum not shown: {reason}" for
 // the FIRST failing condition, in the order of the spec's table. It is a sum of what is shown, not a consolidation. It is given only the companies that are drawn.
@@ -45,6 +45,11 @@ const possessive = (names: readonly string[]): string => and(names.map((n) => `$
 /** What one company contributes to one column, read from its view. */
 type Part = { row: SumRow; text: string | null; hasFigure: boolean; asOf: string | null; caveat: string | null };
 
+/** An as-of time that is a real instant, or null (a text that is not a time counts as no time: it could not be put on a day). */
+const instantOrNull = (t: string | null): string | null => (t !== null && !Number.isNaN(Date.parse(t)) ? t : null);
+/** Whether a caveat applies is read from the DATA (never from the card's wording); the text is the card's own line, with this fixed one if the card has none. */
+const CAVEAT_WITHOUT_TEXT = "Has a caveat on this figure";
+
 function partOf(row: SumRow, col: SumColumn): Part {
   const v = row.finance;
   const cardOf = (key: FinanceCardKey) => financeCards(v).find((c) => c.key === key);
@@ -52,14 +57,14 @@ function partOf(row: SumRow, col: SumColumn): Part {
   // "Has a figure" is the card's own rule: the sum adds what the row above it shows.
   if (col === "cash") {
     const has = v.cash.reason === null && v.cash.total !== null;
-    return { row, hasFigure: has, text: has ? (v.cash.totalText ?? null) : null, asOf: v.cash.asOf ?? v.asOf, caveat: v.cash.unmapped > 0 ? (cardOf("cash")?.flags[0] ?? null) : null };
+    return { row, hasFigure: has, text: has ? (v.cash.totalText ?? null) : null, asOf: instantOrNull(v.cash.asOf ?? v.asOf), caveat: v.cash.unmapped > 0 ? (cardOf("cash")?.flags[0] ?? CAVEAT_WITHOUT_TEXT) : null };
   }
   if (col === "ar30") {
     const has = v.ar.reason === null && v.ar.over30 !== null;
-    return { row, hasFigure: has, text: has ? (v.ar.over30Text ?? null) : null, asOf: v.asOf, caveat: v.ar.unmapped > 0 ? (cardOf("ar30")?.flags[0] ?? null) : null };
+    return { row, hasFigure: has, text: has ? (v.ar.over30Text ?? null) : null, asOf: instantOrNull(v.asOf), caveat: v.ar.unmapped > 0 ? (cardOf("ar30")?.flags[0] ?? CAVEAT_WITHOUT_TEXT) : null };
   }
   const has = v.pnl.reason === null && v.pnl.net !== null && v.pnl.income !== null && v.pnl.expenses !== null;
-  return { row, hasFigure: has, text: has ? (v.pnl.netText ?? null) : null, asOf: v.pnl.asOf ?? v.asOf, caveat: v.pnl.partial ? (cardOf("pnl")?.flags[0] ?? null) : null };
+  return { row, hasFigure: has, text: has ? (v.pnl.netText ?? null) : null, asOf: instantOrNull(v.pnl.asOf ?? v.asOf), caveat: v.pnl.partial ? (cardOf("pnl")?.flags[0] ?? CAVEAT_WITHOUT_TEXT) : null };
 }
 
 /** The reason a column's sum is not shown (the first failing condition of 9.7.1, in its order), or the exact sum. */
