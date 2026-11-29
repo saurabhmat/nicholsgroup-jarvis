@@ -10,6 +10,7 @@ import type { LaneSummary } from "@nichols/core/lanes";
 import { waitingCount } from "./approvals";
 import { briefingFor, latestBriefing, withSummaryApplied, type BriefingView, type MailSection, type SavedBriefingView } from "./briefing";
 import { firstNameFor } from "./first-name";
+import { hasFinanceView, homeFinanceFor, type HomeFinanceView } from "./home-finance";
 import { guards } from "./guards";
 import { laneGate, type LaneGate } from "./lane-modules";
 
@@ -24,8 +25,10 @@ export type GroupDeps = {
   briefingFor: typeof briefingFor;
   latestBriefing: typeof latestBriefing;
   waitingCount: typeof waitingCount;
+  homeFinanceFor: typeof homeFinanceFor;
+  hasFinanceView: typeof hasFinanceView;
 };
-export const realDeps: GroupDeps = { guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount };
+export const realDeps: GroupDeps = { guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView };
 
 /** A member company as the group sections carry it: its code and display name from the lane record (never from row content). */
 export type GroupMember = Pick<LaneSummary, "laneId" | "name">;
@@ -142,5 +145,24 @@ export function readApprovals(group: { readonly members: readonly GroupMember[] 
   return perLane(group, "approvals", async (laneId) => {
     if (!(await deps.laneGate(laneId)).visible("approvals")) return hiddenLane;
     return okLane(await deps.waitingCount(await deps.guards(), laneId));
+  });
+}
+
+/** One company's finance read: its own figures view (never another company's) and whether the caller may open its Settings (owner or admin_technical there). */
+export type FinanceRead = { finance: Exclude<HomeFinanceView, { state: "no_access" }>; isAdmin: boolean };
+
+/**
+ * Per company: its own `homeFinanceFor` (the read company Home's finance section makes: `core.home_finance` for THAT lane, from SQL), only when the company's module list shows Finance.
+ * A company that hides Finance is `hidden`. A role without the company's finance view is `no_access` (never an outage line: only a holder of the view may be told finance is down, the same
+ * `hasFinanceView` rule company Home applies). No figure is ever added across companies, and the group never calls the home_finance SQL for several lanes.
+ */
+export function readFinance(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps = realDeps): Promise<LaneResult<FinanceRead>>[] {
+  return perLane(group, "money", async (laneId) => {
+    if (!(await deps.laneGate(laneId)).visible("finance")) return hiddenLane;
+    const g = await deps.guards();
+    const [finance, isAdmin] = await Promise.all([deps.homeFinanceFor(g, laneId), g.requireRole(laneId, ["owner", "admin_technical"]).then(() => true, () => false)]);
+    if (finance.state === "no_access") return noAccessLane;
+    if (finance.state === "unavailable" && !(await deps.hasFinanceView(g, laneId))) return noAccessLane;
+    return okLane<FinanceRead>({ finance, isAdmin });
   });
 }

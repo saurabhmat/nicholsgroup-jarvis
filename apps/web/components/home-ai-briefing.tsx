@@ -43,7 +43,7 @@ const TOP_PRIORITIES = 3;
  * hint continues that same line, only when the server passed one (admins only).
  * `failure`: why the newest attempt (or the AI setup) failed, a fixed code; `failureHint`: the admin hint, set server-side only for owner or admin_technical.
  */
-export function AiBriefing({ brief, fallbackLines, tz, controls = null, now = new Date(), failure = null, failureHint = null, staleLine = null }: { laneId?: string; brief: SavedBriefingView | null; fallbackLines: string[]; tz: string; controls?: ReactNode; now?: Date; failure?: FailureCode | null; failureHint?: string | null; /** T-238 F: the one deterministic line when mail or calendar data (or the summary) is older than 24 hours; null when fresh. */ staleLine?: string | null }) {
+export function AiBriefing({ brief, fallbackLines, tz, controls = null, now = new Date(), failure = null, failureHint = null, staleLine = null, headingId = "glance-title" }: { laneId?: string; /** The heading's id (T-310: the group Home draws several cards, so each needs its own); the default is company Home's. */ headingId?: string; brief: SavedBriefingView | null; fallbackLines: string[]; tz: string; controls?: ReactNode; now?: Date; failure?: FailureCode | null; failureHint?: string | null; /** T-238 F: the one deterministic line when mail or calendar data (or the summary) is older than 24 hours; null when fresh. */ staleLine?: string | null }) {
   // T-237: a line or sentence holding a masked-figure placeholder is dropped, never shown; raw ISO times become the viewer's time.
   const shownLines = brief && brief.status !== "failed" ? brief.content.lines.flatMap((l) => sentencesText(l, tz) ?? []) : [];
   const lines = shownLines.length > 0 ? shownLines : null;
@@ -55,8 +55,8 @@ export function AiBriefing({ brief, fallbackLines, tz, controls = null, now = ne
     })
     .slice(0, TOP_PRIORITIES);
   return (
-    <section data-testid="ai-briefing" aria-labelledby="glance-title" className="mb-1 flex flex-col gap-3 rounded-control rounded-l-none border-l-[3px] border-l-gold bg-background px-4 py-3">
-      <h3 id="glance-title" className="font-sans text-small font-semibold text-foreground">
+    <section data-testid="ai-briefing" aria-labelledby={headingId} className="mb-1 flex flex-col gap-3 rounded-control rounded-l-none border-l-[3px] border-l-gold bg-background px-4 py-3">
+      <h3 id={headingId} className="font-sans text-small font-semibold text-foreground">
         Today at a glance
       </h3>
       {staleLine ? (

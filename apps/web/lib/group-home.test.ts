@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthError } from "@nichols/core/auth";
 import type { LaneGate } from "./lane-modules";
-import { HOME_TZ, LANE_CODE, groupFirstName, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readBriefings, settled, type GroupDeps, type GroupMember } from "./group-home";
+import { HOME_TZ, LANE_CODE, groupFirstName, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readBriefings, readFinance, settled, type GroupDeps, type GroupMember } from "./group-home";
 
 const members: GroupMember[] = [
   { laneId: "AA", name: "First Co" },
@@ -115,6 +115,8 @@ function fakeDeps(over: Partial<GroupDeps> = {}) {
     latestBriefing: [] as unknown[][],
     firstNameFor: [] as unknown[][],
     waitingCount: [] as unknown[][],
+    homeFinanceFor: [] as unknown[][],
+    hasFinanceView: [] as unknown[][],
   };
   const client = (laneId: string) => ({ marker: `client:${laneId}` });
   const g = {
@@ -135,6 +137,8 @@ function fakeDeps(over: Partial<GroupDeps> = {}) {
     briefingFor: async (...a: unknown[]) => (calls.briefingFor.push(a), BRIEF(a[1] as string)),
     latestBriefing: async (...a: unknown[]) => (calls.latestBriefing.push(a), null),
     waitingCount: async (...a: unknown[]) => (calls.waitingCount.push(a), a[1] === "AA" ? 2 : 0),
+    homeFinanceFor: async (...a: unknown[]) => (calls.homeFinanceFor.push(a), { state: "not_connected", lastSyncAt: null }),
+    hasFinanceView: async (...a: unknown[]) => (calls.hasFinanceView.push(a), a[1] === "AA"),
     ...over,
   } as unknown as GroupDeps;
   return { deps, calls };
@@ -149,7 +153,7 @@ describe("readBriefings: briefingFor and latestBriefing, once per member, with t
     const out = await settled(readBriefings(group, NOW, deps));
     expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "ok"], ["BB", "ok"]]);
     for (const [name, list] of Object.entries(calls)) {
-      if (name === "firstNameFor" || name === "waitingCount") continue;
+      if (["firstNameFor", "waitingCount", "homeFinanceFor", "hasFinanceView"].includes(name)) continue;
       const laneArgs = lanesOf(list, name === "briefingFor" || name === "latestBriefing" ? 1 : 0);
       expect([...laneArgs].sort(), name).toEqual(["AA", "BB"]);
       for (const l of laneArgs) {
@@ -277,5 +281,48 @@ describe("readApprovals: waitingCount once per member with that member's lane id
     const out = await settled(readApprovals(group, deps));
     expect(out.map((r) => r.state)).toEqual(["unavailable", "ok"]);
     expect(out[1]).toMatchObject({ value: 3 });
+  });
+});
+
+describe("readFinance: homeFinanceFor once per member with that member's lane id", () => {
+  it("called once per member with the guards and exactly that member's lane id; never a lane outside the members, 'group', an array or undefined; the detail read is not made", async () => {
+    const { deps, calls } = fakeDeps();
+    const out = await settled(readFinance(group, deps));
+    expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "ok"], ["BB", "ok"]]);
+    expect(calls.homeFinanceFor.map((c) => c[1])).toEqual(["AA", "BB"]);
+    for (const c of calls.homeFinanceFor) {
+      expect(c).toHaveLength(2);
+      expect(typeof c[1]).toBe("string");
+      expect(c[1]).not.toBe("group");
+      expect(c[1]).not.toBe("CC");
+    }
+    expect(calls.hasFinanceView).toEqual([]); // only asked during an outage
+  });
+  it("a company that hides Finance is hidden and not read; the other is complete", async () => {
+    const { deps, calls } = fakeDeps({ laneGate: async (id: string) => (id === "AA" ? { limited: true, visible: (m: string) => m !== "finance", newsShown: false } : allVisible) });
+    const out = await settled(readFinance(group, deps));
+    expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
+    expect(calls.homeFinanceFor.map((c) => c[1])).toEqual(["BB"]);
+  });
+  it("a role without the finance view (no_access) is no_access, and an outage is shown only to a holder of the view (hasFinanceView, asked for THAT company)", async () => {
+    const { deps, calls } = fakeDeps({ homeFinanceFor: async (_g: unknown, id: string) => (id === "AA" ? { state: "no_access" } : { state: "unavailable" }) } as unknown as Partial<GroupDeps>);
+    const out = await settled(readFinance(group, deps));
+    expect(out.map((r) => r.state)).toEqual(["no_access", "no_access"]); // BB: unavailable, and the fake says the caller has no finance view in BB
+    expect(calls.hasFinanceView.map((c) => c[1])).toEqual(["BB"]);
+    const { deps: d2 } = fakeDeps({ homeFinanceFor: async () => ({ state: "unavailable" }), hasFinanceView: async (_g: unknown, id: string) => id === "BB" } as unknown as Partial<GroupDeps>);
+    const out2 = await settled(readFinance(group, d2));
+    expect(out2.map((r) => r.state)).toEqual(["no_access", "ok"]);
+  });
+  it("one company's read failing is that company's unavailable and the other is complete", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = fakeDeps({ homeFinanceFor: async (_g: unknown, id: string) => { if (id === "BB") throw new Error("x"); return { state: "not_connected", lastSyncAt: null }; } } as unknown as Partial<GroupDeps>);
+    const out = await settled(readFinance(group, deps));
+    expect(out.map((r) => r.state)).toEqual(["ok", "unavailable"]);
+  });
+  it("the value carries that company's own admin answer", async () => {
+    const { deps } = fakeDeps();
+    const [a, b] = await settled(readFinance(group, deps));
+    expect(a).toMatchObject({ value: { isAdmin: true } });
+    expect(b).toMatchObject({ value: { isAdmin: false } });
   });
 });
