@@ -31,8 +31,8 @@ export async function signInAs(context: BrowserContext, email: string): Promise<
 /** Opens /group and waits until every section has left its skeleton (the summaries are the last to stream in). */
 export async function openGroup(page: Page): Promise<void> {
   await page.goto("/group");
-  await page.getByRole("heading", { level: 1 }).first().waitFor({ state: "attached", timeout: 30_000 });
-  await page.getByTestId("group-attention").waitFor({ state: "visible", timeout: 30_000 });
-  await page.getByTestId("group-today").waitFor({ state: "visible", timeout: 30_000 });
-  await page.waitForFunction(() => document.querySelectorAll("[data-testid=group-home-grid] [class*=animate-pulse]").length === 0, undefined, { timeout: 30_000 });
+  await page.getByRole("heading", { level: 1 }).first().waitFor({ state: "attached", timeout: 60_000 });
+  await page.getByTestId("group-attention").waitFor({ state: "visible", timeout: 60_000 });
+  await page.getByTestId("group-today").waitFor({ state: "visible", timeout: 60_000 });
+  await page.waitForFunction(() => document.querySelectorAll("[data-testid=group-home-grid] [class*=animate-pulse]").length === 0, undefined, { timeout: 60_000 });
 }

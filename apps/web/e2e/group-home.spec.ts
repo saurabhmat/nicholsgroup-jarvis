@@ -288,12 +288,14 @@ test.describe("phone layout at 375 px", () => {
       await expect(marker).toBeVisible();
       await expect(marker).toHaveAttribute("aria-hidden", "true");
       await expect(card.locator("summary")).toHaveAccessibleName(/summary$/);
-      const before = await marker.evaluate((m) => getComputedStyle(m).transform);
+      // Tailwind 4 turns the marker with the CSS `rotate` property (not `transform`).
+      const before = await marker.evaluate((m) => getComputedStyle(m).rotate);
       await card.locator("summary").evaluate((el) => el.scrollIntoView({ block: "center" })); // clear of the fixed tab bar at the bottom of a phone screen
       await card.locator("summary").click();
       expect(await card.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(true);
       await page.waitForTimeout(300);
-      expect(await marker.evaluate((m) => getComputedStyle(m).transform), "the chevron turns when open").not.toBe(before);
+      expect(await marker.evaluate((m) => getComputedStyle(m).rotate), "the chevron turns when open").toBe("180deg");
+      expect(before).toBe("none");
     }
   });
 });
