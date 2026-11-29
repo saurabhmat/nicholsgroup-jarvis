@@ -1,10 +1,14 @@
 // The fake-loader test (docs/specs/group-view.md 13.3, T-308 step 0): every per-company read of the group view goes through `perLane`, which takes the group's MEMBERS, calls the
 // loader once per member with exactly that member's lane id, and never with a lane the person can open but that is not a member, "group", an array or undefined.
 // tests/group-structure.test.ts fails when lib/group-home*.ts exists without this file. Later sections add their own loaders to the section table at the bottom.
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { dayWindow } from "@nichols/briefing/domain";
+import { eventsWindow } from "./briefing";
 import { AuthError } from "@nichols/core/auth";
 import type { LaneGate } from "./lane-modules";
-import { HOME_TZ, LANE_CODE, groupFirstName, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readBriefings, readFinance, settled, type GroupDeps, type GroupMember } from "./group-home";
+import { LANE_CODE, groupFirstName, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readBriefings, readFinance, settled, type GroupDeps, type GroupMember } from "./group-home";
+import { HOME_TZ } from "./home-tz";
 
 const members: GroupMember[] = [
   { laneId: "AA", name: "First Co" },
@@ -27,6 +31,11 @@ describe("perLane", () => {
       expect(arg).not.toBe("group");
       expect(arg).not.toBe("CC");
     }
+  });
+
+  it("a reader's answer can never override which company a result belongs to", async () => {
+    const out = await settled(perLane(group, "t", async () => ({ state: "ok", value: 1, laneId: "BB", laneName: "Forged" }) as never));
+    expect(out.map((r) => [r.laneId, r.laneName])).toEqual([["AA", "First Co"], ["BB", "Second Co"]]);
   });
 
   it("each result carries its own company (code and name from the member record)", async () => {
@@ -324,5 +333,55 @@ describe("readFinance: homeFinanceFor once per member with that member's lane id
     const [a, b] = await settled(readFinance(group, deps));
     expect(a).toMatchObject({ value: { isAdmin: true } });
     expect(b).toMatchObject({ value: { isAdmin: false } });
+  });
+});
+
+describe("readBriefings keeps which parts a failed company shows", () => {
+  it("a whole-read failure carries the gate's flags (mail and calendar), so each section draws a line only for a company that belongs to it", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = fakeDeps({
+      laneGate: async (id: string) => ({ limited: true, visible: (m: string) => (id === "AA" ? m === "comms" : m === "calendar"), newsShown: false }),
+      briefingFor: async () => { throw new Error("x"); },
+    } as unknown as Partial<GroupDeps>);
+    const out = await settled(readBriefings(group, NOW, deps));
+    expect(out).toEqual([
+      { laneId: "AA", laneName: "First Co", state: "unavailable", shown: { mail: true, calendar: false } },
+      { laneId: "BB", laneName: "Second Co", state: "unavailable", shown: { mail: false, calendar: true } },
+    ]);
+  });
+  it("an outage view (briefingFor's own swallow) keeps the flags too", async () => {
+    const { deps } = fakeDeps({ briefingFor: async (_c: unknown, id: string) => BRIEF(id, { unavailable: true }) } as unknown as Partial<GroupDeps>);
+    const out = await settled(readBriefings(group, NOW, deps));
+    expect(out.every((r) => r.state === "unavailable" && r.shown?.mail === true && r.shown.calendar === true)).toBe(true);
+  });
+  it("a partial outage (mail or calendar part) stays on the value: the company is ok and the part says unavailable", async () => {
+    const { deps } = fakeDeps({ briefingFor: async (_c: unknown, id: string) => BRIEF(id, { mail: { access: false, unavailable: true }, calendar: { access: false, unavailable: true } }) } as unknown as Partial<GroupDeps>);
+    const [a] = await settled(readBriefings(group, NOW, deps));
+    expect(a).toMatchObject({ state: "ok", value: { mail: { access: false, unavailable: true }, calendar: { access: false, unavailable: true } } });
+  });
+});
+
+// The group's day window is company Home's: both pass the SAME exported zone to the same window function (review item 6).
+describe("the group's day window equals company Home's, across DST changes", () => {
+  it("company Home and the group import the one HOME_TZ (no second private copy)", () => {
+    const home = readFileSync(`${__dirname}/../components/home-page.tsx`, "utf8");
+    expect(home).toMatch(/import \{ HOME_TZ \} from "@\/lib\/home-tz"/);
+    expect(home).not.toMatch(/const HOME_TZ\s*=/);
+    expect(readFileSync(`${__dirname}/group-home.ts`, "utf8")).toMatch(/import \{ HOME_TZ \} from "\.\/home-tz"/);
+    expect(HOME_TZ).toBe("America/New_York");
+  });
+  it("readBriefings hands briefingFor the same zone and instant company Home does, and the window it computes is identical on 2026-03-08 (23 h) and 2026-11-01 (25 h)", async () => {
+    for (const [iso, hours] of [["2026-03-08T15:00:00Z", 23], ["2026-03-08T06:30:00Z", 23], ["2026-11-01T15:00:00Z", 25], ["2026-11-01T04:30:00Z", 25], ["2026-11-12T15:00:00Z", 24]] as const) {
+      const now = new Date(iso);
+      const { deps, calls } = fakeDeps();
+      await settled(readBriefings(group, now, deps));
+      const groupTz = calls.briefingFor[0]?.[3] as string;
+      const groupWindow = dayWindow(now, groupTz);
+      const homeWindow = dayWindow(now, HOME_TZ); // what loadBriefing computes for company Home (viewerTz = HOME_TZ)
+      expect(groupWindow, iso).toEqual(homeWindow);
+      expect((groupWindow.to.getTime() - groupWindow.from.getTime()) / 3_600_000, iso).toBe(hours);
+      expect(eventsWindow(groupWindow.from, groupWindow.to)).toEqual(eventsWindow(homeWindow.from, homeWindow.to));
+      expect(calls.briefingFor.every((c) => c[2] === now && c[3] === HOME_TZ)).toBe(true);
+    }
   });
 });

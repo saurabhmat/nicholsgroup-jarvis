@@ -116,3 +116,49 @@ describe("Next 7 days (spec 16 test 12, P-7)", () => {
     expect(screen.getByText(/Nothing notable in the next 7 days/)).toBeTruthy();
   });
 });
+
+describe("partial outages (review item 1) and chips (items 9, 10)", () => {
+  const part = (c: { laneId: string; laneName: string }): Promise<LaneResult<BriefingRead>> => ok(c, { ...read([]), calendar: { access: false, unavailable: true } });
+  const down = (c: { laneId: string; laneName: string }, shown?: { mail: boolean; calendar: boolean }): Promise<LaneResult<BriefingRead>> => Promise.resolve({ ...c, state: "unavailable", ...(shown ? { shown } : {}) });
+
+  it("Today: one company partial + one fine; the only calendar company partial; every company failing: lines, and an empty sentence only when none failed", async () => {
+    render(await GroupToday({ results: [part(AA), ok(BB, read([{ title: "B call", start: T(14), end: T(15) }]))], now: NOW }));
+    expect(screen.getAllByTestId("group-lane-unavailable").map((e) => e.textContent)).toEqual(["Alpha Co: could not be loaded. Reload in a minute."]);
+    expect(screen.getAllByTestId("calendar-event")).toHaveLength(1);
+    cleanup();
+    render(await GroupToday({ results: [part(AA), bad(BB, "no_access")], now: NOW }));
+    expect(screen.getAllByTestId("group-lane-unavailable")).toHaveLength(1);
+    expect(screen.queryByText(/No calendar to show|Nothing scheduled today/)).toBeNull();
+    cleanup();
+    render(await GroupToday({ results: [down(AA, { mail: true, calendar: true }), part(BB)], now: NOW }));
+    expect(screen.getAllByTestId("group-lane-unavailable")).toHaveLength(2);
+    expect(screen.queryByText(/No calendar to show|Nothing scheduled today/)).toBeNull();
+    cleanup();
+    render(await GroupToday({ results: [ok(AA, read([])), part(BB)], now: NOW }));
+    expect(screen.queryByText(/Nothing scheduled today/)).toBeNull();
+  });
+  it("Next 7 days: the same, and a company that does not show a calendar gets no line when its whole read failed", async () => {
+    render(await GroupAhead({ results: [part(AA), ok(BB, read([], [{ title: "B holiday", start: "2026-11-16T00:00:00Z", end: "2026-11-17T00:00:00Z", allDay: true }]))] }));
+    expect(screen.getAllByTestId("group-lane-unavailable")).toHaveLength(1);
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    cleanup();
+    render(await GroupAhead({ results: [part(AA), bad(BB, "hidden")] }));
+    expect(screen.queryByText(/No calendar to show|Nothing notable/)).toBeNull();
+    cleanup();
+    render(await GroupAhead({ results: [down(AA, { mail: true, calendar: false }), ok(BB, read([], []))] }));
+    expect(screen.queryByTestId("group-lane-unavailable")).toBeNull();
+    expect(screen.getByText(/Nothing notable/)).toBeTruthy();
+  });
+  it("a multi-day all-day event on Today: the extra chip links to the day being viewed (today), not the event's start date, and has an accessible name saying what it opens", async () => {
+    const e: Ev = { title: "Conference", start: "2026-11-10T00:00:00Z", end: "2026-11-14T00:00:00Z", allDay: true };
+    render(await GroupToday({ results: [ok(AA, read([e])), ok(BB, read([e]))], now: NOW }));
+    const chips = screen.getAllByTestId("event-company-chip");
+    expect(chips[1]?.getAttribute("href")).toBe("/BB/calendar?view=day&date=2026-11-12");
+    expect(chips[1]?.getAttribute("aria-label")).toMatch(/^Beta Co calendar, .*Nov 12/);
+  });
+  it("an event that began before midnight Eastern and runs into today still links to today", async () => {
+    const e: Ev = { title: "Overnight", start: "2026-11-12T04:30:00Z", end: "2026-11-12T14:30:00Z" }; // 23:30 on Nov 11 Eastern
+    render(await GroupToday({ results: [ok(AA, read([e])), ok(BB, read([e]))], now: NOW }));
+    expect(screen.getAllByTestId("event-company-chip")[1]?.getAttribute("href")).toBe("/BB/calendar?view=day&date=2026-11-12");
+  });
+});

@@ -5,27 +5,28 @@
 import Link from "next/link";
 import { laneHref } from "@nichols/ui";
 import { staleDataLine } from "@nichols/briefing/domain";
-import { HOME_TZ, type BriefingRead, type LaneResult } from "@/lib/group-home";
+import { type BriefingRead, type LaneResult } from "@/lib/group-home";
+import { HOME_TZ } from "@/lib/home-tz";
 import { chipLabel, type Company } from "@/lib/group-merge";
+import { hasMailView, mailFailed } from "@/lib/group-sections";
 import { AiBriefing } from "./home-ai-briefing";
 import { GroupSummaryFold } from "./group-summary-fold";
 
 export async function GroupSummary({ result, companies, now }: { result: Promise<LaneResult<BriefingRead>>; companies: readonly Company[]; now: Date }) {
   const r = await result;
   const name = chipLabel(r, companies);
-  if (r.state === "unavailable") {
-    return (
-      <GroupSummaryFold title={`${name} summary`} testId="group-summary-unavailable">
-        <p className="text-small text-muted-foreground">
-          <span className="font-medium text-foreground">{name}</span>: could not be loaded. Reload in a minute.
-        </p>
-      </GroupSummaryFold>
-    );
-  }
-  // A company that hides Mail, is refused, or whose role gives no mail view contributes nothing and no line.
-  if (r.state !== "ok") return null;
-  const { saved, brief, mailShown } = r.value;
-  if (!mailShown) return null;
+  const unavailableCard = (
+    <GroupSummaryFold title={`${name} summary`} testId="group-summary-unavailable">
+      <p className="text-small text-muted-foreground">
+        <span className="font-medium text-foreground">{name}</span>: could not be loaded. Reload in a minute.
+      </p>
+    </GroupSummaryFold>
+  );
+  // The whole read failed (and the company shows mail, or nothing is known), or only its mail part did: the company's own "could not be loaded" card, never "No summary yet".
+  if (mailFailed(r)) return unavailableCard;
+  // Hidden, refused, or a company where this person does not hold the mail view (not just "the module list shows mail": that list reads as "everything" for most roles): nothing, no line.
+  if (r.state !== "ok" || !hasMailView(r.value)) return null;
+  const { saved, brief } = r.value;
   if (!saved) {
     return (
       <GroupSummaryFold title={`${name} summary`} testId="group-summary-none">

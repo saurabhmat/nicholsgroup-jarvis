@@ -4,10 +4,12 @@
 // of the row's own company. Nothing is added across companies: the counts shown are each company's own. Mail text (subjects, senders) is untrusted and drawn as text only.
 import Link from "next/link";
 import { EmptyState, laneHref, PageSection } from "@nichols/ui";
-import { HOME_TZ, settled, type BriefingRead, type LaneResult } from "@/lib/group-home";
+import { settled, type BriefingRead, type LaneResult } from "@/lib/group-home";
+import { HOME_TZ } from "@/lib/home-tz";
+import { mailFailed, needsMailReconnect, noMailbox } from "@/lib/group-sections";
 import { chipLabel, mergeAttention, type AttentionLane, type Company } from "@/lib/group-merge";
 import { freshWindowText } from "@/lib/fresh-window";
-import { AttentionRow } from "./home-briefing";
+import { AttentionRow } from "./attention-rows";
 import { notesByMessage } from "./home-ai-briefing";
 import type { AttentionNote } from "@nichols/briefing/domain";
 
@@ -22,16 +24,6 @@ export function LaneNotice({ company, children, testId = "group-lane-notice" }: 
       {children}
     </p>
   );
-}
-
-/** The company has Mail but nothing is set up or every mail source is not connected (Coverage's own "not connected"). */
-export function noMailbox(read: BriefingRead): boolean {
-  return read.mail.access && read.brief.coverage.filter((c) => c.stream === "mail").every((c) => c.state === "not_connected");
-}
-
-/** A mail or calendar source that is in error (access expired, refused, unavailable): the company's own Coverage line is shown, with a link to its Settings. */
-export function needsReconnect(read: BriefingRead): boolean {
-  return read.brief.coverage.some((c) => c.state === "error");
 }
 
 /** Where a notice about a company's connections leads: its own Settings for owner and admin_technical, plain text for everyone else. */
@@ -52,13 +44,14 @@ export async function GroupAttention({ results, now }: { results: readonly Promi
   const lanes: AttentionLane[] = [];
   const notes = new Map<string, Map<string, AttentionNote>>();
   for (const r of all) {
-    if (r.state !== "ok" || !r.value.mailShown) continue;
+    if (r.state !== "ok" || !r.value.mailShown || !r.value.mail.access) continue;
     lanes.push({ laneId: r.laneId, laneName: r.laneName, mail: r.value.mail, freshHours: r.value.brief.config.attention.fresh_hours });
     notes.set(r.laneId, notesByMessage(r.value.saved));
   }
   const merged = mergeAttention(lanes);
-  const unavailable = all.filter((r) => r.state === "unavailable");
-  const readable = all.flatMap((r) => (r.state === "ok" && r.value.mailShown ? [{ r, read: r.value }] : []));
+  // A company is "failed" for this section when its whole read failed (and it shows mail, or nothing is known) or only its mail part did. Its line is drawn; an empty-state sentence is not.
+  const unavailable = all.filter(mailFailed);
+  const readable = all.flatMap((r) => (r.state === "ok" && r.value.mailShown && r.value.mail.access ? [{ r, read: r.value }] : []));
   const n = merged.contributing.length;
   const note = n === 0 ? undefined : `Top 5 across ${String(n)} ${n === 1 ? "company" : "companies"} ${merged.commonFreshHours !== null ? `from the last ${freshWindowText(merged.commonFreshHours)}` : "from each company's attention window"}`;
   return (
@@ -84,11 +77,12 @@ export async function GroupAttention({ results, now }: { results: readonly Promi
                 now={now}
                 {...(notes.get(row.laneId) ? { notes: notes.get(row.laneId) as Map<string, AttentionNote> } : {})}
                 tz={HOME_TZ}
+                phoneRows={Number.POSITIVE_INFINITY}
                 company={{ name: label(row) }}
               />
             ))}
           </ol>
-        ) : n > 0 ? (
+        ) : n > 0 && unavailable.length === 0 ? (
           <p className="text-body text-muted-foreground">Nothing new needs you in the mail that was read (newsletters, calendar invitations, auto-replies, codes and automated alerts are left out).</p>
         ) : unavailable.length === 0 ? (
           <EmptyState title="No mail to show" description="No company shows mail to you here." className="border-0 bg-transparent px-0 py-6" />
@@ -112,7 +106,7 @@ export async function GroupAttention({ results, now }: { results: readonly Promi
                   </SettingsLink>
                 </LaneNotice>,
               ]
-            : needsReconnect(read)
+            : needsMailReconnect(read)
               ? [
                   <LaneNotice key={`reconnect:${r.laneId}`} company={label(r)} testId="group-reconnect">
                     <SettingsLink laneId={r.laneId} isAdmin={read.isAdmin}>

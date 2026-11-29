@@ -9,7 +9,7 @@ import { settled, type FinanceRead, type LaneResult } from "@/lib/group-home";
 import { financeCards, type FinanceCard } from "@/lib/home-finance";
 import { chipLabel, type Company } from "@/lib/group-merge";
 
-export const MONEY_CAPTION = "By company. Not a group total. Only companies with finance in the portal are listed.";
+export const MONEY_CAPTION = "By company. Not a group total. Only companies whose finance you can see are listed.";
 
 function Cell({ card, laneId, isAdmin, label }: { card: FinanceCard | undefined; laneId: string; isAdmin: boolean; label: string }) {
   return (

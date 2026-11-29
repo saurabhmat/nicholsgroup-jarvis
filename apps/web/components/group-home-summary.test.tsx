@@ -14,7 +14,7 @@ const saved = (line: string, status: SavedBriefingView["status"] = "ready"): Sav
   id: "b", status, trigger: "manual", preparedAt: "2026-11-12T12:00:00Z", windowFrom: "2026-11-11T12:00:00Z", windowTo: "2026-11-12T12:00:00Z", lastFailedAt: null, lastRunAt: null, refs: [],
   content: { lines: [line], attention: [], deadlines: [{ text: "Send the plan", due: "2026-11-14", ref: null }], priorities: [{ text: "Confirm renewal", reason: "Due Friday", refs: [] }], replies: [{ ref: "r", status: "ready", context: "", text: "Draft reply text", proposalId: null }], moreReplies: [], notes: [] },
 });
-const read = (s: SavedBriefingView | null, over: Partial<BriefingRead> = {}): BriefingRead => ({ brief: { coverage: [] } as unknown as BriefingRead["brief"], saved: s, mail: { access: false }, calendar: { access: false }, mailShown: true, calendarShown: true, isAdmin: true, ...over });
+const read = (s: SavedBriefingView | null, over: Partial<BriefingRead> = {}): BriefingRead => ({ brief: { coverage: [] } as unknown as BriefingRead["brief"], saved: s, mail: { access: true, attention: [], more: 0, fresh: [], stillWaiting: [], money: [], mailboxOf: {} }, calendar: { access: false }, mailShown: true, calendarShown: true, isAdmin: true, ...over });
 const ok = (c: { laneId: string; laneName: string }, r: BriefingRead): Promise<LaneResult<BriefingRead>> => Promise.resolve({ ...c, state: "ok", value: r });
 const st = (c: { laneId: string; laneName: string }, state: "unavailable" | "hidden" | "no_access"): Promise<LaneResult<BriefingRead>> => Promise.resolve({ ...c, state });
 const companies = [AA, BB];
@@ -57,6 +57,24 @@ describe("GroupSummary", () => {
   it("the company's own failure state: a failed attempt says so in that card, not in another", async () => {
     render(await GroupSummary({ result: ok(AA, read(saved("x", "failed"))), companies, now: NOW }));
     expect(screen.getByTestId("ai-briefing").textContent).toMatch(/Last attempt/);
+  });
+  it("a company where the person has NO mail view (the module list still says mail: it reads as 'everything' for most roles) gets no card and no line (spec 13.2 test 2)", async () => {
+    const { container } = render(await GroupSummary({ result: ok(BB, read(null, { mail: { access: false } })), companies, now: NOW }));
+    expect(container.innerHTML).toBe("");
+    expect(document.body.textContent).not.toMatch(/Beta Co|No summary yet/);
+  });
+  it("a mail PARTIAL outage is that company's 'could not be loaded' card, never 'No summary yet'", async () => {
+    render(await GroupSummary({ result: ok(AA, read(null, { mail: { access: false, unavailable: true } })), companies, now: NOW }));
+    expect(screen.getByTestId("group-summary-unavailable").textContent).toContain("Alpha Co: could not be loaded. Reload in a minute.");
+    expect(screen.queryByText(/No summary yet/)).toBeNull();
+  });
+  it("a whole-read failure draws the card only for a company that shows mail, or when nothing is known", async () => {
+    const down = (shown?: { mail: boolean; calendar: boolean }): Promise<LaneResult<BriefingRead>> => Promise.resolve({ ...AA, state: "unavailable", ...(shown ? { shown } : {}) });
+    expect((await render(await GroupSummary({ result: down({ mail: true, calendar: false }), companies, now: NOW })).findAllByTestId("group-summary-unavailable")).length).toBe(1);
+    cleanup();
+    expect(render(await GroupSummary({ result: down({ mail: false, calendar: true }), companies, now: NOW })).container.innerHTML).toBe("");
+    cleanup();
+    expect((await render(await GroupSummary({ result: down(), companies, now: NOW })).findAllByTestId("group-summary-unavailable")).length).toBe(1);
   });
   it("one company unavailable: its own card says so by name; hidden, refused or mail-hidden companies draw nothing", async () => {
     render(await GroupSummary({ result: st(AA, "unavailable"), companies, now: NOW }));

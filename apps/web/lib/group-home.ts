@@ -12,10 +12,9 @@ import { briefingFor, latestBriefing, withSummaryApplied, type BriefingView, typ
 import { firstNameFor } from "./first-name";
 import { hasFinanceView, homeFinanceFor, type HomeFinanceView } from "./home-finance";
 import { guards } from "./guards";
+import { HOME_TZ } from "./home-tz";
 import { laneGate, type LaneGate } from "./lane-modules";
 
-/** Home shows every time in America/New_York (rule 11), the same zone for every company, so both share one day window. */
-export const HOME_TZ = "America/New_York";
 
 /** The per-company loaders the group Home uses, by name, so a test can replace each with a fake. The real ones are the loaders company Home calls. */
 export type GroupDeps = {
@@ -33,8 +32,11 @@ export const realDeps: GroupDeps = { guards, firstNameFor, laneGate, briefingFor
 /** A member company as the group sections carry it: its code and display name from the lane record (never from row content). */
 export type GroupMember = Pick<LaneSummary, "laneId" | "name">;
 
-/** What one company's read answered, before the company is attached. */
-export type LaneOutcome<T> = { state: "ok"; value: T } | { state: "unavailable" | "no_access" | "hidden" };
+/** Which parts a company shows (its own module list), kept even when its read failed, so a failure line is drawn only in a section that company belongs to. */
+export type ShownParts = { mail: boolean; calendar: boolean };
+
+/** What one company's read answered, before the company is attached. `unavailable` may say which parts the company shows; without it nothing is known and every section may say so. */
+export type LaneOutcome<T> = { state: "ok"; value: T } | { state: "unavailable"; shown?: ShownParts } | { state: "no_access" | "hidden" };
 
 /** One company's result: always says which company it belongs to. `hidden`: the company's own module list hides the part; `no_access`: its role or check gives nothing. */
 export type LaneResult<T> = { laneId: string; laneName: string } & LaneOutcome<T>;
@@ -48,6 +50,11 @@ export const okLane = <T>(value: T): LaneOutcome<T> => ({ state: "ok", value });
 
 const errorKind = (e: unknown): string => (e instanceof Error ? e.constructor.name : typeof e);
 
+/** The one log line of a failed company read: the lane id, the section and the error NAME only (never a message, subject, name or figure). */
+function logUnavailable(laneId: string, section: string, e: unknown): void {
+  console.warn("[group] section unavailable", { laneId, section, error: errorKind(e) });
+}
+
 /**
  * Runs `read` once for each member company, in parallel, with that member's lane id and nothing else. Returns one promise per member, in member order; none of them rejects.
  * A member whose code is not a plain lane code is not read at all. `section` names the part of the page, for the log line only.
@@ -58,10 +65,11 @@ export function perLane<T>(group: { readonly members: readonly GroupMember[] }, 
     if (typeof laneId !== "string" || !LANE_CODE.test(laneId)) return { laneId: String(laneId), laneName, state: "unavailable" };
     try {
       const out = await read(laneId);
-      return { laneId, laneName, ...out } as LaneResult<T>;
+      // The company is attached AFTER the reader's answer, so an answer can never change which company a result belongs to.
+      return { ...out, laneId, laneName } as LaneResult<T>;
     } catch (e) {
       // Only the lane id, the section and the error NAME (never a message, subject, name or figure).
-      console.warn("[group] section unavailable", { laneId, section, error: errorKind(e) });
+      logUnavailable(laneId, section, e);
       return { laneId, laneName, state: e instanceof AuthError ? "no_access" : "unavailable" };
     }
   });
@@ -110,28 +118,37 @@ export type BriefingRead = {
  * Returns one promise per company, so a slow company never holds a fast one.
  */
 export function readBriefings(group: { readonly members: readonly GroupMember[] }, now: Date, deps: GroupDeps = realDeps): Promise<LaneResult<BriefingRead>>[] {
-  return perLane(group, "briefing", async (laneId) => {
+  return perLane(group, "briefing", async (laneId): Promise<LaneOutcome<BriefingRead>> => {
+    // The module list first: it never throws (an unreadable list means "shows everything"), and it tells a failed company which sections it belongs to.
     const gate = await deps.laneGate(laneId);
     const mailShown = gate.visible("comms");
     const calendarShown = gate.visible("calendar");
     if (!mailShown && !calendarShown) return hiddenLane;
-    const g = await deps.guards();
-    const { client } = await g.requireLane(laneId);
-    const [brief, saved, isAdmin] = await Promise.all([
-      deps.briefingFor(client, laneId, now, HOME_TZ),
-      deps.latestBriefing(client, laneId),
-      g.requireRole(laneId, ["owner", "admin_technical"]).then(() => true, () => false),
-    ]);
-    if (brief.unavailable) return { state: "unavailable" };
-    return okLane<BriefingRead>({
-      brief,
-      saved,
-      mail: mailShown ? withSummaryApplied(brief.mail, saved) : { access: false },
-      calendar: calendarShown ? brief.calendar : { access: false },
-      mailShown,
-      calendarShown,
-      isAdmin,
-    });
+    const shown: ShownParts = { mail: mailShown, calendar: calendarShown };
+    try {
+      const g = await deps.guards();
+      const { client } = await g.requireLane(laneId);
+      const [brief, saved, isAdmin] = await Promise.all([
+        deps.briefingFor(client, laneId, now, HOME_TZ),
+        deps.latestBriefing(client, laneId),
+        g.requireRole(laneId, ["owner", "admin_technical"]).then(() => true, () => false),
+      ]);
+      if (brief.unavailable) return { state: "unavailable", shown };
+      return okLane<BriefingRead>({
+        brief,
+        saved,
+        // A partial outage (`unavailable: true` on the mail or calendar part) is kept: the sections say "could not be loaded" for that company.
+        mail: mailShown ? withSummaryApplied(brief.mail, saved) : { access: false },
+        calendar: calendarShown ? brief.calendar : { access: false },
+        mailShown,
+        calendarShown,
+        isAdmin,
+      });
+    } catch (e) {
+      if (e instanceof AuthError) throw e; // refused: no_access, no line
+      logUnavailable(laneId, "briefing", e);
+      return { state: "unavailable", shown };
+    }
   });
 }
 

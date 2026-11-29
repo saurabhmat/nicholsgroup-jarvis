@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import type { AttentionThread, CoverageItem, ThreadRow } from "@nichols/briefing/domain";
 import { withSummaryApplied, type BriefingView, type SavedBriefingView } from "@/lib/briefing";
-import { HOME_TZ, type BriefingRead, type LaneResult } from "@/lib/group-home";
+import { type BriefingRead, type LaneResult } from "@/lib/group-home";
+import { HOME_TZ } from "@/lib/home-tz";
 import { GroupAttention } from "./group-home-attention";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
@@ -154,5 +155,55 @@ describe("what each state shows (spec 9.8)", () => {
     await draw([ok(AA, read(brief([item("unread")]))), ok(BB, read(brief([item("unread")])))]);
     expect(document.body.textContent).not.toMatch(/Gamma|\/CC/);
     expect([...document.querySelectorAll("a")].every((a) => /^\/(AA|BB)\//.test(a.getAttribute("href") ?? ""))).toBe(true);
+  });
+});
+
+describe("partial outages and failed companies (review item 1)", () => {
+  const down = (c: { laneId: string; laneName: string }, shown?: { mail: boolean; calendar: boolean }): Promise<LaneResult<BriefingRead>> => Promise.resolve({ ...c, state: "unavailable", ...(shown ? { shown } : {}) });
+  const partial = (c: { laneId: string; laneName: string }) => ok(c, read(brief([], { mail: { access: false, unavailable: true } }), null, { mail: { access: false, unavailable: true } }));
+
+  it("one company with a mail partial outage + one fine: the line for the failed one, the other's rows complete, no empty sentence", async () => {
+    await draw([partial(AA), ok(BB, read(brief([item("unread", { subject: "B row" })])))]);
+    expect(screen.getAllByTestId("group-lane-unavailable").map((e) => e.textContent)).toEqual(["Alpha Co: could not be loaded. Reload in a minute."]);
+    expect(screen.getAllByTestId("attention-item")).toHaveLength(1);
+    expect(screen.queryByText(/No mail to show/)).toBeNull();
+  });
+  it("the ONLY mail company in partial outage: its line, and neither 'No mail to show' nor 'Nothing new needs you'", async () => {
+    await draw([partial(AA), bad(BB, "no_access")]);
+    expect(screen.getAllByTestId("group-lane-unavailable")).toHaveLength(1);
+    expect(screen.queryByText(/No mail to show|No company shows mail|Nothing new needs you/)).toBeNull();
+  });
+  it("every company failing (whole read, partial, nothing known): one line each, no empty sentence", async () => {
+    await draw([down(AA, { mail: true, calendar: true }), partial(BB), down({ laneId: "CC", laneName: "Gamma Co" })]);
+    expect(screen.getAllByTestId("group-lane-unavailable").map((e) => e.textContent)).toEqual(["Alpha Co: could not be loaded. Reload in a minute.", "Beta Co: could not be loaded. Reload in a minute.", "Gamma Co: could not be loaded. Reload in a minute."]);
+    expect(screen.queryByText(/No mail to show|Nothing new needs you/)).toBeNull();
+  });
+  it("a company that does not show mail gets no mail line when its whole read failed; a readable company with nothing to say next to a failed one shows no 'Nothing new' sentence", async () => {
+    await draw([down(AA, { mail: false, calendar: true }), ok(BB, read(brief([])))]);
+    expect(screen.queryByTestId("group-lane-unavailable")).toBeNull();
+    expect(screen.getByText(/Nothing new needs you/)).toBeTruthy();
+    cleanup();
+    await draw([partial(AA), ok(BB, read(brief([])))]);
+    expect(screen.queryByText(/Nothing new needs you/)).toBeNull();
+  });
+  it("all five rows show on a phone (no max-md:hidden on the group page)", async () => {
+    await draw([ok(AA, read(brief(Array.from({ length: 6 }, (_, i) => item("priority", { receivedAt: `2026-11-12T0${String(i + 1)}:00:00Z` }))))), ok(BB, read(brief([])))]);
+    expect(screen.getAllByTestId("attention-item")).toHaveLength(5);
+    for (const li of screen.getAllByTestId("attention-item")) expect(li.className).not.toContain("max-md:hidden");
+  });
+});
+
+describe("spec 13.2 test 2 and review item 12: only a company and a stream the person can see", () => {
+  it("a person without the mail view in company B (mail not readable, module list says mail, a coverage error on its calendar) sees no row, no line and no name of B for mail", async () => {
+    const noMail = read(brief([], { mail: { access: false }, coverage: [cov("error", "calendar")], coverageLine: "Coverage: calendar error." }), null, { mail: { access: false } });
+    await draw([ok(AA, read(brief([item("unread", { subject: "A row" })]))), ok(BB, noMail)]);
+    expect(screen.getAllByTestId("attention-item")).toHaveLength(1);
+    expect(screen.queryByText(/Beta Co/)).toBeNull();
+    expect(screen.queryByTestId("group-reconnect")).toBeNull();
+    expect(screen.queryByTestId("group-no-mailbox")).toBeNull();
+  });
+  it("a calendar-only coverage error in a company whose mail is fine produces no mail line", async () => {
+    await draw([ok(AA, read(brief([item("unread")], { coverage: [cov("ok"), cov("error", "calendar")] }))), ok(BB, read(brief([])))]);
+    expect(screen.queryByTestId("group-reconnect")).toBeNull();
   });
 });

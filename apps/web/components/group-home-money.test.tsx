@@ -30,7 +30,7 @@ describe("GroupMoney", () => {
     expect(within(rows[1] as HTMLElement).getByTestId("money-cash").textContent).toContain("$5,000.00");
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Company", "Cash (book balance)", "AR more than 30 days past due", "P&L month to date (net)"]);
     expect(screen.getByTestId("money-caption").textContent).toBe(MONEY_CAPTION);
-    expect(MONEY_CAPTION).toBe("By company. Not a group total. Only companies with finance in the portal are listed.");
+    expect(MONEY_CAPTION).toBe("By company. Not a group total. Only companies whose finance you can see are listed.");
     // no sum of the companies' figures anywhere: cash 1,000 + 5,000, AR 200 + 410, P&L 300 + 730 (none of the sums equals a figure that is shown)
     for (const sum of ["$6,000.00", "$610.00", "$1,030.00"]) expect(document.body.textContent).not.toContain(sum);
     expect(document.body.textContent).toContain("$5,000.00");

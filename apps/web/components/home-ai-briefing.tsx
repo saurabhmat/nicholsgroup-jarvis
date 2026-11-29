@@ -10,7 +10,7 @@ import type { FailureCode } from "@nichols/briefing/domain";
 import type { SavedBriefingView } from "@/lib/briefing";
 import { FailureReason } from "./briefing-failure";
 import type { ReactNode } from "react";
-import { newsTime } from "./home-news";
+import { newsTime } from "@/lib/news-time";
 import { PersistedDetails } from "./home-scope";
 import { fieldText, sentencesText } from "@/lib/home-text";
 

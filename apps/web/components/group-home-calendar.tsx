@@ -5,10 +5,12 @@
 // Nothing is added across companies: the "Next 7 days" header gives each company's own meeting count. Event titles and names are untrusted text, drawn as text.
 import Link from "next/link";
 import { Badge, EmptyState, laneHref, PageSection } from "@nichols/ui";
-import { aheadSummaryText } from "@nichols/briefing/domain";
-import { HOME_TZ, settled, type BriefingRead, type LaneResult } from "@/lib/group-home";
+import { aheadSummaryText, formatDayIn } from "@nichols/briefing/domain";
+import { settled, type BriefingRead, type LaneResult } from "@/lib/group-home";
+import { HOME_TZ } from "@/lib/home-tz";
+import { calendarFailed } from "@/lib/group-sections";
 import { chipLabel, dayKeyIn, mergeAhead, mergeToday, type CalendarLane, type Company } from "@/lib/group-merge";
-import { LookAheadRow, TodayEventRow } from "./home-briefing";
+import { LookAheadRow, TodayEventRow } from "./attention-rows";
 import { LaneNotice } from "./group-home-attention";
 
 const CHIP = "inline-flex w-fit max-w-full items-center gap-1 whitespace-normal rounded-control border border-border bg-card px-2 py-0.5 text-left text-small font-medium text-foreground";
@@ -26,10 +28,11 @@ async function calendars(results: Results) {
     lanes.push({ laneId: r.laneId, laneName: r.laneName, calendar: r.value.calendar });
     reads.set(r.laneId, r.value);
   }
-  return { lanes, reads, companies, unavailable: all.filter((r) => r.state === "unavailable") };
+  // Failed for the calendar sections: the whole read failed (and the company shows a calendar, or nothing is known) or only its calendar part did. Its line is drawn; an empty sentence is not.
+  return { lanes, reads, companies, unavailable: all.filter(calendarFailed) };
 }
 
-/** The companies that have an event, as text chips. The first is the row's primary; each other links to its own Calendar on the event's day. */
+/** The companies that have an event, as text chips. The first is the row's primary; each other links to its own Calendar on `day`, the day being looked at (for Today: today, even for an event that began earlier). */
 function CompanyChips({ companies, all, day }: { companies: readonly Company[]; all: readonly Company[]; day: string }) {
   return (
     <span data-testid="event-companies" className="flex flex-wrap items-center gap-2">
@@ -39,7 +42,7 @@ function CompanyChips({ companies, all, day }: { companies: readonly Company[]; 
             {chipLabel(c, all)}
           </Badge>
         ) : (
-          <Link key={c.laneId} href={`${laneHref(c.laneId, "calendar")}?view=day&date=${day}`} data-testid="event-company-chip" className={`${CHIP} underline-offset-2 hover:underline`}>
+          <Link key={c.laneId} href={`${laneHref(c.laneId, "calendar")}?view=day&date=${day}`} aria-label={`${chipLabel(c, all)} calendar, ${formatDayIn(`${day}T12:00:00Z`, "UTC")}`} data-testid="event-company-chip" className={`${CHIP} underline-offset-2 hover:underline`}>
             {chipLabel(c, all)}
           </Link>
         ),
@@ -51,6 +54,8 @@ function CompanyChips({ companies, all, day }: { companies: readonly Company[]; 
 export async function GroupToday({ results, now }: { results: Results; now: Date }) {
   const { lanes, reads, companies, unavailable } = await calendars(results);
   const rows = mergeToday(lanes);
+  // The day being looked at: today in the shared zone. A multi-day or overnight event links to THIS day in the other company's Calendar, not to the day it began.
+  const viewedDay = dayKeyIn({ startAt: now.toISOString(), allDay: false, startDate: null }, HOME_TZ);
   return (
     <PageSection title="Today" ariaLabel="Today's calendar" note="Eastern time">
       <div className="flex flex-col gap-3" data-testid="group-today">
@@ -78,7 +83,7 @@ export async function GroupToday({ results, now }: { results: Results; now: Date
                     companies: row.companies.map((c) => c.laneId).join(","),
                     after: (
                       <>
-                        <CompanyChips companies={row.companies} all={companies} day={dayKeyIn(row.event, HOME_TZ)} />
+                        <CompanyChips companies={row.companies} all={companies} day={viewedDay} />
                         {row.overlapsWith.length > 0 ? (
                           <span data-testid="event-overlaps" className="flex flex-wrap gap-2">
                             {row.overlapsWith.map((c) => (
@@ -96,7 +101,7 @@ export async function GroupToday({ results, now }: { results: Results; now: Date
             })}
           </ul>
         ) : lanes.length > 0 ? (
-          <p className="text-body text-muted-foreground">Nothing scheduled today.</p>
+          unavailable.length === 0 ? <p className="text-body text-muted-foreground">Nothing scheduled today.</p> : null
         ) : unavailable.length === 0 ? (
           <EmptyState title="No calendar to show" description="No company shows a calendar to you here." className="border-0 bg-transparent px-0 py-6" />
         ) : null}
@@ -142,7 +147,7 @@ export async function GroupAhead({ results }: { results: Results }) {
             })}
           </ul>
         ) : lanes.length > 0 ? (
-          <p className="text-body text-muted-foreground">Nothing notable in the next 7 days (no holidays, external meetings or open invitations).</p>
+          unavailable.length === 0 ? <p className="text-body text-muted-foreground">Nothing notable in the next 7 days (no holidays, external meetings or open invitations).</p> : null
         ) : unavailable.length === 0 ? (
           <EmptyState title="No calendar to show" description="No company shows a calendar to you here." className="border-0 bg-transparent px-0 py-6" />
         ) : null}
