@@ -517,6 +517,15 @@ describe("the scanner catches each known evasion", () => {
     ["export default of a const arrow taking an argument", "app/group/page.tsx", "const P = async (a: unknown) => a;\nexport default P;"],
     ["export default of an imported page", "app/group/page.tsx", 'import P from "@/components/shell";\nexport default P;'],
     ["a page re-exported from elsewhere", "app/group/page.tsx", 'export { Shell as default } from "@/components/shell";'],
+    // T-311 B3: the AI and write-module imports the 13.3 scan names, one sample each.
+    ["an AI package import", "lib/group-x.ts", 'import { runModel } from "@nichols/ai";\nexport const f = runModel;'],
+    ["an AI package subpath import", "components/group-x.tsx", 'import { x } from "@nichols/ai/tools";\nexport const X = x;'],
+    ["the Anthropic SDK", "lib/group-x.ts", 'import Anthropic from "@anthropic-ai/sdk";\nexport const f = new Anthropic();'],
+    ["an OpenAI client", "lib/group-x.ts", 'import OpenAI from "openai";\nexport const f = new OpenAI();'],
+    ["a connector import", "lib/group-x.ts", 'import { listMessages } from "@nichols/connectors/google";\nexport const f = listMessages;'],
+    ["the lane router subpath", "lib/group-x.ts", 'import { getLaneJobClient } from "@nichols/core/lane-router/jobs";\nexport const f = getLaneJobClient;'],
+    ["the briefing actions", "components/group-x.tsx", 'import { runBriefing } from "@/app/[laneId]/briefing-actions";\nexport const X = runBriefing;'],
+    ["the briefing auto-run component", "components/group-x.tsx", 'import { BriefingAuto } from "./briefing-auto";\nexport const X = BriefingAuto;'],
     // The old text scanner could be fooled; the parser cannot.
     ["a database call after a regex literal containing //", "lib/group-x.ts", 'const re = /a\\/\\//; const u = /https?:\\/\\//;\nexport const f = (c: any) => c.from("t"); // x'],
     ["a database call hidden behind JSX text with //", "components/group-x.tsx", 'export const X = (c: any) => <p>see http://x /* y</p>;\nexport const g = (c: any) => c.rpc("x");\n/* z */'],
@@ -711,6 +720,29 @@ describe("company openers", () => {
     expect(exported.length).toBeGreaterThanOrEqual(3);
     const proof = readFileSync(join(WEB, "lib/group-home.test.ts"), "utf8");
     for (const name of exported) expect(proof, `${name} needs a describe('${name}: ... once per member ...') in lib/group-home.test.ts`).toMatch(new RegExp(`describe\\("${name}\\b[^"]*once per member`));
+  });
+});
+
+// T-311 acceptance 2 (docs/specs/group-view.md 13.3): the four named scans, each over the REAL group files and each with a sample it must catch.
+describe("the 13.3 scans (T-311 acceptance 2)", () => {
+  const real = groupFiles.map((rel) => ({ rel, found: [...pathViolations(rel), ...scanGroupSource(rel, readFileSync(join(WEB, rel), "utf8"))] }));
+  const caught = (rel: string, src: string) => scanGroupSource(rel, src);
+  it("no direct database call: no .rpc / .from / .schema in any real group file; every way of writing one is caught", () => {
+    expect(real.filter((r) => r.found.some((m) => /database|rpc\/from\/schema/.test(m))).map((r) => r.rel)).toEqual([]);
+    for (const src of ["export const f = (c: any) => c.rpc('x');", "export const f = (c: any) => c['from']('t');", "export const f = (c: any) => { const { schema } = c; return schema; };", "export const f = (c: any) => c.schema('core');"]) expect(caught("lib/group-x.ts", src).some((m) => /database|rpc\/from\/schema/.test(m)), src).toBe(true);
+  });
+  it("no lane router, AI, connector or briefing-action import: none in any real group file, and each is caught", () => {
+    expect(real.filter((r) => r.found.some((m) => m.startsWith("banned import"))).map((r) => r.rel)).toEqual([]);
+    for (const spec of ["@nichols/core/lane-router", "@nichols/ai", "@anthropic-ai/sdk", "openai", "@nichols/connectors/google", "@/app/[laneId]/briefing-actions", "./briefing-auto"]) expect(caught("lib/group-x.ts", `import x from "${spec}";\nexport const f = x;`).some((m) => m.startsWith("banned import")), spec).toBe(true);
+  });
+  it("no 'group' in any cache key, storage key or log field: none in any real group file, and each is caught", () => {
+    expect(real.filter((r) => r.found.some((m) => /key containing group|log line with the word group|string cache key/.test(m))).map((r) => r.rel)).toEqual([]);
+    for (const src of ['import { cache } from "react";\nexport const f = cache("group-x");', 'export const f = () => localStorage.setItem("group-open", "1");', 'export const f = () => console.warn("[group] a", "group down");']) expect(caught("lib/group-x.ts", src).some((m) => /key containing group|log line with the word group|string cache key/.test(m)), src).toBe(true);
+  });
+  it("no server action under app/group: no file there starts with 'use server' or imports a server action (the reach rule), and one is caught", () => {
+    for (const rel of rels("app/group")) expect(startsWithUseServer(readFileSync(join(WEB, rel), "utf8")), rel).toBe(false);
+    expect(caught("app/group/x.ts", '"use server";\nexport async function a() {}')).toContain("use server");
+    expect(real.filter((r) => r.rel.startsWith("app/group/") && r.found.length > 0)).toEqual([]);
   });
 });
 

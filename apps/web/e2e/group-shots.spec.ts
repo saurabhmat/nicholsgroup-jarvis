@@ -16,28 +16,31 @@ async function settleCompany(page: Page): Promise<void> {
   await page.waitForTimeout(800);
 }
 
-test("capture the group Home and company Home for comparison", async ({ page, context }) => {
+test("capture the group Home and company Home for comparison", async ({ browser }) => {
   mkdirSync(OUT, { recursive: true });
-  await signInAs(context, OWNER);
-  const shot = (name: string) => page.screenshot({ path: join(OUT, `${name}.png`), fullPage: true });
-  for (const scheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    for (const s of [{ key: "1440x900", width: 1440, height: 900 }, { key: "375x812", width: 375, height: 812 }]) {
-      await page.setViewportSize({ width: s.width, height: s.height });
-      await openGroup(page);
+  // One fresh browser context per picture: on this one-core machine a single page that loads several full-page pictures in a row can run out of memory ("Target crashed").
+  const take = async (name: string, path: string, width: number, height: number, scheme: "light" | "dark", opts: { openSummaries?: boolean } = {}) => {
+    const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, baseURL: "http://127.0.0.1:3100" });
+    try {
+      await signInAs(context, OWNER);
+      const page = await context.newPage();
+      if (path === "/group") {
+        await openGroup(page);
+        if (opts.openSummaries) for (const card of await page.getByTestId("group-summary").all()) await card.locator("summary").click();
+      } else {
+        await page.goto(path);
+        await settleCompany(page);
+      }
       await page.waitForTimeout(800);
-      await shot(`group-${s.key}-${scheme}`);
+      await page.screenshot({ path: join(OUT, `${name}.png`), fullPage: true });
+    } finally {
+      await context.close();
     }
+  };
+  for (const scheme of ["light", "dark"] as const) {
+    await take(`group-1440x900-${scheme}`, "/group", 1440, 900, scheme);
+    await take(`group-375x812-${scheme}`, "/group", 375, 812, scheme);
   }
-  // the folded summaries opened on the phone, for the chevron
-  await page.emulateMedia({ colorScheme: "light" });
-  await page.setViewportSize({ width: 375, height: 812 });
-  await openGroup(page);
-  for (const card of await page.getByTestId("group-summary").all()) await card.locator("summary").click();
-  await page.waitForTimeout(500);
-  await shot("group-375x812-light-summaries-open");
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/PKG");
-  await settleCompany(page);
-  await shot("company-PKG-1440x900-light");
+  await take("group-375x812-light-summaries-open", "/group", 375, 812, "light", { openSummaries: true });
+  await take("company-PKG-1440x900-light", "/PKG", 1440, 900, "light");
 });
