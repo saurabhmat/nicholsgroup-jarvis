@@ -10,6 +10,12 @@ vi.mock("@/lib/group-page", () => ({ loadGroup: () => loadGroup() }));
 const firstNameFor = vi.fn();
 vi.mock("@/lib/first-name", () => ({ firstNameFor: (...a: unknown[]) => firstNameFor(...a) }));
 vi.mock("@/lib/guards", () => ({ guards: async () => ({ marker: "guards" }) }));
+const greetingProps = vi.fn();
+vi.mock("@/components/group-greeting", async (importActual) => {
+  const actual = await importActual<typeof import("@/components/group-greeting")>();
+  // The page renders the greeting behind Suspense (an async server component); here a stub records what it was given. The real one is tested below.
+  return { ...actual, GroupGreeting: (p: { laneId?: string }) => (greetingProps(p), <span data-testid="greeting">Good morning, Sam</span>) };
+});
 vi.mock("@/components/home-auto-refresh", () => ({ HomeAutoRefresh: () => <span data-testid="auto-refresh" /> }));
 vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => <span data-testid="theme" /> }));
 vi.mock("@/components/sign-out-form", () => ({ SignOutForm: ({ children }: { children: ReactNode }) => <form data-testid="sign-out">{children}</form> }));
@@ -24,37 +30,54 @@ afterEach(cleanup);
 beforeEach(() => {
   loadGroup.mockReset().mockResolvedValue(GROUP);
   firstNameFor.mockReset().mockResolvedValue("Sam");
+  greetingProps.mockClear();
 });
 
 describe("group Home (header only)", () => {
-  it("shows the date and the group's name, the greeting with the first name, and the refresh; nothing else", async () => {
+  it("shows the date and the group's name, one h1 with the greeting, and the refresh; nothing else", async () => {
     const { default: Page } = await import("../app/group/page");
     const { container } = render(await Page());
     expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toMatch(/^[A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2} · Sample Group$/);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Good (morning|afternoon|evening), Sam$/);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Good morning, Sam");
     expect(screen.getByTestId("auto-refresh")).toBeTruthy();
     expect(container.querySelectorAll("section, a, button")).toHaveLength(0); // the merged sections are T-308 to T-310
     expect(loadGroup).toHaveBeenCalled(); // the page re-checks access itself
   });
 
-  it("asks for the first name through the FIRST member's lane, with the group's own guards", async () => {
-    const { default: Page } = await import("../app/group/page");
-    await Page();
-    expect(firstNameFor).toHaveBeenCalledWith({ marker: "guards" }, "AA");
-  });
-
-  it("no name readable: just the greeting", async () => {
-    firstNameFor.mockResolvedValue(undefined);
+  it("gives the greeting the FIRST member's lane id only (a verified member from loadGroup)", async () => {
     const { default: Page } = await import("../app/group/page");
     render(await Page());
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Good (morning|afternoon|evening)$/);
+    expect(greetingProps).toHaveBeenCalledWith(expect.objectContaining({ laneId: "AA" }));
   });
 
   it("a refused group (loadGroup redirects) renders nothing", async () => {
     loadGroup.mockRejectedValue(new Error("REDIRECT /"));
     const { default: Page } = await import("../app/group/page");
     await expect(Page()).rejects.toThrow("REDIRECT /");
+  });
+});
+
+describe("GroupGreeting", () => {
+  const NOW = new Date("2026-11-30T15:00:00Z");
+  it("draws the first name in the italic accent element, as company Home does, read through the first member's lane", async () => {
+    const { GroupGreeting } = await vi.importActual<typeof import("@/components/group-greeting")>("@/components/group-greeting");
+    const { container } = render(await GroupGreeting({ laneId: "AA", now: NOW }));
+    const em = container.querySelector('em[data-slot="accent"]');
+    expect(em?.textContent).toBe("Sam");
+    expect(em?.className).toContain("italic");
+    expect(container.textContent).toBe("Good morning, Sam");
+    expect(firstNameFor).toHaveBeenCalledWith({ marker: "guards" }, "AA");
+  });
+  it("no name readable, or no member: just the greeting, no accent element", async () => {
+    const { GroupGreeting } = await vi.importActual<typeof import("@/components/group-greeting")>("@/components/group-greeting");
+    firstNameFor.mockResolvedValue(undefined);
+    const a = render(await GroupGreeting({ laneId: "AA", now: NOW }));
+    expect(a.container.textContent).toBe("Good morning");
+    expect(a.container.querySelector("em")).toBeNull();
+    a.unmount();
+    const b = render(await GroupGreeting({ laneId: undefined, now: NOW }));
+    expect(b.container.textContent).toBe("Good morning");
   });
 });
 
@@ -81,6 +104,8 @@ describe("group More (iPhone)", () => {
       ["Beta Co", "/BB"],
     ]);
     expect(within(container).getByRole("heading", { level: 2 }).textContent).toBe("Open a company");
+    expect(screen.getByRole("list", { name: "Group pages" })).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Open a company" })).toBeTruthy();
     expect(screen.getByTestId("theme")).toBeTruthy();
     expect(screen.getByTestId("sign-out")).toBeTruthy();
   });

@@ -3,14 +3,14 @@ import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { AppShell } from "./app-shell";
 import { LaneSwitcher } from "./lane-switcher";
-import { activeKeyFor, activeKeyIn, GROUP_PAGES, groupSegments, scopeHref } from "../lib/nav";
+import { activeKeyFor, activeKeyIn, GROUP_PAGES, groupScope, groupSegments, scopeHref } from "../lib/nav";
 
 const BRAND = { wordmark: "Brand", product: "Jarvis · Executive Portal" };
 const ONE = [{ laneId: "AA", name: "Alpha Co" }];
 const TWO = [...ONE, { laneId: "BB", name: "Beta Co" }];
 const noop = () => undefined;
 const GROUP = { name: "Sample Group", href: "/group", current: false, pages: ["", "contacts"] };
-const GROUP_SCOPE = { kind: "group", name: "Sample Group", pages: GROUP_PAGES } as const;
+const GROUP_SCOPE = groupScope("Sample Group");
 const hrefs = (root: HTMLElement) => [...root.querySelectorAll("a")].map((a) => a.getAttribute("href"));
 
 describe("nav helpers", () => {
@@ -52,9 +52,14 @@ describe("LaneSwitcher with the group item", () => {
     expect(container.querySelector('a[aria-current="true"]')?.textContent).toBe("Alpha Co");
   });
 
+  it("the screen-reader prefix is 'View: ' for the group and 'Company: ' for a company", () => {
+    expect(sw({ group: { ...GROUP, current: true }, currentLaneId: "" }).container.querySelector("summary .sr-only")?.textContent).toBe("View: ");
+    expect(sw().container.querySelector("summary .sr-only")?.textContent).toBe("Company: ");
+  });
+
   it("on a group page the summary is the group's name and only the group is current", () => {
     const { container } = sw({ currentLaneId: "", group: { ...GROUP, current: true }, segment: "contacts" });
-    expect(container.querySelector("summary")?.textContent).toBe("Company: Sample Group");
+    expect(container.querySelector("summary")?.textContent).toBe("View: Sample Group");
     expect(container.querySelectorAll("[aria-current]")).toHaveLength(1);
     expect(container.querySelector('a[aria-current="true"]')?.textContent).toBe("Sample Group");
     expect(hrefs(container)).toEqual(["/group/contacts", "/AA/contacts", "/BB/contacts"]); // the page is kept in both directions
@@ -122,7 +127,7 @@ describe("AppShell, group scope", () => {
 
   it("the switcher shows the group name on both the side menu and the phone band, and switching to a company keeps the page", () => {
     const { container } = groupShell({ pathname: "/group/contacts" });
-    for (const s of container.querySelectorAll('[data-slot="lane-switcher"] summary')) expect(s.textContent).toBe("Company: Sample Group");
+    for (const s of container.querySelectorAll('[data-slot="lane-switcher"] summary')) expect(s.textContent).toBe("View: Sample Group");
     expect(hrefs(container)).toEqual(expect.arrayContaining(["/AA/contacts", "/BB/contacts"]));
     // on group Home a company link goes to the company's Home
     const home = groupShell({ pathname: "/group" });
@@ -155,11 +160,5 @@ describe("AppShell, company scope with the group offered", () => {
     expect(container.querySelector('[data-slot="group-menu-note"]')).toBeNull();
     for (const s of container.querySelectorAll('[data-slot="lane-switcher"] summary')) expect(s.textContent).toBe("Company: Alpha Co");
     expect(container.querySelectorAll('[data-slot="lane-switcher"] ul li a')[0]?.getAttribute("href")).toBe("/group/contacts");
-  });
-
-  it("the scope prop and the legacy currentLaneId prop render the same company shell", () => {
-    const a = render(<AppShell brand={BRAND} lanes={TWO} scope={{ kind: "lane", laneId: "AA" }} pathname="/AA/finance" signOut={noop}><h1>x</h1></AppShell>).container.innerHTML;
-    const b = render(<AppShell brand={BRAND} lanes={TWO} currentLaneId="AA" pathname="/AA/finance" signOut={noop}><h1>x</h1></AppShell>).container.innerHTML;
-    expect(a).toBe(b);
   });
 });

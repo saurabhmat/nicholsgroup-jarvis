@@ -73,6 +73,23 @@ describe("proxy group view (T-306: `group` is a reserved segment, not a lane)", 
     expect(laneVerdict).not.toHaveBeenCalled();
   });
 
+  it.each(["/group/finance", "/group/inbox/x", "/group/settings", "/group/onboarding", "/group/contacts/x", "/group/more/x", "/group//", "/group/%63ontacts", "/group/calendar"])(
+    "answers a real 404 for %s (only the group's own pages exist under /group), never asking for a lane verdict",
+    async (path) => {
+      const res = await get(path);
+      expect(res.status).toBe(404);
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+      expect(res.headers.get("vary")).toBe("cookie");
+      expect(laneVerdict).not.toHaveBeenCalled();
+      expect(onboardingVerdict).not.toHaveBeenCalled();
+    },
+  );
+
+  it("signed out, an unknown /group path still goes to sign-in first (as a lane URL does)", async () => {
+    refreshSession.mockResolvedValue({ signedIn: false, aal: null });
+    expect((await get("/group/finance")).headers.get("location")).toContain("/sign-in");
+  });
+
   it("a denied-lane verdict can never turn /group into a 404 (the verdict is not even called)", async () => {
     laneVerdict.mockResolvedValue("denied");
     expect((await get("/group")).status).toBe(200);

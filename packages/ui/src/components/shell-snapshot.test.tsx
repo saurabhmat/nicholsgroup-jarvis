@@ -13,7 +13,7 @@ const NOW = new Date("2026-11-30T15:00:00Z");
 
 function shell(over: Partial<Parameters<typeof AppShell>[0]> = {}) {
   return render(
-    <AppShell brand={BRAND} lanes={TWO} currentLaneId="PKG" pathname="/PKG" signOut={noop} firstName="Sam" now={NOW} {...over}>
+    <AppShell brand={BRAND} lanes={TWO} scope={{ kind: "lane", laneId: "PKG" }} pathname="/PKG" signOut={noop} firstName="Sam" now={NOW} {...over}>
       <h1>Content</h1>
     </AppShell>,
   ).container.innerHTML;
@@ -23,7 +23,7 @@ describe("company shell snapshots (taken before T-307)", () => {
   it("home, two companies", () => expect(shell()).toMatchSnapshot());
   it("one company (static label)", () => expect(shell({ lanes: ONE })).toMatchSnapshot());
   it("a module page, a module hidden", () => expect(shell({ pathname: "/PKG/calendar", hiddenKeys: ["finance", "projects"] })).toMatchSnapshot());
-  it("a page reached from Settings", () => expect(shell({ pathname: "/APK/approvals", currentLaneId: "APK" })).toMatchSnapshot());
+  it("a page reached from Settings", () => expect(shell({ pathname: "/APK/approvals", scope: { kind: "lane", laneId: "APK" } })).toMatchSnapshot());
   it("the More page", () => expect(shell({ pathname: "/PKG/more" })).toMatchSnapshot());
   it("an accessory on Messages and More", () =>
     expect(shell({ navAccessory: (k) => (k === "messages" || k === "more" ? <i data-acc={k} /> : null), menuExtra: <button type="button">Theme</button> })).toMatchSnapshot());

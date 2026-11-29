@@ -63,7 +63,8 @@ export function LaneSwitcher({ lanes, currentLaneId, segment = "", Link = Defaul
   return (
     <details data-slot="lane-switcher" data-menu="" className={cn("relative", chip && "w-fit max-w-full", className)}>
       <summary className={cn(box, "cursor-pointer list-none")}>
-        <span className="sr-only">Company: </span>
+        {/* The group is not a company: a neutral prefix when it is the open item. */}
+        <span className="sr-only">{group?.current ? "View: " : "Company: "}</span>
         {label}
       </summary>
       <ul className="absolute z-20 mt-1 w-full min-w-48 rounded-control border border-border bg-popover p-1 text-popover-foreground shadow-md">

@@ -12,7 +12,7 @@ vi.mock("@/lib/messages-activity-client", () => ({ dotSnapshot: () => true, refr
 vi.mock("@/lib/reply-draft-store", () => ({ clearAllDrafts: () => undefined }));
 
 const { Shell } = await import("./shell");
-const { GROUP_PAGES } = await import("@nichols/ui");
+const { groupScope } = await import("@nichols/ui");
 
 const LANES = [
   { laneId: "AA", name: "Alpha Co" },
@@ -28,7 +28,7 @@ describe("Shell, group scope", () => {
   it("shows the group pages only, and no Messages dot anywhere (the dot is per company)", () => {
     pathname = "/group";
     render(
-      <Shell brand={BRAND} lanes={LANES} scope={{ kind: "group", name: "Sample Group", pages: GROUP_PAGES }} signOut={async () => undefined}>
+      <Shell brand={BRAND} lanes={LANES} scope={groupScope("Sample Group")} signOut={async () => undefined}>
         <h1>Content</h1>
       </Shell>,
     );
@@ -75,7 +75,7 @@ describe("layout wiring (source)", () => {
   it("the group layout runs the group's own access check and passes the group scope, with every allowed company in the list", () => {
     const src = read("app/group/layout.tsx");
     expect(src).toMatch(/await loadGroup\(\)/);
-    expect(src).toMatch(/scope=\{\{ kind: "group", name: group\.name, pages: GROUP_PAGES \}\}/);
+    expect(src).toMatch(/scope=\{groupScope\(group\.name\)\}/);
     expect(src).toMatch(/group\.lanes\.map/);
     expect(src).not.toMatch(/MessagesDot/);
   });

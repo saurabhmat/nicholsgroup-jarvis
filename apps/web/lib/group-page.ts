@@ -1,6 +1,6 @@
 // The access check of the "group" view (T-306, docs/specs/group-view.md 6.4). The group is a way of looking, never a permission: its companies come ONLY from this
-// request's own allowed-lane list (`guards().listLanes()`), never from the URL, a form, a cookie or storage. No argument. Group code makes no database call of
-// its own (scan test: tests/group-structure.test.ts); each later section opens its company through `requireLane` in the company's own loader. Memoised per request.
+// request's own allowed-lane list (`guards().listLanes()`), never from the URL, a form, a cookie or storage. No argument. Group files issue no query themselves (scan test: tests/group-structure.test.ts); the lane list is the guards' own read, and
+// each later section opens its company inside a shared per-company helper called with a verified member's lane id. Memoised per request.
 // The group layout AND every group page call this (a layout is not re-rendered on client navigation between its pages).
 import { cache } from "react";
 import { redirect } from "next/navigation";

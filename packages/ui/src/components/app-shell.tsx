@@ -13,12 +13,10 @@ export type AppShellProps = {
   brand: ShellBrand;
   lanes: readonly ShellLane[];
   /**
-   * What the navigation points at (T-307): `{ kind: "lane"; laneId }` (a company page, behaves exactly as before) or `{ kind: "group"; name; pages }` (the combined view: only those pages
-   * in the side menu and the tabs, no company is current). Absent: `{ kind: "lane", laneId: currentLaneId }`.
+   * What the navigation points at (T-307), required so a link can never be built without one: `{ kind: "lane"; laneId }` (a company page) or `{ kind: "group"; name; pages }` (the
+   * combined view: only those pages in the side menu and the tabs, no company is current; build it with `groupScope(name)`).
    */
-  scope?: NavScope;
-  /** The current company, when `scope` is not given. Ignored in the group scope. */
-  currentLaneId?: string;
+  scope: NavScope;
   /** The group item for the company list on a COMPANY page (first in the list, T-307). Ignored in the group scope, where the list gets the group from `scope`. Absent: no group item. */
   group?: Omit<ShellGroupEntry, "current">;
   /** Current URL path, for the selected menu entry. */
@@ -59,8 +57,7 @@ function Star({ className }: { className?: string }) {
  * selected while one of them is open.
  * Light theme, colours from the T-022 tokens only.
  */
-export function AppShell({ brand, lanes, scope: scopeProp, currentLaneId = "", group: groupProp, pathname, hiddenKeys, firstName, now, signOut, menuExtra, navAccessory, Link = DefaultLink, children }: AppShellProps) {
-  const scope: NavScope = scopeProp ?? { kind: "lane", laneId: currentLaneId };
+export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hiddenKeys, firstName, now, signOut, menuExtra, navAccessory, Link = DefaultLink, children }: AppShellProps) {
   const inGroup = scope.kind === "group";
   // The company list: in the group scope the group is the current item and no company is; on a company page the group (if offered) is a plain item.
   const switcherLaneId = scope.kind === "lane" ? scope.laneId : "";

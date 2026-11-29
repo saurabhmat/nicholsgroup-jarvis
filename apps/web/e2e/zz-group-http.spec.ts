@@ -29,6 +29,13 @@ async function client(cookie?: string) {
 // Every group page answers 200 with an in-document redirect while streaming (the layout and page run inside Suspense), as `/` does.
 const redirectsTo = (html: string, to: string) => new RegExp(`NEXT_REDIRECT;replace;${to};|url=${to}["&]`).test(html);
 
+/** The position of `needle` in `html`, failing with a clear message (never a silent -1). */
+function positionOf(html: string, needle: string): number {
+  const i = html.indexOf(needle);
+  expect(i, `the page has no link ${needle}`).toBeGreaterThan(-1);
+  return i;
+}
+
 test("signed out: /group is not a 404 and goes to sign-in with the page to return to", async () => {
   const c = await client();
   const res = await c.get("/group");
@@ -60,10 +67,9 @@ test.describe("group on (E2E_GROUP_VIEW=1: GROUP_VIEW_NAME and ENABLED_LANES=NC,
   test("a member of two companies: the group is first in the list, /group renders its header, and no separate-plane company appears", async () => {
     const c = await client(await aal2Cookie(OWNER, KEY));
     const home = await (await c.get("/PKG")).text();
-    const list = home.indexOf('href="/group"');
-    expect(list).toBeGreaterThan(-1);
-    expect(list).toBeLessThan(home.indexOf('href="/NC"'));
-    expect(list).toBeLessThan(home.indexOf('href="/PKG"'));
+    const list = positionOf(home, 'href="/group"');
+    expect(list).toBeLessThan(positionOf(home, 'href="/NC"'));
+    expect(list).toBeLessThan(positionOf(home, 'href="/PKG"'));
     const group = await c.get("/group");
     expect(group.status()).toBe(200);
     const html = await group.text();
@@ -71,6 +77,8 @@ test.describe("group on (E2E_GROUP_VIEW=1: GROUP_VIEW_NAME and ENABLED_LANES=NC,
     expect(html).toContain('href="/group/contacts"');
     for (const hidden of ["Nichols Law", "/NL", "Ask Pub K", "/APK"]) expect(html, hidden).not.toContain(hidden);
     for (const path of ["/group/contacts", "/group/more"]) expect((await c.get(path)).status(), path).toBe(200);
+    // Only the group's own pages exist under /group: anything else is a real 404 from the proxy.
+    for (const path of ["/group/finance", "/group/inbox/x", "/group/settings", "/group/onboarding", "/group/contacts/x"]) expect((await c.get(path)).status(), path).toBe(404);
     await c.dispose();
   });
 
@@ -78,7 +86,9 @@ test.describe("group on (E2E_GROUP_VIEW=1: GROUP_VIEW_NAME and ENABLED_LANES=NC,
     const c = await client(await aal2Cookie("viewer@example.test", KEY));
     const html = await (await c.get("/group")).text();
     expect(redirectsTo(html, "/")).toBe(true);
-    expect(await (await c.get("/PKG")).text()).not.toContain('href="/group"');
+    const home = await (await c.get("/PKG")).text();
+    expect(home).not.toContain('href="/group"');
+    expect(home).not.toContain("Sample Group"); // the group's name appears nowhere for a person with one company
     await c.dispose();
   });
 });

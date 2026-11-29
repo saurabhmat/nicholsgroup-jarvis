@@ -10,7 +10,7 @@ const noop = () => undefined;
 
 function shell(over: Partial<Parameters<typeof AppShell>[0]> = {}) {
   return render(
-    <AppShell brand={BRAND} lanes={ONE} currentLaneId="PKG" pathname="/PKG" signOut={noop} {...over}>
+    <AppShell brand={BRAND} lanes={ONE} scope={{ kind: "lane", laneId: "PKG" }} pathname="/PKG" signOut={noop} {...over}>
       <h1>Content</h1>
     </AppShell>,
   );

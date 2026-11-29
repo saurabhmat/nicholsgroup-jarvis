@@ -18,7 +18,7 @@ const LANES = [
 describe("company Shell snapshot (taken before T-307)", () => {
   it("renders a company page", () => {
     const { container } = render(
-      <Shell brand={{ wordmark: "Brand", product: "Portal" }} lanes={LANES} currentLaneId="PKG" firstName="Sam" now={new Date("2026-11-30T15:00:00Z")} signOut={async () => undefined}>
+      <Shell brand={{ wordmark: "Brand", product: "Portal" }} lanes={LANES} scope={{ kind: "lane", laneId: "PKG" }} firstName="Sam" now={new Date("2026-11-30T15:00:00Z")} signOut={async () => undefined}>
         <h1>Content</h1>
       </Shell>,
     );
@@ -26,7 +26,7 @@ describe("company Shell snapshot (taken before T-307)", () => {
   });
   it("hides Messages: no Messages dot slot", () => {
     const { container } = render(
-      <Shell brand={{ wordmark: "Brand", product: "Portal" }} lanes={LANES} currentLaneId="APK" hiddenKeys={["messages", "finance"]} signOut={async () => undefined}>
+      <Shell brand={{ wordmark: "Brand", product: "Portal" }} lanes={LANES} scope={{ kind: "lane", laneId: "APK" }} hiddenKeys={["messages", "finance"]} signOut={async () => undefined}>
         <h1>Content</h1>
       </Shell>,
     );
