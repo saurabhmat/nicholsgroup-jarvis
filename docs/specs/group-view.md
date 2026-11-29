@@ -237,14 +237,14 @@ A small text chip with the company name from the lane record (`LaneSummary.name`
 
 **Reads:** per member with `laneGate(laneId).visible("finance")`, the two reads company Home makes (`loadFinance`, `apps/web/components/home-page.tsx:271-279`):
 - `homeFinanceFor(g, laneId)` (`apps/web/lib/home-finance.ts:235`);
-- `homeFinanceDetailFor(g, laneId)` (`apps/web/lib/home-finance-detail.ts:87`);
+- `homeFinanceDetailFor(g, laneId)` (`apps/web/lib/home-finance-detail.ts:87`); **as built (T-310, Nov 29, 2026): not called, because the table shows none of its figures; see `docs/plan-review.md`;**
 - with the same rule that an outage is shown only to a holder of that lane's finance view (`hasFinanceView`, `apps/web/lib/home-finance.ts:252`).
 
 **Shown:** a table with one row per company whose result is not `no_access` or `hidden`.
 - Columns: Cash (book balance), AR more than 30 days past due, P&L month to date (net).
 - Each cell uses that company's `financeCards(view)` text (`:155`): value, "As of …", caveats ("Excludes 2 unmapped accounts", "Excludes payroll accounts"), or the company's empty-state text ("Connect QuickBooks in Settings" linking to `/{lane}/settings`).
 - The company name links to `/{lane}/finance`.
-- Caption, always shown: **"By company. Not a group total. Only companies with finance in the portal are listed."** No company is named as missing, because a role without the finance view must not learn whether finance exists there.
+- Caption, always shown: **"By company. Not a group total. Only companies with finance in the portal are listed."** As built (T-308 review, Nov 29, 2026): the last sentence reads **"Only companies whose finance you can see are listed."** No company is named as missing, because a role without the finance view must not learn whether finance exists there.
 
 **No total row in version 1.** A group total would be computed somewhere other than one company's SQL, which rule 7 does not cover. It also cannot be computed in SQL without a function that takes several lanes, which G-2 forbids. Today only `PKG` has QuickBooks: `NC` is mail and calendar only (backlog D-50, T-265). So a "Nichols Group cash" figure would equal Pub K Group's alone, labelled as the group's, which misleads. A total also needs rules that do not exist yet:
 - one currency (the formatter assumes USD, `apps/web/lib/home-finance.ts:83`);
@@ -440,7 +440,7 @@ Version 1 (T-306 – T-311):
 11. Given a meeting with the same title and times in the `NC` and `PKG` calendars, when Today renders, then it is one row with both chips. Given two different overlapping meetings in `NC` and `PKG`, then each carries "Overlaps a {other company} meeting".
 12. Given "Next 7 days", then the header gives meetings per company and no total.
 13. Given saved summaries in both companies, when group Home renders, then two cards titled "{Company} summary" show with no Regenerate control, and no request to the briefing actions is made (network check in the end-to-end test).
-14. Given only `PKG` has QuickBooks, when group Home renders on desktop, then "Money by company" has one row (Pub K Group) with Cash labelled "book balance", "As of" per figure, the caption "By company. Not a group total. Only companies with finance in the portal are listed.", and no total row.
+14. Given only `PKG` has QuickBooks, when group Home renders on desktop, then "Money by company" has one row (Pub K Group) with Cash labelled "book balance", "As of" per figure, the caption "By company. Not a group total. Only companies whose finance you can see are listed." (as built; first written as "Only companies with finance in the portal are listed."), and no total row.
 15. Given a person without the finance view in `PKG`, then "Money by company" is not drawn and no text says finance exists.
 16. Given an attention row from `PKG`, when the person activates Open, then `/PKG/inbox/{messageId}` opens; given the person lost `PKG` membership meanwhile, then that page answers 404.
 17. Given `/group` is open and the person's `NC` membership is removed, when the 5-minute refresh runs, then the page redirects to `/` (one company left).
