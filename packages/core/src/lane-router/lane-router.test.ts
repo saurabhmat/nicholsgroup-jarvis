@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AuditError } from "../audit/index";
-import { createLaneRouter, LaneAccessError, type ClientFactory, type LaneClient } from "./index";
+import { createLaneRouter, LaneAccessError, toLaneSummary, type ClientFactory, type LaneClient } from "./index";
 
 type Row = { data_plane: string } | null;
 type Calls = { schema: string[]; from: string[]; eq: [string, unknown][]; rpc: [string, unknown][] };
@@ -143,6 +143,16 @@ describe("listLanes", () => {
   it("a failed query is an outage, not an empty list", async () => {
     const { f } = factory(listClient([], true) as never, fakeClient(null));
     await expect(createLaneRouter(f).listLanes(SESSION)).rejects.toThrow("lane list unavailable");
+  });
+});
+
+describe("toLaneSummary (the plane comes from the row)", () => {
+  it("keeps core as core and nl as nl", () => {
+    expect(toLaneSummary({ code: "AA", name: "Alpha Co", data_plane: "core" })).toEqual({ laneId: "AA", name: "Alpha Co", dataPlane: "core" });
+    expect(toLaneSummary({ code: "NL", name: "Other Co", data_plane: "nl" })).toEqual({ laneId: "NL", name: "Other Co", dataPlane: "nl" });
+  });
+  it("an unknown plane value fails closed as nl, never core", () => {
+    for (const v of ["", "CORE", "core ", "other", "core2"]) expect(toLaneSummary({ code: "AA", name: "Alpha Co", data_plane: v }).dataPlane, JSON.stringify(v)).toBe("nl");
   });
 });
 

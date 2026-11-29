@@ -93,8 +93,9 @@ const laneIdList = z
 
 /** The two optional variables of the "group" view. They are NOT part of the server schema above, on purpose: an invalid value must switch the option off, never stop the app for the companies (spec 15 item 9). */
 export const GROUP_VIEW_ENV_NAMES = ["GROUP_VIEW_NAME", "GROUP_VIEW_LANES"] as const;
-// Trimmed text (normalizeEnv trims), 1 - 40 characters: letters, digits, spaces and & . , ' - only. No control, bidi or other format character can match.
-const GROUP_VIEW_NAME_RULE = /^[\p{L}\p{N} &.,'-]{1,40}$/u;
+// Trimmed (normalizeEnv) and NFC-normalised text, 1 - 40 characters: Latin-script letters, digits, spaces and & . , ' - only. No control, bidi, format, combining or
+// other-script character (Cyrillic or Hangul look-alikes, the Hangul filler U+3164) can match.
+const GROUP_VIEW_NAME_RULE = /^[\p{Script=Latin}\p{Nd} &.,'-]{1,40}$/u;
 const GROUP_VIEW_LANE_RULE = /^[A-Z][A-Z0-9_]*$/;
 
 export type GroupViewSetting = {
@@ -114,7 +115,7 @@ export function parseGroupViewSetting(env: EnvRecord): GroupViewSetting {
   const clean = normalizeEnv(env);
   const invalid: string[] = [];
   let name: string | null = null;
-  const rawName = clean.GROUP_VIEW_NAME;
+  const rawName = clean.GROUP_VIEW_NAME?.normalize("NFC");
   if (rawName !== undefined) {
     if (GROUP_VIEW_NAME_RULE.test(rawName)) name = rawName;
     else invalid.push("GROUP_VIEW_NAME");

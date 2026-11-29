@@ -24,6 +24,15 @@ describe("parseGroupViewSetting", () => {
     expect(parseGroupViewSetting({ GROUP_VIEW_NAME: "x".repeat(40) }).name).toHaveLength(40);
   });
 
+  it("Latin letters only: a Cyrillic look-alike, the Hangul filler and other scripts are refused; a decomposed accented name is valid after NFC", () => {
+    expect(parseGroupViewSetting({ GROUP_VIEW_NAME: "S\u0430mple Group" }).name).toBeNull(); // Cyrillic a
+    expect(parseGroupViewSetting({ GROUP_VIEW_NAME: "Sample\u3164Group" }).name).toBeNull(); // Hangul filler
+    expect(parseGroupViewSetting({ GROUP_VIEW_NAME: "\u3164" }).invalid).toEqual(["GROUP_VIEW_NAME"]);
+    expect(parseGroupViewSetting({ GROUP_VIEW_NAME: "Sample \u0393roup" }).name).toBeNull(); // Greek capital gamma
+    expect(parseGroupViewSetting({ GROUP_VIEW_NAME: "Caf\u0065\u0301 Group" }).name).toBe("Caf\u00e9 Group"); // decomposed e + acute, stored NFC
+    expect(parseGroupViewSetting({ GROUP_VIEW_NAME: "Zo\u00eb & Co." }).name).toBe("Zo\u00eb & Co.");
+  });
+
   it("a malformed name is never used: the option is off and the variable NAME is reported", () => {
     const bad = ["x".repeat(41), "Group<script>", "Group‮evil", "Gro\u0000up", "Group\nTwo", "Group;", 'Group"', "Group/", "Group_", "Group​", "Group (x)", "Group:"];
     for (const v of bad) {
