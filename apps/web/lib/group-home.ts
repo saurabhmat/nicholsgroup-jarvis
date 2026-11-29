@@ -7,7 +7,7 @@
 // when its own check refused), logged with the lane id, the section and an error NAME only.
 import { AuthError, type Guards } from "@nichols/core/auth";
 import type { LaneSummary } from "@nichols/core/lanes";
-import { waitingCount } from "./approvals";
+import { waitingCount } from "./approvals-count";
 import { briefingFor, latestBriefing, withSummaryApplied, type BriefingView, type MailSection, type SavedBriefingView } from "./briefing";
 import { firstNameFor } from "./first-name";
 import { hasFinanceView, homeFinanceFor, type HomeFinanceView } from "./home-finance";
