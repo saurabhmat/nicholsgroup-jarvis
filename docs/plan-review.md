@@ -2326,3 +2326,22 @@ Asked by Saurabh on Nov 29, 2026: Public Sans (body, 300 to 700), Newsreader (he
 - PR #78 (T-303, fonts) merged by Saurabh (seen on `origin/main`, `c31edf8`). He wrote "its done": whether the Vercel preview build succeeded and how the fonts look on a screen was not said; a merged and deployed build with the three fonts is the evidence that the font fetch works, and the agent has not seen it.
 - "actions from Nov 27 was also done": H-088 closed on his word; H-089 kept open for the live observation of the cash history (the Balance Sheet request and row shape were never tried against Intuit). Nothing was pasted, so parts 38 and 39 and the enable SQL are recorded as reported, not as checked.
 
+## T-304: menus close by themselves (one review, Nov 29, 2026)
+
+Reported by Saurabh with a screenshot: the company list stayed open over the side menu after a company was chosen. Cause: a native `<details>` in a layout that stays mounted across client navigation. Fix: `details[data-menu]` (the company list, the calendar's floating event panels) is closed by one set of document listeners mounted in the shell (`apps/web/lib/menu-dismiss.ts`). Built by the lead.
+
+- **Review (correctness and security in one, browser-side only): no BLOCKER or HIGH.** MEDIUM, fixed: a link that opens a new tab (the calendar's Join link, Ctrl / Cmd click) closed its panel although the person stayed on the page. LOW, fixed: Escape during text composition; tests for every listener after removal, for the mounted component, and that the shell mounts it. The reviewer looked for other floating menus (`<details>`, `aria-expanded`, popovers): none is missed; the rest are in-flow sections that are meant to stay open.
+- **Accepted:** a press on the page scrollbar or a touch that starts a scroll closes an open menu; a programmatic focus elsewhere closes it; content inside an iframe would not (the app has none).
+- **Not verified:** nothing was tried in a real browser; the iPhone Safari event order (no focus on tap, so the click rule does the closing) is reasoned.
+- "Clicking through is very smooth across the app" was taken as this closing behaviour; navigation speed itself was T-276 and was not measured again.
+
+## Nichols Group combined view: plan (Nov 29, 2026)
+
+Asked by Saurabh on Nov 29 (backlog Phase B14). This reopens the earlier line above, "All companies (owner) comes after the pilot". Spec `docs/specs/group-view.md` by the planner; tasks T-306 – T-317; H-090 (set the name in Vercel Production; the option is off until then), D-72 (a group money total: Robert; default none), D-73 (one combined AI summary: Robert; default each company's own).
+
+Design in one paragraph: `/group` is a way of looking, never a permission. Its companies come from the person's own allowed-lane list for the request; every read is the existing per-company loader with that company's id, merged in pure functions in the app; group code makes no database call of its own (a scan test enforces it, because `NC` and `PKG` share one database and a query without a lane filter would return both). Nichols Law is excluded by its data plane, not by its code. No table, SQL function, job, cache key or AI call takes "group". Version 1 writes nothing and never starts an AI run.
+
+Found by the planner in the code: `/group` would be a 404 today (the proxy treats every unknown first segment as a lane): `"group"` joins the reserved segments; a lane code is upper case by a database check, so no collision is possible. The shell builds every link from one lane id and needs a scope. With the default "every company the person can open", the Personal lane would appear under the group's name once it is enabled: `GROUP_VIEW_LANES` exists to narrow it, and H-090 says to set it before that lane is switched on. `lane_policies.cross_lane_summary_allowed` exists and nothing reads it (relevant to D-73).
+
+Version 1 (T-306 – T-311) set to approved on Saurabh's request; T-312 – T-317 stay proposed.
+
