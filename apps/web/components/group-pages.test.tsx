@@ -14,7 +14,7 @@ const greetingProps = vi.fn();
 vi.mock("@/components/group-greeting", async (importActual) => {
   const actual = await importActual<typeof import("@/components/group-greeting")>();
   // The page renders the greeting behind Suspense (an async server component); here a stub records what it was given. The real one is tested below.
-  return { ...actual, GroupGreeting: (p: { laneId?: string }) => (greetingProps(p), <span data-testid="greeting">Good morning, Sam</span>) };
+  return { ...actual, GroupGreeting: (p: { members?: { laneId: string }[] }) => (greetingProps(p), <span data-testid="greeting">Good morning, Sam</span>) };
 });
 vi.mock("@/components/home-auto-refresh", () => ({ HomeAutoRefresh: () => <span data-testid="auto-refresh" /> }));
 vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => <span data-testid="theme" /> }));
@@ -45,10 +45,10 @@ describe("group Home (header only)", () => {
     expect(loadGroup).toHaveBeenCalled(); // the page re-checks access itself
   });
 
-  it("gives the greeting the FIRST member's lane id only (a verified member from loadGroup)", async () => {
+  it("gives the greeting the group's members (it reads through the first one only)", async () => {
     const { default: Page } = await import("../app/group/page");
     render(await Page());
-    expect(greetingProps).toHaveBeenCalledWith(expect.objectContaining({ laneId: "AA" }));
+    expect(greetingProps).toHaveBeenCalledWith(expect.objectContaining({ members: [AA, BB] }));
   });
 
   it("a refused group (loadGroup redirects) renders nothing", async () => {
@@ -62,21 +62,22 @@ describe("GroupGreeting", () => {
   const NOW = new Date("2026-11-30T15:00:00Z");
   it("draws the first name in the italic accent element, as company Home does, read through the first member's lane", async () => {
     const { GroupGreeting } = await vi.importActual<typeof import("@/components/group-greeting")>("@/components/group-greeting");
-    const { container } = render(await GroupGreeting({ laneId: "AA", now: NOW }));
+    const { container } = render(await GroupGreeting({ members: [AA, BB], now: NOW }));
     const em = container.querySelector('em[data-slot="accent"]');
     expect(em?.textContent).toBe("Sam");
     expect(em?.className).toContain("italic");
     expect(container.textContent).toBe("Good morning, Sam");
+    expect(firstNameFor).toHaveBeenCalledTimes(1);
     expect(firstNameFor).toHaveBeenCalledWith({ marker: "guards" }, "AA");
   });
   it("no name readable, or no member: just the greeting, no accent element", async () => {
     const { GroupGreeting } = await vi.importActual<typeof import("@/components/group-greeting")>("@/components/group-greeting");
     firstNameFor.mockResolvedValue(undefined);
-    const a = render(await GroupGreeting({ laneId: "AA", now: NOW }));
+    const a = render(await GroupGreeting({ members: [AA, BB], now: NOW }));
     expect(a.container.textContent).toBe("Good morning");
     expect(a.container.querySelector("em")).toBeNull();
     a.unmount();
-    const b = render(await GroupGreeting({ laneId: undefined, now: NOW }));
+    const b = render(await GroupGreeting({ members: [], now: NOW }));
     expect(b.container.textContent).toBe("Good morning");
   });
 });

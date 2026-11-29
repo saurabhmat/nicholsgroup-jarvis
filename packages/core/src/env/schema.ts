@@ -93,9 +93,12 @@ const laneIdList = z
 
 /** The two optional variables of the "group" view. They are NOT part of the server schema above, on purpose: an invalid value must switch the option off, never stop the app for the companies (spec 15 item 9). */
 export const GROUP_VIEW_ENV_NAMES = ["GROUP_VIEW_NAME", "GROUP_VIEW_LANES"] as const;
-// Trimmed (normalizeEnv) and NFC-normalised text, 1 - 40 characters: Latin-script letters, digits, spaces and & . , ' - only. No control, bidi, format, combining or
-// other-script character (Cyrillic or Hangul look-alikes, the Hangul filler U+3164) can match.
-const GROUP_VIEW_NAME_RULE = /^[\p{Script=Latin}\p{Nd} &.,'-]{1,40}$/u;
+// Trimmed (normalizeEnv) and NFKC-normalised text (so a fullwidth letter or digit folds to its ASCII form and is then checked as that), 1 - 40 characters: Latin-script
+// letters (not modifier letters), ASCII digits, spaces and & . , ' - only, with at least one Latin letter. No control, bidi, format, combining, other-script or
+// other-numeral character (Cyrillic or Hangul look-alikes, the Hangul filler U+3164, Arabic-Indic digits) and no punctuation-only name can match.
+const LATIN_LETTER = String.raw`(?=\p{L})(?!\p{Lm})\p{Script=Latin}`;
+const GROUP_VIEW_NAME_RULE = new RegExp(String.raw`^(?:${LATIN_LETTER}|[0-9 &.,'-]){1,40}$`, "u");
+const GROUP_VIEW_NAME_HAS_LETTER = new RegExp(LATIN_LETTER, "u");
 const GROUP_VIEW_LANE_RULE = /^[A-Z][A-Z0-9_]*$/;
 
 export type GroupViewSetting = {
@@ -115,9 +118,9 @@ export function parseGroupViewSetting(env: EnvRecord): GroupViewSetting {
   const clean = normalizeEnv(env);
   const invalid: string[] = [];
   let name: string | null = null;
-  const rawName = clean.GROUP_VIEW_NAME?.normalize("NFC");
+  const rawName = clean.GROUP_VIEW_NAME?.normalize("NFKC");
   if (rawName !== undefined) {
-    if (GROUP_VIEW_NAME_RULE.test(rawName)) name = rawName;
+    if (GROUP_VIEW_NAME_RULE.test(rawName) && GROUP_VIEW_NAME_HAS_LETTER.test(rawName)) name = rawName;
     else invalid.push("GROUP_VIEW_NAME");
   }
   let lanes: string[] | null = null;
