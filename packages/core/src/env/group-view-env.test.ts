@@ -38,6 +38,19 @@ describe("parseGroupViewSetting", () => {
     expect(parseGroupViewSetting({ GROUP_VIEW_NAME: "Group \uFB03" }).name).toBe("Group ffi"); // a ligature expands to Latin letters
   });
 
+  it("runs of spaces collapse to one; only ASCII letters and the accented letters of Latin-1 Supplement and Latin Extended-A are letters", () => {
+    expect(parseGroupViewSetting({ GROUP_VIEW_NAME: "Sample    Group  &   Co" }).name).toBe("Sample Group & Co");
+    expect(parseGroupViewSetting({ GROUP_VIEW_NAME: "Zo\u00eb \u0141\u00f3d\u017a \u00c5ngstr\u00f6m" }).name).toBe("Zo\u00eb \u0141\u00f3d\u017a \u00c5ngstr\u00f6m"); // Latin-1 and Extended-A accents are accepted
+    for (const v of ["Sample \u1D00roup", "Sample \u01C0roup", "Sample \u0131roup", "Sample \u0251roup", "Sample \u00D7 Group", "Sample \u00F7 Group", "Sample \u0180roup", "Sample\tGroup", "Sample\u00A0\u00A0Group"]) {
+      // small capital, U+01C0 (a click), dotless i, Latin alpha, the multiplication and division signs, Latin Extended-B, a tab: all refused (a no-break space folds to a space under NFKC and is accepted below)
+      const name = parseGroupViewSetting({ GROUP_VIEW_NAME: v }).name;
+      if (v === "Sample\u00A0\u00A0Group") expect(name).toBe("Sample Group");
+      else expect(name, JSON.stringify(v)).toBeNull();
+    }
+    expect(parseGroupViewSetting({ GROUP_VIEW_NAME: "x".repeat(41) }).name).toBeNull();
+    expect(parseGroupViewSetting({ GROUP_VIEW_NAME: `${"a ".repeat(30)}b` }).name).toBeNull(); // the length rule is checked after the collapse
+  });
+
   it("a modifier letter, an Arabic-Indic digit and a punctuation-only or digit-only name are refused", () => {
     for (const v of ["Sample \u02C6Group", "Sample\uA788", "Group \u0663", "\u0661\u0662", "& . , ' -", "...", "1 2 3", "  - "]) {
       expect(parseGroupViewSetting({ GROUP_VIEW_NAME: v }), JSON.stringify(v)).toEqual({ name: null, lanes: null, invalid: v.trim() === "" ? [] : ["GROUP_VIEW_NAME"] });

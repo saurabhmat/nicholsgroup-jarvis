@@ -93,10 +93,10 @@ const laneIdList = z
 
 /** The two optional variables of the "group" view. They are NOT part of the server schema above, on purpose: an invalid value must switch the option off, never stop the app for the companies (spec 15 item 9). */
 export const GROUP_VIEW_ENV_NAMES = ["GROUP_VIEW_NAME", "GROUP_VIEW_LANES"] as const;
-// Trimmed (normalizeEnv) and NFKC-normalised text (so a fullwidth letter or digit folds to its ASCII form and is then checked as that), 1 - 40 characters: Latin-script
-// letters (not modifier letters), ASCII digits, spaces and & . , ' - only, with at least one Latin letter. No control, bidi, format, combining, other-script or
-// other-numeral character (Cyrillic or Hangul look-alikes, the Hangul filler U+3164, Arabic-Indic digits) and no punctuation-only name can match.
-const LATIN_LETTER = String.raw`(?=\p{L})(?!\p{Lm})\p{Script=Latin}`;
+// Trimmed (normalizeEnv), NFKC-normalised (so a fullwidth letter or digit folds to its ASCII form and is then checked as that) and with runs of spaces collapsed to one, 1 - 40 characters:
+// ASCII letters and the accented letters of Latin-1 Supplement and Latin Extended-A only (so small capitals, U+01C0, Latin alpha, the dotless i and modifier letters are refused), ASCII digits,
+// spaces and & . , ' - only, with at least one letter. No control, bidi, format, combining, other-script or other-numeral character and no punctuation-only name can match.
+const LATIN_LETTER = String.raw`[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF\u0100-\u0130\u0132-\u017F]`;
 const GROUP_VIEW_NAME_RULE = new RegExp(String.raw`^(?:${LATIN_LETTER}|[0-9 &.,'-]){1,40}$`, "u");
 const GROUP_VIEW_NAME_HAS_LETTER = new RegExp(LATIN_LETTER, "u");
 const GROUP_VIEW_LANE_RULE = /^[A-Z][A-Z0-9_]*$/;
@@ -118,7 +118,7 @@ export function parseGroupViewSetting(env: EnvRecord): GroupViewSetting {
   const clean = normalizeEnv(env);
   const invalid: string[] = [];
   let name: string | null = null;
-  const rawName = clean.GROUP_VIEW_NAME?.normalize("NFKC");
+  const rawName = clean.GROUP_VIEW_NAME?.normalize("NFKC").replace(/ {2,}/g, " ");
   if (rawName !== undefined) {
     if (GROUP_VIEW_NAME_RULE.test(rawName) && GROUP_VIEW_NAME_HAS_LETTER.test(rawName)) name = rawName;
     else invalid.push("GROUP_VIEW_NAME");
