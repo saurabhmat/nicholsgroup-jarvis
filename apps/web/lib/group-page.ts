@@ -11,7 +11,8 @@ import { guards } from "./guards";
 import { groupLanes } from "./group-lanes";
 import { readGroupSetting } from "./group-setting";
 
-export type LoadedGroup = { name: string; members: LaneSummary[]; /** Every company the person may open (the switcher's list). */ lanes: LaneSummary[]; /** The verified session's user id. */ userId: string };
+/** Frozen through and through (the object, both lists and every entry): what the access check answered cannot be changed afterwards, by type or at run time. */
+export type LoadedGroup = Readonly<{ name: string; members: readonly Readonly<LaneSummary>[]; /** Every company the person may open (the switcher's list). */ lanes: readonly Readonly<LaneSummary>[]; /** The verified session's user id. */ userId: string }>;
 
 // The objects `loadGroup()` returned, and nothing else. Module-private on purpose: there is no exported way to add to it, so a group reader that checks `isLoadedGroup` can only be given
 // the result of the access check (never a hand-built `{ members }`, a spread copy or `group.lanes`).
@@ -39,7 +40,10 @@ export const loadGroup = cache(async (): Promise<LoadedGroup> => {
   }
   const group = groupLanes(lanes, readGroupSetting());
   if (!group) redirect("/"); // option off, or fewer than two companies
-  const loaded: LoadedGroup = { name: group.name, members: group.members, lanes, userId };
+  // Frozen copies: a reader checks the object and then reads its members, so the object, its lists and their entries must not be changeable after the check
+  // (`members = lanes`, `members.push(...)`, `Object.assign`, `defineProperty` all throw on a frozen object in module code).
+  const frozenList = (list: readonly LaneSummary[]) => Object.freeze(list.map((l) => Object.freeze({ ...l })));
+  const loaded: LoadedGroup = Object.freeze({ name: group.name, members: frozenList(group.members), lanes: frozenList(lanes), userId });
   LOADED.add(loaded);
   return loaded;
 });

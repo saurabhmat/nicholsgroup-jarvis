@@ -441,6 +441,32 @@ describe("loadGroup's result is the only thing the public readers accept", () =>
     expect(Object.values(calls).flat()).toEqual([]);
   });
 
+  it("the loaded group cannot be changed after the check: the object, both lists and every entry are frozen, each way of changing it throws, and the readers still read only its members", async () => {
+    const { deps, calls } = fakeDeps();
+    const g = await loadedGroup(deps);
+    const open = g as unknown as { members: { laneId: string; name: string }[]; lanes: { laneId: string; name: string }[]; name: string };
+    expect([g, g.members, g.lanes, ...g.members, ...g.lanes].every((x) => Object.isFrozen(x))).toBe(true);
+    expect(g.lanes.map((l) => l.laneId)).toContain("CC"); // the wider list holds a company outside the group
+    const changes: [string, () => unknown][] = [
+      ["members = lanes", () => (open.members = open.lanes)],
+      ["members.push", () => open.members.push({ laneId: "CC", name: "x" })],
+      ["members.splice", () => open.members.splice(0, 1, ...open.lanes)],
+      ["members[0] =", () => (open.members[0] = { laneId: "CC", name: "x" })],
+      ["members[0].laneId =", () => ((open.members[0] as { laneId: string }).laneId = "CC")],
+      ["Object.assign", () => Object.assign(open, { members: open.lanes })],
+      ["defineProperty", () => Object.defineProperty(open, "members", { get: () => open.lanes })],
+      ["name =", () => (open.name = "x")],
+    ];
+    for (const [what, change] of changes) expect(change, what).toThrow(TypeError);
+    expect(g.members.map((m) => m.laneId)).toEqual(["AA", "BB"]);
+    await settled(readFinance(g));
+    await settled(readApprovals(g));
+    expect(isLoadedGroup(g)).toBe(true);
+    const laneArgs = Object.values(calls).flat(2).filter((a): a is string => typeof a === "string" && /^[A-Z]{1,8}$/.test(a));
+    expect(laneArgs.length).toBeGreaterThan(0);
+    expect(new Set(laneArgs)).toEqual(new Set(["AA", "BB"])); // every loader was asked for the two members only, never the third company
+  });
+
   it("the refusal names no company", async () => {
     const { deps } = fakeDeps();
     await loadedGroup(deps);
