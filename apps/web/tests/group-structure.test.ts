@@ -113,8 +113,7 @@ const COMPANY_OPENERS = /\b(requireLane|requireRole|getLaneClient|getLaneJobClie
 function consoleCalls(code: string): string[] {
   const out: string[] = [];
   const re = /\bconsole\s*\.\s*\w+\s*\(/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(code))) {
+  while (re.exec(code) !== null) {
     let depth = 1;
     let i = re.lastIndex;
     let quote = "";
