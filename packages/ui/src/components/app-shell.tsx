@@ -1,15 +1,26 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
-import { activeKey, laneHref, menuKeyFor, MOBILE_TABS, NAV_ITEMS, navItem, pageHeading, SIDE_MENU, type NavKey } from "../lib/nav";
+import { activeKeyFor, GROUP_BASE, menuKeyFor, MOBILE_TABS, NAV_ITEMS, navItem, pageHeading, scopeHref, SIDE_MENU, type NavKey, type NavScope } from "../lib/nav";
 import { TabIcon } from "./tab-icon";
-import { LaneSwitcher, type ShellLane, type ShellLink } from "./lane-switcher";
+import { LaneSwitcher, type ShellGroupEntry, type ShellLane, type ShellLink } from "./lane-switcher";
 
 export type ShellBrand = { wordmark: string; product: string };
+
+/** The line under the group's side menu: what the group view does not have. */
+export const GROUP_MENU_NOTE = "Settings, approvals and the assistant are in each company.";
 
 export type AppShellProps = {
   brand: ShellBrand;
   lanes: readonly ShellLane[];
-  currentLaneId: string;
+  /**
+   * What the navigation points at (T-307): `{ kind: "lane"; laneId }` (a company page, behaves exactly as before) or `{ kind: "group"; name; pages }` (the combined view: only those pages
+   * in the side menu and the tabs, no company is current). Absent: `{ kind: "lane", laneId: currentLaneId }`.
+   */
+  scope?: NavScope;
+  /** The current company, when `scope` is not given. Ignored in the group scope. */
+  currentLaneId?: string;
+  /** The group item for the company list on a COMPANY page (first in the list, T-307). Ignored in the group scope, where the list gets the group from `scope`. Absent: no group item. */
+  group?: Omit<ShellGroupEntry, "current">;
   /** Current URL path, for the selected menu entry. */
   pathname: string;
   /** Entries the company does not use (T-265: a mail-only company has no Finance or Tasks). Home and Settings cannot be hidden. */
@@ -48,9 +59,16 @@ function Star({ className }: { className?: string }) {
  * selected while one of them is open.
  * Light theme, colours from the T-022 tokens only.
  */
-export function AppShell({ brand, lanes, currentLaneId, pathname, hiddenKeys, firstName, now, signOut, menuExtra, navAccessory, Link = DefaultLink, children }: AppShellProps) {
+export function AppShell({ brand, lanes, scope: scopeProp, currentLaneId = "", group: groupProp, pathname, hiddenKeys, firstName, now, signOut, menuExtra, navAccessory, Link = DefaultLink, children }: AppShellProps) {
+  const scope: NavScope = scopeProp ?? { kind: "lane", laneId: currentLaneId };
+  const inGroup = scope.kind === "group";
+  // The company list: in the group scope the group is the current item and no company is; on a company page the group (if offered) is a plain item.
+  const switcherLaneId = scope.kind === "lane" ? scope.laneId : "";
+  const switcherGroup: ShellGroupEntry | undefined = scope.kind === "group" ? { name: scope.name, href: GROUP_BASE, current: true, pages: scope.pages.map((k) => navItem(k).segment) } : groupProp ? { ...groupProp, current: false } : undefined;
   const hidden = new Set<NavKey>((hiddenKeys ?? []).filter((k) => k !== "home" && k !== "settings"));
-  const active = activeKey(currentLaneId, pathname);
+  const active = activeKeyFor(scope, pathname);
+  // The group has only some pages; a company has all of them.
+  const shown = (key: NavKey) => !hidden.has(key) && (scope.kind === "lane" || scope.pages.includes(key));
   const menuActive = menuKeyFor(active);
   const heading = pageHeading(active, firstName, now);
   const segment = NAV_ITEMS.find((i) => i.key === active)?.segment ?? "";
@@ -74,15 +92,15 @@ export function AppShell({ brand, lanes, currentLaneId, pathname, hiddenKeys, fi
           </p>
           <p data-slot="brand-product" className="break-words text-xs leading-snug text-sidebar-section">{brand.product}</p>
         </div>
-        <LaneSwitcher lanes={lanes} currentLaneId={currentLaneId} segment={segment} Link={Link} />
+        <LaneSwitcher lanes={lanes} currentLaneId={switcherLaneId} segment={segment} Link={Link} {...(switcherGroup ? { group: switcherGroup } : {})} />
         <nav aria-label="Main" className="flex flex-1 flex-col gap-1">
-          {SIDE_MENU.filter((key) => !hidden.has(key)).map((key) => {
+          {SIDE_MENU.filter(shown).map((key) => {
             const item = navItem(key);
             const selected = key === menuActive;
             return (
               <Link
                 key={key}
-                href={laneHref(currentLaneId, item.segment)}
+                href={scopeHref(scope, item.segment)}
                 aria-current={selected ? "page" : undefined}
                 className={cn(
                   "flex items-center gap-2 rounded-control border-l-[3px] px-3 py-2 text-sm hover:bg-sidebar-switcher",
@@ -95,6 +113,7 @@ export function AppShell({ brand, lanes, currentLaneId, pathname, hiddenKeys, fi
             );
           })}
         </nav>
+        {inGroup ? <p data-slot="group-menu-note" className="text-xs leading-snug text-sidebar-section">{GROUP_MENU_NOTE}</p> : null}
         {menuExtra}
         <form action={signOut}>
           <button
@@ -108,7 +127,7 @@ export function AppShell({ brand, lanes, currentLaneId, pathname, hiddenKeys, fi
 
       {/* iPhone header band */}
       <header data-slot="mobile-header" className="flex flex-col gap-3 bg-sidebar px-4 pb-4 pt-3 text-sidebar-foreground md:hidden">
-        <LaneSwitcher lanes={lanes} currentLaneId={currentLaneId} segment={segment} Link={Link} chip />
+        <LaneSwitcher lanes={lanes} currentLaneId={switcherLaneId} segment={segment} Link={Link} chip {...(switcherGroup ? { group: switcherGroup } : {})} />
         {/* Visual title only: the page's own h1 stays in the accessibility tree. */}
         <p aria-hidden="true" data-slot="mobile-title" className="font-heading text-2xl font-semibold text-sidebar-strong">
           {heading.lead}
@@ -131,12 +150,12 @@ export function AppShell({ brand, lanes, currentLaneId, pathname, hiddenKeys, fi
         data-slot="tab-bar"
         className="fixed inset-x-0 bottom-0 z-10 flex border-t border-border bg-card pb-[env(safe-area-inset-bottom)] md:hidden"
       >
-        {MOBILE_TABS.filter((tab) => tab.key === "more" || !hidden.has(tab.key)).map((tab) => {
+        {MOBILE_TABS.filter((tab) => tab.key === "more" || shown(tab.key)).map((tab) => {
           const selected = active === tab.key || (active !== null && active !== "more" && tab.covers.includes(active)) || (tab.key === "more" && active === "more");
           return (
             <Link
               key={tab.key}
-              href={laneHref(currentLaneId, tab.segment)}
+              href={scopeHref(scope, tab.segment)}
               aria-current={selected ? "page" : undefined}
               className={cn(
                 "relative flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 border-t-[3px] py-2 text-xs",

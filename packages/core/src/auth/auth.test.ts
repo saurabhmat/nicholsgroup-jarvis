@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { LaneAccessError, type LaneClient } from "../lane-router/index";
+import { LANE_ID, LaneAccessError, type LaneClient } from "../lane-router/index";
 import { AuthError, authErrorResponse, createGuards, laneSegment, laneVerdict, totpVerifiedAt, type VerifiedSession } from "./index";
 
 const SESSION: VerifiedSession = { userId: "00000000-0000-4000-8000-000000000001", accessToken: "tok", aal: "aal2", mfaVerifiedAt: 1_000_000 };
@@ -173,8 +173,9 @@ describe("listLanes", () => {
   const getLaneClient = vi.fn();
 
   it("passes the verified session to the router and returns its lanes", async () => {
-    const listLanes = vi.fn(async () => [{ laneId: "PKG", name: "Pub K Group" }]);
-    expect(await createGuards(async () => SESSION, { getLaneClient, listLanes }).listLanes()).toEqual([{ laneId: "PKG", name: "Pub K Group" }]);
+    const lanes = [{ laneId: "PKG", name: "Pub K Group", dataPlane: "core" as const }];
+    const listLanes = vi.fn(async () => lanes);
+    expect(await createGuards(async () => SESSION, { getLaneClient, listLanes }).listLanes()).toEqual(lanes);
     expect(listLanes).toHaveBeenCalledWith(SESSION);
   });
 
@@ -203,6 +204,14 @@ describe("laneSegment and laneVerdict (lane in the URL)", () => {
     expect(laneSegment("/PKG;--")).toBe("PKG;--"); // not canonical: refused
     for (const p of ["/robots.txt", "/sitemap.xml", "/.well-known/x", "/manifest.webmanifest", "/PKG.txt", "/%2Ewell-known/x"]) expect(laneSegment(p)).toBeNull();
     for (const p of ["/", "", "/sign-in", "/sign-in/verify", "/mfa", "/auth/confirm", "/api/lanes/PKG"]) expect(laneSegment(p)).toBeNull();
+  });
+
+  it("T-306: the reserved segment `group` is not a lane (the proxy does no lane check for it), and can never be a lane code", () => {
+    expect(laneSegment("/group")).toBeNull();
+    expect(laneSegment("/group/more")).toBeNull();
+    expect(laneSegment("/group/")).toBeNull();
+    expect(LANE_ID.test("group")).toBe(false);
+    expect(laneSegment("/GROUP")).toBe("GROUP"); // upper case is lane-shaped: refused by the lane check (404), no clash
   });
 
   it("denies only a definite refusal; everything else is left to the page", async () => {

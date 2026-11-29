@@ -66,6 +66,31 @@ describe("proxy lane check", () => {
   });
 });
 
+describe("proxy group view (T-306: `group` is a reserved segment, not a lane)", () => {
+  it.each(["/group", "/group/", "/group/more", "/group/contacts", "/group?x=1"])("passes %s through (200) and never asks for a lane verdict", async (path) => {
+    const res = await get(path);
+    expect(res.status).toBe(200);
+    expect(laneVerdict).not.toHaveBeenCalled();
+  });
+
+  it("a denied-lane verdict can never turn /group into a 404 (the verdict is not even called)", async () => {
+    laneVerdict.mockResolvedValue("denied");
+    expect((await get("/group")).status).toBe(200);
+  });
+
+  it("still sends signed-out visitors to /sign-in?next=/group and AAL1 sessions to /mfa", async () => {
+    refreshSession.mockResolvedValue({ signedIn: false, aal: null });
+    expect((await get("/group")).headers.get("location")).toContain("/sign-in?next=%2Fgroup");
+    refreshSession.mockResolvedValue({ signedIn: true, aal: "aal1" });
+    expect((await get("/group")).headers.get("location")).toContain("/mfa?next=%2Fgroup");
+  });
+
+  it("/GROUP is lane-shaped and still checked as a lane (404 for a lane that does not exist)", async () => {
+    laneVerdict.mockResolvedValue("denied");
+    expect((await get("/GROUP")).status).toBe(404);
+  });
+});
+
 describe("proxy onboarding check (H-042: a real 404 before streaming)", () => {
   it.each(["/PKG/onboarding", "/PKG/onboarding?step=A-1", "/PKG/onboarding/", "/PKG/%6Fnboarding"])("answers 404 for %s when the user lacks the owner role or brain view", async (path) => {
     onboardingVerdict.mockResolvedValue("denied");

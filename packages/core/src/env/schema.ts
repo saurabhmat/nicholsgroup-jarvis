@@ -89,6 +89,47 @@ const laneIdList = z
   ])
   .pipe(z.array(z.string().regex(/^[A-Z][A-Z0-9_]*$/, "lane ids are upper-case")).min(1));
 
+// ---------------------------------------------------------------- group view setting (T-306, docs/specs/group-view.md 6.2)
+
+/** The two optional variables of the "group" view. They are NOT part of the server schema above, on purpose: an invalid value must switch the option off, never stop the app for the companies (spec 15 item 9). */
+export const GROUP_VIEW_ENV_NAMES = ["GROUP_VIEW_NAME", "GROUP_VIEW_LANES"] as const;
+// Trimmed text (normalizeEnv trims), 1 - 40 characters: letters, digits, spaces and & . , ' - only. No control, bidi or other format character can match.
+const GROUP_VIEW_NAME_RULE = /^[\p{L}\p{N} &.,'-]{1,40}$/u;
+const GROUP_VIEW_LANE_RULE = /^[A-Z][A-Z0-9_]*$/;
+
+export type GroupViewSetting = {
+  /** The group's display name, or null: the option is off (unset or invalid). */
+  name: string | null;
+  /** The configured company codes (the ENABLED_LANES format), or null (unset: every group-eligible company the person can open). */
+  lanes: string[] | null;
+  /** Names (never values) of the variables that were set but not valid and so were ignored. */
+  invalid: string[];
+};
+
+/**
+ * Reads the group view setting from `env`. Never throws and never returns a malformed value. Fail closed: a malformed name, or a malformed company list
+ * (a list can only narrow, so a bad one must not silently mean "everything"), gives `name: null` (option off). A blank value counts as unset.
+ */
+export function parseGroupViewSetting(env: EnvRecord): GroupViewSetting {
+  const clean = normalizeEnv(env);
+  const invalid: string[] = [];
+  let name: string | null = null;
+  const rawName = clean.GROUP_VIEW_NAME;
+  if (rawName !== undefined) {
+    if (GROUP_VIEW_NAME_RULE.test(rawName)) name = rawName;
+    else invalid.push("GROUP_VIEW_NAME");
+  }
+  let lanes: string[] | null = null;
+  const rawLanes = clean.GROUP_VIEW_LANES;
+  if (rawLanes !== undefined) {
+    const list = [...new Set(rawLanes.split(",").map((x) => x.trim()).filter((x) => x.length > 0))];
+    if (list.length > 0 && list.every((x) => GROUP_VIEW_LANE_RULE.test(x))) lanes = list;
+    else invalid.push("GROUP_VIEW_LANES");
+  }
+  if (invalid.includes("GROUP_VIEW_LANES")) name = null;
+  return { name, lanes, invalid };
+}
+
 /** Required in every environment; on a PR Preview (APP_ENV=preview) the Supabase variables are all or none. */
 export const serverCoreShape = {
   APP_ENV: z.enum(["local", "preview", "staging", "production"]),
@@ -216,6 +257,7 @@ export type ServerEnvWithSecrets = z.infer<typeof serverEnvPreviewSchema>;
 export type ServerEnv = Omit<ServerEnvWithSecrets, "SUPABASE_SECRET_KEY" | "SUPABASE_NL_SECRET_KEY">;
 export const SERVER_ONLY_ENV_NAMES = [
   ...Object.keys(serverCoreShape),
+  ...GROUP_VIEW_ENV_NAMES,
   ...Object.keys(anthropicShape),
   ...Object.keys(inngestShape),
 ];

@@ -97,11 +97,45 @@ export function laneHref(laneId: string, segment = ""): string {
   return segment === "" ? `/${laneId}` : `/${laneId}/${segment}`;
 }
 
-/** The module key of a path inside a lane (`/PKG/finance/x` → "finance"; `/PKG` → "home"; `/PKG/more` → "more"). */
-export function activeKey(laneId: string, pathname: string): NavKey | "more" | null {
-  const prefix = `/${laneId}`;
-  if (pathname !== prefix && !pathname.startsWith(`${prefix}/`)) return null;
-  const segment = pathname.slice(prefix.length).split("/")[1] ?? "";
+/**
+ * The module key of a path under `base` (`/PKG`, or `/group`): `/PKG/finance/x` → "finance"; `/PKG` → "home"; `/PKG/more` → "more". Null for a path outside `base`
+ * (the match is on whole segments: `/PKGX` is not under `/PKG`) or an unknown page.
+ */
+export function activeKeyIn(base: string, pathname: string): NavKey | "more" | null {
+  if (pathname !== base && !pathname.startsWith(`${base}/`)) return null;
+  const segment = pathname.slice(base.length).split("/")[1] ?? "";
   if (segment === "more") return "more";
   return NAV_ITEMS.find((i) => i.segment === segment)?.key ?? null;
+}
+
+/** The module key of a path inside a lane (`/PKG/finance/x` → "finance"; `/PKG` → "home"; `/PKG/more` → "more"). */
+export function activeKey(laneId: string, pathname: string): NavKey | "more" | null {
+  return activeKeyIn(`/${laneId}`, pathname);
+}
+
+// ---------------------------------------------------------------- the group view (T-307, docs/specs/group-view.md 10)
+
+/** Where the navigation points: one company, or the combined "group" view, which has only some of the pages. `name` is the group's display name (a deployment setting, never code). */
+export type NavScope = { kind: "lane"; laneId: string } | { kind: "group"; name: string; pages: readonly NavKey[] };
+
+/** The URL path of the combined view. A reserved lower-case segment that can never be a lane code (lane codes are upper case). */
+export const GROUP_BASE = "/group";
+
+/** The pages the group view has in version 1, in side menu order (the order of SIDE_MENU). Later versions add Inbox, Calendar, Finance and Messages here as they ship. */
+export const GROUP_PAGES: readonly NavKey[] = ["home", "contacts"];
+
+/** The URL segments of the group's pages ("" = its Home), for the company switcher's "keep the page" rule. */
+export function groupSegments(pages: readonly NavKey[] = GROUP_PAGES): string[] {
+  return pages.map((k) => navItem(k).segment);
+}
+
+/** `/PKG`, `/PKG/finance`, `/group`, `/group/contacts`: the link for `segment` in the scope. */
+export function scopeHref(scope: NavScope, segment = ""): string {
+  if (scope.kind === "lane") return laneHref(scope.laneId, segment);
+  return segment === "" ? GROUP_BASE : `${GROUP_BASE}/${segment}`;
+}
+
+/** The module key of a path in the scope (the group's base is `/group`). */
+export function activeKeyFor(scope: NavScope, pathname: string): NavKey | "more" | null {
+  return activeKeyIn(scope.kind === "lane" ? `/${scope.laneId}` : GROUP_BASE, pathname);
 }

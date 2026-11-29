@@ -17,8 +17,8 @@ export { KpiCard, type KpiCardProps, type KpiStatus } from "./components/kpi-car
 export { LaneChip, type LaneChipProps } from "./components/lane-chip";
 export { FreshnessBadge, SourceChip, type Freshness, type SourceChipProps } from "./components/source-chip";
 
-export { AppShell, type AppShellProps, type ShellBrand } from "./components/app-shell";
-export { LaneSwitcher, type LaneSwitcherProps, type ShellLane, type ShellLink } from "./components/lane-switcher";
+export { AppShell, GROUP_MENU_NOTE, type AppShellProps, type ShellBrand } from "./components/app-shell";
+export { LaneSwitcher, type LaneSwitcherProps, type ShellGroupEntry, type ShellLane, type ShellLink } from "./components/lane-switcher";
 export { PageHeader, type PageHeaderProps } from "./components/page-header";
 export { PageSection, type PageSectionProps } from "./components/page-section";
 export { SlimCard, type SlimCardProps } from "./components/slim-card";
@@ -27,6 +27,11 @@ export { PeriodToggle, type PeriodToggleProps } from "./components/period-toggle
 export { TabIcon } from "./components/tab-icon";
 export {
   activeKey,
+  activeKeyFor,
+  activeKeyIn,
+  GROUP_BASE,
+  GROUP_PAGES,
+  groupSegments,
   homeHeading,
   laneHref,
   MOBILE_TABS,
@@ -37,8 +42,10 @@ export {
   SIDE_MENU,
   navItem,
   pageHeading,
+  scopeHref,
   type MobileTab,
   type NavItem,
+  type NavScope,
   type NavKey,
   type TabIconName,
 } from "./lib/nav";

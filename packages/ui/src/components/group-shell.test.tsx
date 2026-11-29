@@ -1,0 +1,165 @@
+// T-307 (spec 10, 14, 16 tests 2, 3, 21): the group entry of the company list, the shell scope, the group side menu and the iPhone tabs. Synthetic names only.
+import { describe, expect, it } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { AppShell } from "./app-shell";
+import { LaneSwitcher } from "./lane-switcher";
+import { activeKeyFor, activeKeyIn, GROUP_PAGES, groupSegments, scopeHref } from "../lib/nav";
+
+const BRAND = { wordmark: "Brand", product: "Jarvis · Executive Portal" };
+const ONE = [{ laneId: "AA", name: "Alpha Co" }];
+const TWO = [...ONE, { laneId: "BB", name: "Beta Co" }];
+const noop = () => undefined;
+const GROUP = { name: "Sample Group", href: "/group", current: false, pages: ["", "contacts"] };
+const GROUP_SCOPE = { kind: "group", name: "Sample Group", pages: GROUP_PAGES } as const;
+const hrefs = (root: HTMLElement) => [...root.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+
+describe("nav helpers", () => {
+  it("scopeHref builds company and group links", () => {
+    expect(scopeHref({ kind: "lane", laneId: "AA" })).toBe("/AA");
+    expect(scopeHref({ kind: "lane", laneId: "AA" }, "finance")).toBe("/AA/finance");
+    expect(scopeHref(GROUP_SCOPE)).toBe("/group");
+    expect(scopeHref(GROUP_SCOPE, "contacts")).toBe("/group/contacts");
+  });
+  it("activeKeyIn matches whole segments under a base", () => {
+    expect(activeKeyIn("/group", "/group")).toBe("home");
+    expect(activeKeyIn("/group", "/group/contacts")).toBe("contacts");
+    expect(activeKeyIn("/group", "/group/more")).toBe("more");
+    expect(activeKeyIn("/group", "/groupX")).toBeNull();
+    expect(activeKeyIn("/group", "/AA/contacts")).toBeNull();
+    expect(activeKeyFor(GROUP_SCOPE, "/group/contacts")).toBe("contacts");
+    expect(activeKeyFor({ kind: "lane", laneId: "AA" }, "/AA/finance")).toBe("finance");
+  });
+  it("the group has Home and Contacts in version 1", () => {
+    expect(GROUP_PAGES).toEqual(["home", "contacts"]);
+    expect(groupSegments()).toEqual(["", "contacts"]);
+  });
+});
+
+describe("LaneSwitcher with the group item", () => {
+  const sw = (props: Partial<Parameters<typeof LaneSwitcher>[0]> = {}) => render(<LaneSwitcher lanes={TWO} currentLaneId="AA" group={GROUP} {...props} />);
+
+  it("lists the group FIRST, then the companies in their order (test 2)", () => {
+    const { container } = sw();
+    const items = within(container.querySelector("ul") as HTMLElement).getAllByRole("link");
+    expect(items.map((a) => a.textContent)).toEqual(["Sample Group", "Alpha Co", "Beta Co"]);
+    expect(items.map((a) => a.getAttribute("href"))).toEqual(["/group", "/AA", "/BB"]);
+  });
+
+  it("on a company page the summary is the company's name and that company is current", () => {
+    const { container } = sw();
+    expect(container.querySelector("summary")?.textContent).toBe("Company: Alpha Co");
+    expect(container.querySelectorAll("[aria-current]")).toHaveLength(1);
+    expect(container.querySelector('a[aria-current="true"]')?.textContent).toBe("Alpha Co");
+  });
+
+  it("on a group page the summary is the group's name and only the group is current", () => {
+    const { container } = sw({ currentLaneId: "", group: { ...GROUP, current: true }, segment: "contacts" });
+    expect(container.querySelector("summary")?.textContent).toBe("Company: Sample Group");
+    expect(container.querySelectorAll("[aria-current]")).toHaveLength(1);
+    expect(container.querySelector('a[aria-current="true"]')?.textContent).toBe("Sample Group");
+    expect(hrefs(container)).toEqual(["/group/contacts", "/AA/contacts", "/BB/contacts"]); // the page is kept in both directions
+  });
+
+  it("company to group keeps the page when the group has it, otherwise opens the group's Home", () => {
+    expect(hrefs(sw({ segment: "contacts" }).container)[0]).toBe("/group/contacts");
+    const other = sw({ segment: "finance" });
+    expect(hrefs(other.container)[0]).toBe("/group");
+  });
+
+  it("is always the disclosure when the group is offered, and keeps T-304's data-menu marker", () => {
+    const { container } = sw({ lanes: ONE });
+    expect(container.querySelector("details[data-menu]")).not.toBeNull();
+  });
+
+  it("without the group item it is exactly as before (one company: a static label, no list)", () => {
+    const { container } = render(<LaneSwitcher lanes={ONE} currentLaneId="AA" />);
+    expect(container.querySelector("details")).toBeNull();
+    expect(container.textContent).toBe("Company: Alpha Co");
+  });
+
+  it("the separator under the group is decorative: not a link, not a list item of its own", () => {
+    const { container } = sw();
+    expect(container.querySelectorAll("li")).toHaveLength(3);
+    expect(container.querySelector('[role="separator"]')).toBeNull();
+  });
+});
+
+describe("AppShell, group scope", () => {
+  const groupShell = (over: Partial<Parameters<typeof AppShell>[0]> = {}) =>
+    render(
+      <AppShell brand={BRAND} lanes={TWO} scope={GROUP_SCOPE} pathname="/group" signOut={noop} firstName="Sam" now={new Date("2026-11-30T15:00:00Z")} {...over}>
+        <h1>Content</h1>
+      </AppShell>,
+    );
+
+  it("side menu: only Home and Contacts, linked under /group, plus the note about the company-only pages (test 21)", () => {
+    const { container } = groupShell();
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((l) => l.textContent)).toEqual(["Home", "Contacts"]);
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/contacts"]);
+    expect(links[0]?.getAttribute("aria-current")).toBe("page");
+    expect(container.querySelector('[data-slot="group-menu-note"]')?.textContent).toBe("Settings, approvals and the assistant are in each company.");
+    for (const absent of ["Inbox", "Calendar", "Claude", "ChatGPT", "Finance", "Tasks", "Messages", "Settings"]) expect(within(nav).queryByRole("link", { name: absent })).toBeNull();
+  });
+
+  it("selects Contacts on /group/contacts", () => {
+    groupShell({ pathname: "/group/contacts" });
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).getAllByRole("link").filter((l) => l.hasAttribute("aria-current")).map((l) => l.textContent)).toEqual(["Contacts"]);
+  });
+
+  it("iPhone tabs: Home and More only; More is selected on /group/more and /group/contacts", () => {
+    for (const [path, selected] of [["/group", "Home"], ["/group/more", "More"], ["/group/contacts", "More"]] as const) {
+      const { unmount } = groupShell({ pathname: path });
+      const tabs = screen.getByRole("navigation", { name: "Tabs" });
+      expect(within(tabs).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "More"]);
+      expect(within(tabs).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/more"]);
+      expect(within(tabs).getAllByRole("link").filter((l) => l.hasAttribute("aria-current")).map((l) => l.textContent)).toEqual([selected]);
+      unmount();
+    }
+  });
+
+  it("the switcher shows the group name on both the side menu and the phone band, and switching to a company keeps the page", () => {
+    const { container } = groupShell({ pathname: "/group/contacts" });
+    for (const s of container.querySelectorAll('[data-slot="lane-switcher"] summary')) expect(s.textContent).toBe("Company: Sample Group");
+    expect(hrefs(container)).toEqual(expect.arrayContaining(["/AA/contacts", "/BB/contacts"]));
+    // on group Home a company link goes to the company's Home
+    const home = groupShell({ pathname: "/group" });
+    expect(hrefs(home.container)).toEqual(expect.arrayContaining(["/AA", "/BB"]));
+  });
+
+  it("the phone title is the Home greeting on /group and More on /group/more; no company is current in the list", () => {
+    const { container } = groupShell();
+    expect(container.querySelector('[data-slot="mobile-title"]')?.textContent).toContain("Sam");
+    expect(container.querySelectorAll('[data-slot="lane-switcher"] a[aria-current="true"]')).toHaveLength(2); // the group item, once per switcher (side menu, phone band)
+    expect(container.querySelectorAll('[data-slot="lane-switcher"] a[aria-current="true"][href="/group"]')).toHaveLength(2);
+  });
+
+  it("no navAccessory is asked for in the group scope when the app passes none (no Messages dot)", () => {
+    const asked: string[] = [];
+    groupShell({ navAccessory: (k) => (asked.push(k), null) });
+    expect(asked).not.toContain("messages"); // not a group page, so never drawn
+  });
+});
+
+describe("AppShell, company scope with the group offered", () => {
+  it("adds only the group item to the list; the menu and tabs are the company's", () => {
+    const { container } = render(
+      <AppShell brand={BRAND} lanes={TWO} scope={{ kind: "lane", laneId: "AA" }} group={{ name: "Sample Group", href: "/group", pages: ["", "contacts"] }} pathname="/AA/contacts" signOut={noop}>
+        <h1>Content</h1>
+      </AppShell>,
+    );
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Inbox", "Calendar", "Claude", "ChatGPT", "Finance", "Tasks", "Contacts", "Messages", "Settings"]);
+    expect(container.querySelector('[data-slot="group-menu-note"]')).toBeNull();
+    for (const s of container.querySelectorAll('[data-slot="lane-switcher"] summary')) expect(s.textContent).toBe("Company: Alpha Co");
+    expect(container.querySelectorAll('[data-slot="lane-switcher"] ul li a')[0]?.getAttribute("href")).toBe("/group/contacts");
+  });
+
+  it("the scope prop and the legacy currentLaneId prop render the same company shell", () => {
+    const a = render(<AppShell brand={BRAND} lanes={TWO} scope={{ kind: "lane", laneId: "AA" }} pathname="/AA/finance" signOut={noop}><h1>x</h1></AppShell>).container.innerHTML;
+    const b = render(<AppShell brand={BRAND} lanes={TWO} currentLaneId="AA" pathname="/AA/finance" signOut={noop}><h1>x</h1></AppShell>).container.innerHTML;
+    expect(a).toBe(b);
+  });
+});

@@ -7,8 +7,11 @@ import { guards } from "@/lib/guards";
 import { firstNameFor } from "@/lib/first-name";
 import { loadLane } from "@/lib/lane-page";
 import { hiddenNavKeys, laneGate } from "@/lib/lane-modules";
+import { groupLanes } from "@/lib/group-lanes";
+import { readGroupSetting } from "@/lib/group-setting";
 import { ShellFallback } from "@/components/shell-fallback";
 import { Shell } from "@/components/shell";
+import { GROUP_BASE, GROUP_PAGES, groupSegments } from "@nichols/ui";
 import { signOut } from "../sign-in/actions";
 
 export default function LaneLayout({ children, params }: LayoutProps<"/[laneId]">) {
@@ -26,8 +29,10 @@ async function LaneShell({ children, params }: { children: ReactNode; params: Pr
   const [lane, firstName, gate] = await Promise.all([loadLane(laneId), guards().then((g) => firstNameFor(g, laneId)).catch(() => undefined), laneGate(laneId)]);
   // After the lane check (which waits for the request): reading the clock here is never part of a prerendered shell (T-243).
   const now = new Date();
+  // T-307: the group item of the company list, from the lane list this layout already loaded (no extra read) and the deployment setting. No name set, or fewer than two companies: none.
+  const group = groupLanes(lane.lanes, readGroupSetting());
   return (
-    <Shell now={now} brand={BRAND} lanes={lane.lanes} currentLaneId={lane.laneId} hiddenKeys={hiddenNavKeys(gate)} signOut={signOut} {...(firstName ? { firstName } : {})}>
+    <Shell now={now} brand={BRAND} lanes={lane.lanes.map(({ laneId: id, name }) => ({ laneId: id, name }))} scope={{ kind: "lane", laneId: lane.laneId }} {...(group ? { group: { name: group.name, href: GROUP_BASE, pages: groupSegments(GROUP_PAGES) } } : {})} hiddenKeys={hiddenNavKeys(gate)} signOut={signOut} {...(firstName ? { firstName } : {})}>
       {children}
     </Shell>
   );

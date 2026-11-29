@@ -237,10 +237,17 @@ describe("page.tsx inventory", () => {
     "mfa/page.tsx": "AAL1 session required (requireSession allowAal1), second factor",
   };
   const lanePages = pages.filter((f) => f.startsWith("[laneId]/"));
-  it("every page is a lane page (loadLane, also covered by lane-pages.test) or on the reviewed public list; no stale entry", () => {
-    const others = pages.filter((f) => !f.startsWith("[laneId]/"));
+  // T-306/T-307: the combined view's pages (the reserved `group` segment). Each calls loadGroup (the group's own access check), checked below.
+  const groupPages = pages.filter((f) => f.startsWith("group/"));
+  it("every page is a lane page (loadLane, also covered by lane-pages.test), a group page (loadGroup) or on the reviewed public list; no stale entry", () => {
+    const others = pages.filter((f) => !f.startsWith("[laneId]/") && !f.startsWith("group/"));
     expect(others).toEqual(Object.keys(PUBLIC).sort());
     expect(lanePages.length).toBeGreaterThanOrEqual(16);
+    expect(groupPages).toEqual(["group/contacts/page.tsx", "group/more/page.tsx", "group/page.tsx"]);
+  });
+  it("every group page CALLS loadGroup (the group layout is not re-rendered on client navigation) and the group layout does too", () => {
+    for (const f of groupPages) expect(strip(readFileSync(join(APP, f), "utf8")), f).toMatch(/\bloadGroup\s*\(/);
+    expect(strip(readFileSync(join(APP, "group/layout.tsx"), "utf8"))).toMatch(/\bloadGroup\s*\(/);
   });
   it("the AAL1 page asks for a session and the landing page uses the guards", () => {
     expect(src(join(APP, "mfa/page.tsx"))).toMatch(/requireSession\(\{ allowAal1: true \}\)/);

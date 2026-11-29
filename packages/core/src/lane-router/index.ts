@@ -136,7 +136,7 @@ export function createLaneRouter(factory: ClientFactory = defaultClientFactory):
       const served = factory.enabledLanes();
       return data
         .filter((r) => r.data_plane === "core" && served.includes(r.code))
-        .map((r) => ({ laneId: r.code, name: r.name }));
+        .map((r) => ({ laneId: r.code, name: r.name, dataPlane: "core" as const }));
     },
     async getLaneJobClient(laneId) {
       served(laneId);

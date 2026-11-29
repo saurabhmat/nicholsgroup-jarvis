@@ -1,0 +1,35 @@
+// The access check of the "group" view (T-306, docs/specs/group-view.md 6.4). The group is a way of looking, never a permission: its companies come ONLY from this
+// request's own allowed-lane list (`guards().listLanes()`), never from the URL, a form, a cookie or storage. No argument. Group code makes no database call of
+// its own (scan test: tests/group-structure.test.ts); each later section opens its company through `requireLane` in the company's own loader. Memoised per request.
+// The group layout AND every group page call this (a layout is not re-rendered on client navigation between its pages).
+import { cache } from "react";
+import { redirect } from "next/navigation";
+import { connection } from "next/server";
+import { AuthError } from "@nichols/core/auth";
+import type { LaneSummary } from "@nichols/core/lanes";
+import { guards } from "./guards";
+import { groupLanes } from "./group-lanes";
+import { readGroupSetting } from "./group-setting";
+
+export type LoadedGroup = { name: string; members: LaneSummary[]; /** Every company the person may open (the switcher's list). */ lanes: LaneSummary[]; /** The verified session's user id. */ userId: string };
+
+export const loadGroup = cache(async (): Promise<LoadedGroup> => {
+  await connection(); // per request, never prerendered
+  const g = await guards();
+  let lanes: LaneSummary[];
+  let userId: string;
+  try {
+    // The list needs a session at AAL2 (listLanes checks it); the session read is memoised by the guards, so this adds no read.
+    [lanes, userId] = await Promise.all([g.listLanes(), g.requireSession().then((s) => s.userId)]);
+  } catch (e) {
+    if (e instanceof AuthError) {
+      if (e.reason === "no_session") redirect("/sign-in");
+      if (e.reason === "mfa_required") redirect("/mfa");
+      redirect("/"); // forbidden: the landing page reveals nothing the person does not know
+    }
+    throw e; // an outage or misconfiguration is an error page, never access
+  }
+  const group = groupLanes(lanes, readGroupSetting());
+  if (!group) redirect("/"); // option off, or fewer than two companies
+  return { name: group.name, members: group.members, lanes, userId };
+});

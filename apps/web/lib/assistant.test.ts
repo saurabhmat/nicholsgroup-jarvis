@@ -29,7 +29,7 @@ function deps(over: Partial<{ requireLane: () => Promise<unknown>; configured: b
     guards: async () => ({
       requireSession: async () => ({ userId: USER }) as never,
       requireLane: (over.requireLane as never) ?? (async () => ({ session: { userId: USER }, laneId: "PKG", client })),
-      listLanes: async () => [{ laneId: "PKG", name: "Pub K Group" }],
+      listLanes: async () => [{ laneId: "PKG", name: "Pub K Group", dataPlane: "core" as const }],
     }),
     provider: () => (over.configured === false ? { configured: false, missing: ["ANTHROPIC_API_KEY"], refused: [] } : { configured: true, provider }),
     audit: () => audit,

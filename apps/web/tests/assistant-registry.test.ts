@@ -25,7 +25,7 @@ describe("the assistant route's real tool list", () => {
       guards: async () => ({
         requireSession: async () => ({ userId: USER }) as never,
         requireLane: async () => ({ session: { userId: USER }, laneId: "PKG", client }) as never,
-        listLanes: async () => [{ laneId: "PKG", name: "Synthetic Lane" }],
+        listLanes: async () => [{ laneId: "PKG", name: "Synthetic Lane", dataPlane: "core" as const }],
       }),
       provider: () => ({ configured: true, provider }),
       audit: () => audit,

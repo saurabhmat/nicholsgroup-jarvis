@@ -73,7 +73,7 @@ describe("assistant route brain wiring (T-212)", () => {
           if (l !== "PKG" && l !== "HOME") throw new Error("forbidden");
           return { session: { userId: ME }, laneId: l, client: clientFor(l) } as never;
         },
-        listLanes: async () => [{ laneId: "PKG", name: "Pub K Group" }],
+        listLanes: async () => [{ laneId: "PKG", name: "Pub K Group", dataPlane: "core" as const }],
       }),
       provider: () => ({ configured: true, provider }),
       audit: () => ({ log: async () => undefined }),

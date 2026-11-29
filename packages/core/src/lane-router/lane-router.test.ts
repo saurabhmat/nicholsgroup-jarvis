@@ -126,7 +126,7 @@ describe("listLanes", () => {
     const user = listClient(rows);
     const { f, tokens } = factory(user as never, fakeClient(null), ["PKG", "NL"]);
     const lanes = await createLaneRouter(f).listLanes(SESSION);
-    expect(lanes).toEqual([{ laneId: "PKG", name: "Pub K Group" }]); // APK not served, NL data plane not configured
+    expect(lanes).toEqual([{ laneId: "PKG", name: "Pub K Group", dataPlane: "core" }]); // APK not served, NL data plane not configured
     expect(tokens).toEqual(["user-access-token"]);
     expect(user.calls.eq).toEqual([["enabled", true]]);
     expect(user.calls.order).toEqual(["code"]);
