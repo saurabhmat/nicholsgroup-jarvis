@@ -18,7 +18,7 @@ The signed-off screens that screen tasks build to. Tokens live as CSS variables 
 | 7 | Approvals (iPhone) | T-115 |
 
 ### Tokens (final)
-The v2 tokens in `docs/plan-review.md` §7 "Provisional design tokens" are final: Source Serif 4 headings with an italic accent word, Inter body with tabular numbers, cream ground `#F7F4EC`, white cards, navy `#0E2A47`, gold `#D4AF5A` for decoration only, radius 8px controls / 12px cards, navy side menu with a 3px gold edge on the active item.
+The v2 tokens in `docs/plan-review.md` §7 "Provisional design tokens" are final: Newsreader headings with an italic accent word, Public Sans body with tabular numbers, Geist Mono for code (T-303, Nov 29, 2026: asked by Saurabh; they replace Newsreader and Inter of the signed-off tokens), cream ground `#F7F4EC`, white cards, navy `#0E2A47`, gold `#D4AF5A` for decoration only, radius 8px controls / 12px cards, navy side menu with a 3px gold edge on the active item.
 
 - **Chart palette** (Recharts, tokens `--chart-1` … `--chart-4`), in this order. Light colours are at least 4.5:1 on white and cream; dark colours at least 3:1 on dark cards (the WCAG level for graphics):
 
@@ -83,16 +83,16 @@ Approved by Saurabh from production screenshots of Robert's 2000px screen (conte
 - Side menu 240px (`--sidebar-width`), labels 14px (Tailwind `text-sm`, the only place it is still used). Main area `max-width: 1440px` (`--content-max-width`), 32px side padding (`md:px-8`), **left-aligned** next to the menu: no centred margins, so on a 2000px screen the free space is on the right. iPhone: 16px padding, unchanged.
 - Page rhythm: 16px (`gap-4`) on the other pages; Home uses 20px (`gap-5`) between header, rows and cards; 8px extra under the page header.
 
-**Type scale** (defined once in `theme.css`, classes `text-label`, `text-body`, `text-small`, `text-card-title`, `text-page-title`; `cn()` knows them). T-235 part 5 (Nov 12, 2026) tightened it: Source Serif 4 is used ONLY for the page title and card titles; everything else is Inter.
+**Type scale** (defined once in `theme.css`, classes `text-label`, `text-body`, `text-small`, `text-card-title`, `text-page-title`; `cn()` knows them). T-235 part 5 (Nov 12, 2026) tightened it: Newsreader is used ONLY for the page title and card titles; everything else is Inter.
 
 | Use | Size | Face |
 |---|---|---|
-| KPI label (and the "Book balance" label) | 12px (`text-label`), **uppercase, tracking-wide, medium**; also used (T-237, `home/*.png`) for the Finance column titles and the Reply drawer's "Draft by Jarvis" caption; no other uppercase text | Inter |
-| Body, controls, list rows | 15px / line-height 1.55 (`text-body`, also the `<body>` default) | Inter |
-| Secondary ("small"): eyebrow, notes, chips, source lines | 13px (`text-small`) | Inter |
-| Card title (h2/h3), empty-state title | 20px (`text-card-title`) | Source Serif 4, semibold |
-| Page title (h1) | 32px (`text-page-title`) | Source Serif 4, italic accent word |
-| KPI figure | 32px on a KpiCard, 20px on a Home tile; tabular numbers | Inter, semibold |
+| KPI label (and the "Book balance" label) | 12px (`text-label`), **uppercase, tracking-wide, medium**; also used (T-237, `home/*.png`) for the Finance column titles and the Reply drawer's "Draft by Jarvis" caption; no other uppercase text | Public Sans |
+| Body, controls, list rows | 15px / line-height 1.55 (`text-body`, also the `<body>` default) | Public Sans |
+| Secondary ("small"): eyebrow, notes, chips, source lines | 13px (`text-small`) | Public Sans |
+| Card title (h2/h3), empty-state title | 20px (`text-card-title`) | Newsreader, semibold |
+| Page title (h1) | 32px (`text-page-title`) | Newsreader, italic accent word |
+| KPI figure | 32px on a KpiCard, 20px on a Home tile; tabular numbers | Public Sans, semibold |
 
 **Weights**: at most two text weights in any row or card region. In practice 400 (regular) and 500 (medium: names, buttons, chips, links); semibold is for titles and figures only. An attention row: sender name medium, subject regular, Reply, Open and chips medium (tested).
 
