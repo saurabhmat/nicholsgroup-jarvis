@@ -31,7 +31,7 @@ export default async function Page() {
         eyebrow={`${eyebrowDate(now)} · ${group.name}`}
         title={
           <Suspense fallback={homeHeading(undefined, now).lead}>
-            <GroupGreeting members={group.members} now={now} />
+            <GroupGreeting group={group} now={now} />
           </Suspense>
         }
         actions={<HomeAutoRefresh renderedAt={now.toISOString()} tz={HOME_TZ} />}

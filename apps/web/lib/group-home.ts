@@ -12,6 +12,7 @@ import { briefingFor, latestBriefing, withSummaryApplied, type BriefingView, typ
 import { firstNameFor } from "./first-name";
 import { hasFinanceView, homeFinanceFor, type HomeFinanceView } from "./home-finance";
 import { guards } from "./guards";
+import { isLoadedGroup, type LoadedGroup } from "./group-page";
 import { HOME_TZ } from "./home-tz";
 import { laneGate, type LaneGate } from "./lane-modules";
 
@@ -84,7 +85,7 @@ export function settled<T>(results: readonly Promise<LaneResult<T>>[]): Promise<
  * The greeting's first name: the person's own profile row, read through the FIRST member's lane check (the same row whichever company is asked). One read, one member, through
  * `perLane`. Undefined when it cannot be read: the greeting then has no name.
  */
-export async function groupFirstName(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps = realDeps): Promise<string | undefined> {
+export async function groupFirstNameWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<string | undefined> {
   const first = group.members.slice(0, 1);
   const [result] = await settled(
     perLane({ members: first }, "greeting", async (laneId) => {
@@ -93,6 +94,17 @@ export async function groupFirstName(group: { readonly members: readonly GroupMe
     }),
   );
   return result?.state === "ok" ? result.value : undefined;
+}
+
+// The public readers (`groupFirstName`, `readBriefings`, `readApprovals`, `readFinance`) take ONLY the object `loadGroup()` returned (this request's own access check) and no `deps`: any other
+// value (a hand-built `{ members }`, a spread copy, `group.lanes`) is refused with an error that names no company. A throw, never an empty list: failing closed and loudly. The `...With`
+// forms take the dependencies and exist for the fake-loader test only (no other group file may name them: FANOUT_ONLY_IDENTIFIERS).
+const NOT_LOADED = "group readers take the object loadGroup() returned";
+
+/** The greeting's first name (see `groupFirstNameWith`), for the group `loadGroup()` returned. */
+export async function groupFirstName(group: LoadedGroup): Promise<string | undefined> {
+  if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
+  return groupFirstNameWith(group, realDeps);
 }
 
 /** What one company's mail, calendar and saved summary reads gave (read ONCE per company; the attention list, Today, Next 7 days and the summaries all use it). */
@@ -117,7 +129,7 @@ export type BriefingRead = {
  * the instant `now` and the shared zone. A company that shows neither is `hidden`; a company whose reads failed (`briefingFor` answers an outage view) is `unavailable`.
  * Returns one promise per company, so a slow company never holds a fast one.
  */
-export function readBriefings(group: { readonly members: readonly GroupMember[] }, now: Date, deps: GroupDeps = realDeps): Promise<LaneResult<BriefingRead>>[] {
+export function readBriefingsWith(group: { readonly members: readonly GroupMember[] }, now: Date, deps: GroupDeps): Promise<LaneResult<BriefingRead>>[] {
   return perLane(group, "briefing", async (laneId): Promise<LaneOutcome<BriefingRead>> => {
     // The module list first: it never throws (an unreadable list means "shows everything"), and it tells a failed company which sections it belongs to.
     const gate = await deps.laneGate(laneId);
@@ -152,16 +164,28 @@ export function readBriefings(group: { readonly members: readonly GroupMember[] 
   });
 }
 
+/** Per company: the briefing reads (see `readBriefingsWith`), for the group `loadGroup()` returned. */
+export function readBriefings(group: LoadedGroup, now: Date): Promise<LaneResult<BriefingRead>>[] {
+  if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
+  return readBriefingsWith(group, now, realDeps);
+}
+
 /**
  * Per company: how many approvals wait for the caller there (`waitingCount`, the read company Home's banner makes), only when the company's module list shows Approvals. A company that
  * hides Approvals is `hidden`; the count is 0 when the caller may see none or the read failed (company Home draws nothing then, and so does the group). One promise per company: each
  * company's line streams on its own.
  */
-export function readApprovals(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps = realDeps): Promise<LaneResult<number>>[] {
+export function readApprovalsWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<LaneResult<number>>[] {
   return perLane(group, "approvals", async (laneId) => {
     if (!(await deps.laneGate(laneId)).visible("approvals")) return hiddenLane;
     return okLane(await deps.waitingCount(await deps.guards(), laneId));
   });
+}
+
+/** Per company: the approvals waiting (see `readApprovalsWith`), for the group `loadGroup()` returned. */
+export function readApprovals(group: LoadedGroup): Promise<LaneResult<number>>[] {
+  if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
+  return readApprovalsWith(group, realDeps);
 }
 
 /** One company's finance read: its own figures view (never another company's) and whether the caller may open its Settings (owner or admin_technical there). */
@@ -172,7 +196,7 @@ export type FinanceRead = { finance: Exclude<HomeFinanceView, { state: "no_acces
  * A company that hides Finance is `hidden`. A role without the company's finance view is `no_access` (never an outage line: only a holder of the view may be told finance is down, the same
  * `hasFinanceView` rule company Home applies). No figure is ever added across companies, and the group never calls the home_finance SQL for several lanes.
  */
-export function readFinance(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps = realDeps): Promise<LaneResult<FinanceRead>>[] {
+export function readFinanceWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<LaneResult<FinanceRead>>[] {
   return perLane(group, "money", async (laneId) => {
     if (!(await deps.laneGate(laneId)).visible("finance")) return hiddenLane;
     const g = await deps.guards();
@@ -181,4 +205,10 @@ export function readFinance(group: { readonly members: readonly GroupMember[] },
     if (finance.state === "unavailable" && !(await deps.hasFinanceView(g, laneId))) return noAccessLane;
     return okLane<FinanceRead>({ finance, isAdmin });
   });
+}
+
+/** Per company: its own finance read (see `readFinanceWith`), for the group `loadGroup()` returned. */
+export function readFinance(group: LoadedGroup): Promise<LaneResult<FinanceRead>>[] {
+  if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
+  return readFinanceWith(group, realDeps);
 }
