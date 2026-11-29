@@ -1,12 +1,13 @@
-// Time helpers of the Home cards that hold no component code, so the group Home can use them without pulling in the news card (and its refresh action).
-export const BUSINESS_TZ = "America/New_York";
+// Time helpers of the Home cards (`newsTime`, `safeZone`): pure code with no component, so any Home card, including the group Home, can use them. The fallback zone is `HOME_TZ`, the one
+// zone Home shows every time in.
+import { HOME_TZ } from "./home-tz";
 
 export const safeZone = (tz: string): string => {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
     return tz;
   } catch {
-    return BUSINESS_TZ;
+    return HOME_TZ;
   }
 };
 

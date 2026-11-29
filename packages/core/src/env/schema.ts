@@ -93,7 +93,7 @@ const laneIdList = z
 
 /** The two optional variables of the "group" view. They are NOT part of the server schema above, on purpose: an invalid value must switch the option off, never stop the app for the companies (spec 15 item 9). */
 export const GROUP_VIEW_ENV_NAMES = ["GROUP_VIEW_NAME", "GROUP_VIEW_LANES"] as const;
-// Trimmed (normalizeEnv), NFKC-normalised (so a fullwidth letter or digit folds to its ASCII form and is then checked as that) and with runs of spaces collapsed to one, 1 - 40 characters:
+// Trimmed (normalizeEnv), NFKC-normalised (so a fullwidth letter or digit folds to its ASCII form and is then checked as that), runs of spaces collapsed to one and trimmed AGAIN (a leading U+3000 or NBSP becomes a space only after NFKC), 1 - 40 characters:
 // ASCII letters and the accented letters of Latin-1 Supplement and Latin Extended-A only (so small capitals, U+01C0, Latin alpha, the dotless i and modifier letters are refused), ASCII digits,
 // spaces and & . , ' - only, with at least one letter. No control, bidi, format, combining, other-script or other-numeral character and no punctuation-only name can match.
 const LATIN_LETTER = String.raw`[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF\u0100-\u0130\u0132-\u017F]`;
@@ -118,7 +118,7 @@ export function parseGroupViewSetting(env: EnvRecord): GroupViewSetting {
   const clean = normalizeEnv(env);
   const invalid: string[] = [];
   let name: string | null = null;
-  const rawName = clean.GROUP_VIEW_NAME?.normalize("NFKC").replace(/ {2,}/g, " ");
+  const rawName = clean.GROUP_VIEW_NAME?.normalize("NFKC").replace(/ {2,}/g, " ").trim();
   if (rawName !== undefined) {
     if (GROUP_VIEW_NAME_RULE.test(rawName) && GROUP_VIEW_NAME_HAS_LETTER.test(rawName)) name = rawName;
     else invalid.push("GROUP_VIEW_NAME");

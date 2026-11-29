@@ -1,5 +1,5 @@
-// The count of approvals waiting for the caller in one company, and the user's own `core` rpc of a lane client (taken out of approvals.ts so the group Home can read the count without
-// importing the reply write path that approvals.ts also holds). Counts only; nothing here writes.
+// The count of approvals waiting for the caller in one company, and the user's own `core` rpc of a lane client (approvals.ts re-exports both; it also holds the reply write path, which this file does not
+// import, so a reader of the count never reaches it). Counts only; nothing here writes.
 import type { Guards } from "@nichols/core/auth";
 import { pendingApprovalCount, type Rpc } from "@nichols/approvals/server";
 

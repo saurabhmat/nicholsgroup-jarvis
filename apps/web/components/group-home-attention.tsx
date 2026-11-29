@@ -82,7 +82,7 @@ export async function GroupAttention({ results, now }: { results: readonly Promi
               />
             ))}
           </ol>
-        ) : n > 0 && unavailable.length === 0 ? (
+        ) : n > 0 && unavailable.length === 0 && readable.every(({ read }) => noMailbox(read)) ? null /* no company has a mailbox: only the "no mailbox connected" lines below, no claim that mail was read */ : n > 0 && unavailable.length === 0 ? (
           <p className="text-body text-muted-foreground">Nothing new needs you in the mail that was read (newsletters, calendar invitations, auto-replies, codes and automated alerts are left out).</p>
         ) : unavailable.length === 0 ? (
           <EmptyState title="No mail to show" description="No company shows mail to you here." className="border-0 bg-transparent px-0 py-6" />

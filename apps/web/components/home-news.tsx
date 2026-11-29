@@ -7,8 +7,10 @@ import Link from "next/link";
 import { httpsUrl } from "@nichols/briefing/domain";
 import { laneHref, PageSection, SlimCard } from "@nichols/ui";
 import { NewsRefresh } from "./news-refresh";
-import { BUSINESS_TZ, newsTime, safeZone } from "@/lib/news-time";
+import { newsTime, safeZone } from "@/lib/news-time";
+import { HOME_TZ } from "@/lib/home-tz";
 
+// `newsTime` is defined in lib/news-time (pure); it is re-exported here for the files that already import it from this card.
 export { newsTime };
 import { newsFailureText, registrableHost, type NewsCard, type NewsItem } from "@/lib/news-types";
 
@@ -25,7 +27,7 @@ export function newsMeta(n: NewsItem, tz: string): string {
   return [n.source, where, storyDate(n.publishedAt, tz) ?? "date unknown"].filter(Boolean).join(" · ");
 }
 
-export function GovConNews({ laneId = "", card = null, tz = BUSINESS_TZ, now = new Date() }: { laneId?: string; card?: NewsCard | null; tz?: string; now?: Date }) {
+export function GovConNews({ laneId = "", card = null, tz = HOME_TZ, now = new Date() }: { laneId?: string; card?: NewsCard | null; tz?: string; now?: Date }) {
   const configured = card?.configured === true;
   // Render the NORMALISED url (credentials and odd forms stripped by httpsUrl), never the raw string; unusable ones are dropped.
   // T-237: at most three stories on Home.

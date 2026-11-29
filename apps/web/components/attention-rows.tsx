@@ -1,6 +1,6 @@
-// The rows of the Home briefing sections, taken out of home-briefing.tsx (T-308 to T-310 review) so the group Home can draw them WITHOUT pulling in anything that writes: no reply drawer, no
-// news refresh, no server action is imported from here. Company Home passes the Reply control in (`reply`, a render prop); the group Home passes none, so a group row has no Reply.
-// Output for company Home is unchanged (components/company-home-snapshots.test.tsx).
+// The rows of the Home briefing sections: one "Needs your attention" row, one of today's events and one look-ahead event. Both company Home and the group Home draw them. Nothing that writes
+// is imported here (no reply drawer, no news refresh, no server action): company Home passes the Reply control in (`reply`, a render prop); the group Home passes none, so a group row has no
+// Reply. Company Home's output is pinned by components/company-home-snapshots.test.tsx.
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Badge, buttonVariants } from "@nichols/ui";
@@ -86,7 +86,7 @@ function EventSource({ tag, url }: { tag: SourceTag | undefined; url: string | n
 }
 
 /**
- * One of today's events (taken out of TodayCalendar in T-308/T-309 so the group Home can draw the same row with its companies; company Home renders it unchanged, pinned by
+ * One of today's events (shared by company Home and the group Home, which adds its companies' chips; company Home's output is pinned by
  * tests/company-home-snapshots). `extras` is the group Home's addition: the chips of the companies that have this event and any cross-company overlap flags, drawn after the existing chips.
  */
 export function TodayEventRow({ e, owners, known, sourceOf, tz, now, extras }: { e: DayEvent; owners: ReadonlySet<string>; known: ReadonlyMap<string, string>; sourceOf: Record<string, SourceTag> | undefined; tz: string; now: Date; extras?: { companies: string; after: ReactNode } }) {
@@ -130,7 +130,7 @@ export function TodayEventRow({ e, owners, known, sourceOf, tz, now, extras }: {
   );
 }
 
-/** One look-ahead event (taken out of LookAhead unchanged; `extras` is the group Home's addition: the companies that have the event, drawn after the reason). */
+/** One look-ahead event (`extras` is the group Home's addition: the companies that have the event, drawn after the reason). */
 export function LookAheadRow({ e, tz, sources, extras }: { e: NotableEvent; tz: string; sources: Record<string, SourceTag> | undefined; extras?: { companies: string; after: ReactNode } }) {
   const own = e.allDay ? null : otherZoneTime(e.startAt, tz, e.timezone);
   return (
@@ -184,7 +184,7 @@ export type ReplyTarget = { laneId: string; connectionId: string; messageId: str
 const CHIP_TONE = { alert: "alert", gold: "gold", outline: "outline" } as const;
 
 /**
- * One "Needs your attention" row (taken out of AttentionSection in T-308 so the group Home can draw a row that carries its OWN company; company Home renders it unchanged, which
+ * One "Needs your attention" row (the group Home draws it with its OWN company; company Home's output
  * tests/company-home-snapshots pins). With `company` set (group Home only): the row shows the company's name as a text chip before the account label and its Open link says which company
  * it opens in its accessible name. With no `reply` there is no Reply (version 1 of the group Home writes nothing, spec P-4). `laneId` is the row's OWN company: every link goes to `/{laneId}/...`.
  */

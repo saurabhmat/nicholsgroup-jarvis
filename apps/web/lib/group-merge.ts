@@ -116,21 +116,50 @@ type Placed<E> = { event: E; companies: Company[]; place: number };
  * Draws the same invitation seen in several companies' calendars ONCE, with every company that has it (spec P-6; the rule is the one `analyzeDay` uses inside a company, `sameInvitation`:
  * same title and times, and not two different meeting links). The first company in the group is the row's primary (its event, links and context are shown). Two events of the SAME company
  * are never merged here (that company already de-duplicated its own day).
+ *
+ * The result does not depend on the order of the companies (only which company is primary does). Events WITH a meeting link are grouped first: the same title, times and link is one row.
+ * An event WITHOUT a link is compatible with every group of the same title and times: it joins the one such group when there is exactly one; when there are two or more (different links) it is
+ * ambiguous and stays a row of its own (it is not guessed into one of them); when there is none, such events of different companies form a row among themselves. (Three companies: A has link X,
+ * B none, C link Y gives A, B and C as three rows; whatever the order.)
  */
 function collapseInvitations<E extends DayEvent | NotableEvent>(lanes: readonly (Company & { events: readonly E[] })[]): Placed<E>[] {
-  const out: Placed<E>[] = [];
-  lanes.forEach((lane, place) => {
-    for (const event of lane.events) {
-      const twin = out.find((o) => !o.companies.some((c) => c.laneId === lane.laneId) && sameInvitation(o.event, event));
-      if (twin) twin.companies.push({ laneId: lane.laneId, laneName: lane.laneName });
-      else out.push({ event, companies: [{ laneId: lane.laneId, laneName: lane.laneName }], place });
+  type Entry = { event: E; company: Company; place: number };
+  const clusters: { entries: Entry[]; linked: boolean }[] = [];
+  const holds = (c: { entries: Entry[] }, laneId: string) => c.entries.some((x) => x.company.laneId === laneId);
+  const entries: Entry[] = lanes.flatMap((lane, place) => lane.events.map((event): Entry => ({ event, company: { laneId: lane.laneId, laneName: lane.laneName }, place })));
+  // 1. Events with a meeting link: the same invitation (title, times, link) of different companies is one cluster.
+  for (const e of entries.filter((x) => Boolean(x.event.meetingUrl))) {
+    const twin = clusters.find((c) => c.linked && !holds(c, e.company.laneId) && sameInvitation((c.entries[0] as Entry).event, e.event));
+    if (twin) twin.entries.push(e);
+    else clusters.push({ entries: [e], linked: true });
+  }
+  const linked = clusters.slice();
+  // 2. Events without a link: one compatible linked cluster = join it; two or more = ambiguous, alone; none = join a cluster of link-less events of other companies, or start one.
+  for (const e of entries.filter((x) => !x.event.meetingUrl)) {
+    const compatible = linked.filter((c) => sameInvitation((c.entries[0] as Entry).event, e.event));
+    if (compatible.length === 1 && !holds(compatible[0] as { entries: Entry[] }, e.company.laneId)) (compatible[0] as { entries: Entry[] }).entries.push(e);
+    else if (compatible.length > 0) clusters.push({ entries: [e], linked: true }); // ambiguous (or the company already holds the one group): a row of its own, never joined by later link-less events
+    else {
+      const twin = clusters.find((c) => !c.linked && !holds(c, e.company.laneId) && sameInvitation((c.entries[0] as Entry).event, e.event));
+      if (twin) twin.entries.push(e);
+      else clusters.push({ entries: [e], linked: false });
     }
-  });
-  return out;
+  }
+  return clusters
+    .map((c): Placed<E> => {
+      const sorted = [...c.entries].sort((a, b) => a.place - b.place);
+      return { event: (sorted[0] as Entry).event, companies: sorted.map((x) => x.company), place: (sorted[0] as Entry).place };
+    })
+    .sort((a, b) => a.place - b.place);
 }
 
-const startMs = (e: { startAt: string }) => Date.parse(e.startAt);
-const endMs = (e: { endAt: string }) => Date.parse(e.endAt);
+/** An unparsable time sorts as 0 (the way `receivedMs` treats an unparsable received time), so one bad row cannot make a comparison return NaN and leave the order undefined. */
+const finiteMs = (iso: string): number => {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+};
+const startMs = (e: { startAt: string }) => finiteMs(e.startAt);
+const endMs = (e: { endAt: string }) => finiteMs(e.endAt);
 
 export type TodayRowData = {
   event: DayEvent;

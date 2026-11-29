@@ -125,6 +125,17 @@ describe("what each state shows (spec 9.8)", () => {
     expect(screen.getAllByTestId("attention-item")).toHaveLength(1);
   });
 
+  it("EVERY contributing company has no mailbox: only the 'no mailbox connected' lines, no 'Nothing new needs you' and no 'No mail to show'; with one company that has a mailbox the sentence stays", async () => {
+    const none = brief([], { coverage: [cov("not_connected")] });
+    await draw([ok(AA, read(none, null, { isAdmin: true })), ok(BB, read(none, null, { isAdmin: false }))]);
+    expect(screen.getAllByTestId("group-no-mailbox")).toHaveLength(2);
+    expect(screen.queryByText(/Nothing new needs you|No mail to show/)).toBeNull();
+    cleanup();
+    await draw([ok(AA, read(none, null, { isAdmin: true })), ok(BB, read(brief([])))]);
+    expect(screen.getAllByTestId("group-no-mailbox")).toHaveLength(1);
+    expect(screen.getByText(/Nothing new needs you in the mail that was read/)).toBeTruthy();
+  });
+
   it("a mailbox that needs reconnecting: the company's own Coverage line, prefixed with its name, linking to its Settings (admin)", async () => {
     const b = brief([item("unread")], { coverage: [cov("error")], coverageLine: "Coverage: Mail me@x.example.test: error." });
     await draw([ok(AA, read(b, null, { isAdmin: true })), ok(BB, read(brief([])))]);

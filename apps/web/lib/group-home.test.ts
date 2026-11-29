@@ -306,6 +306,11 @@ describe("readFinance: homeFinanceFor once per member with that member's lane id
       expect(c[1]).not.toBe("CC");
     }
     expect(calls.hasFinanceView).toEqual([]); // only asked during an outage
+    // The company's own role answer: requireRole is called exactly once per member, with exactly that member's lane id and the two admin roles, never a lane outside the members or "group".
+    expect(lanesOf(calls.requireRole)).toEqual(["AA", "BB"]);
+    expect(calls.requireRole.every((c) => c.length === 2 && JSON.stringify(c[1]) === JSON.stringify(["owner", "admin_technical"]))).toBe(true);
+    expect(lanesOf(calls.laneGate)).toEqual(["AA", "BB"]);
+    expect(lanesOf(calls.requireLane)).toEqual([]); // finance opens no company through requireLane
   });
   it("a company that hides Finance is hidden and not read; the other is complete", async () => {
     const { deps, calls } = fakeDeps({ laneGate: async (id: string) => (id === "AA" ? { limited: true, visible: (m: string) => m !== "finance", newsShown: false } : allVisible) });

@@ -168,6 +168,25 @@ describe("mergeToday (spec 9.5, P-6)", () => {
     const one = mergeToday([today(AA, [{ title: "Sync", start: T(14), end: T(15), url: "https://m.example.test/a" }]), today(BB, [{ title: "Sync", start: T(14), end: T(15) }])]);
     expect(one).toHaveLength(1);
   });
+  it("three companies, one invitation: A has a link, B none, C a different link. The rows do not depend on the order of the companies (B is ambiguous, so it is not guessed into one)", () => {
+    const mk = (c: typeof AA, url?: string): CalendarLane => today(c, [{ title: "Sync", start: T(14), end: T(15), ...(url ? { url } : {}) }]);
+    const A = () => mk(AA, "https://m.example.test/x");
+    const B = () => mk(BB);
+    const C = () => mk(CC, "https://m.example.test/y");
+    const shape = (lanes: CalendarLane[]) => mergeToday(lanes).map((r) => r.companies.map((c) => c.laneId).sort().join("+")).sort();
+    for (const order of [[A, B, C], [A, C, B], [B, A, C], [B, C, A], [C, A, B], [C, B, A]]) expect(shape(order.map((f) => f())), order.map((f) => f().laneName).join(",")).toEqual(["AA", "BB", "CC"]);
+    // with one link only the link-less event joins it, in every order; two link-less events with no link anywhere form one row
+    const D = () => mk(CC, "https://m.example.test/x");
+    for (const order of [[A, B, D], [D, B, A], [B, A, D]]) expect(shape(order.map((f) => f())), "same link twice").toEqual(["AA+BB+CC"]);
+    expect(shape([mk(AA), mk(BB), mk(CC)])).toEqual(["AA+BB+CC"]);
+    expect(shape([mk(AA, "https://m.example.test/x"), mk(BB)])).toEqual(["AA+BB"]);
+  });
+  it("an event with an unparsable start does not make the sort undefined: the other rows keep their order, the bad one sorts first", () => {
+    const good = today(AA, [{ title: "Late", start: T(18), end: T(19) }, { title: "Early", start: T(9), end: T(10) }]);
+    const bad = today(BB, [{ title: "Broken", start: T(12), end: T(13) }]);
+    if (bad.calendar.access) bad.calendar.today = bad.calendar.today.map((e) => ({ ...e, startAt: "not a date", endAt: "not a date" }));
+    expect(titles(mergeToday([good, bad]))).toEqual(["Broken", "Early", "Late"]);
+  });
   it("two different overlapping meetings in two companies each carry the other company; a timed and an all-day event do not overlap", () => {
     const rows = mergeToday([
       today(AA, [{ title: "A call", start: T(14), end: T(15) }, { title: "Holiday", start: "2026-11-12T00:00:00Z", end: "2026-11-13T00:00:00Z", allDay: true }]),
@@ -222,6 +241,11 @@ describe("mergeAhead (spec 9.5, P-7)", () => {
     expect(titles(m.rows)).toEqual(["A day 13", "B day 13", "A day 14", "B day 14", "A day 15", "B day 15", "A day 16", "B day 16"]);
     expect(m.rows.every((r) => r.companies.length === 1)).toBe(true);
     expect(m.moreIn).toEqual([{ ...AA, count: 2 }, { ...BB, count: 3 }]); // A: day 17 and the holiday; B: day 17, the holiday and last (the shared holiday counts for each)
+  });
+  it("an event with an unparsable start does not make the sort undefined: the other rows keep their order, the bad one sorts first", () => {
+    const bad = ahead(BB, [hol("Broken", 20)]);
+    if (bad.calendar.access) bad.calendar.ahead = bad.calendar.ahead.map((e) => ({ ...e, startAt: "not a date" }));
+    expect(titles(mergeAhead([ahead(AA, [hol("Late", 22), hol("Early", 16)]), bad]).rows)).toEqual(["Broken", "Early", "Late"]);
   });
   it("the shared holiday is one row with both companies", () => {
     const m = mergeAhead([ahead(AA, [hol("Holiday", 19)]), ahead(BB, [hol("Holiday", 19)])]);
