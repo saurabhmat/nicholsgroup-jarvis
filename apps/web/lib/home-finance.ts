@@ -20,9 +20,9 @@ export type HomeFinanceView =
       lastSyncAt: string | null;
       /** core.connections.status of the QuickBooks connection (reconnect_required, degraded...), or null. */
       connectionStatus: string | null;
-      cash: { reason: string | null; total: number | null; asOf: string | null; accounts: CashAccount[]; unmapped: number };
-      ar: { reason: string | null; over30: number | null; invoices: number; unmapped: number };
-      pnl: { reason: string | null; income: number | null; expenses: number | null; net: number | null; start: string | null; end: string | null; method: string | null; partial: boolean; asOf: string | null };
+      cash: { reason: string | null; total: number | null; /** exact decimal text of `total` (T-317), or null when it cannot be known exactly */ totalText: string | null; asOf: string | null; accounts: CashAccount[]; unmapped: number };
+      ar: { reason: string | null; over30: number | null; over30Text: string | null; invoices: number; unmapped: number };
+      pnl: { reason: string | null; income: number | null; expenses: number | null; net: number | null; netText: string | null; start: string | null; end: string | null; method: string | null; partial: boolean; asOf: string | null };
     };
 
 const STATES: readonly string[] = ["not_connected", "no_data", "mapping_missing", "ok", "no_access"];
@@ -30,6 +30,21 @@ const STATES: readonly string[] = ["not_connected", "no_data", "mapping_missing"
 export const num = (v: unknown): number | null => {
   const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
   return typeof n === "number" && Number.isFinite(n) ? n : null;
+};
+/**
+ * The exact decimal text of a numeric(18,2) figure (T-317, docs/specs/group-view.md 9.7.1), or null when it cannot be known exactly.
+ * A JSON string is kept when it is a plain decimal of up to 16 integer digits and 2 decimals. A JSON number n becomes String(n) (the shortest text that reads back as n), kept only
+ * when it has at most 13 integer digits and 2 decimals (at most 15 significant digits: the digits JavaScript has not already lost). No arithmetic on the text.
+ */
+const EXACT_STRING = /^-?\d{1,16}(\.\d{1,2})?$/;
+const EXACT_NUMBER = /^-?\d{1,13}(\.\d{1,2})?$/;
+export const exactText = (v: unknown): string | null => {
+  if (typeof v === "string") return EXACT_STRING.test(v) ? v : null;
+  if (typeof v === "number" && Number.isFinite(v)) {
+    const t = String(v);
+    return EXACT_NUMBER.test(t) ? t : null;
+  }
+  return null;
 };
 export const count = (v: unknown): number => {
   const n = num(v);
@@ -62,13 +77,13 @@ export function toHomeFinance(data: unknown): HomeFinanceView {
     asOf: instant(row.as_of),
     lastSyncAt: instant(row.last_sync_at),
     connectionStatus: text(row.connection_status),
-    cash: { reason: text(row.cash_reason), total: num(row.cash_total), asOf: instant(row.cash_as_of), accounts: toAccounts(row.cash_accounts), unmapped: count(row.cash_unmapped) },
-    ar: { reason: text(row.ar_reason), over30: num(row.ar_over_30), invoices: count(row.ar_invoices), unmapped: count(row.ar_unmapped) },
+    cash: { reason: text(row.cash_reason), total: num(row.cash_total), totalText: exactText(row.cash_total), asOf: instant(row.cash_as_of), accounts: toAccounts(row.cash_accounts), unmapped: count(row.cash_unmapped) },
+    ar: { reason: text(row.ar_reason), over30: num(row.ar_over_30), over30Text: exactText(row.ar_over_30), invoices: count(row.ar_invoices), unmapped: count(row.ar_unmapped) },
     pnl: {
       reason: text(row.pnl_reason),
       income: num(row.pnl_income),
       expenses: num(row.pnl_expenses),
-      net: num(row.pnl_net),
+      net: num(row.pnl_net), netText: exactText(row.pnl_net),
       start: text(row.pnl_start),
       end: text(row.pnl_end),
       method: text(row.pnl_method),

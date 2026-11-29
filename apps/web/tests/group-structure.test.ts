@@ -46,7 +46,7 @@ const COMMON: Allow = { react: "*", "next/link": "*", "@nichols/ui": "*" };
  * VALUE imports a group file may make, per kind of file, by package name or by path (relative to apps/web, no extension) with the names allowed (`"*"` = any). Imports of other GROUP files, and
  * type-only imports, are free. A new import needs a visible edit here. Only the fan-out kind may import a per-company loader.
  */
-export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sections" | "access" | "component" | "page", Allow>> = {
+export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "sections" | "access" | "component" | "page", Allow>> = {
   fanout: {
     "@nichols/core/auth": ["AuthError"],
     "lib/approvals-count": ["waitingCount"],
@@ -58,6 +58,8 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sections" | "ac
     "lib/lane-modules": ["laneGate"],
   },
   merge: { "@nichols/briefing/domain": ["attentionBand", "sameInvitation"] },
+  // T-317: the money sum (lib/group-money-sum.ts) is pure: one date helper, and the formatting and card wording of the finance view it adds up (no loader).
+  sum: { "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth"] },
   sections: {},
   access: {
     react: ["cache"],
@@ -109,6 +111,7 @@ export type GroupKind = keyof typeof IMPORT_ALLOW;
 export function kindOf(rel: string): GroupKind {
   if (rel === "lib/group-home.ts") return "fanout";
   if (rel === "lib/group-merge.ts") return "merge";
+  if (rel === "lib/group-money-sum.ts") return "sum";
   if (rel === "lib/group-sections.ts") return "sections";
   if (rel.startsWith("lib/")) return "access";
   if (rel.startsWith("components/")) return "component";
@@ -685,6 +688,9 @@ describe("the scanner catches each known evasion", () => {
     expect(bad("lib/group-merge.ts", 'import { rankAttention } from "@nichols/briefing/domain";')).toHaveLength(1);
     expect(bad("lib/group-merge.ts", 'import { guards } from "./guards";')).toHaveLength(1);
     expect(bad("lib/group-sections.ts", 'import { guards } from "./guards";')).toHaveLength(1);
+    expect(bad("lib/group-money-sum.ts", 'import { homeFinanceFor } from "./home-finance";')).toHaveLength(1);
+    expect(bad("lib/group-money-sum.ts", 'import { rankAttention } from "@nichols/briefing/domain";')).toHaveLength(1);
+    expect(bad("lib/group-money-sum.ts", 'import { localDate } from "@nichols/briefing/domain";\nimport { financeCards, formatAsOf, formatMonth } from "./home-finance";')).toEqual([]);
     expect(bad("lib/group-home.ts", 'import { inboxFor } from "./inbox";')).toHaveLength(1);
     expect(bad("lib/group-home.ts", 'import { briefingFor, loadBriefing } from "./briefing";')).toHaveLength(1);
     expect(bad("app/group/page.tsx", 'import { GroupAttention } from "@/components/group-home-attention";\nimport { x } from "@/components/home-page";')).toHaveLength(1);
@@ -706,6 +712,7 @@ describe("the scanner catches each known evasion", () => {
       "lib/lane-modules": ["laneGate"],
     });
     expect(IMPORT_ALLOW.merge).toEqual({ "@nichols/briefing/domain": ["attentionBand", "sameInvitation"] });
+    expect(IMPORT_ALLOW.sum).toEqual({ "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth"] });
     expect(IMPORT_ALLOW.sections).toEqual({});
     expect(IMPORT_ALLOW.component).toEqual({
       react: "*",
@@ -748,7 +755,7 @@ describe("the scanner catches each known evasion", () => {
     expect(Object.keys(IMPORT_ALLOW.page).sort()).toEqual(["@nichols/ui", "app/sign-in/actions", "components/home-auto-refresh", "components/page-skeleton", "components/shell", "components/shell-fallback", "components/sign-out-form", "components/theme-toggle", "lib/brand", "lib/format-date", "lib/home-tz", "next/link", "next/navigation", "react"]);
     // only the fan-out kind imports a loader; no other kind lists one
     const LOADERS = ["briefingFor", "latestBriefing", "loadBriefing", "waitingCount", "homeFinanceFor", "homeFinanceDetailFor", "hasFinanceView", "laneGate", "firstNameFor", "homeFor", "inboxFor", "calendarFor", "guards"];
-    for (const kind of ["merge", "sections", "component", "page"] as const) for (const names of Object.values(IMPORT_ALLOW[kind])) if (names !== "*") for (const n of names) expect(LOADERS, `${kind}: ${n}`).not.toContain(n);
+    for (const kind of ["merge", "sum", "sections", "component", "page"] as const) for (const names of Object.values(IMPORT_ALLOW[kind])) if (names !== "*") for (const n of names) expect(LOADERS, `${kind}: ${n}`).not.toContain(n);
     expect(SERVER_ACTION_REACH_ALLOW).toEqual(["app/sign-in/actions.ts"]);
   });
 
