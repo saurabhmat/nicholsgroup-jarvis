@@ -35,17 +35,21 @@ test("measure /PKG and /group", async ({ page, context }) => {
   });
   for (const r of ROUTES) await page.goto(r.path); // warm-up (a build compiles nothing, but fills caches and the connection pool)
   await page.waitForTimeout(1500);
-  const out: { route: string; run: number; ttfbMs: number; endMs: number; serverTiming: string; seen: Record<string, number> }[] = [];
+  const out: { route: string; run: number; ttfbMs: number; endMs: number; serverTiming: string; seen: Record<string, number>; timedOut: boolean }[] = [];
   for (let run = 0; run < RUNS; run++) {
     for (const r of ROUTES) {
       const res = await page.goto(r.path, { waitUntil: "load" });
       await expect(page.getByRole("heading", { level: 1 }).first()).toBeAttached();
-      await page.waitForFunction(() => "all sections" in (window as unknown as { __seen: Record<string, number> }).__seen, undefined, { timeout: 30_000 }).catch(() => undefined);
+      // A section that never finished is recorded as `timedOut: true` in the JSON (not swallowed: a number from such a run must not be read as a finished page).
+      let timedOut = false;
+      await page.waitForFunction(() => "all sections" in (window as unknown as { __seen: Record<string, number> }).__seen, undefined, { timeout: 30_000 }).catch(() => {
+        timedOut = true;
+      });
       const t = await page.evaluate(() => {
         const n = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming;
         return { ttfb: n.responseStart, end: n.responseEnd, seen: (window as unknown as { __seen: Record<string, number> }).__seen };
       });
-      out.push({ route: r.key, run, ttfbMs: Math.round(t.ttfb), endMs: Math.round(t.end), serverTiming: res?.headers()["server-timing"] ?? "", seen: t.seen });
+      out.push({ route: r.key, run, ttfbMs: Math.round(t.ttfb), endMs: Math.round(t.end), serverTiming: res?.headers()["server-timing"] ?? "", seen: t.seen, timedOut });
       await page.waitForTimeout(500);
     }
   }

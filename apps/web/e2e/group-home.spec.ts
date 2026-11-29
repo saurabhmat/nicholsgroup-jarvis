@@ -192,6 +192,9 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
     await page.locator("[data-slot=lane-switcher]").first().locator("summary").click();
     const hrefs = await page.locator("[data-slot=lane-switcher]").first().locator("ul a").evaluateAll((as) => as.map((a) => ({ name: (a.textContent ?? "").trim(), href: a.getAttribute("href") })));
     expect(hrefs.find((h) => h.name === "Pub K Group")?.href).toBe("/PKG/contacts");
+    // The other half (a company that lacks the group page opens its Home) has no case here: the group's pages are Home and Contacts, and Contacts belongs to no module, so every company
+    // (NC with limit_to_enabled_modules included) has it. It is the company side's rule (requireModule, lib/lane-modules.ts) and is tested there.
+    expect(hrefs.find((h) => h.name === "Nichols Capital")?.href).toBe("/NC/contacts");
     await page.goto("/group");
     await page.locator("[data-slot=lane-switcher]").first().locator("summary").click();
     expect(await page.locator("[data-slot=lane-switcher]").first().locator("ul a").evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual(["/group", "/NC", "/PKG"]);
@@ -208,7 +211,7 @@ test.describe("one person, one company (viewer@) and a person whose NC role has 
     expect(await page.content()).not.toContain("Sample Group");
     expect(await page.locator("a[href='/group']").count()).toBe(0);
     await page.goto("/group");
-    await expect(page).not.toHaveURL(/\/group/, { timeout: 30_000 });
+    await expect(page).toHaveURL(/\/PKG$/, { timeout: 30_000 }); // "/" sends a one-company person to that company's Home
   });
 
   // ---- 16 test 9
@@ -264,7 +267,8 @@ test.describe("phone layout at 375 px", () => {
       const els = ["group-approvals-line", "group-attention", "group-today", "group-ahead", "group-money", "group-summary"].map(q);
       return els.map((e) => (e ? Array.prototype.indexOf.call(document.querySelectorAll("*"), e) : -1));
     });
-    expect(domOrder.every((i) => i > -1)).toBe(true);
+    expect(domOrder.every((i) => i > -1), `every block exists: ${domOrder.join(", ")}`).toBe(true);
+    expect([...domOrder].sort((a, b) => a - b), `DOM order is the phone order (approvals, attention, Today, Next 7 days, money, summaries): ${domOrder.join(", ")}`).toEqual(domOrder);
     // chips fully inside the viewport and not clipped
     const boxes = await page.evaluate(() =>
       [...document.querySelectorAll("[data-testid=attention-lane-chip], [data-testid=event-company-chip], [data-testid=attention-chip]")].map((e) => {
@@ -300,8 +304,7 @@ test.describe("phone layout at 375 px", () => {
       await card.locator("summary").evaluate((el) => el.scrollIntoView({ block: "center" })); // clear of the fixed tab bar at the bottom of a phone screen
       await card.locator("summary").click();
       expect(await card.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(true);
-      await page.waitForTimeout(300);
-      expect(await marker.evaluate((m) => getComputedStyle(m).rotate), "the chevron turns when open").toBe("180deg");
+      await expect.poll(() => marker.evaluate((m) => getComputedStyle(m).rotate), { message: "the chevron turns when open" }).toBe("180deg");
       expect(before).toBe("none");
     }
   });
@@ -358,18 +361,35 @@ test.describe("accessibility of /group (spec 14)", () => {
       return [...main.querySelectorAll(sel)].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden"; }).map((e) => (e.getAttribute("href") ?? e.getAttribute("data-testid") ?? e.tagName) + "|" + (e.getAttribute("aria-label") ?? (e.textContent ?? "").trim().slice(0, 30)));
     });
     expect(expected.length).toBeGreaterThan(10);
+    // What each of those elements looks like while NOT focused (outline and box-shadow, the element and its ::after): a focus ring must DIFFER from it (a permanent shadow is not a focus indicator).
+    await page.evaluate(() => {
+      const main = document.querySelector("main") as HTMLElement;
+      const sel = 'a[href], button:not([disabled]), summary, input, select, textarea, [tabindex]:not([tabindex="-1"])';
+      const els = [...main.querySelectorAll(sel)].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden"; });
+      const sig = (e: Element) => [getComputedStyle(e), getComputedStyle(e, "::after")].map((s) => [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow].join("/")).join("|");
+      const w = window as unknown as { __focusables: Element[]; __unfocused: string[] };
+      w.__focusables = els;
+      w.__unfocused = els.map(sig);
+    });
     await page.evaluate(() => { (document.querySelector("main") as HTMLElement).setAttribute("tabindex", "-1"); (document.querySelector("main") as HTMLElement).focus(); });
     const visited: { key: string; visible: boolean }[] = [];
     for (let i = 0; i < expected.length + 25; i++) {
       await page.keyboard.press("Tab");
-      const info = await page.evaluate(() => {
+      const read = () => page.evaluate(() => {
         const e = document.activeElement as HTMLElement | null;
         if (!e || !e.closest("main") || e === e.closest("main")) return null;
         const own = getComputedStyle(e);
         const after = getComputedStyle(e, "::after");
         const shows = (s: CSSStyleDeclaration) => (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0 && s.outlineColor !== "rgba(0, 0, 0, 0)") || (s.boxShadow !== "none" && s.boxShadow !== "");
-        return { key: (e.getAttribute("href") ?? e.getAttribute("data-testid") ?? e.tagName) + "|" + (e.getAttribute("aria-label") ?? (e.textContent ?? "").trim().slice(0, 30)), visible: shows(own) || shows(after) };
+        const sig = [own, after].map((s) => [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow].join("/")).join("|");
+        const w = window as unknown as { __focusables: Element[]; __unfocused: string[] };
+        const before = w.__unfocused[w.__focusables.indexOf(e)];
+        // Something is drawn AND it differs from the element's own look when it is not focused.
+        return { key: (e.getAttribute("href") ?? e.getAttribute("data-testid") ?? e.tagName) + "|" + (e.getAttribute("aria-label") ?? (e.textContent ?? "").trim().slice(0, 30)), visible: (shows(own) || shows(after)) && sig !== before };
       });
+      let info = await read();
+      // A focus ring may be transitioning in: give it a moment before calling it missing.
+      for (let t = 0; info !== null && !info.visible && t < 8; t++) { await page.waitForTimeout(50); info = await read(); }
       if (info === null) { if (visited.length >= expected.length) break; continue; }
       visited.push(info);
     }
@@ -383,9 +403,11 @@ test.describe("accessibility of /group (spec 14)", () => {
       await openGroup(page);
       const ratios = await page.evaluate(() => {
         const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D;
+        const SENTINEL = "#fe01fd";
         const rgba = (css: string): [number, number, number, number] => {
           ctx.clearRect(0, 0, 1, 1);
-          ctx.fillStyle = "#000"; ctx.fillStyle = css; // an unparsable value keeps black
+          ctx.fillStyle = SENTINEL; ctx.fillStyle = css; // an unparsable value leaves the sentinel: that is a failure of this check, never a silent black
+          if (ctx.fillStyle === SENTINEL) throw new Error(`the colour "${css}" does not parse`);
           ctx.globalCompositeOperation = "copy";
           ctx.fillRect(0, 0, 1, 1);
           const d = ctx.getImageData(0, 0, 1, 1).data;
@@ -396,8 +418,8 @@ test.describe("accessibility of /group (spec 14)", () => {
         const backdrop = (el: Element): [number, number, number, number] => {
           const chain: Element[] = [];
           for (let e: Element | null = el; e; e = e.parentElement) chain.push(e);
-          let bg: [number, number, number, number] = rgba(getComputedStyle(document.body).backgroundColor);
-          if (bg[3] < 1) bg = over(bg, rgba(getComputedStyle(document.documentElement).backgroundColor === "rgba(0, 0, 0, 0)" ? (scheme() === "dark" ? "#000" : "#fff") : getComputedStyle(document.documentElement).backgroundColor));
+          // The browser's own canvas colour, then every ancestor's background from <html> down to the chip, each blended ONCE (body is in the chain; it is not counted a second time).
+          let bg: [number, number, number, number] = rgba(scheme() === "dark" ? "#000" : "#fff");
           for (const e of chain.reverse()) { const c = rgba(getComputedStyle(e).backgroundColor); if (c[3] > 0) bg = over(c, bg); }
           return bg;
         };
