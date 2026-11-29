@@ -2345,3 +2345,25 @@ Found by the planner in the code: `/group` would be a 404 today (the proxy treat
 
 Version 1 (T-306 – T-311) set to approved on Saurabh's request; T-312 – T-317 stay proposed.
 
+## T-306 and T-307: subagent reviews (security and code, run after the build, Nov 29, 2026)
+
+Group view foundation (spec `docs/specs/group-view.md` §6, §10): the setting, the company set, the access check, the reserved `/group` segment, the switcher entry, the shell scope, the group side menu and a header-only group Home. Built on `agent/T-306`. Reviewers were given the diff and the spec.
+
+**First reviews: no BLOCKER, no HIGH.** Confirmed by the security reviewer: the group's companies come only from the person's own lane list for the request (nothing from the URL, a form, a cookie or storage); a person with one company, or a deployment with no name, receives neither the group's name nor its link in HTML or the RSC payload; only `{laneId, name}` and the scope cross to the browser; a lane can never be called `group` (database check `^[A-Z]{1,8}$`); the setting only narrows; no open redirect; one new log line, naming a variable only.
+- **Security M1 (fixed):** `listLanes` wrote a literal `"core"` plane, so the Nichols Law exclusion in `groupLanes` was not independent of the filter in `listLanes`. Now `toLaneSummary` takes the plane from the row; anything but exactly `core` becomes `nl`.
+- **Security M3 (fixed):** `/group/finance` and the like fell through to the company page tree with lane `group`: no data (the lane format refuses it), but a 200 with a not-found body instead of the real 404 a refused path gets, and no onboarding verdict. Now the proxy answers 404 for anything under `/group` that is not a group page (the list comes from the nav's own page list; a test keeps pages, list and loading files in step); a catch-all page is the second layer.
+- **Security M2 (reduced, rest carried into T-308):** the scan test that keeps group code from querying the database was passed by ten evasions; rewritten (string-aware, recursive, route files, action imports, request and storage tokens, bracket access, computed imports) and proven on twenty bad samples.
+- **Code M1 – M3 (fixed):** loading skeletons for the group pages; `scope` required on `AppShell` and `Shell` and `currentLaneId` removed (with neither, links were protocol-relative `//finance`); the italic first name in the group greeting.
+- **LOWs fixed:** greeting behind Suspense; "View:" instead of "Company:" for the group in the switcher's screen-reader text; the name rule (NFC, Latin script); e2e spec assertions; wording that claimed "no database call".
+
+**Re-check of the fixes (security): no BLOCKER, no HIGH; M1 and M3 closed.** Open, to be fixed as the FIRST step of T-308 (they only matter once merged lists exist):
+- **M2-residual (MEDIUM):** the scan misses destructured and reflective forms (`const { rpc } = client`, `client.from.call`, `Reflect.get`), a computed opener name, and `fetch` to an internal route; it also flags `Array.from(`, which invites loosening. More important: the scan cannot see which lane ids the merged lists pass to the per-company loaders; only the fake-loader test of spec §13.3 can, and nothing yet forces it to exist.
+- **L-a:** the comment stripper is fooled by a regex literal or JSX text containing `//`. **L-b:** several scanner rules have no bad sample, and `REQUEST_TOKEN_ALLOW` is not pinned empty. **L-c:** the name rule still accepts fullwidth and modifier letters, non-ASCII digits and punctuation-only names (operator-set value). **L-d (accepted):** a path the proxy matcher skips (`/group/x.png`) reaches the catch-all and answers the not-found page with status 200, with no content.
+- Accepted: `/group` and the menu note are in the shared client bundle and `/group` answers a redirect, so the feature's existence is visible to a signed-in person (no name, no data); the two variables are outside the boot schema, so an invalid value switches the option off instead of failing a deploy.
+
+**Decisions by the builder (Saurabh was told):** an invalid name or an invalid company list switches the option off; an unknown data plane counts as Nichols Law's; the group's side menu is Home and Contacts with the line "Settings, approvals and the assistant are in each company."; switching keeps the page where the target has it.
+
+**Not verified:** nothing was opened in a browser; `apps/web/e2e/zz-group-http.spec.ts` is written and was never run (the e2e server refuses while `apps/web/.env.local` exists); Next's routing of encoded paths and the catch-all's status are from reading.
+
+**Checks:** by the builder after the fixes: typecheck, lint, core 604, ui 395, whole `apps/web` 2621, root scripts 221; snapshot files byte-identical to the commit taken before the shell changed. By the lead: whole `apps/web` on the first build (2591), root scripts 221 after the fixes, the empty snapshot diff.
+
