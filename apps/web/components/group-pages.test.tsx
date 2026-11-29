@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T-307 (spec 10.4, 11.5, 16 tests 2, 4, 21): the group pages as they render. Each page awaits loadGroup (mocked here: the access check itself is tests/group-page.test.ts).
 // Synthetic names only.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 
@@ -50,6 +50,11 @@ beforeEach(() => {
   attentionProps.mockClear();
   readBriefings.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "hidden" })));
 });
+
+// The first import of the page pulls in the whole Home graph: about 5 s on a cold transform cache on a one-core machine, which is the default limit of a test. It is paid here, with its own limit.
+beforeAll(async () => {
+  await import("../app/group/page");
+}, 60_000);
 
 describe("group Home", () => {
   it("shows the date and the group's name, one h1 with the greeting, and the refresh, then the merged sections", async () => {
