@@ -2424,3 +2424,26 @@ Group Home's review fixes and its end-to-end pass (spec `docs/specs/group-view.m
 **Not verified:** a real iPhone, Safari or the installed app; real mail, calendar or QuickBooks data in the group view; test 10 (one company's reads failing) outside unit and component tests; the 5-minute refresh itself (a reload stands in); a screen reader; the new contrast and focus checks against a page made to fail. Production is untouched: the option is off until H-090.
 
 **Checks:** see `.agent/pr/T-311.md` (unit suites, the three reach-test durations 1.6 s, 1.8 s, 2.0 s, Playwright with the group on and off, the load-time table, the screenshots).
+
+## T-317: subagent reviews (security and code, run after the build, Nov 29, 2026)
+
+The row "Sum of the companies shown" in group Home's "Money by company" (spec `docs/specs/group-view.md` §9.7.1; Saurabh, D-72: "D72 - total"). Built on `agent/T-317` on top of version 1. No SQL, no new read, no new dependency. Reviewers were given the diff and the spec.
+
+**Security: no BLOCKER, no HIGH, no MEDIUM.** Confirmed with evidence: the summed set is exactly the drawn set (one list, same order, same names; no second source); a company that is hidden, refused or in an outage the person may not be told about is never `ok`, so it is never summed, named or counted (a test with a third, undrawn company); whether the row and which caption are drawn depends only on the number of drawn companies; every reason text says only what the company's own row or company Home already shows the same person; the figure texts are accepted only through anchored, linear patterns, so NaN, Infinity, exponent forms, spaces and objects become "cannot be added exactly" (never a wrong sum, never a throw); every text reaches the page as text; the new file has no I/O, log, cache, clock read or AI import; the guard's new `sum` kind is pinned and nothing was loosened; `toHomeFinance`'s added texts reach no client component and no role that did not already receive the figure.
+- **LOW, logged (not fixed):** a company name containing " and " or ", " makes a reason list ambiguous (cosmetic; names are drawn companies only); `formatMonth` throws on a malformed month start (the company's own card already fails on the same value today; a fix belongs in `formatMonth` for both); the reason "QuickBooks figures may be out of date" tells the person something the group's company rows do not show (company Home shows it to every holder of the finance view; a follow-up could show the same note in the group rows).
+
+**Code: no BLOCKER, no HIGH.** Arithmetic read line by line: text to cents, the formatter, negatives between -1 and 0, separators, one-decimal and no-decimal texts, `-0`; the eight conditions match the spec's table in text, columns and order; the as-of per column matches the card's choice and the earliest is chosen by instant; company Home output unchanged (empty snapshot diff).
+- **M1 (fixed, `48888dc`):** the property test's expected value was computed with the functions under test. Now an oracle written in the test (addition and subtraction on digit strings, a comma loop), checked itself on sums worked by hand; 400 random pairs with 0, 1 or 2 decimals and both signs.
+- **M2 (fixed, `48888dc`):** whether a caveat applies was read from the card's first flag, so a missing card line would have let a sum through. Now decided from the data (`unmapped > 0`, `partial`); the card gives only the wording, with a fixed text if it has none (a test takes the cards away).
+- **LOWs fixed:** an as-of text that is not a time counts as "no as-of time" instead of throwing; tests for midnight Eastern and both clock changes; the header comment no longer quotes the request.
+- **LOW, logged:** history wording left in two comments; `formatMoney(-0)` gives "-$0.00" where the sum's formatter gives "$0.00" (older code, cannot arise from the texts); `SumRow.laneId` is not read by `sumShown`.
+
+**The fixes were made by the lead and not re-reviewed.**
+
+**Builder's choices where the spec was silent or said two things (to confirm with Saurabh; none blocks):** "no figure for {Company}" wins over "cannot be added exactly" (the spec's table and prose differ); P&L "has a figure" is the card's own rule (net, income and expenses present); a method missing for one company is reported before a difference; a missing month start or end reads "the months differ".
+
+**Checked by the lead:** Postgres writes `numeric(18,2)` into JSON as a number on the local database; JavaScript reads 13 integer digits back exactly and 14 a cent off, the limit the number branch uses.
+
+**Not verified:** the row in a browser at any width (the local fixture has finance for one company, so no row is drawn; not added in this task); a live PostgREST response; real figures. In production the row does not appear until a second company has QuickBooks.
+
+**Checks:** `.agent/pr/T-317.md` (whole `apps/web` suite 2,935 passed and 1 load timeout that passes alone; the two money test files 32 of 32; guard 183 of 183; root scripts 221 of 221; typecheck and lint clean).
