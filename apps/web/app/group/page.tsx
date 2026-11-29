@@ -4,7 +4,8 @@
 import { Suspense } from "react";
 import { eyebrowDate } from "@/lib/format-date";
 import { loadGroup } from "@/lib/group-page";
-import { HOME_TZ, readApprovals, readBriefings, readFinance } from "@/lib/group-home";
+import { readApprovals, readBriefings, readFinance } from "@/lib/group-home";
+import { HOME_TZ } from "@/lib/home-tz";
 import { GroupGreeting } from "@/components/group-greeting";
 import { GroupApprovalLine } from "@/components/group-home-approvals";
 import { GroupAttention } from "@/components/group-home-attention";
