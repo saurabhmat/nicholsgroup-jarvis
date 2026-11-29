@@ -25,6 +25,8 @@ const DefaultLink: ShellLink = (props) => <a {...props} />;
  * Company switcher for the navy side menu and the iPhone header band. With one lane it is a static label; with
  * several it is a disclosure list of links (works without JavaScript). The URL carries the lane; the server checks
  * it again on every page, so this list is a convenience and never the gate.
+ * `data-menu` marks the list as a floating menu: the app closes it on a choice, an outside click, Escape and a page
+ * change (T-304; the browser alone leaves a <details> open across a client navigation).
  */
 export function LaneSwitcher({ lanes, currentLaneId, segment = "", Link = DefaultLink, className, chip = false }: LaneSwitcherProps) {
   const current = lanes.find((l) => l.laneId === currentLaneId);
@@ -40,7 +42,7 @@ export function LaneSwitcher({ lanes, currentLaneId, segment = "", Link = Defaul
     );
   }
   return (
-    <details data-slot="lane-switcher" className={cn("relative", chip && "w-fit max-w-full", className)}>
+    <details data-slot="lane-switcher" data-menu="" className={cn("relative", chip && "w-fit max-w-full", className)}>
       <summary className={cn(box, "cursor-pointer list-none")}>
         <span className="sr-only">Company: </span>
         {current?.name ?? currentLaneId}

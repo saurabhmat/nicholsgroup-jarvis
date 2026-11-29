@@ -271,7 +271,7 @@ function EventDetails({
   summaryClassName?: string;
 }) {
   return (
-    <details data-testid="event" name="calendar-event" className={cn(floating && "open:z-30", className)} style={style}>
+    <details data-testid="event" name="calendar-event" {...(floating ? { "data-menu": "" } : {})} className={cn(floating && "open:z-30", className)} style={style}>
       <summary className={cn("block cursor-pointer list-none rounded-control text-small focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden", chipClass(ctx, e), summaryClassName)}>
         {summary}
         {e.tentative ? <span className="sr-only"> (tentative)</span> : null}
