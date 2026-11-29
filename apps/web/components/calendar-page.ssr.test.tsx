@@ -155,7 +155,8 @@ describe("Calendar page, server-side render", () => {
     const cells = (html.match(/data-testid="event"/g) ?? []).length;
     expect(cells).toBe(4); // two days, in the grid's all-day row and in the phone list
     // T-304: the grid's floating panels are menus the app closes; the phone list's panels open in the flow and stay as they are.
-    expect((html.match(/<details[^>]*data-testid="event"[^>]*data-menu=""/g) ?? []).length).toBe(2);
+    const events = html.match(/<details[^>]*data-testid="event"[^>]*>/g) ?? [];
+    expect(events.filter((tag) => tag.includes('data-menu=""')).length).toBe(2);
   });
 
   it("tentative events look lighter and are named as tentative", async () => {

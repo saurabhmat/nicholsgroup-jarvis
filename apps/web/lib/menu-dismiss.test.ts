@@ -14,7 +14,7 @@ const PAGE = `
       <li><button id="inside-button">Not a link</button></li>
     </ul>
   </details>
-  <details id="second" data-menu="" open><summary id="second-button">Event</summary><p id="second-body">Panel</p></details>
+  <details id="second" data-menu="" open><summary id="second-button">Event</summary><p id="second-body">Panel</p><a id="join" href="https://meet.example.test/x" target="_blank" rel="noreferrer">Join</a></details>
   <details id="section" open><summary>Drafts and deadlines</summary><a id="section-link" href="/PKG/approvals">Open</a></details>
 `;
 
@@ -46,6 +46,23 @@ describe("installMenuDismiss", () => {
     expect(isOpen("menu")).toBe(false);
     expect(click.defaultPrevented).toBe(false);
     expect(isOpen("second")).toBe(true);
+  });
+
+  it("a link that opens a new tab leaves its menu open: by target, or by Ctrl, Cmd, Shift, Alt or a middle click", () => {
+    fire("join", "click");
+    expect(isOpen("second")).toBe(true);
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+      el("choice").dispatchEvent(new MouseEvent("click", { bubbles: true, ...init }));
+      expect(isOpen("menu")).toBe(true);
+    }
+    el("choice").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(isOpen("menu")).toBe(false);
+  });
+
+  it("an explicit same-tab target still closes the menu", () => {
+    el("choice").setAttribute("target", "_self");
+    fire("choice", "click");
+    expect(isOpen("menu")).toBe(false);
   });
 
   it("a click on something inside a menu that is not a link leaves it open", () => {
@@ -96,6 +113,11 @@ describe("installMenuDismiss", () => {
     expect(document.activeElement).toBe(el("outside"));
   });
 
+  it("Escape while text is being composed (an input method) is left alone", () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }));
+    expect(isOpen("menu")).toBe(true);
+  });
+
   it("other keys do nothing", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(isOpen("menu")).toBe(true);
@@ -120,8 +142,12 @@ describe("installMenuDismiss", () => {
   it("after removal nothing is closed any more", () => {
     remove();
     fire("outside", "pointerdown");
+    fire("outside-link", "focusin");
+    fire("choice", "click");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     window.dispatchEvent(new Event("popstate"));
     expect(isOpen("menu")).toBe(true);
+    expect(isOpen("second")).toBe(true);
     remove = () => undefined;
   });
 });

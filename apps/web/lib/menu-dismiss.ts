@@ -4,7 +4,7 @@
 // chosen (the layout stays mounted across a client navigation, and so does the element's open state).
 //
 // One set of document listeners, installed once by <MenuDismiss/> in the shell, closes an open menu when:
-//   - a link inside it is activated (the choice was made);
+//   - a link inside it is activated in this tab (the choice was made; a link that opens a new tab leaves it open);
 //   - the pointer goes down, or the focus moves, anywhere outside it;
 //   - Escape is pressed (the focus returns to the menu's own button when it was inside);
 //   - the browser goes back or forward.
@@ -34,18 +34,23 @@ export function installMenuDismiss(doc: Document): () => void {
 
   const onFocusIn = (e: Event) => closeMenus(doc, nodeOf(e.target));
 
-  // A link inside an open menu: the navigation goes ahead (nothing is prevented); the menu closes with it.
+  // A link inside an open menu: the navigation goes ahead (nothing is prevented); the menu closes with it. Only for a plain
+  // activation that leaves this page: a link that opens a new tab (target, or Ctrl / Cmd / Shift / middle click) keeps the
+  // person here, so the panel they were reading stays open.
   const onClick = (e: Event) => {
     const target = nodeOf(e.target);
     const element = target instanceof Element ? target : (target?.parentElement ?? null);
-    const link = element?.closest("a[href]");
+    const link = element?.closest<HTMLAnchorElement>("a[href]");
     if (!link) return;
+    const frame = (link.getAttribute("target") ?? "").toLowerCase();
+    if (frame !== "" && frame !== "_self") return;
+    if (e instanceof MouseEvent && (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) return;
     const menu = link.closest<HTMLDetailsElement>(`details[${MENU_ATTRIBUTE}]`);
     if (menu) menu.open = false;
   };
 
   const onKeyDown = (e: Event) => {
-    if (!(e instanceof KeyboardEvent) || e.key !== "Escape") return;
+    if (!(e instanceof KeyboardEvent) || e.key !== "Escape" || e.isComposing) return;
     const menus = openMenus(doc);
     if (menus.length === 0) return;
     const active = doc.activeElement;
