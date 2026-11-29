@@ -3,6 +3,7 @@
 Status: proposed (planner output for T-305, Nov 29, 2026). Owner: Saurabh. Users: Robert (owner of every company he opens); anyone else who can open two or more companies.
 Read `CLAUDE.md` (rules 1, 2, 3, 5, 7, 9, 13), `docs/architecture.md` §5.2, §5.4, M4, M9, and `docs/plan-review.md` ("All companies (owner)", Nov 4, 2026) first.
 Backlog: Phase B14, T-305 (placeholder), implemented by T-306 – T-317. Human items: H-090, D-72, D-73.
+Added Nov 29, 2026 after Saurabh's answers to D-72 ("D72 - total") and D-73 ("yes when we select Nichola Group...summary needs to be combined....just like everything else"): the money sum is specified in §9.7.1 (T-317, D-79); the combined summary has its own spec, `docs/specs/group-summary.md` (T-318 – T-324, D-74 – D-78, H-091).
 
 ## 1. Purpose
 
@@ -24,9 +25,13 @@ This reopens the Nov 4, 2026 decision in `docs/plan-review.md` ("'All companies 
 
 **Optional, after version 1:** inline Reply on group Home rows (T-316); a "sum of the companies shown" money row only if Robert says yes (D-72, T-317).
 
+**Added Nov 29, 2026 (answers to D-72 and D-73):** the "Sum of the companies shown" row is approved (T-317, §9.7.1). One combined summary replaces the per-company summary cards (`docs/specs/group-summary.md`, T-318 – T-319; a model-written part T-320 – T-324 waits on D-74).
+
 **Stays per company (the group view links into the company):** Settings, Approvals, onboarding / AI brain, the assistant ("Ask Jarvis"), Tasks (Projects), Claude, ChatGPT, GovCon news, connection health, reconnect and "sync now".
 
 **Never (this version):** a model call that receives content of two companies (§9.6, D-73); a SQL function, view, cache entry, job, memory item or table row that takes "group" or several lanes; a group total of money (D-72); Nichols Law (`NL`) in the group (rule 13).
+
+> **Changed Nov 29, 2026.** Saurabh answered D-73: "yes when we select Nichola Group...summary needs to be combined....just like everything else". The first item above is reversed for the optional Part B of `docs/specs/group-summary.md` only (a model sees the companies' own saved summaries, never their mail or calendar; waits on D-74). The default Part A combines the summaries by rules, with no model call. Part B's per-company storage stores a lane list as data (`group-summary.md` §6.4, D-75); "takes several lanes" is read there as "reads several lanes' data". Saurabh answered D-72: "D72 - total". The third item is reversed by §9.7.1: a "Sum of the companies shown" row computed in the app from each company's SQL figures, never stored. It is still not a group total in the accounting sense (no consolidation, no intercompany eliminations).
 
 ## 3. Rules applied
 
@@ -34,7 +39,7 @@ This reopens the Nov 4, 2026 decision in `docs/plan-review.md` ("'All companies 
 - **Rule 2.** The group's name and its on/off switch are a deployment setting, not code (§6.2). Nichols Law is kept out by its data plane, never by its code (§6.3).
 - **Rule 3.** No new table, column, SQL function or migration. Nothing needs `lane_id`, RLS or pgTAP because nothing is stored. If a later task finds it needs storage, it stops and the spec is revised first.
 - **Rule 5.** The group view writes nothing. Every action is a link into the row's own company page, where the existing approval path runs (§9.4, §13).
-- **Rule 7.** Figures come from each company's existing SQL (`core.home_finance`, `core.home_finance_detail`, …). The group view shows them side by side and never adds them (§9.7). Book balances are labelled "book balance".
+- **Rule 7.** Figures come from each company's existing SQL (`core.home_finance`, `core.home_finance_detail`, …). The group view shows them side by side and never adds them (§9.7). Book balances are labelled "book balance". *(Nov 29, 2026, D-72 "D72 - total": one exception, the "Sum of the companies shown" row of §9.7.1, an exact decimal sum of the SQL figures shown above it, made only when the figures can be added honestly.)*
 - **Rule 9.** Subjects, names, titles and summaries are untrusted text: rendered as text, never used to decide access or trigger anything. The cross-company "same invitation" match only decides whether one row or two are drawn (§9.5).
 - **Rule 13.** `NL` is never in the group (§6.3).
 
@@ -50,8 +55,8 @@ This reopens the Nov 4, 2026 decision in `docs/plan-review.md` ("'All companies 
 | G-4 | **The name is a setting, not code.** | Rule 2. Decided in §6.2: a server environment variable `GROUP_VIEW_NAME`. |
 | G-5 | **Which companies:** every enabled company the person can open except `NL`. | Simplest correct default. A configured list is added now as an optional setting (§6.2, P-3), unset by default. |
 | G-6 | **Every row says which company it belongs to**, and every action runs in that row's own company with its rules, and says so. Approvals stay per company. | The person must always know which mailbox, calendar or company an item and an action belong to. |
-| G-7 | **AI:** no model call receives content of two companies in this version. Group Home shows each company's own existing summary under its name and never triggers an AI run. Mixing is Robert's decision (D-73). | Each lane's policy (`llm_allowed_categories`) decides what the model may see for that lane; architecture M4: "per-lane sub-calls; a composer step sees only the summaries the lane policies allow". |
-| G-8 | **Money:** computed in SQL per company; shown side by side per company. Resolved in §9.7: **no group total in version 1**; whether to add one is D-72. | Rule 7; see §9.7 for why a sum is not safe yet. |
+| G-7 | **AI:** no model call receives content of two companies in this version. Group Home shows each company's own existing summary under its name and never triggers an AI run. Mixing is Robert's decision (D-73). | Each lane's policy (`llm_allowed_categories`) decides what the model may see for that lane; architecture M4: "per-lane sub-calls; a composer step sees only the summaries the lane policies allow". **Reversed Nov 29, 2026** by Saurabh's answer to D-73 ("yes when we select Nichola Group...summary needs to be combined....just like everything else"): one combined summary, `docs/specs/group-summary.md`. Its default Part A still makes no model call; the model-written Part B (only the companies' saved summaries, only where `cross_lane_summary_allowed = 'summary'`) waits on D-74. |
+| G-8 | **Money:** computed in SQL per company; shown side by side per company. Resolved in §9.7: **no group total in version 1**; whether to add one is D-72. | Rule 7; see §9.7 for why a sum is not safe yet. **Answered Nov 29, 2026** (Saurabh: "D72 - total"): taken as option (b), a "Sum of the companies shown" row with the conditions of §9.7.1 (T-317). |
 | G-9 | **Order of delivery:** v1 = switcher entry + group Home; then Calendar, Inbox, Finance, Messages (order chosen in §11); Contacts placeholder with the shell. Settings, Approvals, onboarding and the assistant stay per company. | Cheapest and safest first (§11). |
 | G-10 | **URL:** a reserved segment that can never be a lane code; bookmarkable; access re-checked on every request. Decided: `/group` (§6.1). | Lane codes are `^[A-Z]{1,8}$` in the database and the router; a lowercase word cannot be one. |
 
@@ -63,9 +68,9 @@ This reopens the Nov 4, 2026 decision in `docs/plan-review.md` ("'All companies 
 | P-2 | **`NL` is excluded by data plane, not by code.** The group takes only lanes on the `core` data plane. | Rule 2 forbids a company code in app code. The database already forces `NL` onto the `nl` plane (`check (code <> 'NL' or data_plane = 'nl')`, migration `20261031041722_lanes_and_lane_policies.sql:45`), and the router already lists only `core`-plane lanes (`packages/core/src/lane-router/index.ts:138`) and refuses an `nl` client (`:111`). The group checks the plane again itself (§6.3), so a later change to `listLanes` cannot pull `NL` in. |
 | P-3 | **Optional company list `GROUP_VIEW_LANES`** (comma list, same format as `ENABLED_LANES`). Unset = G-5 default. | The Personal lane `P` is on the `core` plane (architecture §5.1). Once it is enabled, the G-5 default would put Robert's personal mail into "Nichols Group". The list costs a few lines now; see §5, item 2. |
 | P-4 | **Version 1 rows have Open, not Reply.** Each attention row opens the message in its company (`/<lane>/inbox/<messageId>`), where Reply already works. Inline Reply on group Home is T-316, after the version-1 security review. | Reply creates an approval proposal (rule 5). Reaching it through the company page uses the existing, reviewed path unchanged. |
-| P-5 | **Group Home never mounts `BriefingAuto`** (the client component that asks for a summary run on mount, `apps/web/components/briefing-auto.tsx:3`) and calls no briefing action. | G-7: the group view never triggers an AI run, not even a per-company one. |
+| P-5 | **Group Home never mounts `BriefingAuto`** (the client component that asks for a summary run on mount, `apps/web/components/briefing-auto.tsx:3`) and calls no briefing action. | G-7: the group view never triggers an AI run, not even a per-company one. *(Nov 29, 2026: still true for every per-company run and for the combined summary's Part A. Only the optional Part B of `docs/specs/group-summary.md` (D-74) adds one pinned action file under `/group` that starts a combined run, §6.7 there.)* |
 | P-6 | **The same meeting seen in two companies is drawn once, with both company chips**, matched by the existing "same invitation" rule (same title and times, not two different meeting links). Two different mailboxes' copies of one mail thread are drawn **twice**, once per company. | Within a company, today's events are already de-duplicated this way (`analyzeDay`, `packages/modules/briefing/src/domain/calendar.ts:121`), so the group behaves the same. A mail thread in two mailboxes is two messages with two reply paths, as in D-70 (Teams). |
-| P-7 | **No sums of counts either.** "Next 7 days" shows meetings per company ("Nichols Capital 5 · Pub K Group 7"), not a total. | A total would double-count a meeting in both calendars. One rule everywhere: the group view never adds numbers across companies. |
+| P-7 | **No sums of counts either.** "Next 7 days" shows meetings per company ("Nichols Capital 5 · Pub K Group 7"), not a total. | A total would double-count a meeting in both calendars. One rule everywhere: the group view never adds numbers across companies. *(Nov 29, 2026: counts stay unsummed. The one exception is the money row of §9.7.1, approved by D-72.)* |
 | P-8 | **No persisted client state keyed by the group.** Group Home keeps no sessionStorage or localStorage entry (company Home keys its section state by lane and user, `apps/web/components/home-scope.tsx:3`). | The rule "no group id in any key" stays literal and testable. |
 | P-9 | **Landing unchanged.** `/` still goes to the first company (`apps/web/app/page.tsx:25-32`). | Open question Q-S1. |
 | P-10 | **GovCon news, Tasks (Projects), the KPI strip's feed tiles, the setup banner and the job-failure banner are not on group Home.** | Each is a company-level item. The news card and Tasks are lane settings; the banners lead to company Settings. The company switcher reaches them. |
@@ -233,6 +238,8 @@ A small text chip with the company name from the lane record (`LaneSummary.name`
 - No summary yet: "No summary yet for {Company}." plus a link "Open {Company} Home". Opening company Home is where the existing automatic run may start, under that company's rules.
 - No model call, no new kind of run, no composer (G-7). Robert's options are in D-73.
 
+> **Changed Nov 29, 2026** (D-73 answered: "yes when we select Nichola Group...summary needs to be combined....just like everything else"). These per-company cards are replaced by ONE combined card at the top of the attention column (`docs/specs/group-summary.md` §5, T-318 – T-319; default D-77 (a), keeping them folded is D-77 (b)). The text above describes version 1 as built.
+
 ### 9.7 Money by company
 
 **Reads:** per member with `laneGate(laneId).visible("finance")`, the two reads company Home makes (`loadFinance`, `apps/web/components/home-page.tsx:271-279`):
@@ -258,6 +265,50 @@ The options are D-72 for Robert. T-317 builds his answer if it is "yes".
 **When no company has finance** (or none the person may see), the section is not drawn.
 
 **One company with finance, one without** (today's case): the table has one row (Pub K Group) and the caption. Nothing is drawn for Nichols Capital, and the layout has no empty column.
+
+### 9.7.1 Sum of the companies shown (D-72, T-317)
+
+Saurabh, Nov 29, 2026, answering D-72 (verbatim): "D72 - total". Taken as option (b) of Q-R2. This reverses "No total row in version 1" above for one row only. It is a sum of the figures shown, not a consolidation: no intercompany amounts are removed (option (c) stays a finance project of its own).
+
+**When the row is drawn.** Only when **two or more** companies are drawn in the section (the `ok` results that `GroupMoney` already draws, `apps/web/components/group-home-money.tsx:47`). With one, there is no row and the version-1 caption stays. Today only Pub K Group has QuickBooks (NC is mail and calendar only, backlog D-50), so **in production the row does not appear until a second company has finance**.
+
+**Input: the view, not the cards.** The pure function takes, per drawn company, the `HomeFinanceView` that `readFinance` already read (`FinanceRead.finance`, `apps/web/lib/group-home.ts:168`). Not `financeCards(view)` (`apps/web/lib/home-finance.ts:155`), because the cards hold formatted text ("$" and commas, `formatMoney`, `:85`) that would have to be parsed back, and they drop what the conditions need: the shared-account flag (`CashAccount.shared`, `:12`), the P&L method, month and payroll flag, and the unmapped counts. No new read and nothing given to a model.
+
+**Exact decimals.** `core.home_finance` returns `cash_total`, `ar_over_30` and `pnl_net` as `numeric(18,2)` (`supabase/core/supabase/migrations/20261122100000_finance_page.sql:100-114`). The app turns them into JavaScript numbers today (`num`, `apps/web/lib/home-finance.ts:30`; it accepts a JSON string or number; which one PostgREST sends for `numeric(18,2)` was not checked by the planner). T-317 keeps, next to each number, its exact text: `cash.totalText`, `ar.over30Text`, `pnl.netText`, set in `toHomeFinance` (`:56`):
+- a JSON string is kept when it matches `^-?\d{1,16}(\.\d{1,2})?$`;
+- a JSON number `n` becomes `String(n)` (the shortest text that reads back as the same number), kept only when it matches `^-?\d{1,13}(\.\d{1,2})?$` (at most 15 significant digits, where that text is the decimal SQL sent);
+- otherwise null: that company's figure counts as missing for the sum, reason "cannot be added exactly".
+
+The sum is done in whole cents with `BigInt` from those texts (never `Number`, `parseFloat` or floating point) and formatted by a small exact formatter in the same style as `formatMoney` ("$1,234.56", "-$20.00"). Existing callers of the numbers are unchanged.
+
+**The function.** `sumShown(rows)` in `apps/web/lib/group-money-sum.ts` (a group file, pure: no I/O, no clock). `rows: readonly { laneId; laneName; finance: HomeFinanceView }[]` in the drawn order. Returns, per column (`cash`, `ar30`, `pnl`), either `{ value: string; asOf: string }` or `{ notShown: string }`. Each column is decided on its own. The first failing condition gives the reason; the cell shows **"Sum not shown: {reason}"**:
+
+| # | Condition (any drawn company) | Columns | Reason text |
+|---|---|---|---|
+| 1 | The figure is missing: state not `ok`, a `reason` set, the value null, or no exact text | all | "no figure for {Company}" (several: "no figure for {A} and {B}") |
+| 2 | No as-of time: cash `cash.asOf ?? asOf`, AR `asOf`, P&L `pnl.asOf ?? asOf` (the same choice as `asOfFor`, `home-finance.ts:169`) | all | "no as-of time for {Company}" |
+| 3 | The as-of times are on different New York calendar days (`localDate(at, "America/New_York")`, `packages/modules/briefing/src/domain/time.ts:104`) | all | "the figures are not from the same day" |
+| 4 | The P&L months differ (`pnl.start` or `pnl.end` not equal) | pnl | "the months differ" |
+| 5 | The P&L accounting method differs, or is null for one (`pnl.method`) | pnl | "the accounting methods differ" / "accounting method unknown for {Company}" |
+| 6 | A bank account is flagged shared (`cash.accounts[].shared`: listed under more than one owner, or its entity is another company's, `supabase/core/supabase/migrations/20261121100000_cash_from_bank_balances.sql:6-7, 727`) | cash | "a bank account is shared between companies" |
+| 7 | A caveat on the figure: cash `unmapped > 0`, AR `unmapped > 0`, P&L `partial` | the column | "{Company} {the caveat as the card says it, first letter lower case}", e.g. "Pub K Group excludes 2 unmapped accounts" |
+| 8 | The QuickBooks connection needs attention (`connectionStatus` `reconnect_required` or `degraded`) | all | "{Company}'s QuickBooks figures may be out of date" |
+
+- The Sat–Fri business week (rule 11) is not used: cash and AR are point-in-time figures and P&L is month to date; no weekly figure is in this section.
+- **Currency** is not carried by the data. AR is filtered to USD in SQL (`20261121100000_cash_from_bank_balances.sql:749`; the money tables' rule, `20261104130000_fin_ledger_review_fixes.sql:15-18`); the cash total from bank balances has no currency filter that the planner found. Every row already shows "$" (`home-finance.ts:83`). The sum adds no assumption that the rows above it do not already make; this is a known limit, not a condition.
+- A shared bank account in two **different** QuickBooks files cannot be detected (the flag is per company mapping). Known limit, said in the caption.
+
+**The row.** Header cell "Sum of the companies shown". Cash cell: the value, then "book balance" (rule 7), then "As of {the earliest of the summed as-of times}". AR and P&L cells: the value and the same "As of" rule; P&L adds "Net, {month}". A "Sum not shown: …" cell has no figure. On a phone the row is one more card, titled the same.
+
+**Caption** when the row is drawn: **"By company, with the sum of the companies shown. Not a consolidation: amounts between the companies are not removed. Only companies whose finance you can see are listed and summed."** When the row is not drawn, the version-1 caption stays.
+
+**Who sees what.** The sum covers exactly the drawn companies: a company whose finance the person cannot see (`no_access`, `hidden`, or an outage they may not be told about) is neither drawn nor summed nor named. The caption's last sentence says the sum is of what they can see, without naming or counting anything else. With only one company left, no row.
+
+**Never** stored, cached, logged (no figure in any log line) or given to a model. No SQL, no new read.
+
+**Group Finance (T-314)** keeps "no total" until D-79 is answered (default: the sum is on group Home only until Robert has seen it).
+
+**Tests (T-317).** Exactness: "0.10" + "0.20" = "0.30"; "9999999999999.99" + "0.01"; negatives; a number input and a string input give the same text; a value outside the exact range is "cannot be added exactly". Each condition 1 – 8 with the exact reason text, and the order between them. Fewer than two companies: no row, old caption. A person without one company's finance view: the row sums the others (when two remain) and no text names the hidden company. A source scan of `group-money-sum.ts`: no `Number(`, `parseFloat`, `parseInt` or `Math.` on figure text. The T-310 test "no number shown in the section is not one of the per-company SQL values" is narrowed: outside the sum row it still holds; inside it, each value equals the exact sum of the column. The guard's pinned allow-list gains only what the new file needs (for example `localDate` from `@nichols/briefing/domain`).
 
 ### 9.8 States
 
@@ -306,6 +357,7 @@ The options are D-72 for Robert. T-317 builds his answer if it is "yes".
 - Header band: the switcher chip shows the group name, and the page title as today.
 - Bottom tabs: the `MOBILE_TABS` entries that have a group page (version 1: Home), then More. More (`/group/more`) lists the group pages and then "Open a company" with one link per member.
 - Group Home order on the phone (one DOM, CSS `order`, as company Home): approvals by company → Needs your attention → Today → Next 7 days → Money by company (stacked: one card per company with its three figures, "book balance" in full) → Summaries (each folded under "{Company} summary", open/closed state not persisted, P-8).
+- *Changed Nov 29, 2026 (D-73, `docs/specs/group-summary.md` §5.4): the order becomes approvals → the combined summary card → Needs your attention → Today → Next 7 days → Money by company (with the sum card of §9.7.1 when drawn). The folded per-company summaries go (D-77 (a)).*
 - Every row's company chip stays visible at 375 px. Long company names wrap; they are never cut.
 - Tap targets are at least 44 px (`min-h-11`, as elsewhere).
 
@@ -385,7 +437,7 @@ For each of: approvals lines, attention, Today, next 7 days, summaries, money (v
 
 ### 13.4 Actions
 
-- Version 1 writes nothing (no server action under `apps/web/app/group/`; test).
+- Version 1 writes nothing (no server action under `apps/web/app/group/`; test). *(Nov 29, 2026: stays true for the combined summary's Part A and for the money sum. Only the optional Part B of `docs/specs/group-summary.md` adds ONE pinned action file, `apps/web/app/group/combined-summary-actions.ts`, whose three exports take no argument and write only the person's own combined-summary rows; the guard changes are listed in its §6.7.)*
 - Every action link points into `/{lane}/…` of the row's own company, whose page runs its own checks and the approval path (rule 5).
 - T-316 (inline Reply) reuses the existing reply drawer and proposal route with the row's `laneId`, connection and message ids. It gets a full security and code review (approvals path). The drawer title says "Reply from {mailbox} in {Company}".
 
@@ -439,8 +491,8 @@ Version 1 (T-306 – T-311):
 10. Given `NC`'s reads fail, when group Home renders, then "Nichols Capital: could not be loaded. Reload in a minute." shows once per affected section, and every `PKG` row shows.
 11. Given a meeting with the same title and times in the `NC` and `PKG` calendars, when Today renders, then it is one row with both chips. Given two different overlapping meetings in `NC` and `PKG`, then each carries "Overlaps a {other company} meeting".
 12. Given "Next 7 days", then the header gives meetings per company and no total.
-13. Given saved summaries in both companies, when group Home renders, then two cards titled "{Company} summary" show with no Regenerate control, and no request to the briefing actions is made (network check in the end-to-end test).
-14. Given only `PKG` has QuickBooks, when group Home renders on desktop, then "Money by company" has one row (Pub K Group) with Cash labelled "book balance", "As of" per figure, the caption "By company. Not a group total. Only companies whose finance you can see are listed." (as built; first written as "Only companies with finance in the portal are listed."), and no total row.
+13. Given saved summaries in both companies, when group Home renders, then two cards titled "{Company} summary" show with no Regenerate control, and no request to the briefing actions is made (network check in the end-to-end test). *(Replaced by T-319, Nov 29, 2026: one combined card, `docs/specs/group-summary.md` §10 tests 1 – 6; the network check stays.)*
+14. Given only `PKG` has QuickBooks, when group Home renders on desktop, then "Money by company" has one row (Pub K Group) with Cash labelled "book balance", "As of" per figure, the caption "By company. Not a group total. Only companies whose finance you can see are listed." (as built; first written as "Only companies with finance in the portal are listed."), and no total row. *(Still true after T-317 with ONE company: the sum row needs two, §9.7.1.)*
 15. Given a person without the finance view in `PKG`, then "Money by company" is not drawn and no text says finance exists.
 16. Given an attention row from `PKG`, when the person activates Open, then `/PKG/inbox/{messageId}` opens; given the person lost `PKG` membership meanwhile, then that page answers 404.
 17. Given `/group` is open and the person's `NC` membership is removed, when the 5-minute refresh runs, then the page redirects to `/` (one company left).
@@ -456,6 +508,11 @@ Later versions:
 24. (T-313) Given 60 messages in `NC` and 60 in `PKG`, when the group Inbox pages forward twice, then every message appears exactly once, newest first, and each cursor key outside the group is ignored.
 25. (T-314) Given only `PKG` on QuickBooks, when `/group/finance` renders, then one company card shows with its figures and the caption, and no total.
 26. (T-315) Given Teams chats in both companies, when `/group/messages` renders, then one merged list shows with company chips, and opening a chat goes to the company's Messages page.
+27. (T-317) Given two companies drawn in "Money by company", both `ok`, figures from the same New York day, the same P&L month and method, no shared account, no caveat and no connection warning, then a row "Sum of the companies shown" shows each column's exact sum, cash labelled "book balance", "As of" the earliest summed time, and the caption "By company, with the sum of the companies shown. Not a consolidation: amounts between the companies are not removed. Only companies whose finance you can see are listed and summed."
+28. (T-317) Given one company's cash figure has the caveat "Excludes 2 unmapped accounts", then the cash cell of the sum row reads "Sum not shown: {Company} excludes 2 unmapped accounts" and the AR and P&L cells are decided on their own.
+29. (T-317) Given the two companies' cash as-of times fall on different New York days, then the cash cell reads "Sum not shown: the figures are not from the same day".
+30. (T-317) Given a person who holds the finance view in only one of two companies with finance, then no sum row shows, the version-1 caption shows, and no text names or counts the other company.
+31. (T-317) Given figure texts "0.10" and "0.20", then the sum shown is "$0.30" (no floating point anywhere in the path).
 
 ## 17. Open questions (each has a default; building is not blocked)
 
@@ -472,10 +529,12 @@ For Robert:
   - (a) none, side by side only (**default**);
   - (b) a "Sum of the companies shown" row, computed by one tested server function from each company's SQL figures, shown only when every figure is present, is USD, has the same as-of business day and the same accounting method, and no shared bank account is involved; otherwise "Sum not shown: …". Labelled "book balance" for cash;
   - (c) a true consolidation with intercompany eliminations, which needs Sophie's rules and is a finance project, not this view.
+  - **Answered Nov 29, 2026 by Saurabh: "D72 - total"**, taken as (b); specified in §9.7.1; T-317 approved. Robert's own view was not seen by the agent.
 - **Q-R3 = D-73** One summary for the whole group. Options:
   - (a) each company's own summary under its name (**default**);
   - (b) a composer call that sees only the summaries the companies have already produced, only when every included lane's `cross_lane_summary_allowed` is `summary` (a column that exists, `supabase/core/supabase/migrations/20261031041722_lanes_and_lane_policies.sql:82-83`, today `none` for PKG in `supabase/core/bootstrap/production-pkg.sql:17`, and read by no code yet). It needs its own spec: where the result is stored, since storage is per lane;
   - (c) one model call over both companies' mail and calendar facts: not recommended (two lane policies in one prompt).
+  - **Answered Nov 29, 2026 by Saurabh: "yes when we select Nichola Group...summary needs to be combined....just like everything else".** Specified in `docs/specs/group-summary.md`: the default builds one card combined by rules with no model (Part A, which is how everything else on group Home is combined); option (b) above becomes its Part B, waiting on D-74. Robert's own view was not seen by the agent.
 
 ## 18. Sub-tasks
 
@@ -492,4 +551,5 @@ For Robert:
 | T-314 | Group Finance (by company) |
 | T-315 | Group Messages (merged chat list; opens in the company) |
 | T-316 | Group Home: Reply on a row, in the row's company (optional) |
-| T-317 | Group money: sum of the companies shown (only if D-72 is "yes") |
+| T-317 | Group money: sum of the companies shown (D-72 answered "total"; §9.7.1) |
+| T-318 – T-324 | One combined summary (D-73 answered "yes"): `docs/specs/group-summary.md` §12 |
