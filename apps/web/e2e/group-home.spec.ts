@@ -289,6 +289,7 @@ test.describe("phone layout at 375 px", () => {
       await expect(marker).toHaveAttribute("aria-hidden", "true");
       await expect(card.locator("summary")).toHaveAccessibleName(/summary$/);
       const before = await marker.evaluate((m) => getComputedStyle(m).transform);
+      await card.locator("summary").evaluate((el) => el.scrollIntoView({ block: "center" })); // clear of the fixed tab bar at the bottom of a phone screen
       await card.locator("summary").click();
       expect(await card.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(true);
       await page.waitForTimeout(300);

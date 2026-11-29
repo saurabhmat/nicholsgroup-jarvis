@@ -53,6 +53,13 @@ describe("rows from both companies, each with its company", () => {
     expect(screen.getByText("Top 5 across 2 companies from the last 2 days")).toBeTruthy();
   });
 
+  it("the sender line of a group row is its own containing block (the screen-reader-only 'from' span cannot widen the page sideways on a phone)", async () => {
+    await draw([ok(AA, read(brief([item("unread", { subject: "A row" })])))]);
+    const line = screen.getByTestId("attention-sender").parentElement as HTMLElement;
+    expect(line.className).toContain("truncate");
+    expect(line.className).toContain("relative");
+  });
+
   it("no Reply, no write control, no group total, one h2 'Needs your attention'", async () => {
     await draw([ok(AA, read(brief([item("priority"), item("unread")]))), ok(BB, read(brief([item("unread")])))]);
     expect(screen.queryByText("Reply")).toBeNull();

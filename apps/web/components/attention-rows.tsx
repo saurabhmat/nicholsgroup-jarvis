@@ -206,7 +206,7 @@ export function AttentionRow({ laneId, a, index, mailbox, sourceTag, showMailbox
           <span aria-hidden data-testid="attention-avatar" className={`flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium ${AVATAR[who.slot] ?? AVATAR[0]}`}>
             {who.initials}
           </span>
-          <span className="min-w-0 truncate text-body" {...(who.nameIsAddress ? { title: who.name } : {})}>
+          <span className={`min-w-0 truncate text-body${company ? " relative" : ""}`} {...(who.nameIsAddress ? { title: who.name } : {})}>
             <span data-testid="attention-sender" className="font-medium text-foreground">{who.name}</span>
             {who.company && !who.nameIsAddress ? <span data-testid="attention-company" className="text-muted-foreground">{` \u00b7 ${who.company}`}</span> : null}
             {t.fromAddress ? <span className="sr-only">{`, from ${t.fromAddress}`}</span> : null}

@@ -48,6 +48,10 @@ describe("Today (spec 16 test 11)", () => {
     const byTitle = (t: string) => rows.find((r) => within(r).queryByText(t)) as HTMLElement;
     expect(within(byTitle("A call")).getByTestId("event-overlaps").textContent).toBe("Overlaps a Beta Co meeting");
     expect(within(byTitle("B call")).getByTestId("event-overlaps").textContent).toBe("Overlaps a Alpha Co meeting");
+    // On a phone the chip wraps inside its row instead of running past the screen edge (375 px review, T-311).
+    const chip = within(byTitle("A call")).getByTestId("event-overlaps-chip");
+    expect(chip.className).toContain("whitespace-normal");
+    expect(chip.className).toContain("max-w-full");
     expect(within(byTitle("Holiday")).queryByTestId("event-overlaps")).toBeNull();
   });
 

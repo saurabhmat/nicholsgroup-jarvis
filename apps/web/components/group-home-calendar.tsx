@@ -87,7 +87,7 @@ export async function GroupToday({ results, now }: { results: Results; now: Date
                         {row.overlapsWith.length > 0 ? (
                           <span data-testid="event-overlaps" className="flex flex-wrap gap-2">
                             {row.overlapsWith.map((c) => (
-                              <Badge key={c.laneId} variant="alert">
+                              <Badge key={c.laneId} variant="alert" data-testid="event-overlaps-chip" className="max-w-full whitespace-normal text-left">
                                 Overlaps a {chipLabel(c, companies)} meeting
                               </Badge>
                             ))}
