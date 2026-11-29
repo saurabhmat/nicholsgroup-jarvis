@@ -2321,3 +2321,8 @@ Asked by Saurabh on Nov 29, 2026: Public Sans (body, 300 to 700), Newsreader (he
 - **Not verified:** no production build was run: `pnpm test:bundle` refuses while `apps/web/.env.local` exists, and a direct request to Google's font service from the shell was not permitted. The font names, weights and styles are checked by Next's types (`pnpm typecheck`) and are listed in Next's bundled font data. The first real build is the Vercel preview of the PR. Nobody has seen the fonts on a screen; Public Sans is slightly wider than Inter, so labels and table cells that just fitted may wrap.
 - **Checks run:** typecheck 18 of 18, lint 18 of 18, `packages/ui` 364 tests, root script tests 221 of 221.
 
+## Nov 29, 2026: T-303 merged; the Nov 27 production steps reported done
+
+- PR #78 (T-303, fonts) merged by Saurabh (seen on `origin/main`, `c31edf8`). He wrote "its done": whether the Vercel preview build succeeded and how the fonts look on a screen was not said; a merged and deployed build with the three fonts is the evidence that the font fetch works, and the agent has not seen it.
+- "actions from Nov 27 was also done": H-088 closed on his word; H-089 kept open for the live observation of the cash history (the Balance Sheet request and row shape were never tried against Intuit). Nothing was pasted, so parts 38 and 39 and the enable SQL are recorded as reported, not as checked.
+
