@@ -12,10 +12,14 @@ vi.mock("@/lib/first-name", () => ({ firstNameFor: (...a: unknown[]) => firstNam
 vi.mock("@/lib/guards", () => ({ guards: async () => ({ marker: "guards" }) }));
 // The page starts one read per member through readBriefings (proved in lib/group-home.test.ts); here it answers "nothing readable" for every member.
 const readBriefings = vi.fn();
-vi.mock("@/lib/group-home", async (importActual) => ({ ...(await importActual<typeof import("@/lib/group-home")>()), readBriefings: (...a: unknown[]) => readBriefings(...a) }));
+const readApprovals = vi.fn();
+vi.mock("@/lib/group-home", async (importActual) => ({ ...(await importActual<typeof import("@/lib/group-home")>()), readBriefings: (...a: unknown[]) => readBriefings(...a), readApprovals: (...a: unknown[]) => readApprovals(...a) }));
 // The sections are async server components; here a stub records what each was given (each is tested on its own: group-home-*.test.tsx).
 const attentionProps = vi.fn();
 vi.mock("@/components/group-home-attention", () => ({ GroupAttention: (p: { results: unknown[] }) => (attentionProps(p), <section data-testid="stub-attention" aria-label="Needs your attention" />) }));
+const stubSections = { calendar: vi.fn(), approvals: vi.fn() };
+vi.mock("@/components/group-home-calendar", () => ({ GroupToday: () => <section data-testid="stub-today" aria-label="Today" />, GroupAhead: () => <section data-testid="stub-ahead" aria-label="Next 7 days" /> }));
+vi.mock("@/components/group-home-approvals", () => ({ GroupApprovalLine: (p: { result: unknown }) => (stubSections.approvals(p), <span data-testid="stub-approval-line" />) }));
 const greetingProps = vi.fn();
 vi.mock("@/components/group-greeting", async (importActual) => {
   const actual = await importActual<typeof import("@/components/group-greeting")>();
@@ -36,6 +40,7 @@ afterEach(cleanup);
 beforeEach(() => {
   loadGroup.mockReset().mockResolvedValue(GROUP);
   firstNameFor.mockReset().mockResolvedValue("Sam");
+  readApprovals.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "ok", value: 1 })));
   greetingProps.mockClear();
   attentionProps.mockClear();
   readBriefings.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "hidden" })));
@@ -50,9 +55,13 @@ describe("group Home", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Good morning, Sam");
     expect(screen.getByTestId("auto-refresh")).toBeTruthy();
     expect(screen.getByTestId("stub-attention")).toBeTruthy();
+    expect(screen.getByTestId("stub-today")).toBeTruthy();
+    expect(screen.getByTestId("stub-ahead")).toBeTruthy();
+    expect(screen.getAllByTestId("stub-approval-line")).toHaveLength(2); // one boundary per company
     expect(attentionProps.mock.calls[0]?.[0].results).toHaveLength(2); // one read per member
     expect(readBriefings).toHaveBeenCalledTimes(1);
     expect(readBriefings.mock.calls[0]?.[0]).toBe(GROUP); // the members come from loadGroup, nothing else
+    expect(readApprovals.mock.calls[0]?.[0]).toBe(GROUP);
     expect(loadGroup).toHaveBeenCalled(); // the page re-checks access itself
   });
 

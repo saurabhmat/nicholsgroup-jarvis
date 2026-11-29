@@ -4,9 +4,11 @@
 import { Suspense } from "react";
 import { eyebrowDate } from "@/lib/format-date";
 import { loadGroup } from "@/lib/group-page";
-import { HOME_TZ, readBriefings } from "@/lib/group-home";
+import { HOME_TZ, readApprovals, readBriefings } from "@/lib/group-home";
 import { GroupGreeting } from "@/components/group-greeting";
+import { GroupApprovalLine } from "@/components/group-home-approvals";
 import { GroupAttention } from "@/components/group-home-attention";
+import { GroupAhead, GroupToday } from "@/components/group-home-calendar";
 import { CardSkeleton } from "@/components/page-skeleton";
 import { HomeAutoRefresh } from "@/components/home-auto-refresh";
 import { homeHeading, PageHeader } from "@nichols/ui";
@@ -16,6 +18,8 @@ export default async function Page() {
   const now = new Date();
   // One read per member company, started together now (each never rejects); the sections below wait for what they need inside their own boundary.
   const briefs = readBriefings(group, now);
+  const approvals = readApprovals(group);
+  const companies = group.members.map(({ laneId, name }) => ({ laneId, laneName: name }));
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
@@ -28,9 +32,30 @@ export default async function Page() {
         }
         actions={<HomeAutoRefresh renderedAt={now.toISOString()} tz={HOME_TZ} />}
       />
-      <Suspense fallback={<CardSkeleton />}>
-        <GroupAttention results={briefs} now={now} />
-      </Suspense>
+      {/* Approvals waiting: one line per company that has any, each in its own boundary (a slow company never holds another); hidden when none. */}
+      <div data-testid="group-approvals" className="flex flex-col gap-3 empty:hidden">
+        {approvals.map((result, i) => (
+          <Suspense key={group.members[i]?.laneId} fallback={null}>
+            <GroupApprovalLine result={result} companies={companies} />
+          </Suspense>
+        ))}
+      </div>
+      {/* Phone order (one DOM, CSS order): approvals, attention, Today, Next 7 days. Desktop: attention on the left (2 of 3 columns), Today and Next 7 days on the right. */}
+      <div data-testid="group-home-grid" className="grid grid-cols-1 gap-5 md:grid-cols-3">
+        <div data-testid="group-attention-slot" className="order-1 min-w-0 md:order-none md:col-span-2">
+          <Suspense fallback={<CardSkeleton />}>
+            <GroupAttention results={briefs} now={now} />
+          </Suspense>
+        </div>
+        <div data-testid="group-calendar-slot" className="order-2 flex min-w-0 flex-col gap-5 md:order-none">
+          <Suspense fallback={<CardSkeleton />}>
+            <GroupToday results={briefs} now={now} />
+          </Suspense>
+          <Suspense fallback={<CardSkeleton />}>
+            <GroupAhead results={briefs} />
+          </Suspense>
+        </div>
+      </div>
     </div>
   );
 }

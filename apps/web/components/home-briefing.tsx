@@ -3,6 +3,7 @@
 // Home shows every time in America/New_York (the page passes it); an event's own zone is added when its clock differs. Declined and cancelled events
 // never show; clashes, back-to-backs and unanswered invitations are flagged.
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { Badge, buttonVariants, EmptyState, laneHref, PageSection } from "@nichols/ui";
 import { fieldText, subjectLine } from "@/lib/home-text";
 import { DisclosureFooter } from "./collapsible-section";
@@ -89,6 +90,51 @@ function EventSource({ tag, url }: { tag: SourceTag | undefined; url: string | n
   );
 }
 
+/**
+ * One of today's events (taken out of TodayCalendar in T-308/T-309 so the group Home can draw the same row with its companies; company Home renders it unchanged, pinned by
+ * tests/company-home-snapshots). `extras` is the group Home's addition: the chips of the companies that have this event and any cross-company overlap flags, drawn after the existing chips.
+ */
+export function TodayEventRow({ e, owners, known, sourceOf, tz, now, extras }: { e: DayEvent; owners: ReadonlySet<string>; known: ReadonlyMap<string, string>; sourceOf: Record<string, SourceTag> | undefined; tz: string; now: Date; extras?: { companies: string; after: ReactNode } }) {
+    const past = !e.allDay && Date.parse(e.endAt) <= now.getTime();
+    const who = attendeeSummary(e, owners as Set<string>, 3, known as Map<string, string>);
+    const own = e.allDay ? null : otherZoneTime(e.startAt, tz, e.timezone);
+    return (
+      <li data-testid="calendar-event" {...(extras ? { "data-companies": extras.companies } : {})} className={`flex gap-3 py-3 text-body ${past ? "opacity-60" : ""}`}>
+        <span data-testid="event-time" className="flex w-24 shrink-0 flex-col tabular-nums">
+          {e.allDay ? (
+            <span className="font-medium text-foreground">All day</span>
+          ) : (
+            <>
+              <time dateTime={e.startAt} className="font-medium text-foreground">
+                {formatTimeIn(e.startAt, tz)}
+              </time>
+              {own ? <span data-testid="event-zone" className="text-small text-muted-foreground">{own}</span> : null}
+              <span className="text-small text-muted-foreground">
+                to{" "}
+                <time dateTime={e.endAt}>{formatTimeIn(e.endAt, tz)}</time>
+              </span>
+            </>
+          )}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="flex min-w-0 items-start justify-between gap-2">
+            <EventTitle title={e.title} url={e.calendarUrl} />
+            {e.meetingUrl && !past ? (
+              <a href={e.meetingUrl} target="_blank" rel="noopener noreferrer" aria-label={`Join ${e.title} on ${hostOf(e.meetingUrl)}`} title={`Join on ${hostOf(e.meetingUrl)}`} className={`${buttonVariants({ variant: "outline", size: "sm" })} shrink-0`}>
+                Join
+              </a>
+            ) : null}
+          </span>
+          {e.location ? <span className="truncate text-small text-muted-foreground">{e.location}</span> : null}
+          {who ? <span title={who} className="truncate text-small text-muted-foreground">With {who}</span> : null}
+          <Chips e={e} />
+          {extras?.after}
+          {e.connectionId ? <EventSource tag={sourceOf?.[e.connectionId]} url={e.calendarUrl} /> : null}
+        </span>
+      </li>
+    );
+}
+
 export function TodayCalendar({ calendar, tz, now }: { calendar: CalendarSection; tz: string; now: Date }) {
   if (!calendar.access) {
     return calendar.unavailable ? (
@@ -102,78 +148,48 @@ export function TodayCalendar({ calendar, tz, now }: { calendar: CalendarSection
   const known = new Map(Object.entries(calendar.knownNames ?? {}));
   return (
     <ul data-testid="today-calendar" className="flex flex-col divide-y divide-border">
-      {calendar.today.map((e) => {
-        const past = !e.allDay && Date.parse(e.endAt) <= now.getTime();
-        const who = attendeeSummary(e, owners, 3, known);
-        const own = e.allDay ? null : otherZoneTime(e.startAt, tz, e.timezone);
-        return (
-          <li key={e.key} data-testid="calendar-event" className={`flex gap-3 py-3 text-body ${past ? "opacity-60" : ""}`}>
-            <span data-testid="event-time" className="flex w-24 shrink-0 flex-col tabular-nums">
-              {e.allDay ? (
-                <span className="font-medium text-foreground">All day</span>
-              ) : (
-                <>
-                  <time dateTime={e.startAt} className="font-medium text-foreground">
-                    {formatTimeIn(e.startAt, tz)}
-                  </time>
-                  {own ? <span data-testid="event-zone" className="text-small text-muted-foreground">{own}</span> : null}
-                  <span className="text-small text-muted-foreground">
-                    to{" "}
-                    <time dateTime={e.endAt}>{formatTimeIn(e.endAt, tz)}</time>
-                  </span>
-                </>
-              )}
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-1">
-              <span className="flex min-w-0 items-start justify-between gap-2">
-                <EventTitle title={e.title} url={e.calendarUrl} />
-                {e.meetingUrl && !past ? (
-                  <a href={e.meetingUrl} target="_blank" rel="noopener noreferrer" aria-label={`Join ${e.title} on ${hostOf(e.meetingUrl)}`} title={`Join on ${hostOf(e.meetingUrl)}`} className={`${buttonVariants({ variant: "outline", size: "sm" })} shrink-0`}>
-                    Join
-                  </a>
-                ) : null}
-              </span>
-              {e.location ? <span className="truncate text-small text-muted-foreground">{e.location}</span> : null}
-              {who ? <span title={who} className="truncate text-small text-muted-foreground">With {who}</span> : null}
-              <Chips e={e} />
-              {e.connectionId ? <EventSource tag={calendar.sourceOf?.[e.connectionId]} url={e.calendarUrl} /> : null}
-            </span>
-          </li>
-        );
-      })}
+      {calendar.today.map((e) => (
+        <TodayEventRow key={e.key} e={e} owners={owners} known={known} sourceOf={calendar.sourceOf} tz={tz} now={now} />
+      ))}
     </ul>
   );
+}
+
+/** One look-ahead event (taken out of LookAhead unchanged; `extras` is the group Home's addition: the companies that have the event, drawn after the reason). */
+export function LookAheadRow({ e, tz, sources, extras }: { e: NotableEvent; tz: string; sources: Record<string, SourceTag> | undefined; extras?: { companies: string; after: ReactNode } }) {
+    const own = e.allDay ? null : otherZoneTime(e.startAt, tz, e.timezone);
+    return (
+      <li className="flex gap-3 py-3 text-body" {...(extras ? { "data-companies": extras.companies } : {})}>
+        <span className="flex w-24 shrink-0 flex-col tabular-nums">
+          <time dateTime={e.allDay && e.startDate ? e.startDate : e.startAt} className="font-medium text-foreground">
+            {formatDayIn(e.allDay && e.startDate ? `${e.startDate}T12:00:00Z` : e.startAt, tz)}
+          </time>
+          {e.allDay ? null : (
+            <>
+              <time dateTime={e.startAt} className="text-small text-muted-foreground">
+                {formatTimeIn(e.startAt, tz)}
+              </time>
+              {own ? <span className="text-small text-muted-foreground">{own}</span> : null}
+            </>
+          )}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <EventTitle title={e.title} url={e.calendarUrl} />
+          <span className="text-small text-muted-foreground">{e.why.join(" · ")}</span>
+          {extras?.after}
+          {e.connectionId ? <EventSource tag={sources?.[e.connectionId]} url={e.calendarUrl} /> : null}
+        </span>
+      </li>
+    );
 }
 
 export function LookAhead({ events, tz, sources }: { events: NotableEvent[]; tz: string; sources?: Record<string, SourceTag> | undefined }) {
   if (events.length === 0) return <p className="text-body text-muted-foreground">Nothing notable in the next 7 days (no holidays, external meetings or open invitations).</p>;
   return (
     <ul data-testid="look-ahead" className="flex flex-col divide-y divide-border">
-      {events.map((e) => {
-        const own = e.allDay ? null : otherZoneTime(e.startAt, tz, e.timezone);
-        return (
-          <li key={e.key} className="flex gap-3 py-3 text-body">
-            <span className="flex w-24 shrink-0 flex-col tabular-nums">
-              <time dateTime={e.allDay && e.startDate ? e.startDate : e.startAt} className="font-medium text-foreground">
-                {formatDayIn(e.allDay && e.startDate ? `${e.startDate}T12:00:00Z` : e.startAt, tz)}
-              </time>
-              {e.allDay ? null : (
-                <>
-                  <time dateTime={e.startAt} className="text-small text-muted-foreground">
-                    {formatTimeIn(e.startAt, tz)}
-                  </time>
-                  {own ? <span className="text-small text-muted-foreground">{own}</span> : null}
-                </>
-              )}
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-1">
-              <EventTitle title={e.title} url={e.calendarUrl} />
-              <span className="text-small text-muted-foreground">{e.why.join(" · ")}</span>
-              {e.connectionId ? <EventSource tag={sources?.[e.connectionId]} url={e.calendarUrl} /> : null}
-            </span>
-          </li>
-        );
-      })}
+      {events.map((e) => (
+        <LookAheadRow key={e.key} e={e} tz={tz} sources={sources} />
+      ))}
     </ul>
   );
 }

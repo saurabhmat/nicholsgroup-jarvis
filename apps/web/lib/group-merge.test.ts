@@ -2,9 +2,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { laneConfigSchema } from "@nichols/core/lane-config";
-import { attentionBand, rankAttention, type AttentionRules, type AttentionThread, type ThreadRow } from "@nichols/briefing/domain";
+import { analyzeDay, attentionBand, notableAhead, parseEvents, rankAttention, summarizeAhead, type AttentionRules, type AttentionThread, type ThreadRow } from "@nichols/briefing/domain";
 import type { MailSection } from "./briefing";
-import { chipLabel, mergeAttention, type AttentionLane } from "./group-merge";
+import { chipLabel, dayKeyIn, mergeAhead, mergeAttention, mergeToday, type AttentionLane, type CalendarLane } from "./group-merge";
 
 const AA = { laneId: "AA", laneName: "Alpha Co" };
 const BB = { laneId: "BB", laneName: "Beta Co" };
@@ -131,6 +131,126 @@ describe("mergeAttention agrees with rankAttention (spec 9.4 step 2)", () => {
     expect(merged).toEqual(together.map((x) => x.key));
     // and the band that decides the order is the exported function's
     expect(mergeAttention(lanes, 1000).rows.map((r) => attentionBand(r.item))).toEqual(together.map(attentionBand));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- Today and the next 7 days (T-309)
+
+type Ev = { title: string; start: string; end: string; id?: string; allDay?: boolean; url?: string; declined?: boolean };
+const events = (list: Ev[]) =>
+  parseEvents(
+    list.map((e, i) => ({
+      calendar_id: "primary", event_id: e.id ?? `e${String(i)}`, title: e.title, start_at: e.start, end_at: e.end, ...(e.allDay ? { all_day: true, start_date: e.start.slice(0, 10), end_date: "2026-11-13" } : {}),
+      ...(e.url ? { online_meeting_url: e.url } : {}), attendees: e.declined ? [{ email: "me@x.example.test", response: "declined" }] : [],
+    })),
+  );
+const owners = new Set(["me@x.example.test"]);
+const internal = new Set(["x.example.test"]);
+const today = (c: { laneId: string; laneName: string }, list: Ev[]): CalendarLane => ({ ...c, calendar: { access: true, today: analyzeDay(events(list), owners, internal), ahead: [], owners: [...owners] } });
+const ahead = (c: { laneId: string; laneName: string }, list: Ev[]): CalendarLane => {
+  const ev = events(list);
+  return { ...c, calendar: { access: true, today: [], ahead: notableAhead(ev, owners, internal), owners: [...owners], aheadSummary: summarizeAhead(ev, owners) } };
+};
+const titles = (rows: { event: { title: string } }[]) => rows.map((r) => r.event.title);
+const T = (h: number, m = 0) => `2026-11-12T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00Z`;
+
+describe("mergeToday (spec 9.5, P-6)", () => {
+  it("the same invitation (same title and times) is ONE row with both companies, the first company in the group as the primary", () => {
+    const rows = mergeToday([today(AA, [{ title: "Board", start: T(14), end: T(15) }]), today(BB, [{ title: "Board", start: T(14), end: T(15) }])]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.companies).toEqual([AA, BB]);
+    expect(rows[0]?.overlapsWith).toEqual([]);
+    expect(mergeToday([today(BB, [{ title: "Board", start: T(14), end: T(15) }]), today(AA, [{ title: "Board", start: T(14), end: T(15) }])])[0]?.companies).toEqual([BB, AA]);
+  });
+  it("two different meeting links make two meetings, so two rows (spec 15 item 6); one link missing is still one invitation", () => {
+    const two = mergeToday([today(AA, [{ title: "Sync", start: T(14), end: T(15), url: "https://m.example.test/a" }]), today(BB, [{ title: "Sync", start: T(14), end: T(15), url: "https://m.example.test/b" }])]);
+    expect(two).toHaveLength(2);
+    const one = mergeToday([today(AA, [{ title: "Sync", start: T(14), end: T(15), url: "https://m.example.test/a" }]), today(BB, [{ title: "Sync", start: T(14), end: T(15) }])]);
+    expect(one).toHaveLength(1);
+  });
+  it("two different overlapping meetings in two companies each carry the other company; a timed and an all-day event do not overlap", () => {
+    const rows = mergeToday([
+      today(AA, [{ title: "A call", start: T(14), end: T(15) }, { title: "Holiday", start: "2026-11-12T00:00:00Z", end: "2026-11-13T00:00:00Z", allDay: true }]),
+      today(BB, [{ title: "B call", start: T(14, 30), end: T(15, 30) }, { title: "B later", start: T(18), end: T(19) }]),
+    ]);
+    const by = Object.fromEntries(rows.map((r) => [r.event.title, r]));
+    expect(by["A call"]?.overlapsWith).toEqual([BB]);
+    expect(by["B call"]?.overlapsWith).toEqual([AA]);
+    expect(by["Holiday"]?.overlapsWith).toEqual([]);
+    expect(by["B later"]?.overlapsWith).toEqual([]);
+  });
+  it("back-to-back (end equals start) is not an overlap, as in analyzeDay", () => {
+    const rows = mergeToday([today(AA, [{ title: "A", start: T(14), end: T(15) }]), today(BB, [{ title: "B", start: T(15), end: T(16) }])]);
+    expect(rows.map((r) => r.overlapsWith)).toEqual([[], []]);
+  });
+  it("a clash inside one company is that company's own flag, not a cross-company one", () => {
+    const rows = mergeToday([today(AA, [{ title: "A1", start: T(14), end: T(15) }, { title: "A2", start: T(14, 30), end: T(15, 30) }])]);
+    expect(rows.map((r) => r.overlapsWith)).toEqual([[], []]);
+    expect(rows.every((r) => "clashesWith" in r.event && r.event.clashesWith.length === 1)).toBe(true);
+  });
+  it("an event shared by two companies that overlaps a third company's meeting names only the third", () => {
+    const rows = mergeToday([today(AA, [{ title: "Shared", start: T(14), end: T(15) }]), today(BB, [{ title: "Shared", start: T(14), end: T(15) }]), today(CC, [{ title: "C call", start: T(14, 30), end: T(16) }])]);
+    const by = Object.fromEntries(rows.map((r) => [r.event.title, r]));
+    expect(by["Shared"]?.overlapsWith).toEqual([CC]);
+    expect(by["C call"]?.overlapsWith).toEqual([AA, BB]);
+  });
+  it("sort: all-day first, then start, then end, then the company's place in the group, then the key", () => {
+    const rows = mergeToday([
+      today(AA, [{ title: "A 10", start: T(10), end: T(11) }, { title: "A 12 long", start: T(12), end: T(14) }]),
+      today(BB, [{ title: "B 12 short", start: T(12), end: T(13) }, { title: "B all day", start: "2026-11-12T00:00:00Z", end: "2026-11-13T00:00:00Z", allDay: true }, { title: "B 10 tie", start: T(10), end: T(11), url: "https://m.example.test/b" }]),
+    ]);
+    expect(titles(rows)).toEqual(["B all day", "A 10", "B 10 tie", "B 12 short", "A 12 long"]);
+  });
+  it("a company that is not readable, or with no events, contributes nothing; no companies: empty", () => {
+    expect(mergeToday([{ ...AA, calendar: { access: false } }, { ...BB, calendar: { access: false, unavailable: true } }])).toEqual([]);
+    expect(titles(mergeToday([{ ...AA, calendar: { access: false } }, today(BB, [{ title: "B", start: T(10), end: T(11) }])]))).toEqual(["B"]);
+    expect(mergeToday([])).toEqual([]);
+  });
+  it("declined events never arrive (analyzeDay drops them inside the company)", () => {
+    expect(mergeToday([today(AA, [{ title: "Said no", start: T(10), end: T(11), declined: true }])])).toEqual([]);
+  });
+});
+
+describe("mergeAhead (spec 9.5, P-7)", () => {
+  const ext = (title: string, d: number, extra: Partial<Ev> = {}): Ev => ({ title, start: `2026-11-${String(d)}T15:00:00Z`, end: `2026-11-${String(d)}T16:00:00Z`, allDay: false, ...extra });
+  const hol = (title: string, d: number): Ev => ({ title, start: `2026-11-${String(d)}T00:00:00Z`, end: `2026-11-${String(d + 1)}T00:00:00Z`, allDay: true });
+  it("sorted by start, the same all-day invitation once with both companies, at most 8 shown, the rest counted per company", () => {
+    const a = ahead(AA, [hol("Holiday", 19), ...[13, 14, 15, 16, 17].map((d) => hol(`A day ${String(d)}`, d))]);
+    const b = ahead(BB, [hol("Holiday", 19), ...[13, 14, 15, 16, 17].map((d) => hol(`B day ${String(d)}`, d)), hol("B last", 20)]);
+    const m = mergeAhead([a, b]);
+    expect(m.rows).toHaveLength(8);
+    expect(titles(m.rows)).toEqual(["A day 13", "B day 13", "A day 14", "B day 14", "A day 15", "B day 15", "A day 16", "B day 16"]);
+    expect(m.rows.every((r) => r.companies.length === 1)).toBe(true);
+    expect(m.moreIn).toEqual([{ ...AA, count: 2 }, { ...BB, count: 3 }]); // A: day 17 and the holiday; B: day 17, the holiday and last (the shared holiday counts for each)
+  });
+  it("the shared holiday is one row with both companies", () => {
+    const m = mergeAhead([ahead(AA, [hol("Holiday", 19)]), ahead(BB, [hol("Holiday", 19)])]);
+    expect(m.rows).toHaveLength(1);
+    expect(m.rows[0]?.companies).toEqual([AA, BB]);
+  });
+  it("the header numbers are each company's own, never added up", () => {
+    const m = mergeAhead([ahead(AA, [ext("a1", 16), ext("a2", 17)]), ahead(BB, [ext("b1", 16)])]);
+    expect(m.perCompany).toEqual([{ ...AA, meetings: 2, clashes: 0 }, { ...BB, meetings: 1, clashes: 0 }]);
+    expect(Object.keys(m).sort()).toEqual(["moreIn", "perCompany", "rows"]);
+  });
+  it("an unreadable company has no row and no header entry", () => {
+    const m = mergeAhead([{ ...AA, calendar: { access: false } }, ahead(BB, [hol("B holiday", 16)])]);
+    expect(titles(m.rows)).toEqual(["B holiday"]);
+    expect(m.perCompany.map((p) => p.laneId)).toEqual(["BB"]);
+  });
+  it("the same event title at different times is two rows", () => {
+    expect(mergeAhead([ahead(AA, [hol("Day off", 16)]), ahead(BB, [hol("Day off", 17)])]).rows).toHaveLength(2);
+  });
+});
+
+describe("dayKeyIn", () => {
+  it("is the calendar day in the zone (evening Eastern is still that day; the UTC date has moved on)", () => {
+    expect(dayKeyIn({ startAt: "2026-11-13T02:30:00Z", allDay: false, startDate: null }, "America/New_York")).toBe("2026-11-12");
+    expect(dayKeyIn({ startAt: "2026-11-12T14:00:00Z", allDay: false, startDate: null }, "America/New_York")).toBe("2026-11-12");
+  });
+  it("an all-day event keeps its own date; the DST change day is the same day", () => {
+    expect(dayKeyIn({ startAt: "2026-11-12T05:00:00Z", allDay: true, startDate: "2026-11-12" }, "America/New_York")).toBe("2026-11-12");
+    expect(dayKeyIn({ startAt: "2026-11-01T05:30:00Z", allDay: false, startDate: null }, "America/New_York")).toBe("2026-11-01");
   });
 });
 

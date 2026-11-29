@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthError } from "@nichols/core/auth";
 import type { LaneGate } from "./lane-modules";
-import { HOME_TZ, LANE_CODE, groupFirstName, hiddenLane, noAccessLane, okLane, perLane, readBriefings, settled, type GroupDeps, type GroupMember } from "./group-home";
+import { HOME_TZ, LANE_CODE, groupFirstName, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readBriefings, settled, type GroupDeps, type GroupMember } from "./group-home";
 
 const members: GroupMember[] = [
   { laneId: "AA", name: "First Co" },
@@ -114,6 +114,7 @@ function fakeDeps(over: Partial<GroupDeps> = {}) {
     briefingFor: [] as unknown[][],
     latestBriefing: [] as unknown[][],
     firstNameFor: [] as unknown[][],
+    waitingCount: [] as unknown[][],
   };
   const client = (laneId: string) => ({ marker: `client:${laneId}` });
   const g = {
@@ -133,6 +134,7 @@ function fakeDeps(over: Partial<GroupDeps> = {}) {
     laneGate: async (...a: unknown[]) => (calls.laneGate.push(a), allVisible),
     briefingFor: async (...a: unknown[]) => (calls.briefingFor.push(a), BRIEF(a[1] as string)),
     latestBriefing: async (...a: unknown[]) => (calls.latestBriefing.push(a), null),
+    waitingCount: async (...a: unknown[]) => (calls.waitingCount.push(a), a[1] === "AA" ? 2 : 0),
     ...over,
   } as unknown as GroupDeps;
   return { deps, calls };
@@ -147,7 +149,7 @@ describe("readBriefings: briefingFor and latestBriefing, once per member, with t
     const out = await settled(readBriefings(group, NOW, deps));
     expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "ok"], ["BB", "ok"]]);
     for (const [name, list] of Object.entries(calls)) {
-      if (name === "firstNameFor") continue;
+      if (name === "firstNameFor" || name === "waitingCount") continue;
       const laneArgs = lanesOf(list, name === "briefingFor" || name === "latestBriefing" ? 1 : 0);
       expect([...laneArgs].sort(), name).toEqual(["AA", "BB"]);
       for (const l of laneArgs) {
@@ -246,5 +248,34 @@ describe("groupFirstName: one read, through the first member only", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { deps: bad } = fakeDeps({ firstNameFor: async () => { throw new Error("x"); } } as unknown as Partial<GroupDeps>);
     expect(await groupFirstName(group, bad)).toBeUndefined();
+  });
+});
+
+describe("readApprovals: waitingCount once per member with that member's lane id", () => {
+  it("called once per member with the guards and exactly that member's lane id; never a lane outside the members, 'group', an array or undefined", async () => {
+    const { deps, calls } = fakeDeps();
+    const out = await settled(readApprovals(group, deps));
+    expect(out).toEqual([{ laneId: "AA", laneName: "First Co", state: "ok", value: 2 }, { laneId: "BB", laneName: "Second Co", state: "ok", value: 0 }]);
+    expect(calls.waitingCount.map((c) => c[1])).toEqual(["AA", "BB"]);
+    for (const c of calls.waitingCount) {
+      expect(c).toHaveLength(2);
+      expect(typeof c[1]).toBe("string");
+      expect(c[1]).not.toBe("group");
+      expect(c[1]).not.toBe("CC");
+    }
+    expect(calls.laneGate.map((c) => c[0]).sort()).toEqual(["AA", "BB"]);
+  });
+  it("a company that hides Approvals is hidden and its count is never read; the other is complete", async () => {
+    const { deps, calls } = fakeDeps({ laneGate: async (id: string) => (id === "AA" ? { limited: true, visible: (m: string) => m !== "approvals", newsShown: false } : allVisible) });
+    const out = await settled(readApprovals(group, deps));
+    expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
+    expect(calls.waitingCount.map((c) => c[1])).toEqual(["BB"]);
+  });
+  it("one company's read failing is that company's unavailable and does not touch the other", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = fakeDeps({ waitingCount: async (_g: unknown, id: string) => { if (id === "AA") throw new Error("x"); return 3; } } as unknown as Partial<GroupDeps>);
+    const out = await settled(readApprovals(group, deps));
+    expect(out.map((r) => r.state)).toEqual(["unavailable", "ok"]);
+    expect(out[1]).toMatchObject({ value: 3 });
   });
 });

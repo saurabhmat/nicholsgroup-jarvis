@@ -7,6 +7,7 @@
 // when its own check refused), logged with the lane id, the section and an error NAME only.
 import { AuthError, type Guards } from "@nichols/core/auth";
 import type { LaneSummary } from "@nichols/core/lanes";
+import { waitingCount } from "./approvals";
 import { briefingFor, latestBriefing, withSummaryApplied, type BriefingView, type MailSection, type SavedBriefingView } from "./briefing";
 import { firstNameFor } from "./first-name";
 import { guards } from "./guards";
@@ -22,8 +23,9 @@ export type GroupDeps = {
   laneGate: (laneId: string) => Promise<LaneGate>;
   briefingFor: typeof briefingFor;
   latestBriefing: typeof latestBriefing;
+  waitingCount: typeof waitingCount;
 };
-export const realDeps: GroupDeps = { guards, firstNameFor, laneGate, briefingFor, latestBriefing };
+export const realDeps: GroupDeps = { guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount };
 
 /** A member company as the group sections carry it: its code and display name from the lane record (never from row content). */
 export type GroupMember = Pick<LaneSummary, "laneId" | "name">;
@@ -128,5 +130,17 @@ export function readBriefings(group: { readonly members: readonly GroupMember[] 
       calendarShown,
       isAdmin,
     });
+  });
+}
+
+/**
+ * Per company: how many approvals wait for the caller there (`waitingCount`, the read company Home's banner makes), only when the company's module list shows Approvals. A company that
+ * hides Approvals is `hidden`; the count is 0 when the caller may see none or the read failed (company Home draws nothing then, and so does the group). One promise per company: each
+ * company's line streams on its own.
+ */
+export function readApprovals(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps = realDeps): Promise<LaneResult<number>>[] {
+  return perLane(group, "approvals", async (laneId) => {
+    if (!(await deps.laneGate(laneId)).visible("approvals")) return hiddenLane;
+    return okLane(await deps.waitingCount(await deps.guards(), laneId));
   });
 }
