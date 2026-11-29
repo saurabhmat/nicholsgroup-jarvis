@@ -2,6 +2,7 @@
 -- local superuser with session_replication_role = replica (triggers and keys off), inside one transaction, and only for rows with this fixture's ids.
 begin;
 set local session_replication_role = replica;
+delete from act.status_history where action_id = '00000000-0000-4000-8000-0000003110d1';
 delete from act.proposed_actions where id = '00000000-0000-4000-8000-0000003110d1';
 delete from brief.briefings where id in ('00000000-0000-4000-8000-0000003110c1', '00000000-0000-4000-8000-0000003110c2');
 delete from fin.invoices where connection_id = '00000000-0000-4000-8000-0000003110b1';

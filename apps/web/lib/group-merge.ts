@@ -153,7 +153,11 @@ function collapseInvitations<E extends DayEvent | NotableEvent>(lanes: readonly 
     .sort((a, b) => a.place - b.place);
 }
 
-/** An unparsable time sorts as 0 (the way `receivedMs` treats an unparsable received time), so one bad row cannot make a comparison return NaN and leave the order undefined. */
+/**
+ * An unparsable time sorts as 0 (the way `receivedMs` treats an unparsable received time), so one bad row cannot make a comparison return NaN and leave the order undefined. Defensive only: the
+ * events come from `parseEvents` (packages/modules/briefing, called by `briefingFor`), which DROPS any row whose start or end does not parse and rewrites the rest as ISO strings, so an
+ * unparsable `startAt` never reaches `dayKeyIn` or `formatTimeIn` (whose `new Date(...)` would throw a RangeError). Company Home has the same upstream validation.
+ */
 const finiteMs = (iso: string): number => {
   const ms = Date.parse(iso);
   return Number.isNaN(ms) ? 0 : ms;

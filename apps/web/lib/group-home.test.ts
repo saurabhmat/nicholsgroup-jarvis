@@ -436,7 +436,7 @@ describe("loadGroup's result is the only thing the public readers accept", () =>
     const g = await loadedGroup(deps);
     for (const bad of [{ members: [{ laneId: "AA", name: "x" }] }, { ...g }, { members: g.lanes }, { members: g.members }, null, undefined, "AA"]) {
       // readers are sync for the lists and async for the name: either way the call must fail with the fixed message
-      await expect(Promise.resolve().then(() => run(bad as never)), `${name} ${JSON.stringify(bad)?.slice(0, 40)}`).rejects.toThrow("group readers take the object loadGroup() returned");
+      await expect(Promise.resolve().then(() => run(bad as never) as unknown), `${name} ${JSON.stringify(bad)?.slice(0, 40)}`).rejects.toThrow("group readers take the object loadGroup() returned");
     }
     expect(Object.values(calls).flat()).toEqual([]);
   });
