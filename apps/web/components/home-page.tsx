@@ -49,6 +49,7 @@ import { homeFinanceDetailFor } from "@/lib/home-finance-detail";
 import { kpiTiles, quickbooksStrip } from "@/lib/home-kpi-tiles";
 import { freshWindowText } from "@/lib/fresh-window";
 
+/** Home's display zone: always Eastern, never the tz cookie (the cookie is still refreshed for other pages). The one shared constant, also used by the group Home. */
 import { HOME_TZ } from "@/lib/home-tz";
 
 export async function HomePage({ params }: { params: Promise<{ laneId: string }> }) {
