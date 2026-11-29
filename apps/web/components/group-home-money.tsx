@@ -13,28 +13,31 @@ export const MONEY_CAPTION = "By company. Not a group total. Only companies whos
 
 function Cell({ card, laneId, isAdmin, label }: { card: FinanceCard | undefined; laneId: string; isAdmin: boolean; label: string }) {
   return (
-    <td data-label={label} data-testid={`money-${card?.key ?? "none"}`} className="align-top max-md:flex max-md:flex-col max-md:gap-0.5 max-md:py-2 md:px-3 md:py-3">
-      <span className="font-sans text-small font-medium text-muted-foreground md:hidden">{label}</span>
-      {card?.value !== undefined ? (
-        <>
-          <span className="font-semibold tabular-nums text-foreground">{card.value}</span>
-          {card.qualifier ? <span className="text-small text-muted-foreground">{card.qualifier}</span> : null}
-          {card.asOf ? <span className="text-small text-muted-foreground">{card.asOf}</span> : null}
-          {card.flags.map((f) => (
-            <span key={f} className="text-small text-muted-foreground">
-              {f}
-            </span>
-          ))}
-        </>
-      ) : card?.statusText ? (
-        card.connectLink && isAdmin ? (
-          <Link href={laneHref(laneId, "settings")} className="text-small text-primary underline-offset-2 hover:underline">
-            {card.statusText}
-          </Link>
-        ) : (
-          <span className="text-small text-muted-foreground">{card.statusText}</span>
-        )
-      ) : null}
+    <td data-label={label} data-testid={`money-${card?.key ?? "none"}`} className="align-top max-md:py-2 md:px-3 md:py-3">
+      {/* One line per part at every width: the figure, its qualifier, its "As of" and each caveat never run together (a table cell cannot be the flex column itself). */}
+      <div data-testid="money-lines" className="flex flex-col items-start gap-0.5">
+        <span className="font-sans text-small font-medium text-muted-foreground md:hidden">{label}</span>
+        {card?.value !== undefined ? (
+          <>
+            <span className="font-semibold tabular-nums text-foreground">{card.value}</span>
+            {card.qualifier ? <span className="text-small text-muted-foreground">{card.qualifier}</span> : null}
+            {card.asOf ? <span className="text-small text-muted-foreground">{card.asOf}</span> : null}
+            {card.flags.map((f) => (
+              <span key={f} className="text-small text-muted-foreground">
+                {f}
+              </span>
+            ))}
+          </>
+        ) : card?.statusText ? (
+          card.connectLink && isAdmin ? (
+            <Link href={laneHref(laneId, "settings")} className="text-small text-primary underline-offset-2 hover:underline">
+              {card.statusText}
+            </Link>
+          ) : (
+            <span className="text-small text-muted-foreground">{card.statusText}</span>
+          )
+        ) : null}
+      </div>
     </td>
   );
 }

@@ -3,7 +3,10 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { GROUP_ON, OWNER, openGroup, signInAs } from "./group-session";
+import { OWNER, makeSignIn, openGroup } from "./group-session";
+
+const GROUP_ON = process.env.E2E_GROUP_VIEW === "1";
+const signInAs = makeSignIn(process.env.E2E_SUPABASE_PUBLISHABLE_KEY ?? ""); // the key is set by scripts/e2e-reset.mjs from the local stack
 
 const OUT = process.env.GROUP_SHOTS_OUT ?? "";
 test.skip(!GROUP_ON || process.env.GROUP_SEED !== "1" || !OUT, "screenshot run only (E2E_GROUP_VIEW=1 GROUP_SEED=1 GROUP_SHOTS_OUT=dir)");

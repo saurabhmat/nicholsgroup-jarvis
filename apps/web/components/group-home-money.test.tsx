@@ -38,6 +38,16 @@ describe("GroupMoney", () => {
     expect(screen.getAllByRole("row")).toHaveLength(3); // the header row and one row per company: no total row
   });
 
+  it("a figure, its qualifier, its 'As of' and each caveat are separate lines at every width (a column that is not limited to the phone), never one run of text", async () => {
+    render(await GroupMoney({ results: [ok(AA, okView(1000, 200, 300))] }));
+    for (const key of ["money-cash", "money-ar30", "money-pnl"]) {
+      const lines = within(screen.getByTestId(key)).getByTestId("money-lines");
+      expect(lines.parentElement?.tagName, key).toBe("TD");
+      expect(lines.className.split(/\s+/), key).toEqual(expect.arrayContaining(["flex", "flex-col"]));
+      expect(lines.children.length, key).toBeGreaterThanOrEqual(3); // the phone label, the figure, and at least one line under it
+    }
+  });
+
   it("only one company with finance (today's case): one row, no empty column, nothing for the other", async () => {
     render(await GroupMoney({ results: [st(AA, "hidden"), ok(BB, okView(5000, 410, 730))] }));
     expect(screen.getAllByTestId("money-row")).toHaveLength(1);

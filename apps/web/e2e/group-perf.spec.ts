@@ -4,7 +4,10 @@
 // installed before the page script runs). The server's page spans are `[timing]` lines in the run output. LOCAL stack, synthetic data, one core: for comparison only, no target.
 import { writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { GROUP_ON, OWNER, signInAs } from "./group-session";
+import { OWNER, makeSignIn } from "./group-session";
+
+const GROUP_ON = process.env.E2E_GROUP_VIEW === "1";
+const signInAs = makeSignIn(process.env.E2E_SUPABASE_PUBLISHABLE_KEY ?? ""); // the key is set by scripts/e2e-reset.mjs from the local stack
 
 test.skip(!process.env.GROUP_PERF || !GROUP_ON || process.env.GROUP_SEED !== "1", "measurement run only (GROUP_PERF=1 E2E_GROUP_VIEW=1 GROUP_SEED=1)");
 test.setTimeout(600_000);

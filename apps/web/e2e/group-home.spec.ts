@@ -7,7 +7,10 @@
 // components/group-home-*.test.tsx), 19, 20 (lib/group-home.test.ts, tests/group-structure.test.ts), 22 (components/company-home-snapshots.test.tsx).
 import { expect, test, type Page } from "@playwright/test";
 import { sql } from "../scripts/e2e-sql.mjs";
-import { ADMIN, GROUP_ON, OWNER, VIEWER, openGroup, signInAs } from "./group-session";
+import { ADMIN, OWNER, VIEWER, makeSignIn, openGroup } from "./group-session";
+
+const GROUP_ON = process.env.E2E_GROUP_VIEW === "1";
+const signInAs = makeSignIn(process.env.E2E_SUPABASE_PUBLISHABLE_KEY ?? ""); // the key is set by scripts/e2e-reset.mjs from the local stack
 
 test.skip(!GROUP_ON || process.env.GROUP_SEED !== "1", "run with E2E_GROUP_VIEW=1 GROUP_SEED=1 (the group is on and the two-company fixture is loaded)");
 test.setTimeout(240_000);

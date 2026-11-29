@@ -727,9 +727,10 @@ describe("company openers", () => {
 describe("the 13.3 scans (T-311 acceptance 2)", () => {
   const real = groupFiles.map((rel) => ({ rel, found: [...pathViolations(rel), ...scanGroupSource(rel, readFileSync(join(WEB, rel), "utf8"))] }));
   const caught = (rel: string, src: string) => scanGroupSource(rel, src);
+  const DB_FINDING = /database|rpc\/from\/schema|from\/rpc\/schema/; // every wording the scan uses for a direct query: read or call, call/apply/bind, destructuring, bracket access
   it("no direct database call: no .rpc / .from / .schema in any real group file; every way of writing one is caught", () => {
-    expect(real.filter((r) => r.found.some((m) => /database|rpc\/from\/schema/.test(m))).map((r) => r.rel)).toEqual([]);
-    for (const src of ["export const f = (c: any) => c.rpc('x');", "export const f = (c: any) => c['from']('t');", "export const f = (c: any) => { const { schema } = c; return schema; };", "export const f = (c: any) => c.schema('core');"]) expect(caught("lib/group-x.ts", src).some((m) => /database|rpc\/from\/schema/.test(m)), src).toBe(true);
+    expect(real.filter((r) => r.found.some((m) => DB_FINDING.test(m))).map((r) => r.rel)).toEqual([]);
+    for (const src of ["export const f = (c: any) => c.rpc('x');", "export const f = (c: any) => c['from']('t');", "export const f = (c: any) => { const { schema } = c; return schema; };", "export const f = (c: any) => c.schema('core');"]) expect(caught("lib/group-x.ts", src).some((m) => DB_FINDING.test(m)), src).toBe(true);
   });
   it("no lane router, AI, connector or briefing-action import: none in any real group file, and each is caught", () => {
     expect(real.filter((r) => r.found.some((m) => m.startsWith("banned import"))).map((r) => r.rel)).toEqual([]);
