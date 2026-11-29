@@ -1794,3 +1794,21 @@ Facts found Nov 27 (code and migrations, not production): the Finance page is on
 - status: done (true on merge; built and reviewed Nov 27, 2026 on `agent/T-302`; approved by Saurabh, Nov 27, 2026, see the phase note; as built the weekly history is OFF by default and enabled per lane, spec §15.4 "As built"; production steps H-089)
 - depends: T-301
 - acceptance: spec §15.4. Cash tab: the book balance of each bank account today and at the end of each of the last completed business weeks (same number of weeks as T-301), the change from week to week, a total row, "as of" per column, every figure labelled "book balance" (rule 7). Past balances come from a QuickBooks Balance Sheet read at each week-end date of which ONLY the rows of the lane's bank accounts are kept (no total, equity, net income or any other row is stored; D-27 stays as it is, and the security review must confirm that nothing payroll-related can be derived). New storage has `lane_id`, RLS and pgTAP with a cross-lane denial test in the same change. No money in and out in this version (transfers, sales receipts and payroll are not synced, so they would not add up). Full security and code review (connector and data access).
+
+
+## Phase B14 — Nichols Group combined view and menu behaviour (Saurabh, Nov 29, 2026)
+
+Request (Saurabh, Nov 29, 2026, verbatim, with a screenshot of the side menu's company list showing "Nichols Capital" and "Pub K Group", open over the menu): "Now we need to add one more option on the top, which is Nichols Group. What it does is, if we select Nichols Group, then both the Nichols Capital and Pubkey details will be clubbed and shown in a similar kind of dashboard, in a similar kind of interface that we have for individual ones for Nichols Group. It's going to combine both of the details and show it as a whole. Also, if you see in the snapshot, whenever I open a dropdown, that dropdown remains open, and I need to refresh the screen. Please make sure that the dropdown behavior is good, it doesn't remain open, and the clicking through is very smooth across the app."
+
+Earlier decision this reopens: `docs/plan-review.md` ("All companies (owner)" comes after the pilot; a combined view across lanes needs its own design and decision) and QB acceptance point 20 (cross-company only in the owner's consolidated summary, not in the pilot). `docs/architecture.md` foresees it: owner role "consolidated views"; multi-lane AI questions as per-lane sub-calls with a composer that sees only what each lane policy allows.
+
+### T-304 Menus close by themselves (company list, calendar event panels)
+- status: approved (Saurabh, Nov 29, 2026, see the phase note)
+- depends: none
+- acceptance: the company list in the side menu and in the iPhone header closes when a company is chosen, when the page changes, on a click or tap outside it, and on Escape (focus returns to its button); the same for every other floating panel of the app that opens from a `<details>` (the calendar's event panels); collapsible page sections (which are meant to stay open) are unchanged; everything still opens and works with JavaScript off; no menu is left open after a navigation. Tests for each way of closing.
+
+### T-305 Nichols Group: combined view of the companies a person can open (spec first)
+- status: proposed (the planner writes the spec `docs/specs/group-view.md` and splits this into tasks; the request above is Saurabh's go-ahead to plan and build with stated defaults)
+- depends: T-304
+- note: placeholder so the request is on record. Open points the spec must settle, with the lead's defaults: who sees the option (anyone who can open two or more companies; it shows only those companies' data: no new access); the name (a setting, not code: rule 2); which pages (Home first, then Inbox, Calendar, Messages, Finance, Contacts); how it is read (one read per company through the lane router, merged in the app: rule 1 stays, no cross-lane SQL); the AI summary (default: each company's own summary under its name; no model call that mixes companies' content until Robert decides); actions (reply, send, approve act in the item's own company and say which); Nichols Law stays out (rule 13).
+
