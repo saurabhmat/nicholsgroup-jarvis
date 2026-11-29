@@ -38,7 +38,8 @@ describe("GroupSummaryFold", () => {
     expect(marker).not.toBeNull();
     expect(marker.getAttribute("aria-hidden")).toBe("true");
     expect(marker.getAttribute("class")).toContain("md:hidden");
-    expect(marker.getAttribute("class")).toContain("[details[open]_&]:rotate-180");
+    expect(marker.getAttribute("class")).toContain("group-open/fold:rotate-180");
+    expect(container.querySelector("details")?.className).toContain("group/fold"); // the named group the marker's variant reads
     expect(summary.textContent).toBe("Alpha Co summary"); // the svg adds no text: the accessible name is still the title
     expect(getByText("Alpha Co summary").tagName).toBe("H2");
   });

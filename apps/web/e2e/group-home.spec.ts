@@ -60,7 +60,7 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
       { text: "1 more in Nichols Capital →", href: "/NC/inbox" },
       { text: "2 more in Pub K Group →", href: "/PKG/inbox" },
     ]);
-    expect(await textOf(page, "group-attention")).toContain("Top 5 across 2 companies from the last 2 days");
+    expect(await textOf(page, "group-attention-slot")).toContain("Top 5 across 2 companies from the last 2 days");
   });
 
   // ---- 16 test 8
