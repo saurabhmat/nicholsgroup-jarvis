@@ -11,7 +11,7 @@ import { SlimCard } from "./slim-card";
 const classes = (el: Element | null) => (el?.getAttribute("class") ?? "").split(/\s+/);
 
 describe("part 5 shared components keep their type-scale classes after cn()", () => {
-  it("KpiCard label is 12px uppercase Inter, not the 20px serif card title", () => {
+  it("KpiCard label is 12px uppercase body font, not the 20px serif card title", () => {
     render(<KpiCard label="Cash" value="$1.00" />);
     const c = classes(screen.getByRole("heading", { name: "Cash" }));
     expect(c).toContain("text-label");

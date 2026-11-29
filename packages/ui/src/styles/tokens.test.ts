@@ -81,9 +81,10 @@ describe("light design tokens (docs/plan-review.md §7, v2; final with D-20)", (
     expect(tokens.get(name)?.toUpperCase()).toBe(value.toUpperCase());
   });
 
-  it("uses Source Serif 4 for headings and Inter for body, with the documented fallbacks", () => {
-    expect(tokens.get("--heading-font")).toMatch(/Source Serif 4.*Georgia, serif/);
-    expect(tokens.get("--body-font")).toMatch(/Inter.*system-ui/);
+  it("uses Newsreader for headings, Public Sans for body and Geist Mono for code, with the documented fallbacks (T-303)", () => {
+    expect(tokens.get("--heading-font")).toMatch(/^var\(--font-newsreader, "Newsreader"\), Georgia, serif$/);
+    expect(tokens.get("--body-font")).toMatch(/^var\(--font-public-sans, "Public Sans"\), system-ui, sans-serif$/);
+    expect(tokens.get("--mono-font")).toMatch(/^var\(--font-geist-mono, "Geist Mono"\), ui-monospace.*monospace$/);
   });
 
   it.each([
@@ -293,7 +294,7 @@ describe("components use tokens only", () => {
     expect(tokens.get("--card-shadow")).toMatch(/0\.04.*0\.03/);
   });
 
-  it.each(sources())("%s keeps Source Serif for titles only (no font-heading on body text sizes)", (_file, source) => {
+  it.each(sources())("%s keeps the heading font for titles only (no font-heading on body text sizes)", (_file, source) => {
     expect(source).not.toMatch(/font-heading[^"]*\btext-(body|small|label)\b|\btext-(body|small|label)\b[^"]*font-heading/);
   });
 
