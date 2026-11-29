@@ -61,8 +61,7 @@ export function perLane<T>(group: { readonly members: readonly GroupMember[] }, 
       return { laneId, laneName, ...out } as LaneResult<T>;
     } catch (e) {
       // Only the lane id, the section and the error NAME (never a message, subject, name or figure).
-      const error = errorKind(e);
-      console.warn("[group] section unavailable", { laneId, section, error });
+      console.warn("[group] section unavailable", { laneId, section, error: errorKind(e) });
       return { laneId, laneName, state: e instanceof AuthError ? "no_access" : "unavailable" };
     }
   });

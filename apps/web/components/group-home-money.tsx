@@ -14,7 +14,7 @@ export const MONEY_CAPTION = "By company. Not a group total. Only companies with
 function Cell({ card, laneId, isAdmin, label }: { card: FinanceCard | undefined; laneId: string; isAdmin: boolean; label: string }) {
   return (
     <td data-label={label} data-testid={`money-${card?.key ?? "none"}`} className="align-top max-md:flex max-md:flex-col max-md:gap-0.5 max-md:py-2 md:px-3 md:py-3">
-      <span className="font-sans text-label font-medium uppercase tracking-wide text-muted-foreground md:hidden">{label}</span>
+      <span className="font-sans text-small font-medium text-muted-foreground md:hidden">{label}</span>
       {card?.value !== undefined ? (
         <>
           <span className="font-semibold tabular-nums text-foreground">{card.value}</span>
@@ -51,7 +51,7 @@ export async function GroupMoney({ results }: { results: readonly Promise<LaneRe
       <h2 className="font-heading text-card-title font-semibold text-foreground">Money by company</h2>
       <table className="w-full border-collapse text-left max-md:block">
         <thead className="max-md:sr-only">
-          <tr className="border-b border-border font-sans text-label font-medium uppercase tracking-wide text-muted-foreground">
+          <tr className="border-b border-border font-sans text-small font-medium text-muted-foreground">
             <th scope="col" className="py-2 pr-3 font-medium">Company</th>
             <th scope="col" className="px-3 py-2 font-medium">Cash (book balance)</th>
             <th scope="col" className="px-3 py-2 font-medium">AR more than 30 days past due</th>

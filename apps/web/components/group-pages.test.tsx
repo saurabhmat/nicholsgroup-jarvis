@@ -72,6 +72,16 @@ describe("group Home", () => {
     expect(loadGroup).toHaveBeenCalled(); // the page re-checks access itself
   });
 
+  it("phone order (one DOM, CSS order): approvals, attention, Today and Next 7 days, money, summaries; the section ids and test ids carry no company", async () => {
+    const { default: Page } = await import("../app/group/page");
+    const { container } = render(await Page());
+    const orderOf = (id: string) => /(?:^|\s)order-(\d)(?:\s|$)/.exec(container.querySelector(`[data-testid="${id}"]`)?.className ?? "")?.[1];
+    expect(["group-attention-slot", "group-calendar-slot", "group-money-slot", "group-summaries-slot"].map(orderOf)).toEqual(["1", "2", "3", "4"]);
+    const dom = [...container.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
+    expect(dom.indexOf("group-approvals")).toBeLessThan(dom.indexOf("group-home-grid"));
+    expect(container.innerHTML).not.toMatch(/data-testid="[^"]*group-[a-z]*-[A-Z]{1,8}"/);
+  });
+
   it("gives the greeting the group's members (it reads through the first one only)", async () => {
     const { default: Page } = await import("../app/group/page");
     render(await Page());
