@@ -12,6 +12,10 @@ import { ADMIN, GROUP_ON, OWNER, VIEWER, openGroup, signInAs } from "./group-ses
 test.skip(!GROUP_ON || process.env.GROUP_SEED !== "1", "run with E2E_GROUP_VIEW=1 GROUP_SEED=1 (the group is on and the two-company fixture is loaded)");
 test.setTimeout(240_000);
 
+// The fixture enables NC (the test server lists NC,PKG). zz-group-http.spec.ts switches NC off again when its group tests end, and Playwright runs a project's files before the next project's, so the iphone
+// project would otherwise start with NC disabled: enable it for this file's tests (idempotent; group-home-down.sql puts it back at the end of the run).
+test.beforeAll(() => sql("update core.lanes set enabled = true where code = 'NC';"));
+
 const isDesktop = () => test.info().project.name === "desktop";
 const onlyDesktop = () => test.skip(!isDesktop(), "content checks run once, on the desktop project");
 
@@ -165,7 +169,7 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
       sql("delete from core.memberships where lane_id = 'NC' and user_id = (select id from auth.users where email = 'owner@example.test');");
       await page.reload();
       await expect(page).not.toHaveURL(/\/group/, { timeout: 30_000 });
-      expect(new URL(page.url()).pathname).toMatch(/^\/(PKG)?$/); // "/" sends a one-company person to that company
+      await expect(page).toHaveURL(/\/PKG$/, { timeout: 30_000 }); // the group sends the person to "/", which sends a one-company person to that company
     } finally {
       sql("insert into core.memberships (user_id, lane_id, role) select id, 'NC', 'owner' from auth.users where email = 'owner@example.test' on conflict do nothing;");
     }
