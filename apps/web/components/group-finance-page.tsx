@@ -21,6 +21,7 @@ const REPORT_TABS = FINANCE_TABS.filter((t) => t.key !== "overview");
 
 export async function GroupFinanceBody({ read }: { read: FinancePageRead }) {
   const all = await settled(read.results);
+  // Deliberate (same as group Home's Money): a company whose read THREW draws nothing, not even an outage line, because a person who may not hold that company's finance view must not learn of an outage.
   // Only a company whose finance answered is drawn: hidden, refused, no finance view, or could not be asked at all is absent and unnamed.
   const shown = all.flatMap((r) => (r.state === "ok" ? [r] : []));
   if (shown.length === 0) return <EmptyState title="Nothing to show here" />;

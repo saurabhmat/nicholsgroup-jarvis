@@ -4,7 +4,7 @@
 import type { ReactNode } from "react";
 import { Suspense } from "react";
 import { BRAND } from "@/lib/brand";
-import { groupFirstName, readGroupModules } from "@/lib/group-home";
+import { groupFirstName, offeredGroupPages, readGroupModules } from "@/lib/group-home";
 import { loadGroup } from "@/lib/group-page";
 import { ShellFallback } from "@/components/shell-fallback";
 import { Shell } from "@/components/shell";
@@ -25,7 +25,7 @@ async function GroupShell({ children }: { children: ReactNode }) {
   // member). The shell is NOT held for them: it is drawn with the fixed entries and the others join when the lists have answered (`latePages`; the read starts now, in parallel with the first name).
   // `readGroupModules` never rejects; the catch only keeps a surprise from reaching the menu as an error.
   const late = readGroupModules(group).then(
-    (shown) => GROUP_PAGES.filter((key) => (key === "inbox" ? shown.inbox : key === "calendar" ? shown.calendar : key === "finance" ? shown.finance : key === "messages" ? shown.messages : false)),
+    (shown) => offeredGroupPages(GROUP_PAGES, shown),
     () => [],
   );
   // The first name is the person's own profile row, read through the first member's lane check (the same row whichever company is asked), by the group's one fan-out function.

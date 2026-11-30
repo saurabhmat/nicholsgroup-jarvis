@@ -17,6 +17,7 @@ import { parsePeriod, financeOverviewFor, financePnlFor, type FinanceOverview, t
 import { hasFinanceView, homeFinanceFor, type HomeFinanceView } from "./home-finance";
 import { homeFinanceDetailFor, type HomeFinanceDetail } from "./home-finance-detail";
 import { inboxFor, isWaitingView, PAGE_SIZE, parseInboxQuery, waitingFor, type InboxCursor, type InboxFilter, type InboxView, type WaitingView } from "./inbox";
+import type { NavKey } from "@nichols/ui";
 import { guards } from "./guards";
 import { CURSOR_END, cursorKeyOf } from "./group-merge";
 import { isLoadedGroup, type LoadedGroup } from "./group-page";
@@ -384,7 +385,7 @@ type PageQuery = Readonly<Record<string, string | string[] | undefined>>;
 export type InboxLaneRead = { kind: "ended" } | { kind: "list"; view: InboxView; since: InboxCursor | null } | { kind: "waiting"; view: WaitingView };
 
 /** The page's filter and view (validated by the company Inbox page's own parser) and one promise per company. */
-export type InboxRead = { filter: InboxFilter; waiting: boolean; /** The company page's own page size: the merged page shows this many rows. */ pageSize: number; now: Date; results: Promise<LaneResult<InboxLaneRead>>[] };
+export type InboxRead = { filter: InboxFilter; waiting: boolean; /** The company page's own page size: the merged page shows this many rows. */ pageSize: number; now: Date; /** The validated cursor each company was GIVEN (a position, `end`, or none), kept whatever its read does: a company whose read fails keeps it in the next link. Never taken from the address at draw time. */ given: Readonly<Record<string, InboxCursor | typeof CURSOR_END | null>>; results: Promise<LaneResult<InboxLaneRead>>[] };
 
 /**
  * One company's cursor from its address value: `<before>|<id>`, checked by the company Inbox page's own rules (`parseInboxQuery`: a real date and a message id of the allowed characters), or
@@ -407,10 +408,17 @@ export function laneCursorOf(raw: unknown): InboxCursor | typeof CURSOR_END | nu
 export function readInboxWith(group: { readonly members: readonly GroupMember[] }, query: PageQuery, deps: GroupDeps, now: Date = new Date()): InboxRead {
   const filter = parseInboxQuery({ filter: query.filter }).filter;
   const waiting = isWaitingView({ view: query.view });
+  // "Still waiting" has no paging: the cursors are not looked at.
+  const givenOf = (laneId: string) => (waiting ? null : laneCursorOf(query[cursorKeyOf(laneId)]));
+  const givenAll: Record<string, InboxCursor | typeof CURSOR_END | null> = {};
+  for (const m of group.members) if (typeof m.laneId === "string" && LANE_CODE.test(m.laneId)) givenAll[m.laneId] = givenOf(m.laneId);
   const results = perLane(group, "inbox", async (laneId): Promise<LaneOutcome<InboxLaneRead>> => {
-    // "Still waiting" has no paging: the cursors are not looked at.
-    const given = waiting ? null : laneCursorOf(query[cursorKeyOf(laneId)]);
-    if (given === CURSOR_END) return okLane<InboxLaneRead>({ kind: "ended" });
+    const given = givenAll[laneId] ?? null;
+    if (given === CURSOR_END) {
+      // The module gate comes first: an `end` cursor never makes a company that hides Mail count as drawn.
+      if (!(await shows(deps.laneGate(laneId), "comms"))) return hiddenLane;
+      return okLane<InboxLaneRead>({ kind: "ended" });
+    }
     const { gate, read } = beside(deps, laneId, async (): Promise<InboxLaneRead> => {
       const g = await deps.guards();
       if (waiting) return { kind: "waiting", view: await deps.waitingFor(g, laneId, now) };
@@ -420,7 +428,7 @@ export function readInboxWith(group: { readonly members: readonly GroupMember[] 
     if (!(await shows(gate, "comms"))) return hiddenLane;
     return okLane(await read);
   });
-  return { filter, waiting, pageSize: PAGE_SIZE, now, results };
+  return { filter, waiting, pageSize: PAGE_SIZE, now, given: givenAll, results };
 }
 
 /** Per company: the Inbox reads (see `readInboxWith`), for the group `loadGroup()` returned and the page's own address. */
@@ -476,6 +484,11 @@ export async function readGroupModulesWith(group: { readonly members: readonly G
   const gates = await settled(perLane(group, "modules", async (laneId) => okLane(await deps.laneGate(laneId))));
   const any = (m: LaneModule) => gates.some((r) => r.state === "ok" && r.value.visible(m));
   return { inbox: any("comms"), calendar: any("calendar"), finance: any("finance"), messages: any("messages") };
+}
+
+/** The group pages to offer: every page of `pages` except those that need a company module no member shows (Inbox: mail; Calendar; Finance; Messages). One rule for the menu (layout) and the More page. */
+export function offeredGroupPages(pages: readonly NavKey[], shown: GroupModulesShown): NavKey[] {
+  return pages.filter((key) => (key === "inbox" ? shown.inbox : key === "calendar" ? shown.calendar : key === "finance" ? shown.finance : key === "messages" ? shown.messages : true));
 }
 
 /** The group menu's module-dependent pages (see `readGroupModulesWith`), for the group `loadGroup()` returned. */

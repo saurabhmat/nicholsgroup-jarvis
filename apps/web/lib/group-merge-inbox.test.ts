@@ -30,10 +30,11 @@ describe("mergeInbox", () => {
     expect(mergeInbox([lane("AA", [r("a1", t(2))]), lane("BB", [])], 50).more).toBe(false);
   });
 
-  it("a company that ended stays ended; a company whose read failed keeps its cursor and does not count as more", () => {
+  it("a company that ended stays ended; a company whose read failed keeps its cursor and, when it was already being paged, still counts as more (H1: the list never ends silently); a failed first page does not", () => {
     const m = mergeInbox([lane("AA", [], { ended: true }), lane("BB", [], { failed: true, since: { before: t(3), id: "b" } })], 50);
     expect(m.next).toEqual([{ laneId: "AA", cursor: "end" }, { laneId: "BB", cursor: { before: t(3), id: "b" } }]);
-    expect(m.more).toBe(false);
+    expect(m.more).toBe(true);
+    expect(mergeInbox([lane("AA", [], { ended: true }), lane("BB", [], { failed: true, since: null })], 50).more).toBe(false);
   });
 
   it("is pure: the input lists are not changed", () => {

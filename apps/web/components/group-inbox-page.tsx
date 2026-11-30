@@ -55,21 +55,37 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
   const companies: Company[] = all.filter((r) => r.state === "ok" || r.state === "unavailable").map(({ laneId, laneName }) => ({ laneId, laneName }));
   const lanes: InboxLane[] = [];
   const notices: Company[] = [];
-  let freshHours: number | null = null;
+  // The "Still waiting" window: the smallest across the companies that show rows (one with none, e.g. a role without the mail view, does not set it); only when none has rows, across all that answered.
+  const windows: { hours: number; rows: number }[] = [];
+  const older = new Set<string>(); // companies whose read failed on a page that was already reading older mail: their notice says so
   for (const r of all) {
-    if (r.state === "unavailable") notices.push(r); // could not be asked at all: a line of its own, in group order
+    if (r.state === "unavailable") {
+      notices.push(r); // could not be asked at all: a line of its own, in group order
+      // H1: the company's read threw, but the cursor it was GIVEN (validated by the reader) survives, so the next link carries it unchanged and nothing it already showed comes back.
+      const given = read.given[r.laneId] ?? null;
+      if (given === "end") lanes.push({ laneId: r.laneId, laneName: r.laneName, rows: [], since: null, next: null, ended: true });
+      else {
+        if (given !== null) older.add(r.laneId);
+        lanes.push({ laneId: r.laneId, laneName: r.laneName, rows: [], since: given, next: null, failed: true });
+      }
+    }
     if (r.state !== "ok") continue; // hidden or refused: nothing is drawn for it, not even a line
     const v = r.value;
     if (v.kind === "ended") lanes.push({ laneId: r.laneId, laneName: r.laneName, rows: [], since: null, next: null, ended: true });
     else if (v.kind === "waiting") {
       if (v.view.unavailable) notices.push(r);
-      else freshHours = freshHours === null ? v.view.freshHours : Math.min(freshHours, v.view.freshHours);
+      else windows.push({ hours: v.view.freshHours, rows: v.view.rows.length });
       lanes.push({ laneId: r.laneId, laneName: r.laneName, rows: v.view.rows, since: null, next: null });
     } else {
-      if (v.view.unavailable) notices.push(r);
+      if (v.view.unavailable) {
+        notices.push(r);
+        if (v.since !== null) older.add(r.laneId);
+      }
       lanes.push({ laneId: r.laneId, laneName: r.laneName, rows: v.view.rows, since: v.since, next: v.view.next, ...(v.view.unavailable ? { failed: true as const } : {}) });
     }
   }
+  const withRows = windows.filter((w) => w.rows > 0);
+  const freshHours = (withRows.length > 0 ? withRows : windows).reduce<number | null>((m, w) => (m === null ? w.hours : Math.min(m, w.hours)), null);
   if (all.every((r) => r.state === "hidden" || r.state === "no_access")) return <EmptyState title="No mail to show" description="No company shows mail to you here." />;
   // "Still waiting" has no paging (the company page lists every waiting thread): no limit and no cursors.
   const merged = mergeInbox(lanes, read.waiting ? Number.MAX_SAFE_INTEGER : read.pageSize);
@@ -96,7 +112,7 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
         <div data-testid="group-inbox-notices" className="flex flex-col gap-1">
           {notices.map((n) => (
             <LaneNotice key={n.laneId} company={chipLabel(n, companies)} testId="group-lane-notice">
-              mail could not be loaded. Reload in a minute.{" "}
+              {older.has(n.laneId) ? "older mail could not be loaded." : "mail could not be loaded."} Reload in a minute.{" "}
               <Link href={laneHref(n.laneId, "inbox")} className={NOTICE_LINK}>
                 Open its Inbox
               </Link>

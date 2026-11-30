@@ -26,7 +26,7 @@ import { dayWindow } from "@nichols/briefing/domain";
 import { eventsWindow } from "./briefing";
 import { AuthError } from "@nichols/core/auth";
 import type { LaneGate } from "./lane-modules";
-import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readFinance, readFinanceWith, readFinancePage, readFinancePageWith, readGroupModules, readGroupModulesWith, readInbox, readInboxWith, readMessages, readMessagesWith, settled, type GroupDeps, type GroupMember } from "./group-home";
+import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readFinance, readFinanceWith, readFinancePage, readFinancePageWith, readGroupModules, readGroupModulesWith, offeredGroupPages, readInbox, readInboxWith, readMessages, readMessagesWith, settled, type GroupDeps, type GroupMember } from "./group-home";
 import { HOME_TZ } from "./home-tz";
 import { isLoadedGroup, loadGroup } from "./group-page";
 
@@ -877,6 +877,15 @@ describe("readInboxWith: inboxFor once per member with that member's lane id and
     expect(inboxCalls.map((c) => c[1])).toEqual(["BB"]);
   });
 
+  it("L1: an `end` cursor is honoured only AFTER the module gate: a company that hides Mail with `c.AA=end` is hidden, not ended, and the given map still has its value", async () => {
+    const { deps, inboxCalls } = inboxDeps({ laneGate: async (id: string) => (id === "AA" ? { ...allVisible, visible: (m: string) => m !== "comms" } : allVisible) as LaneGate });
+    const read = readInboxWith(group, { "c.AA": "end", "c.BB": BB_CURSOR }, deps, new Date(NOW_ISO));
+    const out = await settled(read.results);
+    expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
+    expect(inboxCalls.map((c) => c[1])).toEqual(["BB"]);
+    expect(read.given).toEqual({ AA: "end", BB: { before: "2026-11-11T10:00:00.000Z", id: "m-bb-1" } });
+  });
+
   it("the filter is validated by the company page's parser (anything unknown or repeated is 'all')", async () => {
     const { deps, inboxCalls } = inboxDeps();
     for (const f of [undefined, "nope", ["unread", "all"]]) {
@@ -921,6 +930,22 @@ describe("readInboxWith: inboxFor once per member with that member's lane id and
     expect(out.map((r) => r.state)).toEqual(["unavailable", "ok"]);
     expect(warn.mock.calls).toEqual([["[group] section unavailable", { laneId: "AA", section: "inbox", error: "Error" }]]);
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/secret/);
+  });
+
+  it("L2: an early read dropped because its gate said hidden, rejecting AFTER that, leaves no unhandled rejection", async () => {
+    const unhandled: unknown[] = [];
+    const on = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", on);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = inboxDeps({
+      laneGate: async (id: string) => (id === "AA" ? { ...allVisible, visible: (m: string) => m !== "comms" } : allVisible) as LaneGate,
+      inboxFor: async (_g: unknown, id: string) => { await new Promise((r) => setTimeout(r, 20)); if (id === "AA") throw new Error("late failure"); return { filter: "all", rows: [], next: null }; },
+    } as unknown as Partial<GroupDeps>);
+    const out = await settled(readInboxWith(group, {}, deps, new Date(NOW_ISO)).results);
+    expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
+    await new Promise((r) => setTimeout(r, 60));
+    process.off("unhandledRejection", on);
+    expect(unhandled).toEqual([]);
   });
 
   it("the public form takes only the object loadGroup returned", () => {
@@ -1010,5 +1035,14 @@ describe("readFinancePage (public): the four reads once per member, for the obje
     expect(f.detail.map((c) => c[1])).toEqual(["AA", "BB"]);
     expect(f.pnl.map((c) => [c[1], c[2]])).toEqual([["AA", "week"], ["BB", "week"]]);
     expect(() => readFinancePage({ members: g.members } as never, {})).toThrow(/loadGroup/);
+  });
+});
+
+describe("offeredGroupPages: the one rule for which group pages are shown (layout and More)", () => {
+  const pages = ["home", "inbox", "calendar", "finance", "contacts", "messages"] as const;
+  it("a page that needs a company module is offered only when a member shows it; the others always are", () => {
+    expect(offeredGroupPages(pages, { inbox: true, calendar: true, finance: true, messages: true })).toEqual([...pages]);
+    expect(offeredGroupPages(pages, { inbox: false, calendar: true, finance: false, messages: false })).toEqual(["home", "calendar", "contacts"]);
+    expect(offeredGroupPages(pages, { inbox: false, calendar: false, finance: false, messages: false })).toEqual(["home", "contacts"]);
   });
 });

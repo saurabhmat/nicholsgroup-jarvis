@@ -450,20 +450,29 @@ export function mergeInbox(lanes: readonly InboxLane[], limit: number): InboxMer
   candidates.sort((a, b) => rowMs(b.row) - rowMs(a.row) || a.place - b.place || a.index - b.index);
   const shown = candidates.slice(0, Math.max(0, limit));
   const shownIn = lanes.map((_, place) => shown.filter((s) => s.place === place).length);
+  let more = false;
   const next = lanes.map((lane, place): { laneId: string; cursor: NextCursor } => {
     const n = shownIn[place] ?? 0;
     if (lane.ended) return { laneId: lane.laneId, cursor: "end" };
-    if (lane.failed) return { laneId: lane.laneId, cursor: lane.since };
-    if (n < lane.rows.length) {
-      if (n === 0) return { laneId: lane.laneId, cursor: lane.since };
-      const last = lane.rows[n - 1] as InboxRow;
-      return { laneId: lane.laneId, cursor: { before: last.receivedAt, id: last.messageId } };
+    if (lane.failed) {
+      // Its cursor stays where it was. A company already being paged (it has a cursor) may have older mail: the "older" link stays so the list never ends silently; a first page that failed has nothing to page from.
+      if (lane.since !== null) more = true;
+      return { laneId: lane.laneId, cursor: lane.since };
     }
-    return { laneId: lane.laneId, cursor: lane.next ?? "end" };
+    let cursor: NextCursor;
+    if (n < lane.rows.length) {
+      if (n === 0) cursor = lane.since;
+      else {
+        const last = lane.rows[n - 1] as InboxRow;
+        cursor = { before: last.receivedAt, id: last.messageId };
+      }
+    } else cursor = lane.next ?? "end";
+    if (cursor !== "end") more = true;
+    return { laneId: lane.laneId, cursor };
   });
   return {
     rows: shown.map(({ place, row }) => ({ company: { laneId: (lanes[place] as InboxLane).laneId, laneName: (lanes[place] as InboxLane).laneName }, row })),
     next,
-    more: next.some((n) => n.cursor !== "end" && !lanes.find((l) => l.laneId === n.laneId)?.failed),
+    more,
   };
 }

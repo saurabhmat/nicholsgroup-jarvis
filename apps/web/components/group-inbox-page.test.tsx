@@ -146,6 +146,101 @@ describe("group Inbox paging (test 24)", () => {
   });
 });
 
+/** Like `pageThrough`, but company `lane`'s read THROWS on page number `failPage` (1 = the first page; every other page reads normally). Returns every row link seen, the addresses followed and the failed page's address. */
+async function pageThroughFailing(members: GroupMember[], data: Record<string, Msg[]>, lane: string, failPage: number, first: Record<string, string> = {}) {
+  let q = first;
+  const seen: string[] = [];
+  const addresses: Record<string, string>[] = [];
+  const notices: string[] = [];
+  for (let i = 1; i < 30; i++) {
+    cleanup();
+    const base = deps(data);
+    const d = i === failPage ? ({ ...base.deps, inboxFor: async (g: unknown, l: string, params: Record<string, string>) => { if (l === lane) throw new Error("boom"); return (base.deps as unknown as { inboxFor: (...a: unknown[]) => Promise<InboxView> }).inboxFor(g, l, params); } } as unknown as GroupDeps) : base.deps;
+    const read = readInboxWith({ members }, q, d, NOW);
+    render(await GroupInboxBody({ read }));
+    seen.push(...listIds());
+    notices.push(...screen.queryAllByTestId("group-lane-notice").map((n) => n.textContent ?? ""));
+    const next = older();
+    if (!next) break;
+    q = queryOf(next);
+    addresses.push(q);
+  }
+  return { seen, addresses, notices };
+}
+
+describe("group Inbox: a company whose read THROWS on a later page keeps its cursor (H1)", () => {
+  const warn = () => vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("page 2, one company throws: its `c.<LANE>` value in the Older link is exactly the one it was given, the other advances; page 3 (read working again) repeats nothing", async () => {
+    const w = warn();
+    const data = { AA: make("AA", 60, (i) => 1000 - i * 2), BB: make("BB", 60, (i) => 999 - i * 2) };
+    // page 1 -> address
+    cleanup();
+    const first = readInboxWith({ members: [ALPHA, BETA] }, {}, deps(data).deps, NOW);
+    render(await GroupInboxBody({ read: first }));
+    const p1 = listIds();
+    const addr2 = queryOf(older() as HTMLAnchorElement);
+    // page 2 with AA throwing
+    cleanup();
+    const base = deps(data);
+    const failing = { ...base.deps, inboxFor: async (g: unknown, l: string, params: Record<string, string>) => { if (l === "AA") throw new Error("boom"); return (base.deps as unknown as { inboxFor: (...a: unknown[]) => Promise<InboxView> }).inboxFor(g, l, params); } } as unknown as GroupDeps;
+    render(await GroupInboxBody({ read: readInboxWith({ members: [ALPHA, BETA] }, addr2, failing, NOW) }));
+    const p2 = listIds();
+    expect(p2.every((h) => h.startsWith("/BB/"))).toBe(true);
+    expect(screen.getByTestId("group-lane-notice").textContent).toContain("older mail could not be loaded");
+    const addr3 = queryOf(older() as HTMLAnchorElement);
+    expect(addr3["c.AA"]).toBe(addr2["c.AA"]); // exactly the validated value it was given
+    expect(addr3["c.BB"]).not.toBe(addr2["c.BB"]); // the other company advanced
+    // page 3 and on, reading normally: nothing already shown comes back, nothing is missing
+    cleanup();
+    let q = addr3;
+    const rest: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      cleanup();
+      render(await GroupInboxBody({ read: readInboxWith({ members: [ALPHA, BETA] }, q, deps(data).deps, NOW) }));
+      rest.push(...listIds());
+      const n = older();
+      if (!n) break;
+      q = queryOf(n);
+    }
+    const all = [...p1, ...p2, ...rest];
+    expect(new Set(all).size).toBe(all.length);
+    expect(all.filter((h) => h.startsWith("/BB/"))).toHaveLength(60);
+    // AA's rows skipped while it was down are still there to be read from its own cursor on the next page
+    expect(all.filter((h) => h.startsWith("/AA/")).length).toBeGreaterThan(0);
+    w.mockRestore();
+  });
+
+  it("a company that throws on page 2 and is read again on page 3 repeats nothing; every message is shown at most once (60 + 60)", async () => {
+    const w = warn();
+    const data = { AA: make("AA", 60, (i) => 1000 - i * 2), BB: make("BB", 60, (i) => 999 - i * 2) };
+    const { seen } = await pageThroughFailing([ALPHA, BETA], data, "AA", 2);
+    expect(new Set(seen).size).toBe(seen.length);
+    w.mockRestore();
+  });
+
+  it("the same with `end`: a company at `end` whose gate fails (so it is not even asked) keeps `end` in the next link, and the other company advances", async () => {
+    const w = warn();
+    const data = { AA: make("AA", 5, (i) => 900 - i), BB: make("BB", 120, (i) => 899 - i) };
+    cleanup();
+    const failing = { ...deps(data).deps, laneGate: async (l: string) => { if (l === "AA") throw new Error("gate down"); return gate; } } as unknown as GroupDeps;
+    render(await GroupInboxBody({ read: readInboxWith({ members: [ALPHA, BETA] }, { "c.AA": "end", "c.BB": `${minute(850)}|BB-050` }, failing, NOW) }));
+    expect(screen.getByTestId("group-lane-notice")).toBeTruthy();
+    const q = queryOf(older() as HTMLAnchorElement);
+    expect(q["c.AA"]).toBe("end"); // not turned into "its first page" (which would repeat its five messages)
+    expect(q["c.BB"]).toBeDefined();
+    w.mockRestore();
+  });
+
+  it("a company at a page boundary inside a run of equal timestamps of ONE company: a throw there loses and repeats nothing", async () => {
+    const w = warn();
+    // AA: 120 messages in one minute (ties broken by id); BB: distinct minutes
+    const data = { AA: make("AA", 120, () => 700), BB: make("BB", 70, (i) => 900 - i) };
+    const { seen } = await pageThroughFailing([ALPHA, BETA], data, "AA", 2);
+    expect(new Set(seen).size).toBe(seen.length);
+    w.mockRestore();
+  });
+});
+
 describe("group Inbox page (rows, filter, states)", () => {
   const two = { AA: make("AA", 2, (i) => 100 - i * 2), BB: make("BB", 2, (i) => 99 - i * 2) };
 

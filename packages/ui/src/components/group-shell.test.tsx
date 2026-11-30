@@ -172,6 +172,50 @@ describe("AppShell, group scope with the optional pages arriving later (T-325)",
     expect(screen.getByRole("heading", { name: "Content" })).toBeTruthy();
   });
 
+  // M1: every optional entry has its slot in its FINAL place from the first paint (an aria-hidden placeholder, never a link), so nothing moves when the list arrives.
+  const slots = (label: string) => {
+    const nav = screen.getByRole("navigation", { name: label });
+    return [...nav.children].map((c) => (c.getAttribute("aria-hidden") === "true" ? "placeholder" : c.tagName === "A" ? (c.textContent ?? "") : "?"));
+  };
+  it("the fallback and the settled state have the same number of menu rows and tab slots, in the same order, when every module is shown; placeholders are aria-hidden and not links", async () => {
+    let release: (pages: readonly NavKey[]) => void = () => undefined;
+    await late(new Promise((resolve) => (release = resolve)));
+    const menuBefore = slots("Main");
+    const tabsBefore = slots("Tabs");
+    expect(menuBefore).toEqual(["Home", "placeholder", "placeholder", "placeholder", "Contacts", "placeholder"]);
+    expect(tabsBefore).toEqual(["Home", "placeholder", "placeholder", "More"]);
+    for (const label of ["Main", "Tabs"]) for (const c of screen.getByRole("navigation", { name: label }).children) if (c.getAttribute("aria-hidden") === "true") {
+      expect(c.tagName).not.toBe("A");
+      expect(c.querySelector("a, button, [tabindex]")).toBeNull();
+      expect(c.textContent).toBe("");
+    }
+    await act(async () => release(["inbox", "calendar", "finance", "messages"]));
+    await screen.findAllByRole("link", { name: "Inbox" });
+    expect(slots("Main")).toHaveLength(menuBefore.length);
+    expect(slots("Tabs")).toHaveLength(tabsBefore.length);
+    expect(slots("Main")).toEqual(["Home", "Inbox", "Calendar", "Finance", "Contacts", "Messages"]);
+    expect(slots("Tabs")).toEqual(["Home", "Inbox", "Calendar", "More"]);
+    expect(screen.getByRole("navigation", { name: "Main" }).querySelector('[aria-hidden="true"]')).toBeNull();
+  });
+
+  it("a module no company shows loses its slot after settling (the only jump); the fixed entries stay where they were", async () => {
+    await late(Promise.resolve(["inbox"]));
+    await screen.findAllByRole("link", { name: "Inbox" });
+    expect(slots("Main")).toEqual(["Home", "Inbox", "Contacts"]);
+    expect(slots("Tabs")).toEqual(["Home", "Inbox", "More"]);
+  });
+
+  it("the placeholder of the page being drawn is neutral: nothing is marked current until the list says the entry exists", async () => {
+    await act(async () => {
+      render(
+        <AppShell brand={BRAND} lanes={TWO} scope={groupScope("Sample Group", GROUP_FIXED_PAGES)} latePages={new Promise(() => undefined)} pathname="/group/inbox" signOut={noop}>
+          <h1>Content</h1>
+        </AppShell>,
+      );
+    });
+    expect(document.querySelectorAll('nav[aria-label="Main"] [aria-current], nav[aria-label="Tabs"] [aria-current]')).toHaveLength(0);
+  });
+
   it("an empty settled list leaves exactly the fixed entries (an entry appears only when a company shows its module)", async () => {
     await late(Promise.resolve([]));
     expect(names("Main")).toEqual(["Home", "Contacts"]);
