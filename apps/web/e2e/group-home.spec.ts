@@ -198,7 +198,7 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
     const menu = page.getByRole("navigation", { name: "Main" });
     const links = (await menu.getByRole("link").allInnerTexts()).map((t) => t.trim()).filter(Boolean);
     expect(links).toEqual(expect.arrayContaining(["Home", "Contacts"]));
-    for (const forbidden of ["Inbox", "Finance", "Approvals", "Projects", "Settings", "Claude"]) expect(links, forbidden).not.toContain(forbidden); // Calendar and Messages are group pages (T-312, T-315)
+    for (const forbidden of ["Approvals", "Projects", "Settings", "Claude"]) expect(links, forbidden).not.toContain(forbidden); // Inbox, Calendar, Finance and Messages are group pages (T-312 to T-315)
     for (const l of await menu.getByRole("link").evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? ""))) expect(l, l).toMatch(/^\/group(\/|$)/);
     await page.goto("/group/contacts");
     await page.locator("[data-slot=lane-switcher]").first().locator("summary").click();

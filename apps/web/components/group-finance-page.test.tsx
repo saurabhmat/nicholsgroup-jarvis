@@ -11,7 +11,7 @@ import { data } from "./finance-page.fixtures";
 import type { FinanceOverviewRead, FinancePageRead, LaneResult } from "@/lib/group-home";
 import type { FinancePeriod } from "@/lib/finance-page";
 
-vi.mock("next/link", () => ({ default: ({ href, children, prefetch, ...rest }: { href: string; children: ReactNode; prefetch?: boolean }) => <a href={href} {...rest}>{children}</a> }));
+vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 afterEach(cleanup);
 
 const ok = (laneId: string, laneName: string, v: FinanceOverviewRead = data() as FinanceOverviewRead): Promise<LaneResult<FinanceOverviewRead>> => Promise.resolve({ laneId, laneName, state: "ok", value: v });
