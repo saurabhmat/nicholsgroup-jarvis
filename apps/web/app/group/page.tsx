@@ -4,7 +4,7 @@
 import { Suspense } from "react";
 import { eyebrowDate } from "@/lib/format-date";
 import { loadGroup } from "@/lib/group-page";
-import { readApprovals, readBriefings, readFinance } from "@/lib/group-home";
+import { readApprovals, readBriefings, readCombined, readFinance } from "@/lib/group-home";
 import { HOME_TZ } from "@/lib/home-tz";
 import { GroupGreeting } from "@/components/group-greeting";
 import { GroupApprovalLine } from "@/components/group-home-approvals";
@@ -16,6 +16,9 @@ import { CardSkeleton } from "@/components/page-skeleton";
 import { HomeAutoRefresh } from "@/components/home-auto-refresh";
 import { homeHeading, PageHeader } from "@nichols/ui";
 
+// T-323: the combined summary action runs from this page (its run goes into after(), up to 45 s); the same limit as company Home (T-249).
+export const maxDuration = 300;
+
 export default async function Page() {
   const group = await loadGroup();
   const now = new Date();
@@ -23,6 +26,7 @@ export default async function Page() {
   const briefs = readBriefings(group, now);
   const approvals = readApprovals(group);
   const money = readFinance(group);
+  const combined = readCombined(group); // T-323: each company's own read of its stored combined paragraph; awaited only by the summary card
   const companies = group.members.map(({ laneId, name }) => ({ laneId, laneName: name }));
   return (
     <div className="flex flex-col gap-5">
@@ -49,7 +53,7 @@ export default async function Page() {
       <div data-testid="group-home-grid" className="grid grid-cols-1 gap-5 md:grid-cols-3">
         <div data-testid="group-attention-slot" className="order-2 flex min-w-0 flex-col gap-5 md:order-none md:col-span-2">
           <Suspense fallback={<CardSkeleton />}>
-            <GroupCombinedSummary results={briefs} now={now} />
+            <GroupCombinedSummary results={briefs} now={now} combined={combined} />
           </Suspense>
           <Suspense fallback={<CardSkeleton />}>
             <GroupAttention results={briefs} now={now} />

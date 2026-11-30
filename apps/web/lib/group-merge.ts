@@ -487,6 +487,15 @@ export function mergeInbox(lanes: readonly InboxLane[], limit: number): InboxMer
  */
 export type CombinedPick = { state: "show"; lines: string[]; companies: Company[]; summaryAt: string } | { state: "none" | "stale" | "failed" };
 
+/** "Alpha Co", "Alpha Co and Beta Co", "Alpha Co, Beta Co and Gamma Co" (T-323: the heading of the paragraph). */
+export function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] as string}`;
+}
+
+/** The time under the paragraph, in the wording company Home's summary uses ("today 9:12 AM"). */
+export const paragraphTime = (iso: string, tz: string, now: Date): string => newsTime(iso, tz, now);
+
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**

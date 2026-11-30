@@ -46,6 +46,14 @@ describe("pickCombined: the good case", () => {
     expect(JSON.stringify(r)).not.toContain("Beta Co");
   });
 
+  it("T-323: a company that hides the Mail module (the shared eligibility says it does not qualify) is not in the set and not named; a paragraph stored when it still qualified is hidden (stale)", () => {
+    const hidden = pickCombined([ok("AA", copy({}, ["AA", "BB"])), ok("BB", copy({}, ["AA", "BB"])), no("CC")]);
+    expect(hidden).toMatchObject({ state: "show", companies: [{ laneId: "AA" }, { laneId: "BB" }] });
+    expect(JSON.stringify(hidden)).not.toContain("Gamma Co");
+    const c = () => copy({}, ["AA", "BB", "CC"]);
+    expect(pickCombined([ok("AA", c()), ok("BB", c()), no("CC")])).toEqual({ state: "stale" });
+  });
+
   it("three companies all qualifying and one paragraph over all three", () => {
     const c = () => copy({}, ["AA", "BB", "CC"]);
     expect(pickCombined([ok("AA", c()), ok("BB", c()), ok("CC", c())])).toMatchObject({ state: "show", summaryAt: "2026-11-12T12:00:00Z" });

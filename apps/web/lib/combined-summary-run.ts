@@ -10,7 +10,10 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { LLMProvider, LLMResult } from "@nichols/ai";
 import { checkCombined, classifyFailure, combinedRequest, type CombinedCompany, type CombinedMember, type CombinedRequest } from "@nichols/briefing/domain";
-import type { Guards } from "@nichols/core/auth";
+import { getLLMProvider } from "@nichols/ai/config";
+import { adminHint } from "@nichols/briefing/hints";
+import { AuthError, type Guards } from "@nichols/core/auth";
+import { aiSetupFailure } from "./briefing-setup";
 import { combinedDeps } from "./combined-deps";
 import { combinedEligible, type CombinedEligible } from "./combined-summary";
 
@@ -320,4 +323,182 @@ async function modelStep(
     throw new StepFailed(out.code);
   }
   throw new StepFailed("output_invalid");
+}
+
+// ---------------------------------------------------------------------------------------------------------------- What the server action calls (T-323)
+// `app/group/combined-summary-actions.ts` may import ONLY this file's two functions below (the guard pins it: tests/group-structure.test.ts). They exist so the action needs no provider source, no company
+// opener and no model module of its own: the action says which companies the SESSION lists and whether this is the automatic start or Regenerate; everything else is here.
+
+/** The model options of a combined run: bounded by the run's own 45 s, no SDK retry (the run retries once itself, only for an unusable reply, only inside the bound). */
+const PROVIDER_OPTS = { timeoutMs: COMBINED_TIMEOUT_MS, maxRetries: 0 } as const;
+
+/** What a start answered. Codes only; never a company, a summary or a provider message. `nothing` is also the answer for a person who does not qualify: no line about why (spec 6.8). */
+export type CombinedStart =
+  | { kind: "nothing" }
+  | { kind: "not_configured" }
+  /** The session could not be read (an outage); the action answers it, this file never does. */
+  | { kind: "unavailable" }
+  /** The run is going on in the background (`after`); poll `combinedSummaryState`. */
+  | { kind: "started" }
+  | { kind: "running" }
+  | { kind: "refused"; gate: CombinedGate }
+  | { kind: "ready" }
+  | { kind: "failed" };
+
+/** What a poll answers. For a person who is not owner in two or more of the companies every field is at its quiet value (`eligible` false). */
+export type CombinedPoll = {
+  /** Owner in two or more of the companies the server lists for this person. */
+  eligible: boolean;
+  /** A run for this person is open (in this server process). */
+  running: boolean;
+  /** The gate the newest start of this person was refused with (a pause or the day's cap), or null. */
+  gate: CombinedGate | null;
+  /** The newest start of this person failed after it began. */
+  failed: boolean;
+  /** The AI is set up for this deployment. */
+  configured: boolean;
+  /** The admin hint for a deployment that is not set up (variable NAMES only); null when set up. Only ever given to an eligible person (an owner). */
+  hint: string | null;
+};
+const QUIET_POLL: CombinedPoll = { eligible: false, running: false, gate: null, failed: false, configured: true, hint: null };
+
+/** The newest start of each person in THIS process (best effort: another server instance knows nothing of it; the database decides every gate, and a stored paragraph is what the page shows). */
+type Attempt = { at: number; running: boolean; gate: CombinedGate | null; failed: boolean };
+const attempts = new Map<string, Attempt>();
+const ATTEMPT_KEEP_MS = 30 * 60_000;
+const ATTEMPT_MAX = 500;
+const RUNNING_STALE_MS = 2 * COMBINED_TIMEOUT_MS;
+
+function attemptOf(userId: string, nowMs: number): Attempt | null {
+  const a = attempts.get(userId);
+  if (!a) return null;
+  if (nowMs - a.at > ATTEMPT_KEEP_MS) {
+    attempts.delete(userId);
+    return null;
+  }
+  return a.running && nowMs - a.at > RUNNING_STALE_MS ? { ...a, running: false } : a;
+}
+function setAttempt(userId: string, a: Attempt): void {
+  attempts.delete(userId);
+  attempts.set(userId, a);
+  for (const k of attempts.keys()) {
+    if (attempts.size <= ATTEMPT_MAX) break;
+    attempts.delete(k); // the oldest first (insertion order)
+  }
+}
+
+type RoleAnswer = Awaited<ReturnType<Guards["requireRole"]>>;
+/**
+ * The member companies this person OWNS, resolved NOW (request cookies are readable only before `after()`), and a `requireRole` that answers only from what was resolved: any other company, and any
+ * role but owner, is refused here and never looked up late. Null when fewer than two are owned or the answers name two different people.
+ */
+async function ownedNow(g: Pick<Guards, "requireRole">, members: readonly CombinedMember[]): Promise<{ userId: string; pinned: Pick<Guards, "requireRole"> } | null> {
+  const got = new Map<string, RoleAnswer>();
+  await Promise.all(
+    members.map(async (m) => {
+      if (typeof m.laneId !== "string" || !LANE_RE.test(m.laneId) || got.has(m.laneId)) return;
+      try {
+        got.set(m.laneId, await g.requireRole(m.laneId as Parameters<Guards["requireRole"]>[0], ["owner"]));
+      } catch {
+        /* not an owner there (or no session): not resolved */
+      }
+    }),
+  );
+  const users = new Set([...got.values()].map((r) => r.session.userId));
+  if (got.size < 2 || users.size !== 1) return null;
+  const pinned: Pick<Guards, "requireRole"> = {
+    requireRole: async (laneId, roles) => {
+      const hit = got.get(laneId);
+      if (!hit || roles.length === 0 || !roles.every((r) => r === "owner")) throw new AuthError("forbidden");
+      return hit;
+    },
+  };
+  return { userId: [...users][0] as string, pinned };
+}
+
+/** The configured model provider, or null (any error is "not configured"). */
+function configuredProvider(): LLMProvider | null {
+  try {
+    const p = getLLMProvider(PROVIDER_OPTS);
+    return p.configured ? p.provider : null;
+  } catch {
+    return null;
+  }
+}
+
+export type CombinedStartOpts = {
+  /** True only for the Regenerate menu item (the database also applies its 30-minute rule). */
+  regenerate: boolean;
+  /** Keeps the run alive after the response (Next's `after`, handed in by the action). */
+  keepAlive: (work: Promise<unknown>) => void;
+  /** How long the start waits for the run's FIRST answer (a refusal comes within it) before it answers `started`. Default 2.5 s. */
+  windowMs?: number;
+  /** Tests only: a provider (the action never passes one) and the run's own options. */
+  provider?: LLMProvider;
+  timeoutMs?: number;
+  newId?: () => string;
+  now?: () => Date;
+};
+
+/**
+ * The start of a combined summary for the person `g` belongs to, over `members` (the companies the SERVER lists for this session; never from a client). Order: who owns what, resolved now (fewer than two
+ * owned: `nothing`, no line about why) -> the model is configured (`not_configured`) -> the run starts at once, with a `requireRole` that answers only from step one, and is handed to `keepAlive` so it
+ * outlives the response -> the answer waits up to `windowMs` for the run's first result (a gate refusal, `nothing`, `running` come back in it; a run that is still working answers `started`). The run
+ * takes and releases its own claims and stores its own failures (above); nothing here repeats that. Never throws for a run's failure; logs nothing but codes.
+ */
+export async function startCombinedSummary(g: Pick<Guards, "requireRole">, members: readonly CombinedMember[], o: CombinedStartOpts): Promise<CombinedStart> {
+  const owned = await ownedNow(g, members);
+  if (owned === null) return { kind: "nothing" };
+  const provider = o.provider ?? configuredProvider();
+  if (provider === null) return { kind: "not_configured" };
+  const { userId } = owned;
+  setAttempt(userId, { at: Date.now(), running: true, gate: null, failed: false });
+  const work: Promise<CombinedRunResult> = runCombinedSummary(owned.pinned, members, { provider, regenerate: o.regenerate, timeoutMs: o.timeoutMs, newId: o.newId, now: o.now }).then(
+    (r) => {
+      // A `running` answer means another start of this person is in progress: that one owns the record.
+      if (r.kind === "running") return r;
+      setAttempt(userId, { at: Date.now(), running: false, gate: r.kind === "refused" ? r.gate : null, failed: r.kind === "failed" });
+      return r;
+    },
+    (): CombinedRunResult => {
+      setAttempt(userId, { at: Date.now(), running: false, gate: null, failed: true });
+      return { kind: "failed", code: "provider_error" };
+    },
+  );
+  o.keepAlive(work);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const first = await Promise.race([work, new Promise<"waiting">((resolve) => (timer = setTimeout(() => resolve("waiting"), o.windowMs ?? 2500)))]);
+  clearTimeout(timer);
+  if (first === "waiting") return { kind: "started" };
+  switch (first.kind) {
+    case "nothing":
+      return { kind: "nothing" };
+    case "running":
+      return { kind: "running" };
+    case "refused":
+      return { kind: "refused", gate: first.gate };
+    case "ready":
+      return { kind: "ready" };
+    default:
+      return { kind: "failed" };
+  }
+}
+
+/**
+ * The poll: no claim, no model call, no write. Who owns what (reads the person's own roles), whether the AI is set up (names only), and what this process knows of the person's newest start. A person who
+ * does not own two or more of the companies gets the quiet answer, with no hint.
+ */
+export async function combinedSummaryPoll(g: Pick<Guards, "requireRole">, members: readonly CombinedMember[]): Promise<CombinedPoll> {
+  const owned = await ownedNow(g, members);
+  if (owned === null) return QUIET_POLL;
+  const setup = aiSetupFailure();
+  const a = attemptOf(owned.userId, Date.now());
+  return {
+    eligible: true,
+    running: a?.running === true,
+    gate: a?.gate ?? null,
+    failed: a?.failed === true,
+    configured: setup === null,
+    hint: setup === null ? null : adminHint(setup.code, setup.names),
+  };
 }

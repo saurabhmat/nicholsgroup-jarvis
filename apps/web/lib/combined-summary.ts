@@ -8,6 +8,7 @@ import type { LaneId } from "@nichols/core";
 import type { Guards } from "@nichols/core/auth";
 import type { LaneClient } from "@nichols/core/lane-router";
 import { latestBriefing } from "./briefing";
+import { loadLaneGateStrict } from "./lane-modules";
 
 const LANE_RE = /^[A-Z]{1,8}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -34,7 +35,9 @@ export type CombinedEligible = { userId: string; client: LaneClient; source: Com
  *  2. its lane policy is `cross_lane_summary_allowed = 'summary'` (read through the same query form the briefing start uses);
  *  3. the CURRENT `llm_allowed_categories` still hold every category the saved summary was written from (`email` unless its notes say `email_not_allowed`; `calendar` unless `calendar_not_allowed`);
  *  4. the person's own latest summary exists and is not `failed`;
- *  5. (added here, fail closed) that summary has something to combine: at least one line or priority.
+ *  5. (added here, fail closed) that summary has something to combine: at least one line or priority;
+ *  6. (T-323) the company shows the Mail module to this person (`comms`, the module list the group card's Part A uses to leave a company out). Read through the owner's own client, so an unreadable
+ *     list EXCLUDES the company (the page-level `laneGate` answers "shown" on an error, which is right for drawing and wrong here), and it needs no request cookies (it runs inside `after()`).
  * Any error, a missing row or any other value excludes the company.
  */
 export async function combinedEligible(g: Pick<Guards, "requireRole">, laneId: string): Promise<CombinedEligible | null> {
@@ -42,10 +45,12 @@ export async function combinedEligible(g: Pick<Guards, "requireRole">, laneId: s
   try {
     const { client, session } = await g.requireRole(laneId as LaneId, ["owner"]);
     if (typeof session.userId !== "string" || session.userId === "") return null;
-    const [pol, saved] = await Promise.all([
+    const [pol, saved, gate] = await Promise.all([
       client.schema("core").from("lane_policies").select("cross_lane_summary_allowed, llm_allowed_categories").eq("lane_id", laneId).maybeSingle(),
       latestBriefing(client, laneId),
+      loadLaneGateStrict(client, laneId),
     ]);
+    if (gate === null || !gate.visible("comms")) return null;
     if (pol.error || !pol.data) return null;
     if (pol.data.cross_lane_summary_allowed !== "summary") return null;
     // `latestBriefing` answers null for an unreadable read: the same as "no summary".

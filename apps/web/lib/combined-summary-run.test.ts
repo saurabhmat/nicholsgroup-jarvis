@@ -8,10 +8,15 @@ import { combinedRequest, type CombinedCompany } from "@nichols/briefing/domain"
 import { AuthError } from "@nichols/core/auth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { combinedDeps } from "./combined-deps";
-import { COMBINED_RETRY_ONLY_BEFORE_MS, runCombinedSummary, type CombinedRunResult } from "./combined-summary-run";
+import { COMBINED_RETRY_ONLY_BEFORE_MS, combinedSummaryPoll, runCombinedSummary, startCombinedSummary, type CombinedRunResult } from "./combined-summary-run";
 import { parseCombinedCopy } from "./combined-summary";
 import { pickCombined } from "./group-merge";
 import type { CombinedLaneRead, LaneResult } from "./group-home";
+
+// T-323: the model setting is what the test says it is (never the environment of the machine).
+const cfg = vi.hoisted(() => ({ provider: null as unknown, failure: null as null | { code: string; names: string[] } }));
+vi.mock("@nichols/ai/config", () => ({ getLLMProvider: () => (cfg.provider === null ? { configured: false, missing: ["ANTHROPIC_API_KEY"], refused: [] } : { configured: true, provider: cfg.provider }) }));
+vi.mock("./briefing-setup", () => ({ aiSetupFailure: () => cfg.failure }));
 
 const USER = "99999999-9999-4999-8999-999999999999";
 const SUM = { AA: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", BB: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", CC: "cccccccc-cccc-4ccc-8ccc-cccccccccccc" } as Record<string, string>;
@@ -28,6 +33,8 @@ type Spec = {
   role?: Record<string, "owner" | "viewer" | "none">;
   policy?: Record<string, unknown>;
   summaries?: Record<string, unknown>;
+  /** T-323: the company's lane_config row (`{ config: {...} }`) or "error"; default: no config (every module shows). */
+  config?: Record<string, unknown>;
   claim?: Record<string, unknown>;
   save?: Record<string, unknown>;
   userId?: Record<string, string>;
@@ -55,7 +62,7 @@ function world(spec: Spec = {}) {
   const client = (lane: string) => ({
     marker: `client:${lane}`,
     schema: () => ({
-      from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: spec.policy?.[lane] === undefined ? { cross_lane_summary_allowed: "summary", llm_allowed_categories: ["email", "calendar"] } : spec.policy[lane], error: spec.policy?.[lane] === "error" ? { code: "x" } : null }) }) }) }),
+      from: (table: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => table === "lane_config_current" ? (spec.config?.[lane] === "error" ? { data: null, error: { code: "x" } } : { data: spec.config?.[lane] ?? { config: {} }, error: null }) : ({ data: spec.policy?.[lane] === undefined ? { cross_lane_summary_allowed: "summary", llm_allowed_categories: ["email", "calendar"] } : spec.policy[lane], error: spec.policy?.[lane] === "error" ? { code: "x" } : null }) }) }) }),
       rpc: async (fn: string, args: Record<string, unknown>) => {
         log.push({ lane, fn, args });
         if (fn === "briefing_latest") return { data: spec.summaries?.[lane] === undefined ? [base(lane)] : spec.summaries[lane], error: null };
@@ -138,6 +145,17 @@ describe("eligibility inside the run: fewer than two qualifying companies means 
     ["calendar narrowed since the summary", { BB: { cross_lane_summary_allowed: "summary", llm_allowed_categories: ["email"] } }],
   ])("%s in one company", async (_n, policy) => {
     await noWork({ policy });
+  });
+  it("T-323: a company that hides the Mail module (or whose module list cannot be read) is not in the set: no claim, no model call, never named", async () => {
+    const hides = { config: { limit_to_enabled_modules: true, enabled_modules: ["finance"] } };
+    await noWork({ config: { BB: hides } });
+    await noWork({ config: { BB: "error" } });
+    // Three companies, one hides Mail: the other two still run, and the one that hides it is never claimed or named to the model.
+    const w = world({ config: { CC: hides } });
+    const p = mockOk();
+    expect(await run(w, p, members("AA", "BB", "CC"))).toMatchObject({ kind: "ready", laneIds: ["AA", "BB"] });
+    expect(w.writes().some((e) => e.startsWith("CC:"))).toBe(false);
+    expect(JSON.stringify(p.calls)).not.toContain("Gamma Co");
   });
   it("no summary or a failed summary in one company", async () => {
     await noWork({ summaries: { BB: [] } });
@@ -523,5 +541,142 @@ describe("logs: codes, counts and lane ids only", () => {
     for (const call of [...infos, ...errors]) expect(String(call[0])).toMatch(/^\[combined-summary\] /);
     // token counts are logged
     expect(infos.some((c) => JSON.stringify(c).includes("inputTokens"))).toBe(true);
+  });
+});
+
+
+// ---------------------------------------------------------------------------------------------------------------- T-323: what the server action calls
+describe("startCombinedSummary / combinedSummaryPoll (T-323): the start the action makes, and the poll", () => {
+  const keep = () => {
+    const kept: Promise<unknown>[] = [];
+    return { kept, keepAlive: (p: Promise<unknown>) => void kept.push(p) };
+  };
+  /** A provider that answers when `release()` is called (a model call that is still going when the start answers). */
+  const slow = () => {
+    let release: () => void = () => undefined;
+    const inner = mockOk();
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    return { release, provider: { name: "slow", modelFor: () => "mock-fast", complete: async (req: LLMRequest) => (await gate, inner.complete(req)) } as unknown as LLMProvider, inner };
+  };
+  beforeEach(() => {
+    cfg.provider = null;
+    cfg.failure = null;
+  });
+
+  it("fewer than two owned companies (a viewer, no role, one company): nothing, no claim, no model call, nothing kept alive; the person is told nothing about why", async () => {
+    for (const [spec, m] of [[{ role: { BB: "viewer" } }, members("AA", "BB")], [{ role: { AA: "none", BB: "none" } }, members("AA", "BB")], [{}, members("AA")]] as const) {
+      const w = world(spec as Spec);
+      const k = keep();
+      const p = mockOk();
+      expect(await startCombinedSummary(w.g, m, { regenerate: false, provider: p, ...k })).toEqual({ kind: "nothing" });
+      expect(w.log).toEqual([]);
+      expect(p.calls).toHaveLength(0);
+      expect(k.kept).toHaveLength(0);
+    }
+    expect(await combinedSummaryPoll(world({ role: { BB: "viewer" } }).g, members("AA", "BB"))).toEqual({ eligible: false, running: false, gate: null, failed: false, configured: true, hint: null });
+  });
+
+  it("the model is not set up: not_configured, after the owner check (a non-owner still gets nothing), with no claim and no model call", async () => {
+    const w = world();
+    const k = keep();
+    expect(await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: false, ...k })).toEqual({ kind: "not_configured" });
+    expect(w.by("briefing_claim_combined")).toEqual([]);
+    expect(k.kept).toHaveLength(0);
+    expect(await startCombinedSummary(world({ role: { BB: "viewer" } }).g, members("AA", "BB"), { regenerate: false, ...k })).toEqual({ kind: "nothing" });
+  });
+
+  it("the configured provider is used when none is passed (the action never passes one)", async () => {
+    const p = mockOk();
+    cfg.provider = p;
+    const w = world();
+    const k = keep();
+    expect(await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: false, newId: () => COMBO, ...k })).toEqual({ kind: "ready" });
+    expect(p.calls).toHaveLength(1);
+  });
+
+  it("a run that finishes inside the window answers ready; the run is handed to keepAlive once; the Regenerate flag reaches the claims only when asked", async () => {
+    for (const regenerate of [false, true]) {
+      const w = world();
+      const k = keep();
+      expect(await startCombinedSummary(w.g, members("AA", "BB"), { regenerate, provider: mockOk(), newId: () => COMBO, ...k })).toEqual({ kind: "ready" });
+      expect(k.kept).toHaveLength(1);
+      expect(w.by("briefing_claim_combined").map((e) => e.args.p_regenerate)).toEqual([regenerate, regenerate]);
+    }
+  });
+
+  it("a gate refusal comes back at once as a gate, with no model call, and the poll then says so; a later start is not blocked by it", async () => {
+    for (const gate of ["cap_reached", "rate_limited", "cooldown", "running"] as const) {
+      const w = world({ claim: { BB: { id: null, gate } } });
+      const p = mockOk();
+      expect(await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: true, provider: p, ...keep() })).toEqual({ kind: "refused", gate });
+      expect(p.calls).toHaveLength(0);
+      expect(await combinedSummaryPoll(w.g, members("AA", "BB"))).toMatchObject({ eligible: true, running: false, gate, failed: false });
+    }
+    const ok = world();
+    expect(await startCombinedSummary(ok.g, members("AA", "BB"), { regenerate: false, provider: mockOk(), newId: () => COMBO, ...keep() })).toEqual({ kind: "ready" });
+    expect(await combinedSummaryPoll(ok.g, members("AA", "BB"))).toMatchObject({ running: false, gate: null, failed: false });
+  });
+
+  it("a failed run answers failed with no code, and the poll says failed", async () => {
+    const w = world();
+    const bad = createMockProvider([jsonResult({ lines: [] })]);
+    const r = await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: false, provider: bad, ...keep() });
+    expect(r).toEqual({ kind: "failed" });
+    expect(await combinedSummaryPoll(w.g, members("AA", "BB"))).toMatchObject({ failed: true, running: false });
+  });
+
+  it("every company is opened BEFORE the answer: once the request is over (no cookies), the run still works from what was resolved and a company that was not resolved is refused, never looked up late", async () => {
+    const w = world({ role: { CC: "viewer" } });
+    let over = false;
+    let late = 0;
+    const g = {
+      requireRole: async (lane: string, roles: readonly string[]) => {
+        if (over) {
+          late++;
+          throw new AuthError("forbidden"); // what the real guard does inside after(): no cookies
+        }
+        return (w.g as unknown as { requireRole: (l: string, r: readonly string[]) => Promise<unknown> }).requireRole(lane, roles);
+      },
+    };
+    const s = slow();
+    const k = keep();
+    const r = await startCombinedSummary(g as never, members("AA", "BB", "CC"), { regenerate: false, provider: s.provider, newId: () => COMBO, windowMs: 20, ...k });
+    expect(r).toEqual({ kind: "started" });
+    over = true; // the request is over: from here the real guard answers nothing
+    late = 0;
+    s.release();
+    expect(await k.kept[0]).toMatchObject({ kind: "ready", laneIds: ["AA", "BB"] });
+    expect(late).toBe(0); // the run asked the real guard for nothing after the answer
+    expect(w.writes().filter((x) => x.startsWith("CC:"))).toEqual([]);
+  });
+
+  it("the pinned guard refuses any company that was not owned at the start, and any role but owner (checked through the run's eligibility: only the resolved two are claimed)", async () => {
+    const w = world({ role: { CC: "viewer" } });
+    const k = keep();
+    await startCombinedSummary(w.g, members("AA", "BB", "CC"), { regenerate: false, provider: mockOk(), newId: () => COMBO, ...k });
+    expect(w.by("briefing_claim_combined").map((e) => e.lane)).toEqual(["AA", "BB"]);
+  });
+
+  it("while a run is open the poll says running (and the same start answers running); when it ends the poll says done", async () => {
+    const w = world();
+    const s = slow();
+    const k = keep();
+    expect(await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: false, provider: s.provider, newId: () => COMBO, windowMs: 20, ...k })).toEqual({ kind: "started" });
+    expect(await combinedSummaryPoll(w.g, members("AA", "BB"))).toMatchObject({ eligible: true, running: true });
+    expect(await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: false, provider: mockOk(), ...keep() })).toEqual({ kind: "running" });
+    s.release();
+    await k.kept[0];
+    expect(await combinedSummaryPoll(w.g, members("AA", "BB"))).toMatchObject({ running: false, failed: false });
+  });
+
+  it("the poll makes no claim, no model call and no write; the hint is given to an owner of two companies only, names only", async () => {
+    cfg.failure = { code: "key_missing", names: [] };
+    const w = world();
+    const p = await combinedSummaryPoll(w.g, members("AA", "BB"));
+    expect(p).toMatchObject({ eligible: true, configured: false });
+    expect(typeof p.hint).toBe("string");
+    expect(w.log).toEqual([]);
+    const viewer = await combinedSummaryPoll(world({ role: { BB: "viewer" } }).g, members("AA", "BB"));
+    expect(viewer).toEqual({ eligible: false, running: false, gate: null, failed: false, configured: true, hint: null });
   });
 });

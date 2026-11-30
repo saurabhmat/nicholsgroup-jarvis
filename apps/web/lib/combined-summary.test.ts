@@ -9,7 +9,7 @@ const U3 = "33333333-3333-4333-8333-333333333333";
 const USER = "99999999-9999-4999-8999-999999999999";
 
 type Policy = { cross_lane_summary_allowed?: unknown; llm_allowed_categories?: unknown } | null;
-type Over = { policy?: Policy | "error" | "throw"; briefing?: unknown | "error"; role?: "owner" | "viewer" | "admin_technical" | "none" };
+type Over = { policy?: Policy | "error" | "throw"; config?: unknown | "error" | "throw"; briefing?: unknown | "error"; role?: "owner" | "viewer" | "admin_technical" | "none" };
 const summaryRow = (over: Record<string, unknown> = {}, notes: string[] = []) => [
   {
     id: U1,
@@ -30,6 +30,9 @@ function fake(over: Over = {}) {
     schema: () => ({
       from: (t: string) => {
         calls.from.push(t);
+        if (t === "lane_config_current") {
+          return { select: () => ({ eq: () => ({ maybeSingle: async () => (over.config === "throw" ? Promise.reject(new Error("x")) : over.config === "error" ? { data: null, error: { code: "42501" } } : { data: over.config === undefined ? { config: {} } : over.config, error: null }) }) }) };
+        }
         return { select: () => ({ eq: (...a: unknown[]) => (calls.eq.push(a), { maybeSingle: async () => (policy === "throw" ? Promise.reject(new Error("x")) : policy === "error" ? { data: null, error: { code: "42501" } } : { data: policy, error: null }) }) }) };
       },
       rpc: async (fn: string) => {
@@ -57,8 +60,8 @@ describe("combinedEligible (spec 6.2): one company, through its own owner check 
     expect(e).toMatchObject({ userId: USER, client: f.client, source: { id: U1, preparedAt: "2026-11-12T13:00:00Z", lines: ["Two invoices are open."], priorities: [{ text: "Call the bank", reason: "due soon" }] } });
     expect(Object.keys((e as NonNullable<typeof e>).source).sort()).toEqual(["id", "lines", "preparedAt", "priorities"]);
     expect(f.calls.role).toEqual([["AA", ["owner"]]]);
-    expect(f.calls.from).toEqual(["lane_policies"]);
-    expect(f.calls.eq).toEqual([["lane_id", "AA"]]);
+    expect(f.calls.from).toEqual(["lane_policies", "lane_config_current"]);
+    expect(f.calls.eq).toEqual([["lane_id", "AA"]]); // the policy read only: the config read is recorded in `from`
     expect(f.calls.rpc).toEqual(["briefing_latest"]);
   });
 
@@ -106,6 +109,16 @@ describe("combinedEligible (spec 6.2): one company, through its own owner check 
     expect(await combinedEligible(fake({ briefing: summaryRow({ id: "not-a-uuid" }) }).g, "AA")).toBeNull();
     expect(await combinedEligible(fake({ briefing: summaryRow({ content: { lines: [], priorities: [], notes: ["model_not_allowed"] } }) }).g, "AA")).toBeNull();
     expect(await combinedEligible(fake({ briefing: summaryRow({ status: "partial" }) }).g, "AA")).not.toBeNull(); // partial is a usable summary
+  });
+
+  it("T-323: a company that hides the Mail module does not qualify; one that shows it, or lists no modules, does; an unreadable module list excludes (fails closed)", async () => {
+    const limited = (modules: string[]) => ({ config: { limit_to_enabled_modules: true, enabled_modules: modules } });
+    expect(await combinedEligible(fake({ config: limited(["finance", "calendar"]) }).g, "AA")).toBeNull();
+    expect(await combinedEligible(fake({ config: limited(["comms", "calendar"]) }).g, "AA")).not.toBeNull();
+    expect(await combinedEligible(fake({ config: { config: { limit_to_enabled_modules: false, enabled_modules: ["finance"] } } }).g, "AA")).not.toBeNull(); // not limited: everything shows
+    expect(await combinedEligible(fake({ config: { config: {} } }).g, "AA")).not.toBeNull();
+    expect(await combinedEligible(fake({ config: "error" }).g, "AA")).toBeNull();
+    expect(await combinedEligible(fake({ config: "throw" }).g, "AA")).toBeNull();
   });
 
   it("a lane code that is not a plain code is never read", async () => {
