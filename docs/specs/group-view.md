@@ -371,7 +371,7 @@ The order is by cost and risk: read-only SQL first, live provider reads last.
 - Merge: events of every member, the same invitation drawn once with both chips (P-6), each event coloured by its account. The legend groups accounts under company names.
 - Cap: `EVENT_CAP` (500, `:12`) per company, and the "more than shown" note per company.
 - Day, Week and Month views and the `?view=&date=` links as today, under `/group/calendar`.
-- States per company as §9.8 (not connected, no access, unavailable, reconnect named with a link to that company's Settings).
+- States per company as §9.8 (not connected, no access, unavailable, reconnect named with a link to that company's Settings). *(As built, Nov 30, 2026: a company where the person's role has no calendar draws NO line, as §13.2 test 2 requires; "no access" in this list is read as "absent". The Calendar opens on Week on every device; `?view=day` works.)*
 - Event panels open the event's links. No calendar action exists in the group view.
 
 ### 11.2 Inbox (T-313)
@@ -395,6 +395,7 @@ The order is by cost and risk: read-only SQL first, live provider reads last.
 - `/group/messages` shows the merged chat list: each member's existing Teams chat-list read (`messagesState` and the chat-list loader, `apps/web/components/messages-page.tsx:24`), newest first, each row with company chip and account label, as D-70 does for two accounts.
 - Opening a chat navigates to `/{lane}/messages?conn=…&chat=…`. Reading, sending (Send = approval, D-65) and the live updates stay on the company page.
 - No group Graph subscription. No group unread dot.
+- *(As built, Nov 30, 2026, after the security review:)* each company's chat-list read has a deadline of 8 seconds in the group; past it that company shows "could not be loaded" with a link to its Messages page and the other companies' rows are drawn. The first page of chats per company only, with a "more chats" line into the company.
 - Each company's Graph reads run under that company's connection limits.
 
 ### 11.5 Contacts (with T-307)
