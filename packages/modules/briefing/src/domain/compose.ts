@@ -59,6 +59,9 @@ export type BriefContent = {
 
 const MAX = { line: 400, field: 400, reply: 4000, lines: 5, attention: 8, deadlines: 8, priorities: 3, replies: 3 };
 
+/** The composer's own limits, read by combined.ts for the bound on its input (T-321). */
+export const BRIEF_LIMITS = MAX;
+
 const str = (v: unknown, max: number): string | null => {
   if (typeof v !== "string") return null;
   const t = v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim();

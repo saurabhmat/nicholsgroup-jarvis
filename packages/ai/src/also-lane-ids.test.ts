@@ -73,5 +73,16 @@ describe("alsoLaneIds", () => {
     await mock.complete({ ...base, alsoLaneIds: ["BB"] });
     expect(mock.calls[0]?.alsoLaneIds).toEqual(["BB"]);
   });
-});
 
+  it("a refused call logs only valid lane codes, never the raw value, and still reports invalid_request", async () => {
+    const logs: LLMCallLog[] = [];
+    const p = createAnthropicProvider({ models, client: client([]), logger: (e) => logs.push(e), apiKey: "k" });
+    for (const also of ["AA" as unknown as string[], [42, "bad code", "BB"] as unknown as string[], { length: 1 } as unknown as string[]]) {
+      await expect(p.complete({ ...base, alsoLaneIds: also })).rejects.toMatchObject({ code: "invalid_request" });
+    }
+    expect(logs).toHaveLength(3);
+    expect(logs.map((l) => l.laneIds)).toEqual([["AA"], ["AA", "BB"], ["AA"]]);
+    expect(JSON.stringify(logs)).not.toContain("bad code");
+    expect(JSON.stringify(logs)).not.toContain("42");
+  });
+});

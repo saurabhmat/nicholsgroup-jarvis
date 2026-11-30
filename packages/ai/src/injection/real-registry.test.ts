@@ -155,6 +155,7 @@ describe("every place retrieved content can reach a model", () => {
     "apps/web/lib/brain-import-model.ts": { role: "caller", controls: "brain import: an uploaded document is read; output is candidate rows the owner decides on; no tools" },
     "apps/web/lib/assistant.ts": { role: "caller", controls: "assistant: tool loop through the policy gate (two read tools only; proposals disabled); offered tools enumerated by assistant-registry.test.ts" },
     "apps/web/lib/news-domain.ts": { role: "types", controls: "cost and evidence helpers over a model result" },
+    "apps/web/lib/combined-deps.ts": { role: "wiring", controls: "T-321: hands wrapUntrusted, containsUntrustedTag and the untrusted-data rule to the pure combined-summary composer; sends nothing to a model" },
     "apps/web/lib/briefing-output.ts": { role: "types", controls: "output schema helpers" },
     "apps/web/lib/brain-import.ts": { role: "wiring", controls: "request handler; passes the provider to brain-import-model" },
     "apps/web/lib/briefing-setup.ts": { role: "wiring", controls: "builds the provider for the briefing" },

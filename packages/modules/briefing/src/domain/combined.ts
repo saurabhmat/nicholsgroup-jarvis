@@ -4,7 +4,7 @@
 // untrusted-data helpers and the untrusted-data rule text come in as parameters (`CombinedDeps`; apps/web passes
 // wrapUntrusted, containsUntrustedTag and UNTRUSTED_DATA_RULE from @nichols/ai) and the output schema is hand-written.
 // The company summaries were written by a model from mail: they are untrusted data (CLAUDE.md rule 9).
-import { easternDateTime, grounded, LINK_OR_ADDRESS, maskText, tidyModelText } from "./compose";
+import { BRIEF_LIMITS, easternDateTime, grounded, LINK_OR_ADDRESS, maskText, tidyModelText } from "./compose";
 
 export const COMPOSER_RULES = [
   "You write a short combined summary for one executive who owns several companies, from the companies' own saved summaries given below.",
@@ -41,8 +41,8 @@ export type CombinedMember = { laneId: string; name: string };
 const NAME_MAX = 80;
 /** C0 and C1 controls (line breaks included). */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
-/** Zero-width, bidi, BOM and tag characters: removed without a space, so they cannot split a word or a tag name. */
-const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+/** Format characters (\p{Cf}: soft hyphen, zero-width, bidi, BOM, tag characters) and the other default-ignorable code points: removed without a space, so they cannot split a word or a tag name. */
+const INVISIBLE = /[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\u{1bca0}-\u{1bca3}\u{e0100}-\u{e01ef}]/gu;
 const clean = (s: string) => s.normalize("NFKC").replace(INVISIBLE, "").replace(CONTROL, " ");
 
 /** A company label made safe for one line of the prompt and for matching: NFKC, no controls or line breaks, no angle brackets or backticks, one space between words, at most 80 characters. */
@@ -57,21 +57,34 @@ export const priorityReasonId = (laneId: string, rank: number): string => `${pri
 
 const SOURCE = "company-summary";
 
-/** The user message: per company, in the order given, its label, "Summary at {Eastern time}", then its lines and priorities, each wrapped. */
+/** One text as given to the model: NFKC, invisible characters removed, line breaks and runs of spaces collapsed, at most 400 characters (the composer's own field limit). */
+const prep = (text: string): string => clean(String(text)).replace(/\s+/g, " ").trim().slice(0, BRIEF_LIMITS.field).trim();
+
+/** What of one company the model is given: at most 5 lines and 3 priorities (the composer's own limits), each text prepared. The number is the saved position, so ids stay stable. */
+function givenOf(c: CombinedCompany) {
+  return {
+    lines: c.lines.slice(0, BRIEF_LIMITS.lines).map((t, i) => ({ n: i + 1, text: prep(t) })).filter((x) => x.text !== ""),
+    priorities: c.priorities.slice(0, BRIEF_LIMITS.priorities).map((p, i) => ({ rank: i + 1, text: prep(p.text), reason: prep(p.reason) })).filter((x) => x.text !== ""),
+  };
+}
+
+/** The user message: per company, in the order given, its label, "Summary at {Eastern time}", then its lines and priorities, each wrapped. Throws `wrapper_not_applied` when the injected wrapper does not return a wrapped text. */
 export function combinedInput(companies: readonly CombinedCompany[], deps: Pick<CombinedDeps, "wrapUntrusted">): string {
-  const wrap = (text: string, id: string) => deps.wrapUntrusted(text, { source: SOURCE, id });
+  const wrap = (text: string, id: string) => {
+    const w = deps.wrapUntrusted(text, { source: SOURCE, id });
+    if (typeof w !== "string" || !w.startsWith("<untrusted_data ")) throw new Error("wrapper_not_applied");
+    return w;
+  };
   return companies
     .map((c) => {
       const laneId = c.laneId;
+      const g = givenOf(c);
       const out = [`Company: ${sanitizeCompanyName(c.name)}`, `Summary at ${easternDateTime(c.summaryAt)}`];
-      c.lines.forEach((text, i) => {
-        if (text.trim() !== "") out.push(`Line ${String(i + 1)}: ${wrap(text, lineId(laneId, i + 1))}`);
-      });
-      c.priorities.forEach((p, i) => {
-        if (p.text.trim() === "") return;
-        out.push(`Priority ${String(i + 1)}: ${wrap(p.text, priorityId(laneId, i + 1))}`);
-        if (p.reason.trim() !== "") out.push(`Reason ${String(i + 1)}: ${wrap(p.reason, priorityReasonId(laneId, i + 1))}`);
-      });
+      for (const l of g.lines) out.push(`Line ${String(l.n)}: ${wrap(l.text, lineId(laneId, l.n))}`);
+      for (const p of g.priorities) {
+        out.push(`Priority ${String(p.rank)}: ${wrap(p.text, priorityId(laneId, p.rank))}`);
+        if (p.reason !== "") out.push(`Reason ${String(p.rank)}: ${wrap(p.reason, priorityReasonId(laneId, p.rank))}`);
+      }
       return out.join("\n");
     })
     .join("\n\n");
@@ -123,6 +136,21 @@ const wordRe = (phrase: string) => new RegExp(`(?<![\\p{L}\\p{N}])${phrase.repla
 const plain = (s: string) => s.normalize("NFKC").replace(INVISIBLE, "").replace(CONTROL, "").toLowerCase();
 /** A bare host name (no scheme, no www) that LINK_OR_ADDRESS does not catch: label.tld with a common or reserved top-level domain. */
 const BARE_HOST = /(?<![\p{L}\p{N}])[a-z0-9-]{2,}(?:\.[a-z0-9-]{2,})*\.(?:com|net|org|io|co|app|dev|test|example|invalid|info|biz|xyz|ai|us|me|ly)(?![\p{L}\p{N}-])/iu;
+
+const strip = (t: string) => t.normalize("NFKC").replace(INVISIBLE, "");
+/** The module's own wrapper-tag pattern (opening or closing, raw or "&lt;"), so a no-op injected containsUntrustedTag still cannot let one through. */
+const OWN_TAG = /(?:<|&lt;)\s*\/?\s*untrusted[\s_-]?data/i;
+
+const THOUSANDS = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
+/** A digit run: digits with inner "," or "." Normalised: thousands commas dropped, trailing zero decimals dropped, so "4,000" = "4000" = "4000.00". A comma list that is not thousands ("3,4") is split. "12/15" is two runs. */
+const normRun = (r: string): string => {
+  let x = THOUSANDS.test(r) ? r.replace(/,/g, "") : r;
+  if (x.includes(".")) x = x.replace(/0+$/, "").replace(/\.$/, "");
+  return x;
+};
+const digitRuns = (t: string): string[] => (t.normalize("NFKC").match(/\d+(?:[.,]\d+)*/g) ?? []).flatMap((r) => (r.includes(",") && !THOUSANDS.test(r) ? r.split(",") : [r])).map(normRun);
+/** Rule 7 and spec check 4, strict: no decimal digit outside ASCII 0-9, and every digit run of the sentence is a digit run of the given texts. This can drop an honest sentence with a number the model computed or spelled differently ("2 companies"). */
+const figuresGiven = (text: string, given: ReadonlySet<string>): boolean => !/[^\x00-\x7f]/.test(text.replace(/[^\p{Nd}]/gu, "")) && digitRuns(text).every((r) => given.has(r));
 
 /** Numeric and the few named HTML entities decoded, twice (so "&amp;#60;" too): containsUntrustedTag knows only the "&lt;" form of an escaped tag. */
 const decodeEntities = (text: string): string => {
@@ -186,7 +214,11 @@ export function checkCombined(raw: unknown, companies: readonly CombinedCompany[
 
   const given = companies.map((c) => ({ ...c, name: sanitizeCompanyName(c.name) }));
   // Check 4 reads exactly the texts the model was given: labels, summary times, lines, priority texts and reasons.
-  const sources = given.flatMap((c) => [c.name, easternDateTime(c.summaryAt), ...c.lines, ...c.priorities.flatMap((p) => [p.text, p.reason])]).map((s) => s.normalize("NFKC").replace(INVISIBLE, "").replace(CONTROL, " "));
+  const sources = given.flatMap((c) => {
+    const g = givenOf(c);
+    return [c.name, easternDateTime(c.summaryAt), ...g.lines.map((l) => l.text), ...g.priorities.flatMap((p) => [p.text, p.reason])];
+  });
+  const sourceRuns = new Set(sources.flatMap(digitRuns));
   const inSetIds = new Set(given.map((c) => c.laneId));
   const outside = members.filter((m) => !inSetIds.has(m.laneId));
   const outsideNames = outside.map((m) => sanitizeCompanyName(m.name));
@@ -199,15 +231,17 @@ export function checkCombined(raw: unknown, companies: readonly CombinedCompany[
     const s = clean(original).replace(/\s+/g, " ").trim();
     if (s === "" || s.length > COMBINED_MAX_LINE_CHARS) continue;
     // 2. no wrapper tag (also on the text as sent, before the clean-up joined anything).
-    if (deps.containsUntrustedTag(original) || deps.containsUntrustedTag(s) || deps.containsUntrustedTag(decodeEntities(s))) continue;
+    const forms = [original, s, decodeEntities(s)];
+    if (forms.some((f) => deps.containsUntrustedTag(f) || OWN_TAG.test(strip(f)))) continue;
     // 3. no link or email address: a fresh regex per call (a global one keeps lastIndex), plus bare host names.
     if (new RegExp(LINK_OR_ADDRESS.source, LINK_OR_ADDRESS.flags).test(s) || BARE_HOST.test(s)) continue;
     // 4. every figure or date is one the summaries gave.
-    if (!grounded(s, sources) || !isoDatesGiven(s, sources)) continue;
+    if (!grounded(s, sources) || !isoDatesGiven(s, sources) || !figuresGiven(s, sourceRuns)) continue;
     // 5. no member company outside the set (by name; also its lane code as an upper-case word).
     if (namesOutsideSet(s, inNames, outsideNames) || outsideCodes.some((code) => new RegExp(`(?<![\\p{L}\\p{N}])${code}(?![\\p{L}\\p{N}])`, "u").test(s))) continue;
     // 6. display clean-up, then masking.
-    const out = maskText(tidyModelText(s, deps.now));
+    // wrapUntrusted escapes "&", so the model may answer "&amp;": show "&" (only that entity, once; never &lt; or &gt;).
+    const out = maskText(tidyModelText(s.replace(/&amp;/gi, "&"), deps.now));
     if (out.trim() === "") continue;
     kept.push(out);
   }
