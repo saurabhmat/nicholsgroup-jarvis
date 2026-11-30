@@ -80,13 +80,19 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
     );
   }
   if (!view) return null;
+  // T-328: the mailbox the list was narrowed to (accepted by the loader against the caller's own mailboxes; anything else was ignored) is kept by the tabs and by paging.
+  const mailbox = view.chosen ?? null;
+  const addressOf = (f: InboxFilter, box: string | null, extra: Record<string, string> = {}) => {
+    const q = new URLSearchParams({ ...(f === "all" ? {} : { filter: f }), ...(box ? { mailbox: box } : {}), ...extra }).toString();
+    return q === "" ? base : `${base}?${q}`;
+  };
   return (
     <>
       <nav aria-label="Filter mail" className="flex flex-wrap gap-2">
         {INBOX_FILTERS.map((f) => (
           <Link
             key={f}
-            href={f === "all" ? base : `${base}?filter=${f}`}
+            href={addressOf(f, mailbox)}
             aria-current={view.filter === f ? "page" : undefined}
             className={cn(
               "rounded-full border px-4 py-1.5 text-body font-medium transition-colors",
@@ -98,6 +104,24 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
         ))}
         <Link href={`${base}?view=waiting`} className="rounded-full border border-border bg-card px-4 py-1.5 text-body font-medium text-foreground transition-colors hover:bg-muted">Still waiting</Link>
       </nav>
+      {view.mailboxes && view.mailboxes.length >= 2 ? (
+        <nav aria-label="Mailbox" data-testid="inbox-mailbox-chips" className="flex flex-wrap gap-2">
+          {[{ connectionId: null, account: "All" }, ...view.mailboxes].map((m) => {
+            const current = mailbox === m.connectionId;
+            return (
+              <Link
+                key={m.connectionId ?? "all"}
+                data-testid="inbox-mailbox-chip"
+                href={addressOf(view.filter, m.connectionId)}
+                aria-current={current ? "page" : undefined}
+                className={cn("max-w-full whitespace-normal rounded-full border px-4 py-1.5 text-left text-body font-medium transition-colors [overflow-wrap:anywhere]", current ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted")}
+              >
+                {m.account}
+              </Link>
+            );
+          })}
+        </nav>
+      ) : null}
       {view.unavailable ? (
         <Alert variant="alert">
           <AlertTitle>Mail could not be loaded</AlertTitle>
@@ -121,7 +145,7 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
         <div className="flex justify-center">
           <Link
             className="rounded-control border border-border bg-card px-4 py-2 text-body font-medium hover:bg-muted"
-            href={`${base}?${new URLSearchParams({ ...(view.filter === "all" ? {} : { filter: view.filter }), before: view.next.before, bid: view.next.id }).toString()}`}
+            href={addressOf(view.filter, mailbox, { before: view.next.before, bid: view.next.id })}
           >
             Older messages
           </Link>

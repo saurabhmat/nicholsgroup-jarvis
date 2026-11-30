@@ -7,7 +7,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Badge, cn, EmptyState, GROUP_BASE, laneHref } from "@nichols/ui";
 import { settled, type InboxLaneRead, type InboxRead, type LaneResult } from "@/lib/group-home";
-import { chipLabel, cursorKeyOf, mergeInbox, type Company, type InboxLane, type MergedInboxRow, type NextCursor } from "@/lib/group-merge";
+import { choiceHolds, chipLabel, inboxAddress, makeUpOf, mergeInbox, type Company, type InboxLane, type MakeUpLane, type MergedInboxRow, type NextCursor } from "@/lib/group-merge";
+import type { MailboxTag } from "@/lib/inbox";
 import { freshWindowText } from "@/lib/fresh-window";
 import { InboxListRow, inboxWhen } from "./inbox-row";
 import { CardSkeleton } from "./page-skeleton";
@@ -22,23 +23,34 @@ const FILTERS = [
 const PILL = "rounded-full border px-4 py-1.5 text-body font-medium transition-colors";
 const NOTICE_LINK = "text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center";
 
-/** The whole page below the header. The filters need only the address, so they are drawn at once; the list streams in behind them. */
+/** The filter tabs. They carry the company and mailbox choice that HOLDS (looked up by the body once the companies have answered), never an address value. */
+function FilterTabs({ read, company, mailbox }: { read: InboxRead; company: string | null; mailbox: string | null }) {
+  const tab = (active: boolean) => cn(PILL, active ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted");
+  return (
+    <nav aria-label="Filter mail" className="flex flex-wrap gap-2">
+      {FILTERS.map((f) => {
+        const current = !read.waiting && read.filter === f.key;
+        return (
+          <Link key={f.key} href={inboxAddress(BASE, { filter: f.key, company, mailbox })} aria-current={current ? "page" : undefined} className={tab(current)}>
+            {f.label}
+          </Link>
+        );
+      })}
+      <Link href={`${BASE}?view=waiting`} aria-current={read.waiting ? "page" : undefined} className={tab(read.waiting)}>
+        Still waiting
+      </Link>
+    </nav>
+  );
+}
+
+/**
+ * The whole page below the header. With no company named in the address there is nothing to carry, so the filters need only the address and are drawn at once; the list streams in behind them. With a company
+ * named, which choice holds (and so what the tabs' links carry) is only known once the companies have answered, so the body draws the tabs: nothing from the address is written into a link before it was looked up.
+ */
 export function GroupInbox({ read }: { read: InboxRead }) {
   return (
     <div data-testid="group-inbox" className="flex flex-col gap-4">
-      <nav aria-label="Filter mail" className="flex flex-wrap gap-2">
-        {FILTERS.map((f) => {
-          const current = !read.waiting && read.filter === f.key;
-          return (
-            <Link key={f.key} href={f.key === "all" ? BASE : `${BASE}?filter=${f.key}`} aria-current={current ? "page" : undefined} className={cn(PILL, current ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted")}>
-              {f.label}
-            </Link>
-          );
-        })}
-        <Link href={`${BASE}?view=waiting`} aria-current={read.waiting ? "page" : undefined} className={cn(PILL, read.waiting ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted")}>
-          Still waiting
-        </Link>
-      </nav>
+      {read.company === null ? <FilterTabs read={read} company={null} mailbox={null} /> : null}
       <Suspense fallback={<CardSkeleton />}>
         <GroupInboxBody read={read} />
       </Suspense>
@@ -53,6 +65,13 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
   const all: LaneResult<InboxLaneRead>[] = await settled(read.results);
   // Names are told apart by code only among the companies that are drawn (a hidden or refused company is never part of a label).
   const companies: Company[] = all.filter((r) => r.state === "ok" || r.state === "unavailable").map(({ laneId, laneName }) => ({ laneId, laneName }));
+  // T-327: the company the address chose counts only when its own read says it shows mail to this person (the reader already read every company otherwise). `read.company` is a member's own code.
+  const chosenResult = read.company === null ? undefined : all.find((r) => r.laneId === read.company);
+  const company = chosenResult && choiceHolds(chosenResult) ? chosenResult.laneId : null;
+  const chosenView = chosenResult && company !== null && chosenResult.state === "ok" && chosenResult.value.kind === "list" ? chosenResult.value.view : undefined;
+  const mailbox = chosenView?.chosen ?? null; // accepted by the loader: one of the caller's own mailboxes of that company
+  /** What each drawn company offers the chips: its own mailboxes, and whether it shows mail at all (rows, mailboxes, or a notice of its own). */
+  const offers: { company: Company; mailboxes: readonly MailboxTag[]; mail: boolean; labelled: boolean; list: boolean }[] = [];
   const lanes: InboxLane[] = [];
   const notices: Company[] = [];
   // The "Still waiting" window: the smallest across the companies that show rows (one with none, e.g. a role without the mail view, does not set it); only when none has rows, across all that answered.
@@ -60,6 +79,7 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
   const older = new Set<string>(); // companies whose read failed on a page that was already reading older mail: their notice says so
   for (const r of all) {
     if (r.state === "unavailable") {
+      offers.push({ company: { laneId: r.laneId, laneName: r.laneName }, mailboxes: [], mail: true, labelled: false, list: false });
       notices.push(r); // could not be asked at all: a line of its own, in group order
       // H1: the company's read threw, but the cursor it was GIVEN (validated by the reader) survives, so the next link carries it unchanged and nothing it already showed comes back.
       const given = read.given[r.laneId] ?? null;
@@ -71,6 +91,13 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
     }
     if (r.state !== "ok") continue; // hidden or refused: nothing is drawn for it, not even a line
     const v = r.value;
+    if (v.kind === "other") {
+      // Another company is chosen: this one's list was not read; only its mailboxes, for the chips.
+      offers.push({ company: { laneId: r.laneId, laneName: r.laneName }, mailboxes: v.mailboxes ?? [], mail: (v.mailboxes?.length ?? 0) > 0, labelled: false, list: false });
+      continue;
+    }
+    if (v.kind === "ended") offers.push({ company: { laneId: r.laneId, laneName: r.laneName }, mailboxes: [], mail: true, labelled: false, list: false });
+    else if (v.kind === "list") offers.push({ company: { laneId: r.laneId, laneName: r.laneName }, mailboxes: v.view.mailboxes ?? [], mail: v.view.unavailable === true || v.view.rows.length > 0 || (v.view.mailboxes?.length ?? 0) > 0, labelled: v.view.labelled === true, list: true });
     if (v.kind === "ended") lanes.push({ laneId: r.laneId, laneName: r.laneName, rows: [], since: null, next: null, ended: true });
     else if (v.kind === "waiting") {
       if (v.view.unavailable) notices.push(r);
@@ -90,19 +117,63 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
   // "Still waiting" has no paging (the company page lists every waiting thread): no limit and no cursors.
   const merged = mergeInbox(lanes, read.waiting ? Number.MAX_SAFE_INTEGER : read.pageSize);
   const href = (key: string, id: string) => `${laneHref(key, "inbox")}/${encodeURIComponent(id)}`;
-  // The next page: the filter and, per company in group order, ITS cursor (a key is written only for a company of the group).
-  const olderHref = () => {
-    const q = new URLSearchParams();
-    if (read.filter !== "all") q.set("filter", read.filter);
-    for (const c of companies) {
-      const v = cursorValue(merged.next.find((n) => n.laneId === c.laneId)?.cursor ?? null);
-      if (v !== null) q.set(cursorKeyOf(c.laneId), v);
-    }
-    return `${BASE}?${q.toString()}`;
-  };
-  const rows: MergedInboxRow[] = merged.rows;
+  // The next page: the filter, the choice that holds and, per drawn company in group order, ITS cursor (a key is written only for a company of the group).
+  const olderHref = () =>
+    inboxAddress(BASE, {
+      filter: read.filter,
+      company,
+      mailbox,
+      cursors: lanes.flatMap((l) => {
+        const v = cursorValue(merged.next.find((n) => n.laneId === l.laneId)?.cursor ?? null);
+        return v === null ? [] : [{ laneId: l.laneId, value: v }];
+      }),
+    });
+  // T-327: every row names its mailbox when the person has more than one across the companies they see mail in, or by a company's own rule (a non-Google mailbox); with one mailbox the rows are as they were.
+  const mailboxCount = offers.reduce((n, o) => n + o.mailboxes.length, 0);
+  const labelRows = mailboxCount > 1 || offers.some((o) => o.labelled);
+  const rows: MergedInboxRow[] = labelRows ? merged.rows : merged.rows.map(({ company: c, row }) => ({ company: c, row: { ...row, source: undefined } }));
+  const scoped = (o: { mailboxes: readonly MailboxTag[] }): readonly MailboxTag[] => (mailbox ? o.mailboxes.filter((m) => m.connectionId === mailbox) : o.mailboxes);
+  const makeUp = read.waiting ? null : makeUpOf(rows, offers.filter((o) => o.list).map((o): MakeUpLane => ({ ...o.company, mailboxes: scoped(o) })));
+  const firstScreen = lanes.every((l) => l.since === null);
+  const companyChips = read.waiting ? [] : offers.filter((o) => o.mail).map((o) => o.company);
+  const mailboxGroups = read.waiting ? [] : offers.filter((o) => o.mailboxes.length >= 2 && (company === null || o.company.laneId === company));
+  const tab = (active: boolean) => cn(PILL, active ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted");
   return (
     <>
+      {read.company !== null ? <FilterTabs read={read} company={company} mailbox={mailbox} /> : null}
+      {companyChips.length >= 2 ? (
+        <nav aria-label="Company" data-testid="group-inbox-company-chips" className="flex flex-wrap gap-2">
+          <Link href={inboxAddress(BASE, { filter: read.filter })} aria-current={company === null ? "page" : undefined} className={tab(company === null)}>
+            All
+          </Link>
+          {companyChips.map((c) => (
+            <Link key={c.laneId} data-testid="group-inbox-company-chip" data-lane={c.laneId} href={inboxAddress(BASE, { filter: read.filter, company: c.laneId })} aria-current={company === c.laneId ? "page" : undefined} className={cn(tab(company === c.laneId), "max-w-full whitespace-normal text-left [overflow-wrap:anywhere]")}>
+              {chipLabel(c, companies)}
+            </Link>
+          ))}
+        </nav>
+      ) : null}
+      {mailboxGroups.map((o) => (
+        <nav key={o.company.laneId} aria-label={`Mailboxes of ${chipLabel(o.company, companies)}`} data-testid="group-inbox-mailbox-chips" data-lane={o.company.laneId} className="flex flex-wrap items-center gap-2">
+          <span className="text-small text-muted-foreground">{chipLabel(o.company, companies)}:</span>
+          {company === o.company.laneId ? (
+            <Link href={inboxAddress(BASE, { filter: read.filter, company: o.company.laneId })} aria-current={mailbox === null ? "page" : undefined} className={tab(mailbox === null)}>
+              All
+            </Link>
+          ) : null}
+          {o.mailboxes.map((m) => (
+            <Link key={m.connectionId} data-testid="group-inbox-mailbox-chip" data-connection={m.connectionId} href={inboxAddress(BASE, { filter: read.filter, company: o.company.laneId, mailbox: m.connectionId })} aria-current={company === o.company.laneId && mailbox === m.connectionId ? "page" : undefined} className={cn(tab(company === o.company.laneId && mailbox === m.connectionId), "max-w-full whitespace-normal text-left [overflow-wrap:anywhere]")}>
+              {m.account}
+            </Link>
+          ))}
+        </nav>
+      ))}
+      {makeUp ? (
+        <p data-testid="group-inbox-makeup" className="text-body text-muted-foreground [overflow-wrap:anywhere]">
+          {firstScreen ? `The ${makeUp.shown} newest` : `These ${makeUp.shown}`} across {makeUp.mailboxes} mailboxes:{" "}
+          {makeUp.parts.map((p) => `${p.account} (${chipLabel(p.company, companies)}) ${p.count === 0 ? "none on this screen" : p.count}`).join(", ")}
+        </p>
+      ) : null}
       {read.waiting && freshHours !== null ? (
         <p data-testid="inbox-waiting-note" className="text-body text-muted-foreground">
           Threads that still need you, with no new message in the last {freshWindowText(freshHours)}. Newest first.

@@ -31,8 +31,8 @@ const GOOGLE_ENTRY = ["@nichols/connectors", "google"].join("/");
 export const REQUEST_TOKEN_ALLOW: Readonly<Record<string, readonly string[]>> = {
   // T-312: the group Calendar reads the address's `view` and `date` (the reader keeps those two and validates them with the company Calendar page's parser). No other page reads the address.
   "app/group/calendar/page.tsx": ["searchParams"],
-  // T-313: the group Inbox passes the address to its reader, which looks only at `filter`, `view` and, for each MEMBER company, that company's cursor key `c.<CODE>` (the code comes from the access check, never from
-  // the address: a key for any other code is never looked at). The ONE place a lane code is built into an address key in the group view. T-314: the group Finance reads `period` only.
+  // T-313: the group Inbox passes the address to its reader, which looks only at `filter`, `view`, `company` (T-327), `mailbox` (T-328) and, for each MEMBER company, that company's cursor key `c.<CODE>` (the code comes from the access check, never from
+  // the address: a key for any other code is never looked at; `company` and `mailbox` are only LOOKED UP, see the test "a company code or a connection id from the address is only looked up"). The ONE place a lane code is built into an address key in the group view. T-314: the group Finance reads `period` only.
   "app/group/inbox/page.tsx": ["searchParams"],
   "app/group/finance/page.tsx": ["searchParams"],
 };
@@ -136,7 +136,9 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
     "lib/home-tz": ["HOME_TZ"],
     "lib/lane-modules": ["laneGate"],
     // T-313: the company Inbox page's own two list loaders, its address parser and its page size. (Not `messageFor` / `openMessage`: no body is read.)
-    "lib/inbox": ["PAGE_SIZE", "inboxFor", "isWaitingView", "parseInboxQuery", "waitingFor"],
+    // T-327 / T-328: `mailboxesFor` (the caller's own mailboxes of one company, for the chips of a company whose list was not read) and `mailboxIdOf` (the SHAPE check of a connection id from the address; the id is still looked up
+    // among the caller's own mailboxes by the loader before any use).
+    "lib/inbox": ["PAGE_SIZE", "inboxFor", "isWaitingView", "mailboxIdOf", "mailboxesFor", "parseInboxQuery", "waitingFor"],
     // T-314: the company Finance page's other three reads and its `?period=` parser.
     "lib/home-finance-detail": ["homeFinanceDetailFor"],
     "lib/finance-page": ["financeOverviewFor", "financePnlFor", "parsePeriod"],
@@ -1041,6 +1043,10 @@ describe("the scanner catches each known evasion", () => {
     expect(bad("lib/group-money-sum.ts", 'import { localDate } from "@nichols/briefing/domain";\nimport { financeCards, formatAsOf, formatMonth } from "./home-finance";')).toEqual([]);
     // T-313: the fan-out file takes the company Inbox's list loaders and its parser, and never the message reader (no body is read on a group page)
     expect(bad("lib/group-home.ts", 'import { inboxFor, waitingFor, isWaitingView, parseInboxQuery, PAGE_SIZE } from "./inbox";')).toEqual([]);
+    expect(bad("lib/group-home.ts", 'import { mailboxesFor, mailboxIdOf } from "./inbox";')).toEqual([]);
+    // T-327 / T-328: a component takes neither (the mailbox list reaches it inside the reader's results, the shape check is the reader's)
+    expect(bad("components/group-x.tsx", 'import { mailboxesFor } from "@/lib/inbox";')).toHaveLength(1);
+    expect(bad("components/group-x.tsx", 'import { mailboxIdOf } from "@/lib/inbox";')).toHaveLength(1);
     expect(bad("lib/group-home.ts", 'import { messageFor } from "./inbox";')).toHaveLength(1);
     expect(bad("lib/group-home.ts", 'import { openMessage } from "./inbox";')).toHaveLength(1);
     expect(bad("lib/group-home.ts", 'import { financeOverviewFor, financePnlFor, parsePeriod } from "./finance-page";\nimport { homeFinanceDetailFor } from "./home-finance-detail";')).toEqual([]);
@@ -1073,7 +1079,7 @@ describe("the scanner catches each known evasion", () => {
       "lib/home-finance": ["hasFinanceView", "homeFinanceFor"],
       "lib/home-tz": ["HOME_TZ"],
       "lib/lane-modules": ["laneGate"],
-      "lib/inbox": ["PAGE_SIZE", "inboxFor", "isWaitingView", "parseInboxQuery", "waitingFor"],
+      "lib/inbox": ["PAGE_SIZE", "inboxFor", "isWaitingView", "mailboxIdOf", "mailboxesFor", "parseInboxQuery", "waitingFor"],
       "lib/home-finance-detail": ["homeFinanceDetailFor"],
       "lib/finance-page": ["financeOverviewFor", "financePnlFor", "parsePeriod"],
       "lib/calendar-page": ["calendarFor"],
@@ -1273,6 +1279,53 @@ describe("the Inbox cursor key is built in one place (T-313)", () => {
     expect(reader).toMatch(/query\[cursorKeyOf\(laneId\)\]/);
     expect(reader).not.toMatch(/Object\.(?:keys|entries|values)\(\s*query\b|for\s*\(\s*(?:const|let)\s+\w+\s+in\s+query\b/);
     expect(reader).not.toMatch(/startsWith\(["']c\./);
+  });
+});
+
+// T-327 / T-328: the address names a company (`company`) and a mailbox (`mailbox`). Neither value is ever USED: the company code is looked up among the members the access check returned and only the MEMBER's own string goes on
+// (to a read, a link or a log); the mailbox id is shape-checked, handed to the chosen company's loader only, and used there only if Coverage lists it among the caller's own mailboxes of that company. This is the test of that rule.
+describe("a company code or a connection id from the address is only looked up, never used (T-327, T-328)", () => {
+  const reader = () => readFileSync(join(WEB, "lib/group-home.ts"), "utf8");
+  /** The places an address value can enter a group file: `query[KEY]` or `query.company` / `query.mailbox`. */
+  const entries = (text: string) => [...text.matchAll(/\bquery\s*(?:\[\s*([A-Z_]+)\s*\]|\.(company|mailbox)\b)/g)].map((m) => m[1] ?? m[2]);
+  /** The violations in one file's text; the same rules are applied to the BAD samples below, which must fail. */
+  const violations = (rel: string, text: string): string[] => {
+    const out: string[] = [];
+    if (rel !== "lib/group-home.ts" && entries(text).length > 0) out.push("an address value is read outside the reader");
+    if (rel === "lib/group-home.ts") {
+      // the company value is compared with the members' codes and only the member's own code is kept
+      if (!/group\.members\.find\(\(m\) =>[^\n]*m\.laneId === wanted\)/.test(text)) out.push("the company value is not looked up among the members");
+      if (/(?:company|laneId):\s*wanted\b|\[wanted\]|\$\{wanted\}/.test(text)) out.push("the raw company value is used");
+      if (!/mailboxIdOf\(query\[MAILBOX_KEY\]\)/.test(text)) out.push("the mailbox value is not shape-checked");
+      if (/console\.\w+\([^\n]*\b(?:wanted|mailbox|box)\b/.test(text)) out.push("a mailbox or company value reaches a log");
+    }
+    if (rel.startsWith("components/") && /\bread\.(?:mailbox|query|wanted)\b/.test(text)) out.push("a component reads the raw address");
+    if (rel !== "lib/group-merge.ts" && /\.(?:set|get|has)\(\s*["'](?:company|mailbox)["']|\[\s*["'](?:company|mailbox)["']\s*\]/.test(text)) out.push("a key is written outside lib/group-merge.ts");
+    return out;
+  };
+  it("the reader looks the company up among the members, shape-checks the mailbox and logs neither; no other group file reads or writes these keys", () => {
+    expect(violations("lib/group-home.ts", reader())).toEqual([]);
+    expect(reader()).toMatch(/company: company\?\.laneId \?\? null/);
+    for (const rel of groupFiles) if (rel !== "lib/group-home.ts") expect(violations(rel, readFileSync(join(WEB, rel), "utf8")), rel).toEqual([]);
+    expect(readFileSync(join(WEB, "lib/group-merge.ts"), "utf8")).toMatch(/export const COMPANY_KEY = "company";\nexport const MAILBOX_KEY = "mailbox";/);
+  });
+  it("the page writes its links from looked-up values only: the company that held (a member's own code) and the mailbox the loader accepted", () => {
+    const page = readFileSync(join(WEB, "components/group-inbox-page.tsx"), "utf8");
+    expect(page).toMatch(/const company = chosenResult && choiceHolds\(chosenResult\) \? chosenResult\.laneId : null;/);
+    expect(page).toMatch(/const mailbox = chosenView\?\.chosen \?\? null;/);
+  });
+  it("BAD samples are caught", () => {
+    const GOOD = "const company = group.members.find((m) => typeof m.laneId === 'string' && m.laneId === wanted);\nconst mailbox = mailboxIdOf(query[MAILBOX_KEY]);";
+    expect(violations("lib/group-home.ts", GOOD)).toEqual([]);
+    expect(violations("lib/group-home.ts", "const company = { laneId: wanted, name: wanted };\nconst mailbox = mailboxIdOf(query[MAILBOX_KEY]);")).toEqual(["the company value is not looked up among the members", "the raw company value is used"]);
+    expect(violations("lib/group-home.ts", `${GOOD}\nconst k = { company: wanted };`)).toContain("the raw company value is used");
+    expect(violations("lib/group-home.ts", `${GOOD}\nconst href = \`?company=\${wanted}\`;`)).toContain("the raw company value is used");
+    expect(violations("lib/group-home.ts", `${GOOD}\nconsole.warn("x", { wanted });`)).toContain("a mailbox or company value reaches a log");
+    expect(violations("lib/group-home.ts", GOOD.replace("mailboxIdOf(query[MAILBOX_KEY])", "(query[MAILBOX_KEY] as string)"))).toContain("the mailbox value is not shape-checked");
+    expect(violations("components/group-x.tsx", "export const C = (query: any) => query.company;")).toContain("an address value is read outside the reader");
+    expect(violations("components/group-x.tsx", "export const C = (query: any) => query[COMPANY_KEY];")).toContain("an address value is read outside the reader");
+    expect(violations("lib/group-x.ts", "export const C = (q: any) => q['mailbox'];")).toContain("a key is written outside lib/group-merge.ts");
+    expect(violations("components/group-x.tsx", "export const C = ({ read }: any) => read.mailbox;")).toContain("a component reads the raw address");
   });
 });
 

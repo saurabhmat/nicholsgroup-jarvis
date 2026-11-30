@@ -57,7 +57,7 @@ describe("Inbox list for one person with a Google and a Microsoft mailbox", () =
     const other = "00000000-0000-4000-8000-0000000c2699";
     const v = await view([cov("microsoft", other, "someone.else@pubkgroup.example.test")]);
     for (const r of v.rows) expect(r.source).toBeUndefined();
-    expect(JSON.stringify(v)).not.toContain("someone.else");
+    expect(JSON.stringify(v.rows)).not.toContain("someone.else");
   });
 
   it("a Coverage outage leaves the rows (unlabelled) rather than failing the list", async () => {

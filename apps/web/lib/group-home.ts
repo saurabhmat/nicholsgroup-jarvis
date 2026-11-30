@@ -17,10 +17,10 @@ import { firstNameFor } from "./first-name";
 import { parsePeriod, financeOverviewFor, financePnlFor, type FinanceOverview, type FinancePeriod, type FinancePnl } from "./finance-page";
 import { hasFinanceView, homeFinanceFor, type HomeFinanceView } from "./home-finance";
 import { homeFinanceDetailFor, type HomeFinanceDetail } from "./home-finance-detail";
-import { inboxFor, isWaitingView, PAGE_SIZE, parseInboxQuery, waitingFor, type InboxCursor, type InboxFilter, type InboxView, type WaitingView } from "./inbox";
+import { inboxFor, isWaitingView, mailboxesFor, mailboxIdOf, PAGE_SIZE, parseInboxQuery, waitingFor, type InboxCursor, type InboxFilter, type InboxView, type MailboxTag, type WaitingView } from "./inbox";
 import type { NavKey } from "@nichols/ui";
 import { guards } from "./guards";
-import { CURSOR_END, cursorKeyOf } from "./group-merge";
+import { choiceHolds, COMPANY_KEY, CURSOR_END, cursorKeyOf, MAILBOX_KEY } from "./group-merge";
 import { isLoadedGroup, type LoadedGroup } from "./group-page";
 import { HOME_TZ } from "./home-tz";
 import { emailWriteAllowed, laneGate, type LaneGate } from "./lane-modules";
@@ -43,6 +43,8 @@ export type GroupDeps = {
   /** T-313: the company Inbox page's own two list loaders. */
   inboxFor: typeof inboxFor;
   waitingFor: typeof waitingFor;
+  /** T-327: the caller's own mailboxes of one company (Coverage), for the chips of a company whose list was not read because another company was chosen. */
+  mailboxesFor: typeof mailboxesFor;
   /** T-314: the company Finance page's own other three reads (`homeFinanceFor` is above). */
   homeFinanceDetailFor: typeof homeFinanceDetailFor;
   financePnlFor: typeof financePnlFor;
@@ -65,7 +67,7 @@ export type GroupDeps = {
 // Repeats exactly the two calls of the company Messages page's private `messagesState` (components/messages-page.tsx): `teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true })`, then `messagesStateOf`.
 const teamsChatState = async (g: Guards, laneId: string): Promise<MessagesState> => messagesStateOf(await teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true }));
 // T-316: this file never holds the approvals module's own dependencies: the Microsoft reply check comes ready-made (a read) from lib/reply-microsoft-live.
-const realDeps: GroupDeps = { emailWriteAllowed, microsoftReplyable: microsoftReplyableFor, guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists, combinedEligible, latestCombined };
+const realDeps: GroupDeps = { emailWriteAllowed, microsoftReplyable: microsoftReplyableFor, guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, mailboxesFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists, combinedEligible, latestCombined };
 
 /** A member company as the group sections carry it: its code and display name from the lane record (never from row content). */
 export type GroupMember = Pick<LaneSummary, "laneId" | "name">;
@@ -411,11 +413,25 @@ export function readMessages(group: LoadedGroup): Promise<LaneResult<MessagesRea
 /** The address of a group page that reads parts of it (Inbox: `filter`, `view`, one cursor per member company `c.<CODE>`; Finance: `period`). Nothing else is looked at. */
 type PageQuery = Readonly<Record<string, string | string[] | undefined>>;
 
-/** What one company's Inbox read gave: its own page of the list (or of "Still waiting"), and the cursor it was read from. A company whose cursor said it has no older mail is not read: `ended`. */
-export type InboxLaneRead = { kind: "ended" } | { kind: "list"; view: InboxView; since: InboxCursor | null } | { kind: "waiting"; view: WaitingView };
+/**
+ * What one company's Inbox read gave: its own page of the list (or of "Still waiting"), and the cursor it was read from. A company whose cursor said it has no older mail is not read: `ended`.
+ * `other` (T-327): another company was chosen on the page, so this one's list was NOT read; only its own mailboxes (Coverage) were asked, for the chips.
+ */
+export type InboxLaneRead = { kind: "ended" } | { kind: "list"; view: InboxView; since: InboxCursor | null } | { kind: "waiting"; view: WaitingView } | { kind: "other"; mailboxes: MailboxTag[] | undefined };
 
 /** The page's filter and view (validated by the company Inbox page's own parser) and one promise per company. */
-export type InboxRead = { filter: InboxFilter; waiting: boolean; /** The company page's own page size: the merged page shows this many rows. */ pageSize: number; now: Date; /** The validated cursor each company was GIVEN (a position, `end`, or none), kept whatever its read does: a company whose read fails keeps it in the next link. Never taken from the address at draw time. */ given: Readonly<Record<string, InboxCursor | typeof CURSOR_END | null>>; results: Promise<LaneResult<InboxLaneRead>>[] };
+export type InboxRead = {
+  filter: InboxFilter;
+  waiting: boolean;
+  /** The company page's own page size: the merged page shows this many rows. */
+  pageSize: number;
+  now: Date;
+  /** T-327: the company the address chose, as a MEMBER's own code found by looking the address value up among `members` (never the address value itself); null: all companies. The page uses it only if `choiceHolds` says that company's read answered. */
+  company: string | null;
+  /** The validated cursor each company was GIVEN (a position, `end`, or none), kept whatever its read does: a company whose read fails keeps it in the next link. Never taken from the address at draw time. */
+  given: Readonly<Record<string, InboxCursor | typeof CURSOR_END | null>>;
+  results: Promise<LaneResult<InboxLaneRead>>[];
+};
 
 /**
  * One company's cursor from its address value: `<before>|<id>`, checked by the company Inbox page's own rules (`parseInboxQuery`: a real date and a message id of the allowed characters), or
@@ -431,18 +447,25 @@ export function laneCursorOf(raw: unknown): InboxCursor | typeof CURSOR_END | nu
 
 /**
  * Per company: its own Inbox page read (`inboxFor`, or `waitingFor` for `?view=waiting`; the loaders the company page calls), once per member with that member's lane id and that member's OWN cursor, only
- * when the company's module list shows Mail (otherwise `hidden`). The address is read for `filter`, `view` and the cursor keys, and the key looked up for a company is built from THAT MEMBER's code (the
- * members come from the access check): a key for any other code is never looked at, so it cannot name a company, reach a loader or change anything. Each value is validated by the company
+ * when the company's module list shows Mail (otherwise `hidden`). The address is read for `filter`, `view`, the cursor keys, `company` and `mailbox`. The key looked up for a company's cursor is built from THAT MEMBER's
+ * code (the members come from the access check): a key for any other code is never looked at. `company` is only LOOKED UP among the members (an unknown, repeated or malformed value is "all companies"); with one
+ * chosen, the other companies' lists are NOT read (only their own mailboxes, for the chips) unless the chosen company turns out to show no mail to this person, when the choice is dropped and every company is read.
+ * `mailbox` is shape-checked, given to the chosen company's loader ONLY, and used there only if it is one of the caller's own mailboxes of that company. Each value is validated by the company
  * cursor's own parser before a loader sees it, and a company's cursor is only ever passed to that company's read. No message body is read (the loaders return list metadata).
  */
 export function readInboxWith(group: { readonly members: readonly GroupMember[] }, query: PageQuery, deps: GroupDeps, now: Date = new Date()): InboxRead {
   const filter = parseInboxQuery({ filter: query.filter }).filter;
   const waiting = isWaitingView({ view: query.view });
-  // "Still waiting" has no paging: the cursors are not looked at.
+  // "Still waiting" has no paging: the cursors are not looked at, and no company or mailbox is chosen.
   const givenOf = (laneId: string) => (waiting ? null : laneCursorOf(query[cursorKeyOf(laneId)]));
   const givenAll: Record<string, InboxCursor | typeof CURSOR_END | null> = {};
   for (const m of group.members) if (typeof m.laneId === "string" && LANE_CODE.test(m.laneId)) givenAll[m.laneId] = givenOf(m.laneId);
-  const results = perLane(group, "inbox", async (laneId): Promise<LaneOutcome<InboxLaneRead>> => {
+  const wanted = query[COMPANY_KEY];
+  const company = waiting || typeof wanted !== "string" ? undefined : group.members.find((m) => typeof m.laneId === "string" && LANE_CODE.test(m.laneId) && m.laneId === wanted);
+  const mailbox = company ? mailboxIdOf(query[MAILBOX_KEY]) : undefined;
+  let chosenHolds!: (v: boolean) => void;
+  const chosenHoldsP = new Promise<boolean>((r) => (chosenHolds = r));
+  const readLane = async (laneId: string, box: string | undefined): Promise<LaneOutcome<InboxLaneRead>> => {
     const given = givenAll[laneId] ?? null;
     if (given === CURSOR_END) {
       // The module gate comes first: an `end` cursor never makes a company that hides Mail count as drawn.
@@ -452,13 +475,31 @@ export function readInboxWith(group: { readonly members: readonly GroupMember[] 
     const { gate, read } = beside(deps, laneId, async (): Promise<InboxLaneRead> => {
       const g = await deps.guards();
       if (waiting) return { kind: "waiting", view: await deps.waitingFor(g, laneId, now) };
-      // The loader parses its own address; it is given only this company's validated cursor.
-      return { kind: "list", since: given, view: await deps.inboxFor(g, laneId, { filter, ...(given ? { before: given.before, bid: given.id } : {}) }) };
+      // The loader parses its own address; it is given only this company's validated cursor (and, for the chosen company, the shape-checked mailbox id, which it checks against Coverage). `allSources`: every row names its mailbox.
+      return { kind: "list", since: given, view: await deps.inboxFor(g, laneId, { filter, ...(given ? { before: given.before, bid: given.id } : {}), ...(box ? { mailbox: box } : {}) }, undefined, { allSources: true }) };
     });
     if (!(await shows(gate, "comms"))) return hiddenLane;
     return okLane(await read);
+  };
+  const results = perLane(group, "inbox", async (laneId): Promise<LaneOutcome<InboxLaneRead>> => {
+    if (!company) return readLane(laneId, undefined);
+    if (laneId === company.laneId) {
+      try {
+        const out = await readLane(laneId, mailbox);
+        chosenHolds(choiceHolds(out));
+        return out;
+      } catch (e) {
+        chosenHolds(!(e instanceof AuthError));
+        throw e;
+      }
+    }
+    // Another company while one is chosen: not read, unless the choice does not hold (then the page shows all companies). Its mailboxes start beside the gate, for the chips.
+    const { gate, read } = beside(deps, laneId, async (): Promise<InboxLaneRead> => ({ kind: "other", mailboxes: await deps.mailboxesFor(await deps.guards(), laneId) }));
+    if (!(await chosenHoldsP)) return readLane(laneId, undefined);
+    if (!(await shows(gate, "comms"))) return hiddenLane;
+    return okLane(await read);
   });
-  return { filter, waiting, pageSize: PAGE_SIZE, now, given: givenAll, results };
+  return { filter, waiting, pageSize: PAGE_SIZE, now, company: company?.laneId ?? null, given: givenAll, results };
 }
 
 /** Per company: the Inbox reads (see `readInboxWith`), for the group `loadGroup()` returned and the page's own address. */

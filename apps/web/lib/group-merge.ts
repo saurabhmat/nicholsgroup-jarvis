@@ -5,9 +5,9 @@ import { attentionBand, formatDateTimeIn, sameInvitation, staleDataLine, type At
 import type { CalendarSection, MailSection, SavedBriefingView } from "./briefing";
 import type { CalendarAccount, CalendarData, CalendarEvent } from "./calendar-page";
 import type { CombinedCopy } from "./combined-summary";
-import type { BriefingRead, CombinedLaneRead, GroupChatRow, LaneResult } from "./group-home";
+import type { BriefingRead, CombinedLaneRead, GroupChatRow, InboxLaneRead, LaneOutcome, LaneResult } from "./group-home";
 import { hasMailView, mailFailed } from "./group-sections";
-import type { InboxCursor, InboxRow } from "./inbox";
+import type { InboxCursor, InboxRow, MailboxTag } from "./inbox";
 import { fieldText, sentencesText } from "./home-text";
 import { newsTime } from "./news-time";
 
@@ -476,6 +476,63 @@ export function mergeInbox(lanes: readonly InboxLane[], limit: number): InboxMer
     next,
     more,
   };
+}
+
+/** T-327, T-328: the address keys of the chosen company (a member's code, looked up) and mailbox (a connection id, looked up among the caller's own mailboxes of that company). Written only here and by the page from looked-up values. */
+export const COMPANY_KEY = "company";
+export const MAILBOX_KEY = "mailbox";
+
+/**
+ * T-327: the company the address chose is used only if its read answered with mail the person can see: the read failed (its own notice is shown), or it listed rows or mailboxes. A company that hides Mail, was
+ * refused, or has neither a row nor a mailbox for this person (no mail view, nothing connected) means "all companies": the choice is dropped and never echoed.
+ */
+export function choiceHolds(out: LaneOutcome<InboxLaneRead>): boolean {
+  if (out.state === "unavailable") return true;
+  if (out.state !== "ok") return false;
+  const v = out.value;
+  if (v.kind === "ended") return true;
+  if (v.kind === "list") return v.view.unavailable === true || v.view.rows.length > 0 || (v.view.mailboxes?.length ?? 0) > 0;
+  return false;
+}
+
+/** The address of one group Inbox state: only values the page has already looked up (a member's code, a mailbox id from the company's own Coverage list, a validated filter and cursors). */
+export function inboxAddress(base: string, a: { filter?: string; company?: string | null; mailbox?: string | null; cursors?: readonly { laneId: string; value: string }[] }): string {
+  const q = new URLSearchParams();
+  if (a.filter && a.filter !== "all") q.set("filter", a.filter);
+  if (a.company) {
+    q.set(COMPANY_KEY, a.company);
+    if (a.mailbox) q.set(MAILBOX_KEY, a.mailbox);
+  }
+  for (const c of a.cursors ?? []) q.set(cursorKeyOf(c.laneId), c.value);
+  const text = q.toString();
+  return text === "" ? base : `${base}?${text}`;
+}
+
+/** One company's mailboxes and the rows of its shown list, as the make-up line takes them. */
+export type MakeUpLane = Company & { mailboxes: readonly MailboxTag[] };
+export type MakeUp = { shown: number; mailboxes: number; parts: { connectionId: string; account: string; company: Company; count: number }[] };
+
+/**
+ * T-327: how the rows ON THE SCREEN split over the mailboxes (no read of its own): the rows drawn, the number of mailboxes, and per mailbox its rows (most first; ties in group order, then address).
+ * Null when it cannot be said exactly: fewer than two mailboxes, or a drawn row whose mailbox is unknown (its Coverage did not answer), so the counts always add up to the rows drawn.
+ */
+export function makeUpOf(rows: readonly MergedInboxRow[], lanes: readonly MakeUpLane[]): MakeUp | null {
+  const known = new Map<string, { account: string; company: Company; place: number }>();
+  lanes.forEach((l, place) => {
+    for (const m of l.mailboxes) known.set(m.connectionId, { account: m.account, company: { laneId: l.laneId, laneName: l.laneName }, place });
+  });
+  if (known.size < 2) return null;
+  const counts = new Map<string, number>();
+  for (const { company, row } of rows) {
+    const mb = row.connectionId ? known.get(row.connectionId) : undefined;
+    if (!row.connectionId || !mb || mb.company.laneId !== company.laneId) return null;
+    counts.set(row.connectionId, (counts.get(row.connectionId) ?? 0) + 1);
+  }
+  const parts = [...known.entries()]
+    .map(([connectionId, m]) => ({ connectionId, account: m.account, company: m.company, count: counts.get(connectionId) ?? 0, place: m.place }))
+    .sort((a, b) => b.count - a.count || a.place - b.place || a.account.localeCompare(b.account) || a.connectionId.localeCompare(b.connectionId))
+    .map(({ place: _place, ...p }) => p);
+  return { shown: rows.length, mailboxes: known.size, parts };
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Combined paragraph (T-322)

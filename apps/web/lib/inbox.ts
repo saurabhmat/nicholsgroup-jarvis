@@ -24,6 +24,8 @@ export type InboxRow = {
   isImportant: boolean;
   isStarred: boolean;
   hasAttachments: boolean;
+  /** T-327: the connection (mailbox) this row came from, when Coverage listed it for the caller; the group Inbox counts rows per mailbox from it. Never from message content. */
+  connectionId?: string;
   /**
    * T-260: the row's provider and account and its own "Open in Gmail" / "Open in Outlook" link. Present only when the viewer has a connection that is
    * not Google's (a Google-only viewer's rows carry no such key); `openUrl` is the row's `source_url` when it is an https link, else null.
@@ -35,7 +37,29 @@ export type RowSource = { provider: string; /** "Outlook \u00b7 name@example.tes
 
 export type InboxCursor = { before: string; id: string };
 
-export type InboxView = { filter: InboxFilter; rows: InboxRow[]; next: InboxCursor | null; unavailable?: true };
+/** T-327: one of the caller's own mail connections in a company, as Coverage lists it (the address is data of the connection row, never of a message). */
+export type MailboxTag = { connectionId: string; provider: string; account: string };
+
+export type InboxView = {
+  filter: InboxFilter;
+  rows: InboxRow[];
+  next: InboxCursor | null;
+  unavailable?: true;
+  /** T-328: the caller's own mail connections in this company (Coverage), sorted by address; absent when Coverage failed or listed none. */
+  mailboxes?: MailboxTag[];
+  /** T-328: the mailbox the list was narrowed to; present only when the address named one of `mailboxes` (anything else is ignored). */
+  chosen?: string;
+  /** T-327 (D-86): the rows carry their mailbox label by the company page's own rule (a non-Google mailbox, or two or more mailboxes). The group page decides for itself when it asked for every label. */
+  labelled?: true;
+};
+
+/** What a caller may ask of the list loader beyond the filter and the cursor. Default (no options): exactly the company Inbox page's own read. */
+export type InboxOptions = {
+  /** T-327: tag every row with its mailbox whatever the provider (the group Inbox). Default: only by the company rule. */
+  allSources?: boolean;
+  /** T-328: a connection id from the address (shape-checked). It is used ONLY when it is one of the caller's own mail connections in this lane, as Coverage lists them; else ignored. */
+  mailbox?: string;
+};
 
 // Gmail ids are short and use letters, digits, `_` and `-`; Microsoft Graph ids (immutable ids) are longer and may carry `=`. The set is the connectors'
 // ProviderIdParamSchema (comms/schemas.ts): no `/`, `\`, `%`, `?` or `#`, so an id is always one safe path segment (it is encoded again in every URL).
@@ -43,6 +67,10 @@ const MESSAGE_ID = /^[A-Za-z0-9_=@.+:-]{1,512}$/;
 
 type SearchParams = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : undefined);
+
+const CONNECTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** T-328: a connection id as written in an address: one plain uuid string (lower-cased); repeated, malformed or anything else is undefined. Shape only: it is still looked up among the caller's own mailboxes before any use. */
+export const mailboxIdOf = (v: unknown): string | undefined => (typeof v === "string" && CONNECTION_ID.test(v) ? v.toLowerCase() : undefined);
 
 export const isMessageId = (v: unknown): v is string => typeof v === "string" && MESSAGE_ID.test(v) && v !== "." && v !== "..";
 
@@ -66,15 +94,18 @@ function rowSource(tag: SourceTag | undefined, url: unknown): RowSource | null {
   return tag && label && openLabel ? { provider: tag.provider, label, openLabel, openUrl: httpsUrl(url) } : null;
 }
 
-export function toRows(data: unknown, tags?: Record<string, SourceTag>): InboxRow[] {
+export function toRows(data: unknown, tags?: Record<string, SourceTag>, show: { source?: boolean; id?: boolean } = {}): InboxRow[] {
   if (!Array.isArray(data)) return [];
   return data.flatMap((r: Record<string, unknown>) => {
     const t = typeof r.received_at === "string" ? Date.parse(r.received_at) : Number.NaN;
     if (!isMessageId(r.message_id) || Number.isNaN(t)) return [];
-    const source = tags && typeof r.connection_id === "string" ? rowSource(tags[r.connection_id], r.source_url) : null;
+    const tag = tags && typeof r.connection_id === "string" && Object.hasOwn(tags, r.connection_id) ? tags[r.connection_id] : undefined;
+    const known = tag ? rowSource(tag, r.source_url) : null;
+    const source = show.source !== false ? known : null;
     return [
       {
         ...(source ? { source } : {}),
+        ...(show.id === true && known && typeof r.connection_id === "string" ? { connectionId: r.connection_id } : {}),
         messageId: r.message_id,
         fromName: str(r.from_name),
         fromAddress: str(r.from_address),
@@ -92,44 +123,90 @@ export function toRows(data: unknown, tags?: Record<string, SourceTag>): InboxRo
 type Db = Pick<LaneClient, "schema">;
 
 /**
- * T-260: provider and account per mail connection from Coverage (core.briefing_coverage answers only for the caller's own accounts), but only when the
- * viewer has a non-Google connection; otherwise undefined and rows carry no label. A Coverage failure also gives undefined: the rows still show, unlabelled.
- * T-276: this does not need the message ids, only whether any row came back, so the list loader STARTS it together with the list and ignores it when the list is
- * empty. It never throws (every failure is undefined), so a list that fails first leaves no unhandled rejection behind.
+ * T-260, T-327: the caller's own mail connections in a company from Coverage (core.briefing_coverage answers only for the caller's own accounts), by connection id. A Coverage failure is
+ * undefined: the rows still show, unlabelled. T-276: the list loader STARTS this together with the list. It never throws (every failure is undefined), so a list that fails first leaves no
+ * unhandled rejection behind.
  */
-async function labelTags(client: Db, laneId: string): Promise<Record<string, SourceTag> | undefined> {
+async function mailTags(client: Db, laneId: string): Promise<Record<string, SourceTag> | undefined> {
   try {
     const { data, error } = await coverageRows(client, laneId);
     if (error) return undefined;
-    const items = parseCoverageRows(data).map((c) => ({ stream: c.stream, connectionId: c.connectionId, provider: c.provider, account: c.account }));
-    return needsSourceLabels(items.map((c) => c.provider)) ? sourceTags(items, "mail") : undefined;
+    return sourceTags(parseCoverageRows(data).map((c) => ({ stream: c.stream, connectionId: c.connectionId, provider: c.provider, account: c.account })), "mail");
   } catch {
     return undefined;
   }
 }
 
-export async function loadInbox(client: Db, laneId: string, filter: InboxFilter, cursor: InboxCursor | null): Promise<InboxView> {
-  const listP = Promise.resolve(
-    client.schema("core").rpc("inbox_messages", {
-      p_lane: laneId,
-      p_filter: filter,
-      p_limit: PAGE_SIZE,
-      ...(cursor ? { p_before: cursor.before, p_before_id: cursor.id } : {}),
-    }),
-  );
-  const tagsP = labelTags(client, laneId);
-  const { data, error } = await listP;
-  if (error) throw new Error("inbox unavailable");
-  const rows = toRows(data, Array.isArray(data) && data.length > 0 ? await tagsP : undefined);
-  const last = rows[rows.length - 1];
-  return { filter, rows, next: rows.length === PAGE_SIZE && last ? { before: last.receivedAt, id: last.messageId } : null };
+/** The tags as a list for chips: known providers only, by address then id (a stable order). Empty: undefined. */
+function mailboxList(tags: Record<string, SourceTag> | undefined): MailboxTag[] | undefined {
+  if (!tags) return undefined;
+  const list = Object.entries(tags)
+    .filter(([, t]) => sourceLabel(t, "mail") !== null)
+    .map(([connectionId, t]) => ({ connectionId, provider: t.provider, account: t.account }))
+    .sort((a, b) => a.account.localeCompare(b.account) || a.connectionId.localeCompare(b.connectionId));
+  return list.length > 0 ? list : undefined;
 }
 
-export async function inboxFor(g: Pick<Guards, "requireLane">, laneId: string, params: SearchParams, load = loadInbox): Promise<InboxView> {
+/**
+ * T-327: the caller's own mailboxes in one company, with that company's own lane check first (RLS and the comms view apply: a role without mail has none). For the group page's chips of a company
+ * it does not list. Undefined when Coverage could not answer or lists none.
+ */
+export async function mailboxesFor(g: Pick<Guards, "requireLane">, laneId: string): Promise<MailboxTag[] | undefined> {
+  const { client } = await g.requireLane(laneId as Parameters<Guards["requireLane"]>[0]);
+  return mailboxList(await mailTags(client, laneId));
+}
+
+export async function loadInbox(client: Db, laneId: string, filter: InboxFilter, cursor: InboxCursor | null, opts: InboxOptions = {}): Promise<InboxView> {
+  const list = (connection: string | null) =>
+    Promise.resolve(
+      client.schema("core").rpc("inbox_messages", {
+        p_lane: laneId,
+        p_filter: filter,
+        p_limit: PAGE_SIZE,
+        ...(cursor ? { p_before: cursor.before, p_before_id: cursor.id } : {}),
+        // T-328: only when a mailbox is chosen (and proven to be the caller's own); with none the call is exactly what it was before the parameter existed.
+        ...(connection ? { p_connection: connection } : {}),
+      }),
+    );
+  let chosen: string | null = null;
+  let listP: ReturnType<typeof list>;
+  let tagsP: ReturnType<typeof mailTags>;
+  if (opts.mailbox !== undefined) {
+    // The Coverage read must answer first: the id is used only if it is one of the caller's own mail connections of THIS company.
+    tagsP = mailTags(client, laneId);
+    const tags = await tagsP;
+    chosen = tags && Object.hasOwn(tags, opts.mailbox) && sourceLabel(tags[opts.mailbox] as SourceTag, "mail") !== null ? opts.mailbox : null;
+    listP = list(chosen);
+  } else {
+    // The list and the labels are asked together (the list first), as before.
+    listP = list(null);
+    tagsP = mailTags(client, laneId);
+  }
+  const { data, error } = await listP;
+  if (error) throw new Error("inbox unavailable");
+  const tags = await tagsP;
+  const mailboxes = mailboxList(tags);
+  // D-86: this company's own Inbox names the mailbox when a mailbox is not Google's or when there are two or more; the group page asks for every label and decides itself.
+  const labelled = needsSourceLabels((mailboxes ?? []).map((m) => m.provider)) || (mailboxes?.length ?? 0) >= 2;
+  const rows = toRows(data, tags, { source: labelled || opts.allSources === true, id: opts.allSources === true });
+  const last = rows[rows.length - 1];
+  return {
+    filter,
+    rows,
+    next: rows.length === PAGE_SIZE && last ? { before: last.receivedAt, id: last.messageId } : null,
+    ...(mailboxes ? { mailboxes } : {}),
+    ...(chosen ? { chosen } : {}),
+    ...(labelled ? { labelled: true as const } : {}),
+  };
+}
+
+export async function inboxFor(g: Pick<Guards, "requireLane">, laneId: string, params: SearchParams, load = loadInbox, options: Pick<InboxOptions, "allSources"> = {}): Promise<InboxView> {
   const { client } = await g.requireLane(laneId as Parameters<Guards["requireLane"]>[0]);
   const { filter, cursor } = parseInboxQuery(params);
+  const mailbox = mailboxIdOf(one(params.mailbox));
+  const opts: InboxOptions = { ...(options.allSources ? { allSources: true } : {}), ...(mailbox ? { mailbox } : {}) };
   try {
-    return await load(client, laneId, filter, cursor);
+    return await (Object.keys(opts).length > 0 ? load(client, laneId, filter, cursor, opts) : load(client, laneId, filter, cursor));
   } catch {
     console.error("[inbox] list unavailable", { laneId });
     return { filter, rows: [], next: null, unavailable: true };

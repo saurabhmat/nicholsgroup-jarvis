@@ -213,6 +213,30 @@ describe("group pages: levels of reads per open (T-325)", () => {
     }
   });
 
+  // T-327 / T-328: pages WITH a choice (separate cases; the cases above are the pages without one and stay as pinned).
+  it("Inbox with a company chosen: still 3 levels; the chosen company reads its list, the other company reads only its mailboxes (Coverage) and its module list, never its list", async () => {
+    // (a chosen company counts only if it shows mail to this person: here its Coverage lists a mailbox)
+    t.answers["rpc:briefing_coverage"] = { data: [{ stream: "mail", account: "one@alpha.example.test", connection_id: "00000000-0000-4000-8000-0000000a0001", provider: "google", status: "active", configured: true, last_sync_at: null, error_kind: null }], error: null };
+    const { default: Page } = await import("@/app/group/inbox/page");
+    await resolve(await Page({ searchParams: sp({ company: "AA" }) }));
+    const own = (lane: string) => t.calls.filter((c) => c.lane === lane && c.name !== "lane.check");
+    expect(own("AA").map((c) => c.name).sort()).toEqual(["from:lane_config_current", "rpc:briefing_coverage", "rpc:inbox_messages"]);
+    expect(own("BB").map((c) => c.name).sort()).toEqual(["from:lane_config_current", "rpc:briefing_coverage"]);
+    expect([...own("AA"), ...own("BB")].map((c) => c.level)).toEqual([3, 3, 3, 3, 3]);
+    expect(maxLevel()).toBe(3);
+  });
+
+  it("Inbox with a mailbox chosen: ONE more level (4), only for this case: the list call waits for the company's own Coverage answer, which proves the id; the other company's list is never read", async () => {
+    const BOX = "00000000-0000-4000-8000-0000000a0001";
+    t.answers["rpc:briefing_coverage"] = { data: [{ stream: "mail", account: "one@alpha.example.test", connection_id: BOX, provider: "google", status: "active", configured: true, last_sync_at: null, error_kind: null }], error: null };
+    const { default: Page } = await import("@/app/group/inbox/page");
+    await resolve(await Page({ searchParams: sp({ company: "AA", mailbox: BOX }) }));
+    const aa = t.calls.filter((c) => c.lane === "AA" && c.name !== "lane.check");
+    expect(aa.map((c) => [c.name, c.level]).sort()).toEqual([["from:lane_config_current", 3], ["rpc:briefing_coverage", 3], ["rpc:inbox_messages", 4]]);
+    expect(t.calls.filter((c) => c.lane === "BB" && c.name === "rpc:inbox_messages")).toEqual([]);
+    expect(maxLevel()).toBe(4);
+  });
+
   it("Finance: the four figure reads and the module list start together in the company's one level", async () => {
     const { default: Page } = await import("@/app/group/finance/page");
     await resolve(await Page({ searchParams: sp() }));
