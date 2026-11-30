@@ -90,14 +90,14 @@ test("T-328: a connection id that is not the caller's own mailbox of that compan
   }
   const cases: { company: string; q: string; value: string }[] = [
     { company: "PKG", q: `company=PKG&mailbox=${FOREIGN}`, value: FOREIGN },
-    { company: "NC", q: `company=NC&mailbox=${PKG2}`, value: `company=NC&mailbox=${PKG2}` }, // a mailbox of another company (its own chips legitimately carry the id, with company=PKG)
+    { company: "NC", q: `company=NC&mailbox=${PKG2}`, value: PKG2 }, // a mailbox of ANOTHER company: with NC chosen only NC's mailbox chips are drawn, so nothing on the page may carry this id
     { company: "PKG", q: "company=PKG&mailbox=not-a-uuid", value: "not-a-uuid" },
   ];
   for (const c of cases) {
     await page.goto(`/group/inbox?${c.q}`);
     await expect(page.getByTestId("group-inbox-list")).toBeVisible({ timeout: 60_000 });
     expect(await echoes(c.value), c.q).toEqual([]);
-    for (const v of [FOREIGN, "not-a-uuid"]) expect(await page.locator("main").innerText(), c.q).not.toContain(v);
+    for (const v of [FOREIGN, "not-a-uuid", c.value]) expect(await page.locator("main").innerText(), c.q).not.toContain(v);
     for (const chip of await page.getByTestId("group-inbox-mailbox-chip").all()) await expect(chip, c.q).not.toHaveAttribute("aria-current", "page");
     const now = await state();
     expect(now.rows, c.q).toBe((baseline[c.company] as { rows: number }).rows);

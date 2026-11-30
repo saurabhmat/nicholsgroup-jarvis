@@ -30,9 +30,24 @@ export function makeSignIn(key: string): (context: BrowserContext, email: string
 }
 
 /** Opens /group and waits until every section has left its skeleton (the combined summary card and the merged lists wait for every company). */
+/**
+ * The attention list is drawn first without Reply and then replaced by the same list with Reply (T-316: its own Suspense boundary). While the replacement streams in, the document holds
+ * BOTH copies for an instant (the new one in a hidden container until React swaps it in), and a strict locator on the test id then fails. Wait until the page has finished streaming:
+ * no boundary is still pending (React marks one with `<template id="B:...">`), no streamed part is waiting to be swapped in (`<div hidden id="S:...">`), and exactly one copy is left.
+ * Checking only "one copy" is not enough: before the replacement arrives there is also exactly one (the first drawing).
+ */
+export async function attentionSettled(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => document.querySelector('template[id^="B:"]') === null && document.querySelector('div[hidden][id^="S:"]') === null && document.querySelectorAll('[data-testid="group-attention"]').length === 1,
+    undefined,
+    { timeout: 60_000 },
+  );
+}
+
 export async function openGroup(page: Page): Promise<void> {
   await page.goto("/group");
   await page.getByRole("heading", { level: 1 }).first().waitFor({ state: "attached", timeout: 60_000 });
+  await attentionSettled(page);
   await page.getByTestId("group-attention").waitFor({ state: "visible", timeout: 60_000 });
   await page.getByTestId("group-today").waitFor({ state: "visible", timeout: 60_000 });
   await page.waitForFunction(() => document.querySelectorAll("[data-testid=group-home-grid] [class*=animate-pulse]").length === 0, undefined, { timeout: 60_000 });

@@ -7,7 +7,7 @@
 // components/group-home-*.test.tsx), 19, 20 (lib/group-home.test.ts, tests/group-structure.test.ts), 22 (components/company-home-snapshots.test.tsx).
 import { expect, test, type Page } from "@playwright/test";
 import { sql } from "../scripts/e2e-sql.mjs";
-import { ADMIN, OWNER, VIEWER, makeSignIn, openGroup } from "./group-session";
+import { ADMIN, attentionSettled, makeSignIn, openGroup, OWNER, VIEWER } from "./group-session";
 
 const GROUP_ON = process.env.E2E_GROUP_VIEW === "1";
 const signInAs = makeSignIn(process.env.E2E_SUPABASE_PUBLISHABLE_KEY ?? ""); // the key is set by scripts/e2e-reset.mjs from the local stack
@@ -266,6 +266,7 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
       sql("insert into core.memberships (user_id, lane_id, role) select id, 'NC', 'owner' from auth.users where email = 'owner@example.test' on conflict do nothing;");
     }
     await page.goto("/group");
+    await attentionSettled(page);
     await expect(page.getByTestId("group-attention")).toBeVisible({ timeout: 30_000 });
   });
 
