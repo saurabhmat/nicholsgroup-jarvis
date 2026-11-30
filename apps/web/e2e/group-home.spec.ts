@@ -301,7 +301,14 @@ test.describe("phone layout at 375 px", () => {
     // all five attention rows on a phone
     await expect(page.getByTestId("attention-item")).toHaveCount(5);
     // the combined card is not folded; each "More from {Company}" is (a native details, closed)
-    for (const d of await page.getByTestId("group-summary-more").all()) expect(await d.evaluate((e) => (e as HTMLDetailsElement).open)).toBe(false);
+    // the fixture gives Pub K Group three lines: two show, the third is under its "More", and Nichols Capital (one line) has none
+    const more = page.getByTestId("group-summary-more");
+    await expect(more).toHaveCount(1);
+    expect(await more.evaluate((e) => (e as HTMLDetailsElement).open)).toBe(false);
+    await expect(more.locator("summary")).toHaveText("More from Pub K Group");
+    await expect(page.getByText("Fixture third line for Pub K Group.")).toBeHidden();
+    await more.locator("summary").click();
+    await expect(page.getByText("Fixture third line for Pub K Group.")).toBeVisible();
   });
 });
 

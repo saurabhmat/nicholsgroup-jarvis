@@ -32,6 +32,21 @@ describe("mergeSummaries priorities", () => {
     expect(m.priorities[0]).toMatchObject({ text: "Confirm  the Renewal", companies: [AA, BB] });
     expect(m.priorities[1]?.companies).toEqual([BB]);
   });
+  it("a row that stands for two companies shows no reason (no company's chip next to another company's wording); a row of one company keeps its own", () => {
+    const m = mergeSummaries([lane(AA, saved([], ["Confirm the renewal", "a2"])), lane(BB, saved([], ["confirm the renewal", "b2"]))], NOW, TZ);
+    expect(m.priorities.map((p) => [p.key, p.reason, p.companies.map((c) => c.laneId).join("+")])).toEqual([
+      ["AA:p1", null, "AA+BB"],
+      ["AA:p2", "why a2", "AA"],
+      ["BB:p2", "why b2", "BB"],
+    ]);
+    // the same text twice inside ONE company is one row of that company and keeps its reason
+    const one = mergeSummaries([lane(AA, saved([], ["x", "X"]))], NOW, TZ);
+    expect(one.priorities.map((p) => [p.key, p.reason])).toEqual([["AA:p1", "why x"]]);
+  });
+  it("ranks 1 to 3 of each company are considered: a duplicate inside a company does not bring in its fourth", () => {
+    const m = mergeSummaries([lane(AA, saved([], ["x", "X", "y", "z"])), lane(BB, saved([], ["x"]))], NOW, TZ);
+    expect(m.priorities.map((p) => p.text)).toEqual(["x", "y"]);
+  });
   it("a priority with a masked placeholder is dropped", () => {
     const m = mergeSummaries([lane(AA, saved([], ["Pay [amount] now", "Call the bank"]))], NOW, TZ);
     expect(m.priorities.map((p) => p.text)).toEqual(["Call the bank"]);
@@ -55,7 +70,21 @@ describe("mergeSummaries lines and status", () => {
     expect(s?.summaryAt).toBe("Summary at 7:00 AM");
     expect(s?.partial).toBe(true);
     expect(s?.failedLine).toMatch(/^A newer attempt at .* could not be prepared/);
-    if (s?.staleLine) expect(s.staleLine.startsWith("Alpha Co: ")).toBe(true);
+    expect(s?.staleLine).toMatch(/^Alpha Co: Mail was last synced 3 days/); // the company's own line, named by the company
+  });
+  it("the stale line: a summary prepared more than a day ago says so, named by its company; a fresh one has none", () => {
+    const old = mergeSummaries([lane(AA, saved(["x."], [], { preparedAt: "2026-11-10T12:00:00Z" })), lane(BB, saved(["y."], []))], NOW, TZ);
+    expect(old.parts[0]?.status.staleLine).toMatch(/^Alpha Co: This summary was prepared .*out of date\.$/);
+    expect(old.parts[1]?.status.staleLine).toBeNull();
+    expect(JSON.stringify(old.parts[0]?.status)).not.toMatch(/Beta/);
+  });
+  it("a line that is several sentences stays one unit (lines are the unit, as on company Home); a summary with no surviving line still gives its part", () => {
+    const m = mergeSummaries([lane(AA, saved(["One. Two. Three.", "Four."], [])), lane(BB, saved(["[amount] only."], []))], NOW, TZ);
+    expect(m.parts[0]?.lines.map((l) => l.text)).toEqual(["One. Two. Three.", "Four."]);
+    expect(m.parts[0]?.more).toEqual([]);
+    expect(m.parts[1]).toMatchObject({ company: BB, lines: [], more: [] });
+    expect(m.parts[1]?.status.summaryAt).toBe("Summary at 7:00 AM");
+    expect(m.across.map((c) => c.laneId)).toEqual(["AA", "BB"]);
   });
   it("companies without text come after, in group order, each with its state", () => {
     const m = mergeSummaries([lane(AA, null), lane(BB, saved(["b."], ["b1"])), lane(CC, saved(["x"], []) && { ...saved([], []), status: "failed" }), lane({ laneId: "DD", laneName: "Delta Co" }, null, "failed_read")], NOW, TZ);
@@ -85,6 +114,18 @@ describe("summaryLanesOf: who is included", () => {
     expect(lanes.map((l) => `${l.laneId}:${l.state}`)).toEqual(["AA:ok", "EE:failed_read"]);
     const m = mergeSummaries(lanes, NOW, TZ);
     expect(JSON.stringify(m)).not.toMatch(/Beta|BB|Gamma|Delta/);
+  });
+  it("a mail part outage is that company's 'could not be loaded'; a whole-read failure of a company that does not show mail is absent; a company that hides Mail is absent", () => {
+    const rs: LaneResult<BriefingRead>[] = [
+      ok(AA, read({ mail: { access: false, unavailable: true } })), // the person holds the view and the mail part failed
+      { ...BB, state: "unavailable", shown: { mail: false, calendar: true } }, // the whole read failed and the company shows no mail
+      ok(CC, read({ mailShown: false })), // the company hides Mail
+    ];
+    const lanes = summaryLanesOf(rs);
+    expect(lanes.map((l) => `${l.laneId}:${l.state}`)).toEqual(["AA:failed_read"]);
+    const m = mergeSummaries(lanes, NOW, TZ);
+    expect(m.without).toEqual([{ company: AA, kind: "unreadable" }]);
+    expect(JSON.stringify(m)).not.toMatch(/Beta|BB|Gamma|CC/);
   });
 });
 

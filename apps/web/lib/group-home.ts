@@ -119,7 +119,7 @@ export async function groupFirstName(group: LoadedGroup): Promise<string | undef
   return groupFirstNameWith(group, realDeps);
 }
 
-/** What one company's mail, calendar and saved summary reads gave (read ONCE per company; the attention list, Today, Next 7 days and the summaries all use it). */
+/** What one company's mail, calendar and saved summary reads gave (read ONCE per company; the attention list, Today, Next 7 days and the combined summary card all use it). */
 export type BriefingRead = {
   /** The company's own briefing view: its mail, calendar, coverage and config, for the caller's own accounts in that company. */
   brief: BriefingView;

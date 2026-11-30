@@ -245,10 +245,10 @@ export function summaryLanesOf(results: readonly LaneResult<BriefingRead>[]): Su
 }
 
 export const SUMMARY_PRIORITIES_MAX = 5;
-const PRIORITIES_PER_COMPANY = 3;
-const LINES_SHOWN = 2;
+const PRIORITIES_PER_COMPANY = 3; // ranks 1 to 3 of each company are considered (spec 5.3); a duplicate or a dropped item does not bring in a fourth
+const LINES_SHOWN = 2; // saved lines, the unit company Home uses too (the model writes one sentence per line); lines are never re-split into sentences
 
-export type MergedPriority = { key: string; text: string; reason: string | null; /** The first company is the one whose text is drawn; more than one only for equal texts. */ companies: Company[] };
+export type MergedPriority = { key: string; text: string; /** One company's reason; null on a row that stands for more than one company. */ reason: string | null; /** The first company is the one whose text is drawn; more than one only for equal texts. */ companies: Company[] };
 export type MergedLine = { key: string; text: string };
 export type CompanyStatus = {
   /** "Summary at {time}" (never for a failed summary). */
@@ -298,7 +298,10 @@ export function mergeSummaries(lanes: readonly SummaryLane[], now: Date, tz: str
       const company = companies[i] as Company;
       const twin = priorities.find((x) => sameText(x.text) === sameText(p.text));
       if (twin) {
-        if (!twin.companies.some((c) => c.laneId === company.laneId)) twin.companies.push(company);
+        if (!twin.companies.some((c) => c.laneId === company.laneId)) {
+          twin.companies.push(company);
+          twin.reason = null; // the reason is ONE company's wording: a row that stands for two companies shows none, so no company's chip sits next to another company's reason
+        }
         return;
       }
       if (priorities.length >= SUMMARY_PRIORITIES_MAX) return;

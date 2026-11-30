@@ -50,6 +50,21 @@ describe("GroupCombinedSummary", () => {
     expect(screen.queryByTestId("BB:p1")).toBeNull();
     expect(within(screen.getByTestId("AA:p1")).getAllByTestId("company-chip").map((c) => c.textContent)).toEqual(["Alpha Co", "Beta Co"]);
   });
+  it("a priority both companies have shows no reason beside the two chips; a priority of one company shows its own", async () => {
+    await draw(ok(AA, read(saved(["Alpha one."], ["Renew lease", "Call bank"]))), ok(BB, read(saved(["Beta one."], ["renew  LEASE"]))));
+    const both = screen.getByTestId("AA:p1");
+    expect(within(both).getAllByTestId("company-chip").map((c) => c.textContent)).toEqual(["Alpha Co", "Beta Co"]);
+    expect(both.textContent).not.toContain("Due Friday");
+    expect(screen.getByTestId("AA:p2").textContent).toContain("Due Friday");
+  });
+  it("status of a company's part: the summary time, the Partial badge and its own stale line, inside that company's part only", async () => {
+    await draw(ok(AA, read(saved(["Alpha one."], [], { status: "partial", preparedAt: "2026-11-10T12:00:00Z" }))), ok(BB, read(saved(["Beta one."], []))));
+    const [a, b] = screen.getAllByTestId("group-summary-part");
+    expect(within(a as HTMLElement).getByTestId("group-summary-status").textContent).toMatch(/^Summary at .*Partial$/);
+    expect(within(a as HTMLElement).getByTestId("stale-data-line").textContent).toMatch(/^Alpha Co: This summary was prepared /);
+    expect(within(b as HTMLElement).queryByTestId("stale-data-line")).toBeNull();
+    expect(within(b as HTMLElement).getByTestId("group-summary-status").textContent).not.toContain("Partial");
+  });
   it("no summary yet for one company: the other's part, and 'No summary yet for {Company}.' with its Home link", async () => {
     await draw(ok(AA, read(saved(["Alpha one."], []))), ok(BB, read(null)));
     expect(screen.getByText("No summary yet for Beta Co.")).toBeTruthy();
