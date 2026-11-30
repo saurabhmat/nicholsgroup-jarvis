@@ -531,7 +531,7 @@ export function makeUpOf(rows: readonly MergedInboxRow[], lanes: readonly MakeUp
   const parts = [...known.entries()]
     .map(([connectionId, m]) => ({ connectionId, account: m.account, company: m.company, count: counts.get(connectionId) ?? 0, place: m.place }))
     .sort((a, b) => b.count - a.count || a.place - b.place || a.account.localeCompare(b.account) || a.connectionId.localeCompare(b.connectionId))
-    .map(({ place: _place, ...p }) => p);
+    .map(({ connectionId, account, company, count }) => ({ connectionId, account, company, count }));
   return { shown: rows.length, mailboxes: known.size, parts };
 }
 

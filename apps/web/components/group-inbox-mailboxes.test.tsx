@@ -37,7 +37,6 @@ function world(w: World) {
         const only = typeof args.p_connection === "string" ? args.p_connection : null;
         const rows = [...(w.mail[lane] ?? [])]
           .filter((m) => only === null || m.conn === only)
-          .filter((m) => (args.p_filter === "unread" ? false : true))
           .sort((a, b) => b.minute - a.minute)
           .map((m) => ({ message_id: m.id, connection_id: m.conn, thread_id: `t-${m.id}`, from_name: `Sender ${m.id}`, from_address: `${m.id}@example.test`, subject: `Subject ${m.id}`, received_at: at(m.minute), is_read: true, is_important: false, is_starred: false, has_attachments: false, source_url: null }));
         return Promise.resolve({ data: rows, error: null });
