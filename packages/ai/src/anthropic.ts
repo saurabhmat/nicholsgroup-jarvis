@@ -194,6 +194,15 @@ function typeArraysToAnyOf(node: unknown): unknown {
  */
 export function buildParams(req: LLMRequest, model: string, resume?: InternalBlock[]): Params {
   if (typeof req.laneId !== "string" || !LANE_ID.test(req.laneId)) throw new LLMProviderError("invalid_request");
+  if (req.alsoLaneIds !== undefined) {
+    // T-321: every extra lane gets the same check as `laneId`; a duplicate (also of `laneId`) is refused.
+    if (!Array.isArray(req.alsoLaneIds)) throw new LLMProviderError("invalid_request");
+    const seen = new Set<string>([req.laneId]);
+    for (const id of req.alsoLaneIds as unknown[]) {
+      if (typeof id !== "string" || !LANE_ID.test(id) || seen.has(id)) throw new LLMProviderError("invalid_request");
+      seen.add(id);
+    }
+  }
   if (!Number.isInteger(req.maxTokens) || req.maxTokens < 1 || req.maxTokens > MAX_TOKENS_CEILING) {
     throw new LLMProviderError("invalid_request");
   }
@@ -439,6 +448,7 @@ export function createAnthropicProvider(opts: AnthropicProviderOptions): LLMProv
       const log = (p: Partial<LLMCallLog>) =>
         logger({
           laneId: req.laneId,
+          laneIds: [req.laneId, ...(req.alsoLaneIds ?? [])],
           model,
           tier: req.tier,
           outcome: "ok",

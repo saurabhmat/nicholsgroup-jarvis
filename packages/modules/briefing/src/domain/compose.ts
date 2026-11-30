@@ -7,7 +7,7 @@ import { BUSINESS_TZ, formatDayIn, formatTimeIn, localDate } from "./time";
 
 export const AWAITING = "Awaiting your input";
 /** URLs, bare domains with a path, and email addresses (T-231d security review M2). */
-const LINK_OR_ADDRESS = /\bhttps?:\/\/[^\s<>"]+|\bwww\.[^\s<>"]+|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+export const LINK_OR_ADDRESS = /\bhttps?:\/\/[^\s<>"]+|\bwww\.[^\s<>"]+|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 
 export type BriefRef = {
   /** "r1", "r2", ... given to the model. */

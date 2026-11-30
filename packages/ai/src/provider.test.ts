@@ -171,9 +171,9 @@ describe("anthropic provider", () => {
       .catch(() => undefined);
     expect(logs).toHaveLength(2);
     expect(Object.keys(logs[0] ?? {}).sort()).toEqual(
-      ["errorCode", "laneId", "latencyMs", "model", "outcome", "requestId", "stopReason", "tier", "usage"],
+      ["errorCode", "laneId", "laneIds", "latencyMs", "model", "outcome", "requestId", "stopReason", "tier", "usage"],
     );
-    expect(logs[0]).toMatchObject({ laneId: "PKG", stopReason: "end_turn", requestId: "req_1", outcome: "ok" });
+    expect(logs[0]).toMatchObject({ laneId: "PKG", laneIds: ["PKG"], stopReason: "end_turn", requestId: "req_1", outcome: "ok" });
     expect(logs[1]).toMatchObject({ outcome: "error", errorCode: "rate_limited" });
     const all = JSON.stringify(logs);
     for (const s of ["SECRET", "sk-ant"]) expect(all).not.toContain(s);

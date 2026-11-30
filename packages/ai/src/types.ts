@@ -69,6 +69,11 @@ export type LLMOutputSchema = { name: string; schema: Record<string, unknown> };
 
 export type LLMRequest = {
   laneId: LaneId;
+  /**
+   * Further lanes the call covers (a combined summary across companies). Each is validated like `laneId`; a bad code or a
+   * duplicate (also of `laneId`) refuses the call before anything is sent. The call log lists every lane.
+   */
+  alsoLaneIds?: LaneId[];
   tier: ModelTier;
   system?: string | LLMSystemBlock[];
   /** The last message must be a user message (no assistant prefill). */
@@ -141,6 +146,8 @@ export type LLMErrorCode =
  */
 export type LLMCallLog = {
   laneId: LaneId;
+  /** Every lane of the call, `laneId` first (just `[laneId]` for a single-lane call). Codes only. */
+  laneIds: LaneId[];
   model: string;
   tier: ModelTier;
   outcome: "ok" | "error";
