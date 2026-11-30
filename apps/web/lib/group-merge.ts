@@ -362,7 +362,7 @@ export type CalendarMerged = {
 /**
  * The companies' calendars as one: events of every connected company (each already capped at EVENT_CAP and de-duplicated inside its company by `calendarFor`), the same invitation seen in two
  * companies drawn once with both companies (`collapseInvitations`, the rule of Home's Today), sorted by start, then the company's place in the group, then the key. The legend is grouped by
- * company and every account gets its own colour across the group. A company that is not connected or could not be read is a notice; a company whose role has no calendar (`no_access`) is silent, as a hidden one (spec 13.2 test 2). Pure: no I/O, no clock, no sum.
+ * company and every account gets its own colour across the group (colours are distinct for up to 6 accounts and then repeat, as on the company page). A company that is not connected or could not be read is a notice; a company whose role has no calendar (`no_access`) is silent, as a hidden one (spec 13.2 test 2). Pure: no I/O, no clock, no sum.
  */
 export function mergeCalendars(lanes: readonly CalendarDataLane[]): CalendarMerged {
   const connected = lanes.flatMap((l) => (l.data.state === "connected" ? [{ laneId: l.laneId, laneName: l.laneName, events: l.data.events.map((e) => ({ ...e, key: `${l.laneId}:${e.key}` })), accounts: l.data.accounts, truncated: l.data.truncated }] : []));

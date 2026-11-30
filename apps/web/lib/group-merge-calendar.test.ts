@@ -68,6 +68,18 @@ describe("mergeCalendars (T-312)", () => {
     expect(m.notices.map((x) => [x.laneId, x.kind])).toEqual([["AA", "not_connected"], ["CC", "unavailable"]]);
   });
 
+  it("F5: what the cast in same() relies on: two events that differ in title, start, end or meeting link are not the same invitation (two rows); identical in those four are one, whatever else differs", () => {
+    const base = { meetingUrl: "https://meet.example.test/x" };
+    const a = ev("ca", "Board", T(14), base);
+    const rows = (b: CalendarEvent) => mergeCalendars([lane(AA, connected([acct("ca", "a@x.example.test")], [a])), lane(BB, connected([acct("cb", "b@x.example.test")], [b]))]).events.length;
+    expect(rows(ev("cb", "Board", T(14), base))).toBe(1);
+    expect(rows(ev("cb", "Board", T(14), { ...base, location: "elsewhere", organizer: "x", tentative: true, calendarUrl: "https://calendar.example.test/b" }))).toBe(1);
+    expect(rows(ev("cb", "Board 2", T(14), base))).toBe(2);
+    expect(rows(ev("cb", "Board", T(15), base))).toBe(2);
+    expect(rows(ev("cb", "Board", T(14), { ...base, endAt: new Date(Date.parse(T(14)) + 7_200_000).toISOString() }))).toBe(2);
+    expect(rows(ev("cb", "Board", T(14), { meetingUrl: "https://meet.example.test/y" }))).toBe(2);
+  });
+
   it("one company failing does not change the other's events (per-company failure)", () => {
     const b = connected([acct("cb", "b")], [ev("cb", "Beta meeting", T(10))]);
     const withFail = mergeCalendars([lane(AA, { state: "unavailable" }), lane(BB, b)]);
