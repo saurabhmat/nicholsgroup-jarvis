@@ -68,12 +68,13 @@ begin
       perform pg_temp.seed('brain.import_candidates', lane, jsonb_build_object('user_id', uid, 'created_at', now()), n);
       perform pg_temp.seed('brain.import_candidates', lane, jsonb_build_object('user_id', uid, 'created_at', now() - interval '48 hours'), n + 100);
       perform pg_temp.seed('brief.briefings', lane, jsonb_build_object('owner_user_id', uid), n);
+      perform pg_temp.seed('brief.combined_summaries', lane, jsonb_build_object('owner_user_id', uid, 'lanes', '{APK,PKG}', 'source_briefing_ids', '{}', 'status', 'ready', 'content', '{}', 'expires_at', now() + interval '1 hour'), n);
       perform pg_temp.seed('brief.briefing_runs', lane, jsonb_build_object('owner_user_id', uid, 'status', 'running', 'kind', 'manual', 'finished_at', null), n);
     end loop;
     -- lane-wide tables: one row per lane (two for variety)
     for s in select name from subject where has_lane and kind <> 'v' and name not in ('core.lanes','core.users','core.memberships','core.connections','comms.message_index','cal.event_index','comms.teams_chat_reads','comms.teams_activity',
          'act.proposed_actions','act.status_history','act.execution_claims','brain.documents','brain.document_versions','brain.imports','brain.section_completions','brain.import_candidates',
-         'brief.briefings','brief.briefing_runs','core.lane_config_current','core.lane_policies','core.lane_config') loop
+         'brief.briefings','brief.briefing_runs','brief.combined_summaries','core.lane_config_current','core.lane_policies','core.lane_config') loop
       n := n + 1;
       perform pg_temp.seed(s.name, lane, '{}', n);
     end loop;

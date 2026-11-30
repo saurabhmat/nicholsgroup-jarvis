@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReplyContext } from "@/lib/reply-client";
 import { aiDrafts, clearAllDrafts, debounced, draftNamespace, replyDrafts } from "@/lib/reply-draft-store";
+import { HomeScope } from "./home-scope";
 import { ReplyAction, type ReplyTarget } from "./reply-action";
 import { STALE_NOTE } from "@/lib/client-constants";
 
@@ -295,7 +296,11 @@ describe("Send", () => {
     const calls = fakeServer({
       reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: { id: PID, hash: HASH, expiresAt: "2026-11-14T12:00:00Z", to: ["dana@sender.example.test"], cc: [], bcc: [], bodyText: "Typed before the code", origin: "owner", derivedFromRetrieved: true, rationale: null } }) }),
     });
-    render(<ReplyAction target={target} canReply />);
+    render(
+      <HomeScope laneId="PKG" userId="u1">
+        <ReplyAction target={target} canReply />
+      </HomeScope>,
+    ); // company Home always draws the control inside its scope, and only there does the address reopen a drawer
     await ready();
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(field("reply-body").value).toBe("Typed before the code");
@@ -307,8 +312,35 @@ describe("Send", () => {
   it("does not reopen for another message's ?reply=", async () => {
     window.history.replaceState(null, "", "/PKG?reply=other");
     sendable();
-    render(<ReplyAction target={target} canReply />);
+    render(
+      <HomeScope laneId="PKG" userId="u1">
+        <ReplyAction target={target} canReply />
+      </HomeScope>,
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("?reply= opens a drawer only on the Home of the row's own company: not outside a Home scope (the group Home), and not on another company's Home; nothing is requested", async () => {
+    const calls = sendable();
+    window.history.replaceState(null, "", "/group?reply=m1");
+    render(<ReplyAction target={target} canReply drawerTitle="Reply from exec@alpha.example.test in Alpha Co" />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(window.location.search).toBe("?reply=m1"); // not consumed: this page does not read it
+    cleanup();
+    window.history.replaceState(null, "", "/BB?reply=m1");
+    render(
+      <HomeScope laneId="BB" userId="u1">
+        <ReplyAction target={target} canReply />
+      </HomeScope>,
+    );
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls).toEqual([]);
+    // the person's own click still opens it
+    fireEvent.click(screen.getByTestId("attention-reply"));
+    await ready();
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
   it("an edit is autosaved per lane + user + message, 500 ms after the last keystroke", async () => {
@@ -968,5 +1000,38 @@ describe("the redesigned drawer (T-237 part E)", () => {
     fireEvent.change(field("reply-body"), { target: { value: "x" } });
     await new Promise((r) => setTimeout(r, 700));
     expect(screen.queryByTestId("reply-autosave")).toBeNull();
+  });
+});
+
+// T-316: the same control on the group Home: a heading that names the mailbox and the company, and every request going to the company route of the row's OWN lane with the message id and nothing else.
+describe("on the group Home (T-316): the row's own company", () => {
+  const groupTarget: ReplyTarget = { laneId: "AA", connectionId: "c-a", messageId: "m1", threadKey: "t-1", proposalId: null };
+  it("the heading is the given title (company Home's stays 'Reply'); a save is ONE request to /api/lanes/AA/approvals with the message id; the saved link goes to that company's Approvals; the draft key carries the lane", async () => {
+    const urls: string[] = [];
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: { body: string }) => {
+        urls.push(url);
+        const body = JSON.parse(init.body) as Record<string, unknown>;
+        bodies.push(body);
+        const data = body.action === "reply_context" ? ok({ context: baseContext({ aiAllowed: false, send: { enabled: false, message: NOT_ENABLED, settingsHref: null } }) }).data : ok({ id: PID, hash: HASH, unchanged: false }).data;
+        return { status: 200, json: async () => data } as Response;
+      }),
+    );
+    render(<ReplyAction target={groupTarget} canReply drawerTitle="Reply from exec@alpha.example.test in Alpha Co" />);
+    expect(urls).toEqual([]); // nothing is requested before the click
+    fireEvent.click(screen.getByTestId("attention-reply"));
+    await ready();
+    expect(document.getElementById(screen.getByRole("dialog").getAttribute("aria-labelledby") ?? "")?.textContent).toBe("Reply from exec@alpha.example.test in Alpha Co");
+    fireEvent.change(field("reply-body"), { target: { value: "Hello Dana" } });
+    fireEvent.click(screen.getByTestId("reply-save"));
+    const saved = await screen.findByTestId("reply-saved");
+    expect(saved.querySelector("a")?.getAttribute("href")).toBe(`/AA/approvals#action-${PID}`);
+    expect(urls.every((u) => u === "/api/lanes/AA/approvals")).toBe(true);
+    expect(bodies.map((b) => b.action)).toEqual(["reply_context", "propose_reply"]);
+    expect(bodies[1]).toEqual({ action: "propose_reply", messageId: "m1", to: ["dana@sender.example.test"], cc: [], bodyText: "Hello Dana" });
+    expect(JSON.stringify(bodies)).not.toMatch(/c-a|connectionId|laneId|BB/);
+    expect(replyDrafts.read("BB", "u1", "m1")).toBeNull();
   });
 });

@@ -22,6 +22,9 @@ test.beforeAll(() => sql("update core.lanes set enabled = true where code = 'NC'
 const isDesktop = () => test.info().project.name === "desktop";
 const onlyDesktop = () => test.skip(!isDesktop(), "content checks run once, on the desktop project");
 
+/** A check in the LOCAL database: runs a `select count(*)` and fails the test (the psql call throws) when the count is not `want`. */
+const sqlCheck = (query: string, want: number) => sql(`do $$ begin if (${query}) <> ${String(want)} then raise exception 'expected ${String(want)} from: ${query.replace(/'/g, "''")}'; end if; end $$;`);
+
 /** Visible text of an element (innerText: what a person reads). */
 const textOf = (page: Page, testid: string) => page.getByTestId(testid).innerText();
 
@@ -129,10 +132,84 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
     await expect(card.getByRole("link", { name: /Full summary on Pub K Group Home/ })).toHaveAttribute("href", "/PKG");
     await expect(page.getByRole("button", { name: /regenerate|run now|prepare|refresh summary|ask jarvis/i })).toHaveCount(0);
     expect(seen.length).toBeGreaterThan(5);
-    expect(seen.filter((r) => r.method !== "GET" && r.method !== "HEAD"), "no POST (no server action) from /group").toEqual([]);
+    // T-316: loading the page (and waiting) sends nothing that writes: the only POST a group page can lead to is a reply request after the person clicked Reply (test 22 below).
+    expect(seen.filter((r) => r.method !== "GET" && r.method !== "HEAD"), "no POST (no server action) on load of /group").toEqual([]);
     expect(seen.filter((r) => "next-action" in r.headers), "no request carries a Next-Action header").toEqual([]);
     expect(seen.filter((r) => /briefing|anthropic|openai|api\.anthropic|generativelanguage/i.test(r.url)), "no briefing action or model host").toEqual([]);
     for (const r of seen.filter((x) => /^https?:/.test(x.url))) expect(new URL(r.url).hostname, r.url).toBe("127.0.0.1"); // every request goes to the local server (no model or other external host)
+  });
+
+  // ---- T-316 (Reply on a row, in the row's own company). Local fixture: PKG's policy (seed) allows an email write, NC's (seed default) allows none, and the owner owns the mailbox in both; so the owner sees Reply on
+  // PKG rows and on no NC row. To make that independent of the seed, this describe sets both policies itself and puts them back in afterAll (synthetic data, LOCAL database only).
+  test.describe("T-316: Reply on a row", () => {
+    test.beforeAll(() => sql("update core.lane_policies set write_actions_allowed = '{}' where lane_id = 'NC'; update core.lane_policies set write_actions_allowed = array['email_draft','email_send','calendar','monday','notion']::text[] where lane_id = 'PKG';"));
+    test.afterAll(() => sql("update core.lane_policies set write_actions_allowed = '{}' where lane_id = 'NC'; update core.lane_policies set write_actions_allowed = array['email_draft','email_send','calendar','monday','notion']::text[] where lane_id = 'PKG';")); // the seed's own values (supabase/core/supabase/seed.sql)
+
+    test("22: Reply shows on the rows of the company that allows it (PKG) and on no row of the one that does not (NC), with nothing that says why", async ({ page }) => {
+      await openGroup(page);
+      const rows = page.getByTestId("attention-item");
+      await expect(rows).toHaveCount(5);
+      for (const row of await rows.all()) {
+        const lane = await row.getAttribute("data-lane");
+        await expect(row.getByTestId("attention-reply"), String(lane)).toHaveCount(lane === "PKG" ? 1 : 0);
+        if (lane === "NC") await expect(row).not.toContainText(/reply/i);
+      }
+    });
+
+    // What the LOCAL stack can show: the fixture's mailbox is a synthetic connection with no Google account behind it, so the server refuses to prepare a proposal for it
+    // ("An email can only be sent from the connected mailbox", 400). The test therefore proves the path, not a created proposal: the drawer opens for the row's own company, every
+    // request goes to that company's route with the message id and nothing else, the server decides, and no proposal appears in ANY company. A created proposal is covered with a fake
+    // server in components/reply-drawer.test.tsx and lib/reply-route-lanes.test.ts; a real one needs a real connected mailbox (the PR note says how to check it by hand).
+    test("22: Reply opens the drawer titled with the mailbox and the company; only that company's route is called, only after the click; the server decides, and nothing is created in the other company or sent", async ({ page }) => {
+      const seen: { method: string; url: string; body: string | null }[] = [];
+      const answers: { url: string; status: number; action: string | undefined }[] = [];
+      page.on("request", (r) => seen.push({ method: r.method(), url: r.url(), body: r.postData() }));
+      page.on("response", (r) => {
+        if (r.request().method() === "POST") answers.push({ url: r.url(), status: r.status(), action: (JSON.parse(r.request().postData() ?? "{}") as { action?: string }).action });
+      });
+      await openGroup(page);
+      await page.waitForTimeout(3_000);
+      expect(seen.filter((r) => r.method !== "GET" && r.method !== "HEAD"), "no POST before the click").toEqual([]);
+      sqlCheck("select count(*) from act.proposed_actions where id <> '00000000-0000-4000-8000-0000003110d1'", 0);
+      const row = page.getByTestId("attention-item").filter({ hasText: "Fixture PKG 1" });
+      await row.getByTestId("attention-reply").click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByRole("heading", { level: 2 })).toHaveText("Reply from ops@example.test in Pub K Group");
+      await expect(page.getByTestId("sends-as")).toContainText("ops@example.test");
+      await expect(dialog.getByRole("link", { name: "Full thread" })).toHaveAttribute("href", "/PKG/inbox/g311-pkg1");
+      await page.getByTestId("reply-body").fill("Synthetic reply text.");
+      await page.getByTestId("reply-save").click();
+      await expect.poll(() => answers.filter((a) => a.action === "propose_reply").length).toBe(1);
+      const writes = seen.filter((r) => r.method !== "GET" && r.method !== "HEAD");
+      for (const w of writes) {
+        expect(w.method).toBe("POST");
+        expect(new URL(w.url).pathname, w.url).toBe("/api/lanes/PKG/approvals"); // the row's own company, never NC
+        expect(["reply_context", "draft_reply", "propose_reply"], String(w.body)).toContain((JSON.parse(w.body ?? "{}") as { action?: string }).action);
+      }
+      expect(writes.filter((w) => (JSON.parse(w.body ?? "{}") as { action?: string }).action === "propose_reply")).toHaveLength(1);
+      expect(JSON.parse(writes.find((w) => (JSON.parse(w.body ?? "{}") as { action?: string }).action === "propose_reply")?.body ?? "{}")).toMatchObject({ action: "propose_reply", messageId: "g311-pkg1", bodyText: "Synthetic reply text." });
+      expect(JSON.stringify(writes.map((w) => w.body))).not.toMatch(/approve|connectionId|laneId|g311-nc/);
+      // the server's answer for the synthetic mailbox: refused, with the fixed sentence (never a silent success)
+      expect(answers.find((a) => a.action === "propose_reply")?.status).toBe(400);
+      await expect(dialog.getByRole("alert")).toHaveText("An email can only be sent from the connected mailbox.");
+      // nothing was created anywhere (the fixture's own proposal is the only row), and nothing is approved, executing or executed
+      sqlCheck("select count(*) from act.proposed_actions where id <> '00000000-0000-4000-8000-0000003110d1'", 0);
+      sqlCheck("select count(*) from act.proposed_actions where lane_id = 'NC'", 0);
+      sqlCheck("select count(*) from act.proposed_actions where status::text in ('executing','executed','verified','approved')", 0);
+    });
+
+    test("22: an address with ?reply={message id} opens no drawer on the group page and requests nothing (a link cannot start a message read)", async ({ page }) => {
+      const posts: string[] = [];
+      page.on("request", (r) => {
+        if (r.method() !== "GET" && r.method() !== "HEAD") posts.push(`${r.method()} ${r.url()}`);
+      });
+      await page.goto("/group?reply=g311-pkg1");
+      await expect(page.getByTestId("attention-item").first()).toBeVisible();
+      await expect(page.getByTestId("attention-item").filter({ hasText: "Fixture PKG 1" }).getByTestId("attention-reply")).toBeVisible(); // the control is there; it waits for a click
+      await page.waitForTimeout(3_000);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(posts).toEqual([]);
+    });
   });
 
   // ---- 16 test 14

@@ -36,6 +36,7 @@ create temp table custom_policy_ok (name text primary key, why text not null) on
 insert into custom_policy_ok values
   ('brief.briefings', 'standard expression (briefing view) AND owner_user_id = auth.uid(): a prepared briefing is its owner''s alone (T-231c)'),
   ('brief.briefing_runs', 'standard expression (briefing view) AND owner_user_id = auth.uid(): a run claim is its owner''s alone; written only by definer functions (T-235)'),
+  ('brief.combined_summaries', 'AAL2 + own row + own_mail in the row''s lane AND in EVERY listed lane (lanes <@ the caller''s own_mail lanes) + unexpired: a combined paragraph is its author''s alone; written only by core.combined_summary_save_own and service_role through the guard trigger (T-320)'),
   ('core.memberships', 'own rows, plus lanes with the memberships view'),
   ('core.users', 'own row, plus members of lanes with the memberships view'),
   ('core.lanes', 'standard expression on code (the lane id) instead of lane_id'),
@@ -168,6 +169,12 @@ insert into security_definer_ok values
   ('brief.briefing_claim', 'briefing run gates: stale (3 h), one running per lane, 6 per lane and New York day, Regenerate once per 30 min, 10 min pause; no API role may execute it (T-235)'),
   ('brief.briefing_sources_newer', 'true when the user''s newest summary was prepared before a live own connection first synced; internal helper of the claim and core.briefing_sources_newer; no API role may execute it (T-270)'),
   ('core.briefing_sources_newer', 'Home: the caller''s newest summary predates their connection''s first sync; aal2 + own_mail, else false (T-270)'),
+  ('core.combined_lanes_readable', 'read-policy helper of brief.combined_summaries: true when the CALLER is owner in every listed lane and each lane''s policy is summary now; definer because lane_policies is not readable to every role; about the caller only (T-320 review M1)'),
+  ('brief.combined_summaries_guard', 'insert trigger: lane enabled, valid lane list, own_mail + owner role + policy summary in every listed lane, the source is the owner''s own non-failed briefing in the row''s lane, no replies, at most 24 hours; for every writer (T-320)'),
+  ('brief.briefing_claim_combined', 'combined-summary claim gates: one running, 4 per New York day, 10-minute pause, Regenerate once per 30 min; no API role may execute it (T-320)'),
+  ('core.briefing_claim_combined', 'owner claim of a combined-summary run in one lane: aal2 + owner role + own_mail + lane policy summary, then the gates (T-320)'),
+  ('core.briefing_claim_combined_release', 'the claiming owner releases their own open combined claim (closed as lost); aal2 + own_mail, own row only (T-320)'),
+  ('core.combined_summary_save_own', 'the owner saves their own copy of a combined paragraph: aal2, owner role and own_mail in the lane, lane list inside their own_mail lanes, policy summary, an open claim; the guard trigger checks the rest (T-320)'),
   ('brief.briefing_runs_close', 'marks the owner''s open run claims finished; called by the briefing saves; service_role only (T-235)'),
   ('core.briefing_claim_auto', 'Home auto-summary claim: aal2 + lane owner + briefing view, then brief.briefing_claim (T-235)'),
   ('core.briefing_claim_regenerate', 'owner Regenerate claim: aal2 + lane owner + briefing view, then brief.briefing_claim (30-min limit, daily cap) (T-235)'),
@@ -185,6 +192,11 @@ insert into security_definer_ok values
 -- App functions authenticated may execute (callable through the API). Each one is reviewed.
 create temp table authenticated_exec_ok (name text primary key, why text not null) on commit drop;
 insert into authenticated_exec_ok values
+  ('core.combined_lanes_readable', 'RLS helper of brief.combined_summaries (definer): answers only about the caller (auth.uid()) (T-320 review M1)'),
+  ('core.briefing_claim_combined', 'owner combined-summary claim (definer): aal2, owner role, own_mail and policy summary checked inside (T-320)'),
+  ('core.briefing_claim_combined_release', 'owner releases their own combined claim (definer): aal2 and own_mail checked inside, own row only (T-320)'),
+  ('core.combined_summary_save_own', 'owner saves their own combined-summary copy (definer): aal2, owner role, own_mail, lane list and policy checked inside; guard trigger on the row (T-320)'),
+  ('core.combined_summary_latest', 'the caller''s newest unexpired combined-summary copy of one lane; invoker, RLS applies (T-320)'),
   ('core.mailbox_ids', 'RLS and reader helper; answers only for the caller''s own uid at aal2 (T-247)'),
   ('core.may_brief', 'gate helper; same resolution rules as allowed_lanes (T-247)'),
   ('core.teams_connection_ids', 'RLS and reader helper; answers only for the caller''s own uid at aal2 (T-278)'),

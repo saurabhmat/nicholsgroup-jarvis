@@ -41,7 +41,7 @@ import { listHealthConnectionIds, listRenewConnectionIds, markReconnectNotified,
 import { retentionPurgeJob, retentionRegistry } from "@nichols/connectors/retention";
 import { listQuickbooksConnectionIds, qboReportsJob } from "@nichols/connectors/reports";
 import { qboNormalizeJob } from "@nichols/connectors/normalize";
-import { purgeBriefingRuns, purgeBriefings, purgeNews } from "@nichols/briefing/jobs";
+import { purgeBriefingRuns, purgeBriefings, purgeCombinedSummaries, purgeNews } from "@nichols/briefing/jobs";
 import { expireStaleActions, reconcileStuckLane } from "@nichols/approvals/wire";
 import { createFailureTracker } from "@/lib/job-failures";
 import { dueOwners, refreshOwners, runRefresh, runScheduled } from "@/lib/briefing-schedule";
@@ -62,6 +62,10 @@ if (!retentionRegistry.list().some((t) => t.id === "brief.briefings")) {
 // brief.briefing_runs (T-235): run claims (metadata only, about 6 rows per lane and day), kept 30 days like the briefings.
 if (!retentionRegistry.list().some((t) => t.id === "brief.briefing_runs")) {
   retentionRegistry.register({ id: "brief.briefing_runs", class: "policy", purge: async (laneId, keepDays) => purgeBriefingRuns(await getLaneJobClient(laneId as LaneId), laneId as LaneId, Math.min(keepDays ?? 30, 30)) });
+}
+// brief.combined_summaries (T-322): the combined-summary copies expire 24 hours after they are written (RLS hides them at once); this deletes the expired rows of each lane. The purge takes the lane only.
+if (!retentionRegistry.list().some((t) => t.id === "brief.combined_summaries")) {
+  retentionRegistry.register({ id: "brief.combined_summaries", class: "policy", purge: async (laneId) => purgeCombinedSummaries(await getLaneJobClient(laneId as LaneId), laneId as LaneId) });
 }
 // brief.news_digests (T-234 part 4): kept 30 days by default (the SQL purge never deletes the current month, the spend ledger).
 if (!retentionRegistry.list().some((t) => t.id === "brief.news_digests")) {

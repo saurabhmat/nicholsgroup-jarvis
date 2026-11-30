@@ -68,9 +68,55 @@ export const COMPANY_OPENER_ALLOW: readonly string[] = ["lib/group-home.ts"];
 /** Group files that may use fetch(). Empty: a group page reads stored data only and calls no URL. */
 export const FETCH_ALLOW: readonly string[] = [];
 /** Files that start with "use server" and may be reached from a group file: the sign-out action every company layout also passes to the shell (signing out writes nothing outside the session). */
-export const SERVER_ACTION_REACH_ALLOW: readonly string[] = ["app/sign-in/actions.ts"];
+export const SERVER_ACTION_REACH_ALLOW: readonly string[] = ["app/sign-in/actions.ts", "app/group/combined-summary-actions.ts"];
+/**
+ * T-323 (docs/specs/group-summary.md 6.7): the ONE "use server" file under app/group. It matches WRITE_MODULE_DENY (`[\w-]+-actions`), and the pattern is NOT loosened: this file is let through BY EXACT PATH, only along the
+ * edges of ACTION_REACH_ALLOW below, and the scan of the file itself (exports, parameters, imports) is pinned further down.
+ */
+export const ACTION_FILE = "app/group/combined-summary-actions.ts";
+/** The three exports of ACTION_FILE, each taking NO parameter (nothing from the client: no lane, no id, no flag). */
+export const ACTION_EXPORTS: readonly string[] = ["ensureCombinedSummary", "regenerateCombinedSummary", "combinedSummaryState"];
+/**
+ * Who may import ACTION_FILE, and which names: by importing file (path relative to apps/web). The card READS the state while it renders (a read: no claim, no model call); the automatic start and the Regenerate
+ * menu are the two client components. A second importer, another name, a namespace, default or re-export import is reported (here, in the reach walk and in the import allow-list).
+ */
+export const ACTION_REACH_ALLOW: Readonly<Record<string, readonly string[]>> = {
+  "components/group-home-combined-summary.tsx": ["combinedSummaryState"],
+  "components/combined-summary-auto.tsx": ["ensureCombinedSummary", "combinedSummaryState"],
+  "components/combined-summary-menu.tsx": ["regenerateCombinedSummary", "combinedSummaryState"],
+};
+/** T-323: the group files whose import graph may contain ACTION_FILE at all (the edges say HOW it is imported; this says FROM WHERE the walk may start): the Home page, the card and the two client components. */
+export const ACTION_REACH_ROOTS: readonly string[] = ["app/group/page.tsx", "components/group-home-combined-summary.tsx", "components/combined-summary-auto.tsx", "components/combined-summary-menu.tsx"];
+/**
+ * The combined summary run (model call, claims, saves). NOT a group file (its name keeps it outside the group scan, so the AI ban on group files stays as it is); its own import graph is policed by
+ * tests/combined-summary-structure.test.ts. The reach walk lets exactly ONE edge reach it, ACTION_FILE importing these two names, and does not walk into it (it imports the model module on purpose).
+ */
+export const RUN_FILE = "lib/combined-summary-run.ts";
+export const RUN_IMPORTERS: Readonly<Record<string, readonly string[]>> = { [ACTION_FILE]: ["combinedSummaryPoll", "startCombinedSummary"] };
+/**
+ * Group files that are not found by a `group` in their name: the two client components of the combined summary (T-323), named by the spec and scanned like every group file. Adding one is a decision, not an edit.
+ */
+export const EXTRA_GROUP_FILES: readonly string[] = ["components/combined-summary-auto.tsx", "components/combined-summary-menu.tsx"];
 /** Modules no group file may reach through any chain of imports: anything that writes (reply, news refresh, briefing runs, Messages send) or is a server action. Matched on the file's base name. */
 export const WRITE_MODULE_DENY = /(?:^|\/)(?:reply-drawer|reply-action|reply-client|reply|news-refresh|news-run|briefing-auto|briefing-actions|news-actions|messages-send|teams-send[\w-]*|[\w-]+-actions)\.(?:ts|tsx|js|mjs)$/;
+
+/**
+ * T-316 (Reply on a group Home row): the ONE way a group file may reach a write module. By EDGE: the importing file (path relative to apps/web) -> the write module it may import -> the exact value names it may
+ * import from it. Every other edge to a file matching WRITE_MODULE_DENY (a second importer, another name, a namespace, default or re-export import) is reported, so the Calendar, Inbox, Finance, Messages and
+ * Contacts pages, which never import the attention list, still reach no reply module. The chain is the company Home's own Reply control: the attention list draws `ReplyAction`, which opens `ReplyDrawer`,
+ * which calls the existing company route through `reply-client` (`/api/lanes/{laneId}/approvals`, which re-checks everything and only PROPOSES; the send waits for the approval step, rule 5). Adding an edge is a decision, not an edit.
+ */
+export const REPLY_REACH_ALLOW: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  "components/group-home-attention.tsx": { "components/reply-action.tsx": ["ReplyAction"] },
+  "components/reply-action.tsx": { "components/reply-drawer.tsx": ["ReplyDrawer"] },
+  "components/reply-drawer.tsx": { "lib/reply-client.ts": ["callApprovals", "errorText", "invalidAddresses", "splitAddresses", "stepUpHref"] },
+};
+
+/**
+ * T-316: the group files whose import graph may contain a reply module at all: the group Home page and its attention list. The edges above say HOW a reply module may be imported; this says FROM WHERE
+ * the walk may start. Any other group file that reaches one, even along the allowed edges (by importing the attention list, or a name the attention list re-binds), is reported.
+ */
+export const REPLY_REACH_ROOTS: readonly string[] = ["app/group/page.tsx", "components/group-home-attention.tsx"];
 
 type Allow = Readonly<Record<string, readonly string[] | "*">>;
 /** Free for every group file: React, links and the shared UI package. */
@@ -79,7 +125,7 @@ const COMMON: Allow = { react: "*", "next/link": "*", "@nichols/ui": "*" };
  * VALUE imports a group file may make, per kind of file, by package name or by path (relative to apps/web, no extension) with the names allowed (`"*"` = any). Imports of other GROUP files, and
  * type-only imports, are free. A new import needs a visible edit here. Only the fan-out kind may import a per-company loader.
  */
-export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "sections" | "access" | "component" | "page", Allow>> = {
+export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "sections" | "access" | "component" | "page" | "action" | "client", Allow>> = {
   fanout: {
     "@nichols/core/auth": ["AuthError"],
     "lib/approvals-count": ["waitingCount"],
@@ -101,12 +147,25 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
     "lib/teams-chats": ["loadChatLists"],
     "lib/teams-connection": ["teamsSectionFor"],
     "lib/teams-messages": ["messagesStateOf"],
+    // T-322: the combined summary's two per-company reads (lib/combined-summary: reads only). Never `lib/combined-summary-run` (the run: model call, claims, saves).
+    "lib/combined-summary": ["combinedEligible", "latestCombined"],
   },
   // T-318: mergeSummaries is pure; it takes the display rules and the time wording company Home's summary uses (home-text, news-time) and the stale-data line.
   merge: { "@nichols/briefing/domain": ["attentionBand", "formatDateTimeIn", "sameInvitation", "staleDataLine"], "lib/home-text": ["fieldText", "sentencesText"], "lib/news-time": ["newsTime"] },
   // T-317: the money sum (lib/group-money-sum.ts) is pure: one date helper, and the formatting and card wording of the finance view it adds up (no loader).
   sum: { "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth"] },
   sections: {},
+  // T-323: the ONE server action file (ACTION_FILE). Nothing else: the session's own lane list, the group setting, the run's two entry functions, the auth error and `after`. A new import is a visible edit of this list.
+  action: {
+    "@nichols/core/auth": ["AuthError"],
+    "lib/guards": ["guards"],
+    "lib/group-lanes": ["groupLanes"],
+    "lib/group-setting": ["readGroupSetting"],
+    "lib/combined-summary-run": ["combinedSummaryPoll", "startCombinedSummary"],
+    "next/server": ["after"],
+  },
+  // T-323: the two client components of the combined summary (EXTRA_GROUP_FILES): React, the router hook and (per file, IMPORT_ALLOW_FILE) the action file. Nothing else.
+  client: { react: "*", "next/navigation": ["useRouter"] },
   access: {
     react: ["cache"],
     "next/navigation": ["redirect"],
@@ -148,21 +207,31 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
 };
 
 /** Imports granted to ONE file on top of its kind's list (by path relative to apps/web). Only the access check opens the guards (to read the person's own lane list and session). */
-export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = { "lib/group-page.ts": { "lib/guards": ["guards"] } };
+export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = {
+  "lib/group-page.ts": { "lib/guards": ["guards"] },
+  // T-316: company Home's two Reply answers, read once per member company in the fan-out file (reads only). The Microsoft check comes ready-made: no group file imports the approvals module.
+  "lib/group-home.ts": { "lib/lane-modules": ["emailWriteAllowed"], "lib/reply-microsoft-live": ["microsoftReplyableFor"] },
+  // T-316: the attention list is the one group component that draws company Home's Reply control (see REPLY_REACH_ALLOW).
+  "components/group-home-attention.tsx": { "components/reply-action": ["ReplyAction"] },
+  // T-323: the summary card draws the two client components and reads the combined state (ACTION_REACH_ALLOW says which names).
+  "components/group-home-combined-summary.tsx": { "components/combined-summary-auto": ["CombinedSummaryAuto"], "components/combined-summary-menu": ["CombinedSummaryMenu"] },
+};
 
 /**
  * The ONLY names a group file other than lib/group-home.ts may import (as values) from lib/group-home, with how many arguments each may be called with (A2, review M1). `realDeps` and `perLane` stay
  * inside the fan-out file; a deps override or the wider `group.lanes` cannot be passed from outside. Adding a name is a decision, not an edit.
  */
-export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2 };
+export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1 };
 /** Identifiers no group file but the fan-out file may use at all. */
-export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith"];
+export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith"];
 const FANOUT_FILE = "lib/group-home.ts";
 const isGroupHomeModule = (p: string) => p.replace(/\.(?:[cm]?[jt]sx?)$/, "") === "lib/group-home";
 
 export type GroupKind = keyof typeof IMPORT_ALLOW;
 /** The kind of a group file, from its path (relative to apps/web). */
 export function kindOf(rel: string): GroupKind {
+  if (rel === ACTION_FILE) return "action";
+  if (EXTRA_GROUP_FILES.includes(rel)) return "client";
   if (rel === "lib/group-home.ts") return "fanout";
   if (rel === "lib/group-merge.ts") return "merge";
   if (rel === "lib/group-money-sum.ts") return "sum";
@@ -171,6 +240,8 @@ export function kindOf(rel: string): GroupKind {
   if (rel.startsWith("components/")) return "component";
   return "page";
 }
+/** Whether a path (relative to apps/web, with or without an extension) is ACTION_FILE. */
+const isActionFile = (p: string) => p.replace(/\.(?:[cm]?[jt]sx?)$/, "") === ACTION_FILE.replace(/\.ts$/, "");
 /** A path (relative to apps/web, any extension or none) that is itself a group file: imports of those are free. */
 const isGroupLocal = (p: string) => /^(?:lib|components)\/(?:[^/]+\/)*group[^/]*(?:\/|$)/.test(p) || p.startsWith("app/group/");
 
@@ -267,6 +338,8 @@ function resolveFile(rel: string, spec: string, read: (path: string) => string |
   return null;
 }
 
+const REPLY_TARGETS = new Set(Object.values(REPLY_REACH_ALLOW).flatMap((m) => Object.keys(m)));
+
 /** Parsed value imports per file path (module level, so every group file's walk shares them). */
 const PARSED = new Map<string, { text: string; imports: ImportInfo[]; useServer: boolean }>();
 
@@ -296,6 +369,31 @@ export function reachableForbidden(start: string, source: string, read: (path: s
       // A write that lives in a reached file (the Teams read markers' `markRead`): importing it by name, as a namespace or as a re-export is reported. Checked on EVERY import
       // of that file, before the "already walked" test: a second import statement, or a later file importing it, is the same write.
       for (const n of WRITE_NAME_DENY[f.path] ?? []) if (imp.names.some((x) => x === n || x === "*" || x === "default")) out.push(`${[...cur.chain, f.path].join(" > ")} > ${n}`);
+      // T-316: a pinned reply module is reached only along an edge of REPLY_REACH_ALLOW, with exactly the names listed (checked on EVERY import, like the write names above).
+      const pinned = WRITE_MODULE_DENY.test(f.path) && REPLY_TARGETS.has(f.path);
+      if (pinned) {
+        const allowed = REPLY_REACH_ALLOW[cur.path]?.[f.path];
+        if (!REPLY_REACH_ROOTS.includes(start) || allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
+          out.push([...cur.chain, f.path].join(" > "));
+          continue;
+        }
+      }
+      // T-323: ACTION_FILE (it matches WRITE_MODULE_DENY; the pattern is not loosened) is reached only from the importers of ACTION_REACH_ALLOW with exactly their names, checked on EVERY import. It is then walked
+      // like any reached file (its own imports are pinned by the "action" kind). The run it imports is a boundary: exactly one edge may reach it (RUN_IMPORTERS) and it is not walked into (it imports the model
+      // module on purpose; tests/combined-summary-structure.test.ts walks its graph).
+      const toAction = f.path === ACTION_FILE;
+      if (toAction) {
+        const allowed = ACTION_REACH_ALLOW[cur.path];
+        if (!ACTION_REACH_ROOTS.includes(start) || allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
+          out.push([...cur.chain, f.path].join(" > "));
+          continue;
+        }
+      }
+      if (f.path === RUN_FILE) {
+        const allowed = RUN_IMPORTERS[cur.path];
+        if (allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) out.push([...cur.chain, f.path].join(" > "));
+        continue; // a boundary: never walked into from a group file
+      }
       if (seen.has(f.path)) continue;
       seen.add(f.path);
       const chain = [...cur.chain, f.path];
@@ -307,7 +405,7 @@ export function reachableForbidden(start: string, source: string, read: (path: s
         else if (inner.reexport === true) out.push(`${chain.join(" > ")} > ${inner.spec} (re-export)`);
         else for (const n of inner.names) if (!names.includes(n)) out.push(`${chain.join(" > ")} > ${inner.spec} (${n === "*" ? "namespace import" : n})`);
       }
-      if (WRITE_MODULE_DENY.test(f.path)) out.push(chain.join(" > "));
+      if (WRITE_MODULE_DENY.test(f.path) && !pinned && !toAction) out.push(chain.join(" > "));
       else if (factsOf(f.path, f.text).useServer && !SERVER_ACTION_REACH_ALLOW.includes(f.path)) out.push(chain.join(" > "));
       else queue.push({ path: f.path, text: f.text, chain });
     }
@@ -327,6 +425,12 @@ export function importViolations(rel: string, source: string, kindOverride?: Gro
       const last = local.split("/").pop() ?? "";
       // A group-local import is free only when the target is a file the scan reads: never a test or spec file, never an extension the scan does not read.
       if (/\.(?:test|spec)(?:\.|$)/.test(last)) out.push(`import of a test file: ${imp.spec}`);
+      else if (isActionFile(local)) {
+        // T-323: the one action file, by exact path, from the pinned importers only, with the pinned names (a namespace, default or re-export import is not a name on the list).
+        const allowed = ACTION_REACH_ALLOW[rel];
+        if (allowed === undefined) out.push(`import of the action file from a file that may not: ${imp.spec}`);
+        else for (const n of imp.names) if (!allowed.includes(n) || imp.reexport === true) out.push(`import not on the allow-list: ${n} from ${imp.spec}`);
+      }
       else if (/\.[A-Za-z0-9]+$/.test(last) && !EXT.test(last)) out.push(`import of a file the scan does not read: ${imp.spec}`);
       else if (isGroupHomeModule(local) && rel !== FANOUT_FILE) for (const n of imp.names) if (!Object.hasOwn(GROUP_HOME_PUBLIC, n)) out.push(`import not on the allow-list: ${n} from ${imp.spec} (only ${Object.keys(GROUP_HOME_PUBLIC).join(", ")} and types)`);
       continue;
@@ -350,6 +454,42 @@ function groupHomeAliases(sf: ts.SourceFile): Map<string, string> {
     if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) if (!e.isTypeOnly) out.set(e.name.text, (e.propertyName ?? e.name).text);
   }
   return out;
+}
+
+/**
+ * T-323: what ACTION_FILE may export, and how. Exactly the names of ACTION_EXPORTS, each an `export async function` (a declaration in this file) with NO parameter; no default export, no `export *`, no
+ * re-export, no `export { x }` / `export =`, no exported variable or class. The file starts with "use server" and nothing else in it starts one.
+ */
+export function actionFileViolations(sf: ts.SourceFile): string[] {
+  const v: string[] = [];
+  const names: string[] = [];
+  if (!startsWithUseServer(sf.text)) v.push("the action file does not start with use server");
+  for (const st of sf.statements) {
+    const exported = ts.canHaveModifiers(st) && ts.getModifiers(st)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+    const isDefault = ts.canHaveModifiers(st) && ts.getModifiers(st)?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
+    if (ts.isFunctionDeclaration(st) && exported) {
+      if (isDefault || !st.name) v.push("the action file has a default export");
+      else {
+        names.push(st.name.text);
+        if (st.parameters.length > 0) v.push(`the action ${st.name.text} takes a parameter`);
+        if (!st.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) v.push(`the action ${st.name.text} is not async`);
+      }
+    } else if (ts.isExportAssignment(st)) v.push("the action file has a default export");
+    else if (ts.isExportDeclaration(st)) {
+      if (st.isTypeOnly) continue;
+      if (st.moduleSpecifier) v.push("the action file re-exports");
+      else if (!(st.exportClause && ts.isNamedExports(st.exportClause) && st.exportClause.elements.every((e) => e.isTypeOnly))) v.push("the action file exports a name that is not a function declared as an export");
+    } else if (exported && (ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st))) v.push("the action file exports something that is not an async function");
+  }
+  // T-323 review: Next calls an action with whatever the client serialised. With no parameter nothing of it is bound by name, but `arguments` would bring it back: the identifier is banned anywhere in the file
+  // (also `.call` / `.apply` / `.bind` on one of the three exports, which could hand an action values to capture).
+  walkNodes(sf, (n) => {
+    if (ts.isIdentifier(n) && n.text === "arguments") v.push("the action file uses arguments");
+    if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && (ACTION_EXPORTS as readonly string[]).includes(n.expression.text) && /^(?:call|apply|bind)$/.test(n.name.text)) v.push(`the action file uses ${n.name.text} on ${n.expression.text}`);
+  });
+  const sorted = [...names].sort();
+  if (JSON.stringify(sorted) !== JSON.stringify([...ACTION_EXPORTS].sort())) v.push(`the action file exports ${JSON.stringify(sorted)}, not exactly ${JSON.stringify([...ACTION_EXPORTS].sort())}`);
+  return v;
 }
 
 /** Every rule that a group file's source breaks (empty = clean). `rel` is the path relative to apps/web. */
@@ -459,7 +599,7 @@ export function scanGroupSource(rel: string, source: string): string[] {
       for (const e of n.exportClause.elements) if (e.name.text === "default") checkNamedDefault((e.propertyName ?? e.name).text);
     }
     if (inAppGroup && ts.isExportDeclaration(n) && n.moduleSpecifier && n.exportClause && ts.isNamedExports(n.exportClause) && n.exportClause.elements.some((e) => e.name.text === "default")) v.add("a page or layout under app/group is re-exported from elsewhere");
-    if (ts.isExpressionStatement(n) && ts.isStringLiteral(n.expression) && n.expression.text === "use server") v.add("use server");
+    if (ts.isExpressionStatement(n) && ts.isStringLiteral(n.expression) && n.expression.text === "use server" && rel !== ACTION_FILE) v.add("use server");
     // Nothing is re-exported from lib/group-home (`export { x } from`, `export * from`, import-then-export): a re-export is a second door to a reader the call rules cannot see.
     if (rel !== FANOUT_FILE && ts.isExportDeclaration(n) && !n.isTypeOnly && !(n.exportClause && ts.isNamedExports(n.exportClause) && n.exportClause.elements.every((e) => e.isTypeOnly))) {
       if (n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier)) {
@@ -470,8 +610,15 @@ export function scanGroupSource(rel: string, source: string): string[] {
   });
   const { imports, computed } = importsOf(sf);
   for (const c of computed) v.add(c);
-  for (const i of imports) if (BANNED_IMPORT.test(i.spec) || AI_OR_CONNECTOR_IMPORT.test(i.spec) || (i.typeOnly === false && /^@supabase\//.test(i.spec))) v.add(`banned import ${i.spec}`);
+  for (const i of imports) {
+    // T-323: the pattern `-actions` stays banned for every specifier; the one file ACTION_FILE may be imported (by the importers of ACTION_REACH_ALLOW only: importViolations says which names).
+    const local = resolveSpecifier(rel, i.spec);
+    const toAction = local !== null && isActionFile(local) && ACTION_REACH_ALLOW[rel] !== undefined;
+    if ((!toAction && BANNED_IMPORT.test(i.spec)) || AI_OR_CONNECTOR_IMPORT.test(i.spec) || (i.typeOnly === false && /^@supabase\//.test(i.spec))) v.add(`banned import ${i.spec}`);
+  }
   for (const m of importViolations(rel, source)) v.add(m);
+  if (rel === ACTION_FILE) for (const m of actionFileViolations(sf)) v.add(m);
+  else if (startsWithUseServer(source)) v.add("use server");
   return [...v];
 }
 
@@ -482,6 +629,7 @@ export function isGroupPath(rel: string): boolean {
   const parts = rel.split("/");
   if (!EXT.test(rel) || isTest(parts[parts.length - 1] ?? "")) return false;
   if (rel.startsWith("app/group/")) return true;
+  if (EXTRA_GROUP_FILES.includes(rel)) return true;
   if (parts[0] !== "lib" && parts[0] !== "components") return false;
   return parts.slice(1).some((p) => p.startsWith("group"));
 }
@@ -679,6 +827,11 @@ describe("the scanner catches each known evasion", () => {
     ["inboxFor imported by a page", "app/group/inbox/page.tsx", 'import { inboxFor } from "@/lib/inbox";\nexport default async function P({ searchParams }: any) { return inboxFor(searchParams); }'],
     ["the internal form readInboxWith", "components/group-x.tsx", 'import { readInboxWith } from "@/lib/group-home";\nexport const f = (g: any, q: any, d: any) => readInboxWith(g, q, d);', "readInboxWith outside the fan-out file"],
     ["the internal form readFinancePageWith", "components/group-x.tsx", 'import { readFinancePageWith } from "@/lib/group-home";\nexport const f = (g: any, q: any, d: any) => readFinancePageWith(g, q, d);', "readFinancePageWith outside the fan-out file"],
+    // T-322: the combined summary reads. The run (model call, claims, saves) is never reached from a group file; the internal form and a deps argument are refused like every other reader's.
+    ["the internal form readCombinedWith", "components/group-x.tsx", 'import { readCombinedWith } from "@/lib/group-home";\nexport const f = (g: any, d: any) => readCombinedWith(g, d);', "readCombinedWith outside the fan-out file"],
+    ["a deps argument to readCombined", "app/group/page.tsx", 'import { readCombined } from "@/lib/group-home";\nexport default async function P() { return readCombined(g, d); }', "readCombined called with more than 1 argument(s)"],
+    ["readCombined passed on", "app/group/page.tsx", 'import { readCombined } from "@/lib/group-home";\nexport default async function P() { return [g].map(readCombined); }', "a public group-home reader (readCombined) used other than as the callee of a direct call"],
+    ["the combined run imported by a group file", "lib/group-x.ts", 'import { runCombinedSummary } from "./combined-summary-run";\nexport const f = runCombinedSummary;'],
     ["a deps argument to readInbox", "app/group/inbox/page.tsx", 'import { readInbox } from "@/lib/group-home";\nexport default async function P({ searchParams }: any) { return readInbox(g, await searchParams, d); }', "readInbox called with more than 2 argument(s)"],
     ["a deps argument to readFinancePage", "app/group/finance/page.tsx", 'import { readFinancePage } from "@/lib/group-home";\nexport default async function P({ searchParams }: any) { return readFinancePage(g, await searchParams, d); }', "readFinancePage called with more than 2 argument(s)"],
     ["readInbox passed on", "app/group/inbox/page.tsx", 'import { readInbox } from "@/lib/group-home";\nexport default async function P({ searchParams }: any) { return [g].map(readInbox); }', "a public group-home reader (readInbox) used other than as the callee of a direct call"],
@@ -755,6 +908,68 @@ describe("the scanner catches each known evasion", () => {
     expect(resolveSpecifier("lib/group-x.ts", "react")).toBeNull();
     for (const bad of ["components/reply-action.tsx", "components/news-refresh.tsx", "components/briefing-auto.tsx", "app/[laneId]/briefing-actions.ts", "app/[laneId]/news-actions.ts", "components/messages-send.tsx", "lib/reply.ts", "lib/x-actions.ts"]) expect(WRITE_MODULE_DENY.test(bad), bad).toBe(true);
     for (const fine of ["components/attention-rows.tsx", "components/home-ai-briefing.tsx", "lib/reply-text.ts", "lib/news-time.ts"]) expect(WRITE_MODULE_DENY.test(fine), fine).toBe(false);
+  });
+
+  it("T-316: a reply module is reached only along the three pinned edges with the pinned names; every other edge, name, namespace, default or re-export, and every other write module, is reported (a bad sample for each change)", () => {
+    const files: Record<string, string> = {
+      "components/group-home-attention.tsx": 'import { ReplyAction } from "./reply-action";\nexport const A = ReplyAction;',
+      "components/reply-action.tsx": '"use client";\nimport { ReplyDrawer } from "./reply-drawer";\nexport const ReplyAction = ReplyDrawer;',
+      "components/reply-drawer.tsx": '"use client";\nimport { callApprovals } from "@/lib/reply-client";\nexport const ReplyDrawer = callApprovals;',
+      "lib/reply-client.ts": "export const callApprovals = 1;\nexport const other = 2;",
+      "components/group-calendar-page.tsx": 'import { LaneNotice } from "./group-lane-notice";',
+      "components/group-lane-notice.tsx": "export const LaneNotice = 1;",
+      "components/news-refresh.tsx": '"use client";\nexport const N = 1;',
+      "components/messages-send.tsx": '"use client";\nexport const M = 1;',
+      "lib/x-actions.ts": '"use server";\nexport const x = 1;',
+      "lib/reply.ts": "export const r = 1;",
+    };
+    const run = (rel: string, src: string) => reachableForbidden(rel, src, (q) => (q === rel ? src : (files[q] ?? null)));
+    const real = (rel: string) => run(rel, files[rel] as string);
+    // the real shape: the attention list > ReplyAction > ReplyDrawer > the client helper: allowed
+    expect(real("components/group-home-attention.tsx")).toEqual([]);
+    // the pages that only draw a company line reach nothing
+    expect(real("components/group-calendar-page.tsx")).toEqual([]);
+    // BAD: any other group file importing the Reply control, the drawer or the helper (Calendar, Inbox, Finance, Messages, Contacts pages)
+    for (const [name, spec, mod] of [["ReplyAction", "@/components/reply-action", "components/reply-action.tsx"], ["ReplyDrawer", "@/components/reply-drawer", "components/reply-drawer.tsx"], ["callApprovals", "@/lib/reply-client", "lib/reply-client.ts"]] as const) {
+      for (const rel of ["components/group-calendar-page.tsx", "components/group-inbox-page.tsx", "components/group-finance-page.tsx", "components/group-messages-page.tsx", "app/group/contacts/page.tsx"]) {
+        expect(run(rel, `import { ${name} } from "${spec}";`), `${rel} > ${name}`).toEqual([`${rel} > ${mod}`]);
+      }
+    }
+    // BAD: the allowed importer taking another name, a namespace, a default, or re-exporting
+    expect(run("components/group-home-attention.tsx", 'import { ReplyAction, ReplyTrigger } from "./reply-action";')).toEqual(["components/group-home-attention.tsx > components/reply-action.tsx"]);
+    expect(run("components/group-home-attention.tsx", 'import * as R from "./reply-action";')).toEqual(["components/group-home-attention.tsx > components/reply-action.tsx"]);
+    expect(run("components/group-home-attention.tsx", 'import R from "./reply-action";')).toEqual(["components/group-home-attention.tsx > components/reply-action.tsx"]);
+    expect(run("components/group-home-attention.tsx", 'export { ReplyAction } from "./reply-action";')).toEqual(["components/group-home-attention.tsx > components/reply-action.tsx"]);
+    // BAD: the attention list importing the drawer or the helper directly, or the Reply control importing the helper
+    expect(run("components/group-home-attention.tsx", 'import { ReplyDrawer } from "./reply-drawer";')).toEqual(["components/group-home-attention.tsx > components/reply-drawer.tsx"]);
+    expect(run("components/group-home-attention.tsx", 'import { callApprovals } from "@/lib/reply-client";')).toEqual(["components/group-home-attention.tsx > lib/reply-client.ts"]);
+    // BAD: a second importer of an already-walked reply module is still reported (the walk does not hide it)
+    expect(run("components/group-home-attention.tsx", 'import { ReplyAction } from "./reply-action";\nimport { ReplyDrawer } from "./reply-drawer";')).toEqual(["components/group-home-attention.tsx > components/reply-drawer.tsx"]);
+    // BAD: another group page reaching the Reply control THROUGH the attention list (importing the list itself, or a name it re-binds): the edges are the allowed ones, the start is not
+    for (const rel of ["components/group-calendar-page.tsx", "components/group-inbox-page.tsx", "components/group-finance-page.tsx", "components/group-messages-page.tsx", "app/group/contacts/page.tsx", "components/group-new.tsx"]) {
+      expect(run(rel, 'import { A } from "@/components/group-home-attention";'), rel).toEqual([`${rel} > components/group-home-attention.tsx > components/reply-action.tsx`]);
+    }
+    // the group Home page is the one page that may (it draws the attention list)
+    expect(run("app/group/page.tsx", 'import { A } from "@/components/group-home-attention";')).toEqual([]);
+    // BAD: every other write module stays denied, from the attention list too
+    for (const [spec, mod] of [["./news-refresh", "components/news-refresh.tsx"], ["./messages-send", "components/messages-send.tsx"], ["@/lib/x-actions", "lib/x-actions.ts"], ["@/lib/reply", "lib/reply.ts"]] as const) {
+      expect(run("components/group-home-attention.tsx", `import { z } from "${spec}";`), spec).toEqual([`components/group-home-attention.tsx > ${mod}`]);
+    }
+  });
+
+  it("T-316: a group file other than the attention list imports no reply module (the import allow-list), and the fan-out file's new imports are the pinned ones only", () => {
+    const bad = (rel: string, src: string) => importViolations(rel, src);
+    expect(bad("components/group-calendar-page.tsx", 'import { ReplyAction } from "@/components/reply-action";')).toEqual(["import not on the allow-list: @/components/reply-action"]);
+    expect(bad("components/group-home-attention.tsx", 'import { ReplyAction } from "@/components/reply-action";')).toEqual([]);
+    expect(bad("components/group-home-attention.tsx", 'import { ReplyDrawer } from "@/components/reply-drawer";')).toHaveLength(1);
+    expect(bad("components/group-home-attention.tsx", 'import { ReplyTrigger } from "@/components/reply-action";')).toHaveLength(1);
+    expect(bad("lib/group-home.ts", 'import { microsoftReplyableFor } from "./reply-microsoft-live";')).toEqual([]);
+    expect(bad("lib/group-home.ts", 'import { approvalsDeps } from "@nichols/approvals/wire";')).toHaveLength(1); // the approvals module's own dependencies (service-role rpc, the email write preparer) stay out of every group file
+    expect(bad("lib/group-home.ts", 'import { replyableMicrosoftConnections } from "./reply-microsoft-rows";')).toHaveLength(1);
+    expect(bad("lib/group-home.ts", 'import { approveAndExecuteEmail } from "@nichols/approvals/wire";')).toHaveLength(1);
+    expect(bad("lib/group-home.ts", 'import { handleApprovals } from "@/lib/approvals";')).toHaveLength(1);
+    expect(bad("lib/group-merge.ts", 'import { approvalsDeps } from "@nichols/approvals/wire";')).toHaveLength(1);
+    expect(bad("lib/group-home.ts", 'import { emailWriteAllowed, hiddenModuleResponse } from "@/lib/lane-modules";')).toHaveLength(1);
   });
 
   it("the reach rule reports a reached file that imports an AI or connector module (and ignores a type-only import of one)", () => {
@@ -834,6 +1049,13 @@ describe("the scanner catches each known evasion", () => {
     expect(bad("components/group-finance-page.tsx", 'import { sumShown } from "@/lib/group-money-sum";')).toEqual([]); // a group-local import is free here...
     expect(readFileSync(join(WEB, "components/group-finance-page.tsx"), "utf8")).not.toMatch(/group-money-sum|sumShown|group-home-money/); // ...so the file itself is checked
     expect(bad("lib/group-home.ts", 'import { briefingFor, loadBriefing } from "./briefing";')).toHaveLength(1);
+    // T-322: the fan-out file takes the two combined reads and nothing else of that module; the run is never importable from a group file
+    expect(bad("lib/group-home.ts", 'import { combinedEligible, latestCombined } from "./combined-summary";')).toEqual([]);
+    expect(bad("lib/group-home.ts", 'import { parseCombinedCopy } from "./combined-summary";')).toHaveLength(1);
+    expect(bad("lib/group-home.ts", 'import { runCombinedSummary } from "./combined-summary-run";')).toHaveLength(1);
+    expect(bad("components/group-x.tsx", 'import { latestCombined } from "@/lib/combined-summary";')).toHaveLength(1);
+    expect(bad("lib/group-merge.ts", 'import { combinedEligible } from "./combined-summary";')).toHaveLength(1);
+    expect(bad("lib/group-merge.ts", 'import type { CombinedCopy } from "./combined-summary";')).toEqual([]); // types are free
     expect(bad("app/group/page.tsx", 'import { GroupAttention } from "@/components/group-home-attention";\nimport { x } from "@/components/home-page";')).toHaveLength(1);
     // free: types, other group files, the named neighbours
     expect(bad("components/group-x.tsx", 'import type { BriefingView } from "@/lib/briefing";\nimport { type MailSection } from "@/lib/briefing";\nimport { settled } from "@/lib/group-home";\nimport { Y } from "./group-y";')).toEqual([]);
@@ -859,6 +1081,7 @@ describe("the scanner catches each known evasion", () => {
       "lib/teams-chats": ["loadChatLists"],
       "lib/teams-connection": ["teamsSectionFor"],
       "lib/teams-messages": ["messagesStateOf"],
+      "lib/combined-summary": ["combinedEligible", "latestCombined"],
     });
     expect(IMPORT_ALLOW.merge).toEqual({ "@nichols/briefing/domain": ["attentionBand", "formatDateTimeIn", "sameInvitation", "staleDataLine"], "lib/home-text": ["fieldText", "sentencesText"], "lib/news-time": ["newsTime"] });
     expect(IMPORT_ALLOW.sum).toEqual({ "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth"] });
@@ -888,7 +1111,7 @@ describe("the scanner catches each known evasion", () => {
       "@nichols/core/auth": ["AuthError"],
       "@nichols/core/env/server": ["getGroupViewSetting"],
     });
-    expect(IMPORT_ALLOW_FILE).toEqual({ "lib/group-page.ts": { "lib/guards": ["guards"] } });
+    expect(IMPORT_ALLOW_FILE["lib/group-page.ts"]).toEqual({ "lib/guards": ["guards"] }); // the whole table is pinned in the T-316 test below
     expect(IMPORT_ALLOW.page).toEqual({
       react: "*",
       "next/link": "*",
@@ -905,13 +1128,40 @@ describe("the scanner catches each known evasion", () => {
       "components/theme-toggle": ["ThemeToggle"],
       "app/sign-in/actions": ["signOut"],
     });
-    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2 });
-    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith"]);
+    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1 });
+    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith"]);
     expect(Object.keys(IMPORT_ALLOW.page).sort()).toEqual(["@nichols/ui", "app/sign-in/actions", "components/home-auto-refresh", "components/page-skeleton", "components/shell", "components/shell-fallback", "components/sign-out-form", "components/theme-toggle", "lib/brand", "lib/format-date", "lib/home-tz", "next/link", "next/navigation", "react"]);
     // only the fan-out kind imports a loader; no other kind lists one
     const LOADERS = ["briefingFor", "latestBriefing", "loadBriefing", "waitingCount", "homeFinanceFor", "homeFinanceDetailFor", "hasFinanceView", "laneGate", "firstNameFor", "homeFor", "inboxFor", "calendarFor", "guards"];
     for (const kind of ["merge", "sum", "sections", "component", "page"] as const) for (const names of Object.values(IMPORT_ALLOW[kind])) if (names !== "*") for (const n of names) expect(LOADERS, `${kind}: ${n}`).not.toContain(n);
-    expect(SERVER_ACTION_REACH_ALLOW).toEqual(["app/sign-in/actions.ts"]);
+    // T-323: the sign-out, and the ONE action file under app/group (pinned by exact path; its own tests are in the describe "the only server action under app/group").
+    expect(SERVER_ACTION_REACH_ALLOW).toEqual(["app/sign-in/actions.ts", "app/group/combined-summary-actions.ts"]);
+    expect(IMPORT_ALLOW.action).toEqual({
+      "@nichols/core/auth": ["AuthError"],
+      "lib/guards": ["guards"],
+      "lib/group-lanes": ["groupLanes"],
+      "lib/group-setting": ["readGroupSetting"],
+      "lib/combined-summary-run": ["combinedSummaryPoll", "startCombinedSummary"],
+      "next/server": ["after"],
+    });
+    expect(IMPORT_ALLOW.client).toEqual({ react: "*", "next/navigation": ["useRouter"] });
+  });
+
+  it("T-316: the one-file import grants and the reply edges are pinned (a new import, a new edge or another name is a visible edit here)", () => {
+    expect(IMPORT_ALLOW_FILE).toEqual({
+      "lib/group-page.ts": { "lib/guards": ["guards"] },
+      "lib/group-home.ts": { "lib/lane-modules": ["emailWriteAllowed"], "lib/reply-microsoft-live": ["microsoftReplyableFor"] },
+      "components/group-home-attention.tsx": { "components/reply-action": ["ReplyAction"] },
+      "components/group-home-combined-summary.tsx": { "components/combined-summary-auto": ["CombinedSummaryAuto"], "components/combined-summary-menu": ["CombinedSummaryMenu"] },
+    });
+    expect(REPLY_REACH_ROOTS).toEqual(["app/group/page.tsx", "components/group-home-attention.tsx"]);
+    expect(REPLY_REACH_ALLOW).toEqual({
+      "components/group-home-attention.tsx": { "components/reply-action.tsx": ["ReplyAction"] },
+      "components/reply-action.tsx": { "components/reply-drawer.tsx": ["ReplyDrawer"] },
+      "components/reply-drawer.tsx": { "lib/reply-client.ts": ["callApprovals", "errorText", "invalidAddresses", "splitAddresses", "stepUpHref"] },
+    });
+    // The deny-list itself is unchanged: every write module stays denied except along those three edges.
+    for (const bad of ["components/news-refresh.tsx", "components/briefing-auto.tsx", "app/[laneId]/briefing-actions.ts", "app/[laneId]/news-actions.ts", "components/messages-send.tsx", "lib/teams-send-x.ts", "lib/reply.ts", "lib/x-actions.ts"]) expect(WRITE_MODULE_DENY.test(bad), bad).toBe(true);
   });
 
   it("the allow-lists are pinned: request tokens and fetch are empty, the one company opener is the fan-out file", () => {
@@ -1003,8 +1253,8 @@ describe("the 13.3 scans (T-311 acceptance 2)", () => {
     expect(real.filter((r) => r.found.some((m) => /key containing group|log line with the word group|string cache key/.test(m))).map((r) => r.rel)).toEqual([]);
     for (const src of ['import { cache } from "react";\nexport const f = cache("group-x");', 'export const f = () => localStorage.setItem("group-open", "1");', 'export const f = () => console.warn("[group] a", "group down");']) expect(caught("lib/group-x.ts", src).some((m) => /key containing group|log line with the word group|string cache key/.test(m)), src).toBe(true);
   });
-  it("no server action under app/group: no file there starts with 'use server' or imports a server action (the reach rule), and one is caught", () => {
-    for (const rel of rels("app/group")) expect(startsWithUseServer(readFileSync(join(WEB, rel), "utf8")), rel).toBe(false);
+  it("no server action under app/group but the one pinned file: no other file there starts with 'use server' or imports a server action (the reach rule), and one is caught", () => {
+    for (const rel of rels("app/group")) expect(startsWithUseServer(readFileSync(join(WEB, rel), "utf8")), rel).toBe(rel === ACTION_FILE);
     expect(caught("app/group/x.ts", '"use server";\nexport async function a() {}')).toContain("use server");
     expect(real.filter((r) => r.rel.startsWith("app/group/") && r.found.length > 0)).toEqual([]);
   });
@@ -1026,9 +1276,233 @@ describe("the Inbox cursor key is built in one place (T-313)", () => {
   });
 });
 
-describe("version 1 writes nothing", () => {
-  it("no server action under app/group", () => {
-    for (const rel of rels("app/group")) expect(readFileSync(join(WEB, rel), "utf8"), rel).not.toMatch(/["']use server["']/);
+// T-316: "version 1 writes nothing" is now this precise statement. (1) No server action under app/group, no route handler, no fetch in any group file. (2) The only write a group page can lead to is a reply PROPOSAL, made
+// by the person's own click and submit in the drawer, through the company route of the row's own lane (`/api/lanes/{laneId}/approvals`, the existing route, whose server side is unchanged and re-checks the lane, the role, the
+// connection and the policy). (3) The reply target of a group row is built from the row's own `{ laneId, connectionId, messageId }` and from nothing else. (4) Every other write module stays denied (the deny-list test above).
+describe("what a group page can write: a reply proposal through the row's own company (T-316), and the person's own combined summary through the one action file (T-323)", () => {
+  const attention = () => readFileSync(join(WEB, "components/group-home-attention.tsx"), "utf8");
+  it("the only use-server file under app/group is combined-summary-actions.ts, and there is no route handler", () => {
+    for (const rel of rels("app/group")) {
+      expect(/["']use server["']/.test(readFileSync(join(WEB, rel), "utf8")), rel).toBe(rel === ACTION_FILE);
+      expect(rel, rel).not.toMatch(/(?:^|\/)route\.[tj]sx?$/);
+    }
+  });
+  it("only the attention list mentions the Reply control, the drawer, the reply helper or the approvals route; no group file calls fetch or names an approvals route", () => {
+    for (const rel of groupFiles) {
+      const text = readFileSync(join(WEB, rel), "utf8");
+      const tokens = [...text.matchAll(/\b(ReplyAction|ReplyDrawer|callApprovals|reply-client|reply-drawer|reply-action)\b/g)].map((m) => m[1]);
+      if (rel !== "components/group-home-attention.tsx") expect(tokens, rel).toEqual([]);
+      expect(text, rel).not.toMatch(/\/approvals\b.*\bfetch\b|\bfetch\s*\(|\/api\/lanes/);
+    }
+  });
+  it("the Reply control on a group row is built from the row's own target and the company's own answer, and from nothing else", () => {
+    const text = attention();
+    const sf = sourceFile("components/group-home-attention.tsx", text);
+    const found: { attrs: string[]; param: string | null; inRows: boolean }[] = [];
+    walkNodes(sf, (n) => {
+      if (!ts.isJsxSelfClosingElement(n) || n.tagName.getText(sf) !== "ReplyAction") return;
+      const attrs = n.attributes.properties.map((a) => (ts.isJsxAttribute(a) ? `${a.name.getText(sf)}=${a.initializer ? a.initializer.getText(sf) : ""}` : a.getText(sf)));
+      let arrow: ts.Node | undefined = n;
+      while (arrow && !ts.isArrowFunction(arrow)) arrow = arrow.parent;
+      const first = arrow && ts.isArrowFunction(arrow) ? arrow.parameters[0]?.name.getText(sf) ?? null : null;
+      found.push({ attrs, param: first, inRows: !!arrow });
+    });
+    // exactly one control, written as `<ReplyAction canReply target={target} drawerTitle={title} />` inside the `reply` arrow whose parameter is `target`: the ids are the ones AttentionRow built from the row
+    expect(found).toEqual([{ attrs: ["canReply=", "target={target}", "drawerTitle={title}"], param: "target", inRows: true }]);
+    // the title is made from the row's own mailbox and its own company label; the drawer's lane and message come from `target` inside ReplyAction (components/reply-action.tsx)
+    expect(text).toMatch(/const title = replyTitle\(row\.mailbox, label\(row\)\);/);
+    // the company's answer is looked up by the row's own lane id, and only a "yes" gives the row a control
+    expect(text).toMatch(/const own = rights\.get\(row\.laneId\);/);
+    expect(text).toMatch(/own\?\.canReply \? \{ reply:/);
+    // nothing about the address, another row, the group or storage takes part
+    for (const token of ["useParams", "usePathname", "searchParams", "params", "sessionStorage", "localStorage", "location", "group.lanes", "merged.rows["]) expect(text, token).not.toContain(token);
+  });
+  it("no group file names the approvals module or its dependencies; the one file that hands the group a reply check passes on the fact reader only", () => {
+    for (const rel of groupFiles) expect(readFileSync(join(WEB, rel), "utf8"), rel).not.toMatch(/@nichols\/approvals|\b(?:approvalsDeps|jobRpc|prepareEmailWrite|mailboxAllowed|laneMailboxes)\b/);
+    const live = readFileSync(join(WEB, "lib/reply-microsoft-live.ts"), "utf8").replace(/^\s*\/\/.*$/gm, "");
+    expect([...live.matchAll(/approvalsDeps(\.\w+)?/g)].map((m) => m[0])).toEqual(["approvalsDeps", "approvalsDeps.readFacts"]); // the import, and the one member handed on
+    expect(live).not.toMatch(/\bimport\s*\(|require\s*\(/);
+  });
+  it("the Reply control is drawn only after the person's own click: no group file starts a proposal, a draft or a send by itself", () => {
+    for (const rel of groupFiles) expect(readFileSync(join(WEB, rel), "utf8"), rel).not.toMatch(/propose_reply|draft_reply|reply_context|approve_and_execute|\bapprove\b\s*:/);
+  });
+});
+
+describe("the only server action under app/group is combined-summary-actions.ts (T-323, spec 6.7 items 1 to 6)", () => {
+  const real = (rel: string) => readFileSync(join(WEB, rel), "utf8");
+  const sf = (text: string) => sourceFile(ACTION_FILE, text);
+  const read = (files: Record<string, string>) => (p: string) => files[p] ?? null;
+  const ACTION_TEXT = real(ACTION_FILE);
+
+  it("item 1: the file is pinned by exact path next to the sign-out; the deny pattern is unchanged and still denies every other -actions file, also under app/group", () => {
+    expect(SERVER_ACTION_REACH_ALLOW).toEqual(["app/sign-in/actions.ts", ACTION_FILE]);
+    expect(ACTION_FILE).toBe("app/group/combined-summary-actions.ts");
+    // the pattern itself matches the file (it is let through by path, in the reach walk, not by loosening the pattern) and every other -actions file
+    for (const p of [ACTION_FILE, "app/group/other-actions.ts", "app/group/combined-summary-actions.tsx", "lib/combined-summary-actions.ts", "app/[laneId]/briefing-actions.ts", "app/x/combined-summary-actions.ts"]) expect(WRITE_MODULE_DENY.test(p), p).toBe(true);
+    expect(WRITE_MODULE_DENY.source).toContain("[\\w-]+-actions");
+    const files = { "components/group-home-combined-summary.tsx": 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";', [ACTION_FILE]: '"use server";\nexport async function combinedSummaryState() {}' };
+    const walk = (start: string, text: string, extra: Record<string, string> = {}) => reachableForbidden(start, text, read({ ...files, ...extra }));
+    // the card reads the state: allowed. Everything else is reported.
+    expect(walk("components/group-home-combined-summary.tsx", files["components/group-home-combined-summary.tsx"])).toEqual([]);
+    for (const [start, text] of [
+      ["app/group/calendar/page.tsx", 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";'],
+      ["components/group-home-attention.tsx", 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";'],
+      ["components/group-home-combined-summary.tsx", 'import { ensureCombinedSummary } from "@/app/group/combined-summary-actions";'],
+      ["components/group-home-combined-summary.tsx", 'import { combinedSummaryState as s } from "@/app/group/combined-summary-actions";\nimport * as a from "@/app/group/combined-summary-actions";'],
+      ["components/group-home-combined-summary.tsx", 'import a from "@/app/group/combined-summary-actions";'],
+      ["components/group-home-combined-summary.tsx", 'export { combinedSummaryState } from "@/app/group/combined-summary-actions";'],
+      ["lib/group-x.ts", 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";'],
+    ] as const) expect(walk(start, text), `${start}: ${text}`).not.toEqual([]);
+    // a group page that imports the card (which imports the action) is still outside the allowed roots, so group Calendar, Inbox, Finance, Messages and Contacts stay clear of the action
+    expect(walk("app/group/calendar/page.tsx", 'import { GroupCombinedSummary } from "@/components/group-home-combined-summary";', { "components/group-home-combined-summary.tsx": files["components/group-home-combined-summary.tsx"] })).not.toEqual([]);
+    expect(walk("app/group/page.tsx", 'import { GroupCombinedSummary } from "@/components/group-home-combined-summary";', { "components/group-home-combined-summary.tsx": files["components/group-home-combined-summary.tsx"] })).toEqual([]);
+    // another file under app/group that is a use-server file is reported, and so is another -actions file
+    expect(walk("app/group/page.tsx", 'import { a } from "@/app/group/other-actions";', { "app/group/other-actions.ts": '"use server";\nexport async function a() {}' })).not.toEqual([]);
+    expect(walk("app/group/page.tsx", 'import { a } from "@/lib/x-actions";', { "lib/x-actions.ts": "export const a = 1;" })).not.toEqual([]);
+    // the real graph of the real roots is clean (the whole-graph test above walks every group file)
+    for (const root of ACTION_REACH_ROOTS) expect(reachableForbidden(root, real(root), (p) => (existsSync(join(WEB, p)) && statSync(join(WEB, p)).isFile() ? readFileSync(join(WEB, p), "utf8") : null)), root).toEqual([]);
+  });
+
+  it("item 2: the exports are exactly the three names, each async and taking NO parameter; each of a fourth export, a renamed one, a parameter, a default export, a re-export and a missing directive fails", () => {
+    expect(ACTION_EXPORTS).toEqual(["ensureCombinedSummary", "regenerateCombinedSummary", "combinedSummaryState"]);
+    expect(actionFileViolations(sf(ACTION_TEXT))).toEqual([]);
+    const ok = (extra = "") => `"use server";\nexport async function ensureCombinedSummary() { return 1; }\nexport async function regenerateCombinedSummary() { return 1; }\nexport async function combinedSummaryState() { return 1; }\n${extra}`;
+    expect(actionFileViolations(sf(ok()))).toEqual([]);
+    const bad: [string, string][] = [
+      ["a fourth export", ok("export async function more() {}")],
+      ["a renamed export", ok().replace("combinedSummaryState", "combinedState")],
+      ["a missing export", ok().replace("export async function combinedSummaryState() { return 1; }\n", "")],
+      ["a parameter (a lane from the client)", ok().replace("ensureCombinedSummary()", "ensureCombinedSummary(laneId: string)")],
+      ["an optional parameter", ok().replace("regenerateCombinedSummary()", "regenerateCombinedSummary(flag?: boolean)")],
+      ["a rest parameter", ok().replace("combinedSummaryState()", "combinedSummaryState(...a: unknown[])")],
+      ["a default export", ok("export default async function () {}")],
+      ["a default export of a name", ok("async function d() {}\nexport default d;")],
+      ["a re-export", ok('export { x } from "@/lib/x";')],
+      ["export *", ok('export * from "@/lib/x";')],
+      ["an exported name list", ok("const z = 1;\nexport { z };")],
+      ["an exported constant", ok("export const z = 1;")],
+      ["an exported class", ok("export class Z {}")],
+      ["a non-async export", ok().replace("export async function combinedSummaryState", "export function combinedSummaryState")],
+      ["no use server directive", ok().replace('"use server";\n', "")],
+      ["an export through a function expression", ok().replace("export async function combinedSummaryState() { return 1; }", "export const combinedSummaryState = async () => 1;")],
+      ["arguments read in an action (a client value without a parameter)", ok().replace("export async function ensureCombinedSummary() { return 1; }", "export async function ensureCombinedSummary() { const lane = arguments[0]; return lane; }")],
+      ["arguments in a helper", ok("function h() { return arguments.length; }")],
+      ["apply on an export", ok("void ensureCombinedSummary.apply(null, [1]);")],
+      ["call on an export", ok("void regenerateCombinedSummary.call(null, 1);")],
+    ];
+    for (const [name, text] of bad) expect(actionFileViolations(sf(text)), name).not.toEqual([]);
+    // the same checks run in the group scan of the real path
+    expect(scanGroupSource(ACTION_FILE, ok("export async function more() {}")).some((m) => /exports/.test(m))).toBe(true);
+    // type-only exports stay free (a "use server" file may not export values other than async functions; a type is erased)
+    expect(actionFileViolations(sf(ok("export type T = number;")))).toEqual([]);
+  });
+
+  it("item 3: the action file's imports are the pinned `action` list and nothing else; each extra import fails", () => {
+    expect(kindOf(ACTION_FILE)).toBe("action");
+    expect(importViolations(ACTION_FILE, ACTION_TEXT)).toEqual([]);
+    const head = 'import { guards } from "@/lib/guards";\n';
+    for (const [name, line] of [
+      ["the model module", 'import { getLLMProvider } from "@nichols/ai/config";'],
+      ["a briefing action", 'import { ensureFreshBriefing } from "@/app/[laneId]/briefing-actions";'],
+      ["the headers", 'import { cookies } from "next/headers";'],
+      ["the lane list reader of another file", 'import { laneGate } from "@/lib/lane-modules";'],
+      ["a second name from the run", 'import { runCombinedSummary } from "@/lib/combined-summary-run";'],
+      ["the reader", 'import { combinedEligible } from "@/lib/combined-summary";'],
+      ["a second name from guards", 'import { guardsFor } from "@/lib/guards";'],
+      ["the group reader", 'import { readCombined } from "@/lib/group-home";'],
+      ["a namespace import of next/server", 'import * as s from "next/server";'],
+      ["connection from next/server", 'import { connection } from "next/server";'],
+    ] as const) expect([...importViolations(ACTION_FILE, head + line), ...scanGroupSource(ACTION_FILE, head + line)].length, name).toBeGreaterThan(0);
+    // no other group file is of the `action` kind
+    for (const rel of groupFiles) if (rel !== ACTION_FILE) expect(kindOf(rel), rel).not.toBe("action");
+    // and no other kind may import the run's names or `after`
+    for (const kind of Object.keys(IMPORT_ALLOW) as GroupKind[]) if (kind !== "action") expect(Object.keys(IMPORT_ALLOW[kind]), kind).not.toContain("lib/combined-summary-run");
+  });
+
+  it("item 4: the run stays a non-group file; no group file but the action file imports it, and the walk does not go into it", () => {
+    expect(isGroupPath(RUN_FILE)).toBe(false);
+    expect(RUN_IMPORTERS).toEqual({ [ACTION_FILE]: ["combinedSummaryPoll", "startCombinedSummary"] });
+    for (const rel of groupFiles) {
+      const text = real(rel);
+      const hits = importsOf(sourceFile(rel, text)).imports.filter((i) => resolveSpecifier(rel, i.spec) === RUN_FILE.replace(/\.ts$/, ""));
+      expect(hits.length > 0, rel).toBe(rel === ACTION_FILE);
+    }
+    for (const [start, text] of [
+      ["components/group-home-combined-summary.tsx", 'import { startCombinedSummary } from "@/lib/combined-summary-run";'],
+      ["components/combined-summary-auto.tsx", 'import { combinedSummaryPoll } from "@/lib/combined-summary-run";'],
+      ["lib/group-home.ts", 'import { startCombinedSummary } from "@/lib/combined-summary-run";'],
+      ["app/group/page.tsx", 'import { x } from "@/lib/helper";'],
+    ] as const) {
+      const files = { "lib/combined-summary-run.ts": 'import { getLLMProvider } from "@nichols/ai/config";\nexport const startCombinedSummary = 1;', "lib/helper.ts": 'import { r } from "@/lib/combined-summary-run";' };
+      expect(reachableForbidden(start, text, read(files)).length + importViolations(start, text).length, `${start}: ${text}`).toBeGreaterThan(0);
+    }
+    // the one edge (action file -> run, with its two names) is clean and is not walked into; another name or a re-export is reported
+    const run = { "lib/combined-summary-run.ts": 'import { getLLMProvider } from "@nichols/ai/config";\nexport const x = 1;', "lib/guards.ts": "export const guards = 1;" };
+    expect(reachableForbidden(ACTION_FILE, '"use server";\nimport { startCombinedSummary, combinedSummaryPoll } from "@/lib/combined-summary-run";', read(run))).toEqual([]);
+    expect(reachableForbidden(ACTION_FILE, '"use server";\nimport { runCombinedSummary } from "@/lib/combined-summary-run";', read(run))).not.toEqual([]);
+    expect(reachableForbidden(ACTION_FILE, '"use server";\nexport { startCombinedSummary } from "@/lib/combined-summary-run";', read(run))).not.toEqual([]);
+    // the T-322 import-graph test polices the run's own graph
+    expect(existsSync(join(WEB, "tests/combined-summary-structure.test.ts"))).toBe(true);
+  });
+
+  it("item 5: a group page writes nothing but (a) a reply proposal through the row's own company route and (b) the person's own combined summary through the one action file; no fetch and no route handler anywhere", () => {
+    for (const rel of groupFiles) {
+      const text = real(rel);
+      expect(text, rel).not.toMatch(/\bfetch\s*\(|\/api\/lanes/);
+      expect(rel, rel).not.toMatch(/(?:^|\/)route\.[tj]sx?$/);
+    }
+    // the action calls nothing else that writes: no approvals module, no connector, no service client, no direct query, no reply module
+    expect(ACTION_TEXT).not.toMatch(/@nichols\/approvals|@nichols\/connectors|service_role|\.rpc\(|\.from\(|\.schema\(|reply-|briefing-actions|fetch\s*\(/);
+    // exactly the reply edges (T-316) and these action edges are the ways to write; the reply edges are unchanged
+    expect(Object.keys(REPLY_REACH_ALLOW)).toEqual(["components/group-home-attention.tsx", "components/reply-action.tsx", "components/reply-drawer.tsx"]);
+    expect(ACTION_REACH_ROOTS).toEqual(["app/group/page.tsx", "components/group-home-combined-summary.tsx", "components/combined-summary-auto.tsx", "components/combined-summary-menu.tsx"]);
+    // the other group pages never import the card, the clients or the action (a plain text check on top of the walk)
+    for (const rel of groupFiles) {
+      if (rel === "app/group/page.tsx" || [ACTION_FILE, ...Object.keys(ACTION_REACH_ALLOW)].includes(rel)) continue;
+      expect(real(rel), rel).not.toMatch(/combined-summary-(?:actions|auto|menu)|CombinedSummary(?:Auto|Menu)|\b(?:ensureCombinedSummary|regenerateCombinedSummary|combinedSummaryState)\b/);
+    }
+  });
+
+  it("item 6: no group file imports @nichols/ai; the auto component imports only the action file, React and next/navigation; only three files import the action file, each with its names", () => {
+    for (const rel of groupFiles) for (const i of importsOf(sourceFile(rel, real(rel))).imports) expect(AI_OR_CONNECTOR_IMPORT.test(i.spec), `${rel}: ${i.spec}`).toBe(false);
+    for (const rel of ["components/combined-summary-auto.tsx", "components/combined-summary-menu.tsx"]) {
+      const specs = importsOf(sourceFile(rel, real(rel))).imports.filter((i) => !i.typeOnly).map((i) => i.spec).sort();
+      expect(specs, rel).toEqual(["@/app/group/combined-summary-actions", "next/navigation", "react"]);
+      expect(importViolations(rel, real(rel)), rel).toEqual([]);
+      expect(scanGroupSource(rel, real(rel)), rel).toEqual([]);
+    }
+    // the importers of the action file, with the names each imports (value names only)
+    const importers: Record<string, string[]> = {};
+    for (const rel of groupFiles) {
+      for (const i of importsOf(sourceFile(rel, real(rel))).imports) if (!i.typeOnly && resolveSpecifier(rel, i.spec) === ACTION_FILE.replace(/\.ts$/, "")) importers[rel] = [...(importers[rel] ?? []), ...i.names].sort();
+    }
+    expect(importers).toEqual({
+      "components/group-home-combined-summary.tsx": ["combinedSummaryState"],
+      "components/combined-summary-auto.tsx": ["combinedSummaryState", "ensureCombinedSummary"],
+      "components/combined-summary-menu.tsx": ["combinedSummaryState", "regenerateCombinedSummary"],
+    });
+    // bad samples
+    const auto = "components/combined-summary-auto.tsx";
+    for (const [name, text] of [
+      ["the model module", 'import { getLLMProvider } from "@nichols/ai/config";'],
+      ["the model module (type of value)", 'import { x } from "@nichols/ai";'],
+      ["the run", 'import { startCombinedSummary } from "@/lib/combined-summary-run";'],
+      ["another action name (the menu's)", 'import { regenerateCombinedSummary } from "@/app/group/combined-summary-actions";'],
+      ["a namespace of the action file", 'import * as a from "@/app/group/combined-summary-actions";'],
+      ["a second library", 'import clsx from "clsx";'],
+      ["next/link", 'import Link from "next/link";'],
+      ["fetch", "export const f = () => fetch('/x');"],
+    ] as const) expect([...importViolations(auto, text), ...scanGroupSource(auto, text)].length, name).toBeGreaterThan(0);
+    const menu = "components/combined-summary-menu.tsx";
+    expect(importViolations(menu, 'import { ensureCombinedSummary } from "@/app/group/combined-summary-actions";').length).toBeGreaterThan(0);
+    const card = "components/group-home-combined-summary.tsx";
+    expect(importViolations(card, 'import { regenerateCombinedSummary } from "@/app/group/combined-summary-actions";').length).toBeGreaterThan(0);
+    expect(importViolations("components/group-home-attention.tsx", 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";').length).toBeGreaterThan(0);
+    expect(importViolations("components/group-home-money.tsx", 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";').length).toBeGreaterThan(0);
+    // the BANNED `-actions` pattern still bans it for a file that may not import it
+    expect(scanGroupSource("components/group-home-money.tsx", 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";')).toContain("banned import @/app/group/combined-summary-actions");
+    // the two client components are scanned as group files
+    for (const rel of EXTRA_GROUP_FILES) expect(groupFiles, rel).toContain(rel);
   });
 });
 

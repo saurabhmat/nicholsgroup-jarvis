@@ -61,6 +61,7 @@ const REVIEWED = new Set([
   "apps/web/lib/briefing-schedule.ts",
   "apps/web/lib/briefing.ts",
   "apps/web/lib/calendar-page.ts",
+  "apps/web/lib/combined-summary-run.ts",
   "apps/web/lib/connect-follow-up.ts",
   "apps/web/lib/connection-test.ts",
   "apps/web/lib/connector-error-export.ts",

@@ -6,6 +6,7 @@ export * from "./calendar";
 export * from "./attention";
 export * from "./sender";
 export * from "./compose";
+export * from "./combined";
 export * from "./failure";
 export * from "./sync-status";
 export * from "./attention-summary";

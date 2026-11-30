@@ -39,15 +39,27 @@ export function gateFrom(row: Row): LaneGate {
  * `limit_to_enabled_modules`, `news`): nothing else of the config is kept or exposed by this module.
  */
 export async function loadLaneGate(client: unknown, laneId: string): Promise<LaneGate> {
+  return (await readLaneGate(client, laneId)) ?? UNLIMITED;
+}
+
+/**
+ * The same module list, but an unreadable config is null instead of "unlimited". For the one reader that must fail CLOSED (the combined summary's eligibility, T-323: a company whose
+ * module list cannot be read is left out); it takes the signed-in owner's own client, so it needs no request cookies and also works inside `after()`.
+ */
+export async function loadLaneGateStrict(client: unknown, laneId: string): Promise<LaneGate | null> {
+  return readLaneGate(client, laneId);
+}
+
+async function readLaneGate(client: unknown, laneId: string): Promise<LaneGate | null> {
   try {
     const { data, error } = await laneConfigRow(client as Parameters<typeof laneConfigRow>[0], laneId);
-    if (error) return UNLIMITED;
+    if (error) return null;
     const config = data?.config;
     if (typeof config !== "object" || config === null || Array.isArray(config)) return UNLIMITED;
     const c = config as { enabled_modules?: unknown; limit_to_enabled_modules?: unknown; news?: unknown };
     return gateFrom({ modules: c.enabled_modules, limited: c.limit_to_enabled_modules, news: c.news });
   } catch {
-    return UNLIMITED;
+    return null;
   }
 }
 

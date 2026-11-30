@@ -11,7 +11,7 @@ import { settled, type CalendarRead } from "@/lib/group-home";
 import { chipLabel, mergeCalendars, type CalendarDataLane, type Company } from "@/lib/group-merge";
 import { CardSkeleton } from "./page-skeleton";
 import { MonthView, paint, TimeView, Toolbar, type Ctx } from "./calendar-page";
-import { LaneNotice } from "./group-home-attention";
+import { LaneNotice } from "./group-lane-notice";
 
 const BASE = `${GROUP_BASE}/calendar`;
 const NOTICE_LINK = "text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center";

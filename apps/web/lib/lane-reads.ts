@@ -17,3 +17,9 @@ export const laneConfigRow = cache((client: Db, laneId: string) => Promise.resol
 
 /** `core.briefing_coverage` for the CALLER's own accounts (no `p_owner`: job callers that name an owner read directly). */
 export const coverageRows = cache((client: Db, laneId: string) => Promise.resolve(client.schema("core").rpc("briefing_coverage", { p_lane: laneId })));
+
+/**
+ * T-323: `core.briefing_latest` for the CALLER in one lane. Group Home reads each company's saved summary for Part A and again for the combined paragraph's eligibility (`combinedEligible`);
+ * one read serves both (no read is made twice in one request, T-325). Same key rule as above (the lane client object and the lane code).
+ */
+export const briefingLatestRow = cache((client: Db, laneId: string) => Promise.resolve(client.schema("core").rpc("briefing_latest", { p_lane: laneId })));

@@ -4,7 +4,7 @@
 // viewer's zone (the `tz` cookie set by the browser; America/New_York when absent or invalid).
 import { laneConfigSchema, type LaneConfig } from "@nichols/core/lane-config";
 import type { LaneClient } from "@nichols/core/lane-router";
-import { coverageRows, laneConfigRow } from "./lane-reads";
+import { briefingLatestRow, coverageRows, laneConfigRow } from "./lane-reads";
 import { briefingRunStateFrom, type BriefingRunStateView } from "./briefing-runs";
 import {
   analyzeDay,
@@ -311,7 +311,7 @@ export async function lastFailureReason(client: Db, laneId: string): Promise<Fai
 /** The caller's latest prepared briefing (null when none, or on error: Home then shows the rule-based sections only). */
 export async function latestBriefing(client: Db, laneId: string): Promise<SavedBriefingView | null> {
   try {
-    const { data, error } = await client.schema("core").rpc("briefing_latest", { p_lane: laneId });
+    const { data, error } = await briefingLatestRow(client, laneId); // shared per request with the combined summary's eligibility (T-323)
     if (error) return null;
     return parseSavedBriefing(data);
   } catch {

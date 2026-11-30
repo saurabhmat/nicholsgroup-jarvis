@@ -20,7 +20,7 @@ export type ReplyTarget = {
   proposalId: string | null;
 };
 
-export function ReplyAction({ target, canReply = false }: { target: ReplyTarget; canReply?: boolean }) {
+export function ReplyAction({ target, canReply = false, drawerTitle }: { target: ReplyTarget; canReply?: boolean; /** The drawer's heading when it is not the default (the group Home, T-316). */ drawerTitle?: string }) {
   if (!canReply) {
     return (
       <Link href={inboxHref(target.laneId, target.messageId)} data-testid="attention-reply" data-has-draft={target.proposalId ? "true" : "false"} className={buttonVariants({ variant: "outline", size: "sm" })}>
@@ -28,7 +28,7 @@ export function ReplyAction({ target, canReply = false }: { target: ReplyTarget;
       </Link>
     );
   }
-  return <ReplyTrigger target={target} />;
+  return <ReplyTrigger target={target} {...(drawerTitle ? { drawerTitle } : {})} />;
 }
 
 /** This page load is a reload or back/forward (not a fresh navigation). Unknown counts as fresh. */
@@ -41,7 +41,7 @@ function reloaded(): boolean {
   }
 }
 
-function ReplyTrigger({ target }: { target: ReplyTarget }) {
+function ReplyTrigger({ target, drawerTitle }: { target: ReplyTarget; drawerTitle?: string }) {
   // The message the drawer was opened for is captured here: a page refresh that changes this thread's latest message never
   // changes the open drawer's message, and the drawer lives in this component, above the refreshed list data.
   const [openFor, setOpenFor] = useState<string | null>(null);
@@ -95,7 +95,10 @@ function ReplyTrigger({ target }: { target: ReplyTarget }) {
   }, [laneId, userId, target.messageId]);
 
   // Back from the step-up: /<lane>?reply=<message id> reopens this message's drawer (its fields come back from sessionStorage).
+  // Only on that company's own Home (the step-up always returns there, lib/reply-client `stepUpHref`): on any other page that draws this control (the group Home, T-316) an address
+  // never opens a drawer, so a link cannot start a message read or an AI draft without the person's click.
   useEffect(() => {
+    if (laneId !== target.laneId) return;
     try {
       const url = new URL(window.location.href);
       if (url.searchParams.get("reply") === target.messageId) {
@@ -106,7 +109,7 @@ function ReplyTrigger({ target }: { target: ReplyTarget }) {
     } catch {
       // no window or an odd URL: the owner just clicks Reply again
     }
-  }, [target.messageId]);
+  }, [laneId, target.laneId, target.messageId]);
 
   return (
     <>
@@ -118,6 +121,7 @@ function ReplyTrigger({ target }: { target: ReplyTarget }) {
           laneId={target.laneId}
           messageId={openFor}
           restored={restored}
+          {...(drawerTitle ? { title: drawerTitle } : {})}
           onClose={() => {
             hide();
             // Focus goes back to the button that opened the drawer.

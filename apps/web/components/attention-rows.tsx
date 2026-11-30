@@ -1,6 +1,6 @@
 // The rows of the Home briefing sections: one "Needs your attention" row, one of today's events and one look-ahead event. Both company Home and the group Home draw them. Nothing that writes
-// is imported here (no reply drawer, no news refresh, no server action): company Home passes the Reply control in (`reply`, a render prop); the group Home passes none, so a group row has no
-// Reply. Company Home's output is pinned by components/company-home-snapshots.test.tsx.
+// is imported here (no reply drawer, no news refresh, no server action): company Home passes the Reply control in (`reply`, a render prop); the group Home passes the same control for a row whose own
+// company allows this person to reply (T-316), and none otherwise. Company Home's output is pinned by components/company-home-snapshots.test.tsx.
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Badge, buttonVariants } from "@nichols/ui";
@@ -186,7 +186,7 @@ const CHIP_TONE = { alert: "alert", gold: "gold", outline: "outline" } as const;
 /**
  * One "Needs your attention" row (the group Home draws it with its OWN company; company Home's output
  * tests/company-home-snapshots pins). With `company` set (group Home only): the row shows the company's name as a text chip before the account label and its Open link says which company
- * it opens in its accessible name. With no `reply` there is no Reply (version 1 of the group Home writes nothing, spec P-4). `laneId` is the row's OWN company: every link goes to `/{laneId}/...`.
+ * it opens in its accessible name. With no `reply` there is no Reply (the group Home passes one only for a company where this person may reply, T-316). `laneId` is the row's OWN company: every link goes to `/{laneId}/...`.
  */
 export function AttentionRow({ laneId, a, index, mailbox, sourceTag, showMailbox, labelled, now, notes, replies, reply, phoneRows = PHONE_ROWS, microsoftReply, tz = "America/New_York", company }: { laneId: string; a: AttentionThread; index: number; mailbox: string | undefined; sourceTag: SourceTag | undefined; showMailbox: boolean; labelled: boolean; now: Date; notes?: Map<string, AttentionNote>; replies?: Map<string, string>; /** The Reply control (company Home passes it; this file imports no reply code). Absent: the row has no Reply, as on the group Home. */ reply?: (target: ReplyTarget) => ReactNode; /** Rows from this index on are hidden on a phone (company Home: 3; the group Home shows every row). */ phoneRows?: number; microsoftReply?: ReadonlySet<string>; tz?: string; company?: { name: string } }) {
   const t = a.thread;

@@ -6,6 +6,7 @@ const ua = vi.hoisted(() => ({ value: "" as string | null }));
 const calls = vi.hoisted(() => ({ periods: [] as { view: string; date: string }[] }));
 
 vi.mock("next/headers", () => ({ headers: () => Promise.resolve({ get: (k: string) => (k === "user-agent" ? ua.value : null) }) }));
+vi.mock("next/server", () => ({ connection: () => Promise.resolve() }));
 vi.mock("@/lib/guards", () => ({ guards: () => Promise.resolve({}) }));
 vi.mock("@/lib/calendar-page", async (orig) => ({
   ...(await orig<typeof import("@/lib/calendar-page")>()),

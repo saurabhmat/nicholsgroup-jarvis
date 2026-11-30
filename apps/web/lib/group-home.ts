@@ -12,6 +12,7 @@ import { waitingCount } from "./approvals-count";
 import { calendarFor, type CalendarData } from "./calendar-page";
 import { parseCalendarQuery, periodFor, ymdOf, type Period, type Ymd } from "./calendar-time";
 import { briefingFor, latestBriefing, withSummaryApplied, type BriefingView, type MailSection, type SavedBriefingView } from "./briefing";
+import { combinedEligible, latestCombined, type CombinedCopy } from "./combined-summary";
 import { firstNameFor } from "./first-name";
 import { parsePeriod, financeOverviewFor, financePnlFor, type FinanceOverview, type FinancePeriod, type FinancePnl } from "./finance-page";
 import { hasFinanceView, homeFinanceFor, type HomeFinanceView } from "./home-finance";
@@ -22,7 +23,8 @@ import { guards } from "./guards";
 import { CURSOR_END, cursorKeyOf } from "./group-merge";
 import { isLoadedGroup, type LoadedGroup } from "./group-page";
 import { HOME_TZ } from "./home-tz";
-import { laneGate, type LaneGate } from "./lane-modules";
+import { emailWriteAllowed, laneGate, type LaneGate } from "./lane-modules";
+import { microsoftReplyableFor } from "./reply-microsoft-live";
 import { loadChatLists, type ChatRowView, type ChatSource } from "./teams-chats";
 import { teamsSectionFor } from "./teams-connection";
 import { messagesStateOf, type MessagesState } from "./teams-messages";
@@ -45,18 +47,25 @@ export type GroupDeps = {
   homeFinanceDetailFor: typeof homeFinanceDetailFor;
   financePnlFor: typeof financePnlFor;
   financeOverviewFor: typeof financeOverviewFor;
+  /** T-316: company Home's two Reply answers (lib/lane-modules `emailWriteAllowed`; the Microsoft reply check, lib/reply-microsoft-live `microsoftReplyableFor`). Reads only. */
+  emailWriteAllowed: (client: unknown, laneId: string) => Promise<boolean>;
+  microsoftReplyable: (laneId: string, sourceOf: Readonly<Record<string, { provider: string }>> | undefined) => Promise<ReadonlySet<string>>;
   /** T-312: the company Calendar page's own loader. */
   calendarFor: typeof calendarFor;
   /** T-315: the company Messages page's own connect state (`teamsSectionFor` with `messagesStateOf`, as its `messagesState`). */
   teamsChatState: (g: Guards, laneId: string) => Promise<MessagesState>;
   /** T-315: the company Messages page's own chat-list read (`ChatListColumn` calls it). */
   loadChatLists: typeof loadChatLists;
+  /** T-322: the combined summary's two per-company reads (lib/combined-summary): the eligibility rule the run uses, and this company's own stored copy. Reads only. */
+  combinedEligible: typeof combinedEligible;
+  latestCombined: typeof latestCombined;
   /** T-315 F2: the deadline of one company's Messages read, in ms (tests inject a short one; the public reader uses `MESSAGES_DEADLINE_MS`). */
   messagesDeadlineMs?: number;
 };
 // Repeats exactly the two calls of the company Messages page's private `messagesState` (components/messages-page.tsx): `teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true })`, then `messagesStateOf`.
 const teamsChatState = async (g: Guards, laneId: string): Promise<MessagesState> => messagesStateOf(await teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true }));
-const realDeps: GroupDeps = { guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists };
+// T-316: this file never holds the approvals module's own dependencies: the Microsoft reply check comes ready-made (a read) from lib/reply-microsoft-live.
+const realDeps: GroupDeps = { emailWriteAllowed, microsoftReplyable: microsoftReplyableFor, guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists, combinedEligible, latestCombined };
 
 /** A member company as the group sections carry it: its code and display name from the lane record (never from row content). */
 export type GroupMember = Pick<LaneSummary, "laneId" | "name">;
@@ -164,7 +173,17 @@ export type BriefingRead = {
   calendarShown: boolean;
   /** The caller is owner or admin_technical in THIS company (company Settings opens for them: the "no mailbox connected" line links there). */
   isAdmin: boolean;
+  /**
+   * T-316: whether company Home would draw Reply for this person in this company, and for which Microsoft connections. Started after the company's reads answered and awaited only by the
+   * attention rows (no other section waits for it); it never rejects (a failure means no Reply). The same answers as company Home: owner or admin_technical (`isAdmin`), the lane policy allows
+   * an email write (asked only when the company limits itself, as Home does), and the Microsoft reply check for that company's own Microsoft rows.
+   */
+  reply?: Promise<ReplyRights>;
 };
+
+/** What the Reply control needs for one company (see `BriefingRead.reply`). */
+export type ReplyRights = { canReply: boolean; microsoft: ReadonlySet<string> };
+const NO_REPLY: ReplyRights = { canReply: false, microsoft: new Set<string>() };
 
 /**
  * Per company: its module list (`laneGate`), then, when it shows Mail or Calendar, the SAME two reads company Home makes (`briefingFor`, `latestBriefing`) with that company's client,
@@ -182,7 +201,7 @@ export function readBriefingsWith(group: { readonly members: readonly GroupMembe
         deps.latestBriefing(client, laneId),
         g.requireRole(laneId, ["owner", "admin_technical"]).then(() => true, () => false),
       ]);
-      return { brief, saved, isAdmin };
+      return { brief, saved, isAdmin, client };
     });
     const gate = await gateP;
     const mailShown = gate.visible("comms");
@@ -190,8 +209,18 @@ export function readBriefingsWith(group: { readonly members: readonly GroupMembe
     if (!mailShown && !calendarShown) return hiddenLane;
     const shown: ShownParts = { mail: mailShown, calendar: calendarShown };
     try {
-      const { brief, saved, isAdmin } = await read;
+      const { brief, saved, isAdmin, client } = await read;
       if (brief.unavailable) return { state: "unavailable", shown };
+      const mailOpen = mailShown && brief.mail.access;
+      const reply: Promise<ReplyRights> =
+        mailOpen && isAdmin
+          ? (async () => {
+              if ((await gateP).limited && !(await deps.emailWriteAllowed(client, laneId))) return NO_REPLY;
+              const sourceOf = brief.mail.access ? brief.mail.sourceOf : undefined;
+              const microsoft = Object.values(sourceOf ?? {}).some((t) => t.provider === "microsoft") ? await deps.microsoftReplyable(laneId, sourceOf).catch((): ReadonlySet<string> => new Set<string>()) : new Set<string>();
+              return { canReply: true, microsoft };
+            })().catch(() => NO_REPLY)
+          : Promise.resolve(NO_REPLY);
       return okLane<BriefingRead>({
         brief,
         saved,
@@ -201,6 +230,7 @@ export function readBriefingsWith(group: { readonly members: readonly GroupMembe
         mailShown,
         calendarShown,
         isAdmin,
+        reply,
       });
     } catch (e) {
       if (e instanceof AuthError) throw e; // refused: no_access, no line
@@ -472,6 +502,35 @@ export function readFinancePageWith(group: { readonly members: readonly GroupMem
 export function readFinancePage(group: LoadedGroup, query: PageQuery): FinancePageRead {
   if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
   return readFinancePageWith(group, query, realDeps);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Combined summary (T-322)
+
+/**
+ * What one company answered about the combined paragraph. `qualifies: false` carries NO detail (not why, not a name, not a time): a company that is not owned, whose policy is not `summary`,
+ * whose categories narrowed, whose summary is missing or failed, or whose read failed contributes only this. A qualifying company gives the id and time of its current latest summary and its own
+ * stored copy of the newest paragraph (null: none, or unreadable).
+ */
+export type CombinedLaneRead = { qualifies: false } | { qualifies: true; summaryId: string; summaryAt: string; copy: CombinedCopy | null };
+
+/**
+ * Per company: `combinedEligible` (the rule the combined run uses; one call per member, through that company's own `requireRole` and client) and, for a qualifying company, `latestCombined`
+ * with that SAME client (one call per member). Reads only; no model, no claim, no write. `pickCombined` (lib/group-merge) decides, purely, whether a paragraph may be shown.
+ */
+export function readCombinedWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<LaneResult<CombinedLaneRead>>[] {
+  return perLane(group, "combined", async (laneId): Promise<LaneOutcome<CombinedLaneRead>> => {
+    const g = await deps.guards();
+    const e = await deps.combinedEligible(g, laneId);
+    if (!e) return okLane<CombinedLaneRead>({ qualifies: false });
+    const copy = await deps.latestCombined(e.client, laneId);
+    return okLane<CombinedLaneRead>({ qualifies: true, summaryId: e.source.id, summaryAt: e.source.preparedAt, copy });
+  });
+}
+
+/** Per company: the combined summary reads (see `readCombinedWith`), for the group `loadGroup()` returned. */
+export function readCombined(group: LoadedGroup): Promise<LaneResult<CombinedLaneRead>>[] {
+  if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
+  return readCombinedWith(group, realDeps);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Menu (T-312, T-315)

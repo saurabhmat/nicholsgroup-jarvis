@@ -1,16 +1,23 @@
 // @vitest-environment jsdom
 // T-308 (spec 9.4, 9.8, 13.2, 16 tests 7 to 10, 16): the group "Needs your attention" section as it renders. It gets already-started per-company reads; here they are fakes (the loaders'
 // own calls are proved in lib/group-home.test.ts). Synthetic names only.
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { AttentionThread, CoverageItem, ThreadRow } from "@nichols/briefing/domain";
 import { withSummaryApplied, type BriefingView, type SavedBriefingView } from "@/lib/briefing";
-import { type BriefingRead, type LaneResult } from "@/lib/group-home";
+import { type BriefingRead, type LaneResult, type ReplyRights } from "@/lib/group-home";
 import { HOME_TZ } from "@/lib/home-tz";
 import { GroupAttention } from "./group-home-attention";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
-afterEach(cleanup);
+// T-316: the real Reply control (components/reply-action.tsx) with the drawer replaced by a recorder of what it is given (the drawer's own behaviour is tested in reply-drawer.test.tsx).
+const drawer = vi.hoisted(() => ({ props: [] as { laneId: string; messageId: string; title?: string }[] }));
+vi.mock("./reply-drawer", () => ({ ReplyDrawer: (p: { laneId: string; messageId: string; title?: string }) => (drawer.props.push(p), <div data-testid="reply-drawer-stub">{p.title}</div>) }));
+afterEach(() => {
+  cleanup();
+  drawer.props.length = 0;
+});
 
 const NOW = new Date("2026-11-12T13:00:00Z");
 const AA = { laneId: "AA", laneName: "Alpha Co" };
@@ -34,7 +41,15 @@ const brief = (fresh: AttentionThread[], over: Partial<BriefingView> = {}, mailO
 const read = (b: BriefingView, saved: SavedBriefingView | null = null, over: Partial<BriefingRead> = {}): BriefingRead => ({ brief: b, saved, mail: withSummaryApplied(b.mail, saved), calendar: b.calendar, mailShown: true, calendarShown: true, isAdmin: true, ...over });
 const ok = (c: { laneId: string; laneName: string }, r: BriefingRead): Promise<LaneResult<BriefingRead>> => Promise.resolve({ ...c, state: "ok", value: r });
 const bad = (c: { laneId: string; laneName: string }, state: "unavailable" | "no_access" | "hidden"): Promise<LaneResult<BriefingRead>> => Promise.resolve({ ...c, state });
-const draw = async (results: Promise<LaneResult<BriefingRead>>[]) => render(await GroupAttention({ results, now: NOW }));
+// The section is `<Suspense fallback={rows without Reply}>{rows once every company's Reply answer has arrived}</Suspense>` (T-316 review): a client render cannot run the async inner
+// component, so it is resolved here. `draw` renders the final rows; `drawFirst` renders what is on the page before the answers arrive.
+type Boundary = ReactElement<{ fallback: ReactNode; children: ReactElement<Record<string, unknown>, (p: Record<string, unknown>) => Promise<ReactNode>> }>;
+const section = async (results: Promise<LaneResult<BriefingRead>>[]) => (await GroupAttention({ results, now: NOW })) as Boundary;
+const draw = async (results: Promise<LaneResult<BriefingRead>>[]) => {
+  const inner = (await section(results)).props.children;
+  return render(<>{await inner.type(inner.props)}</>);
+};
+const drawFirst = async (results: Promise<LaneResult<BriefingRead>>[]) => render(<>{(await section(results)).props.fallback}</>);
 
 describe("rows from both companies, each with its company", () => {
   it("at most 5 rows, band first, then newest, then company order; each row has its company chip as text and links into its OWN company", async () => {
@@ -223,5 +238,89 @@ describe("spec 13.2 test 2 and review item 12: only a company and a stream the p
   it("a calendar-only coverage error in a company whose mail is fine produces no mail line", async () => {
     await draw([ok(AA, read(brief([item("unread")], { coverage: [cov("ok"), cov("error", "calendar")] }))), ok(BB, read(brief([])))]);
     expect(screen.queryByTestId("group-reconnect")).toBeNull();
+  });
+});
+
+// T-316: Reply on a group row is company Home's control, acting in the row's own company.
+describe("Reply on a row, in the row's own company (T-316)", () => {
+  it("the rows are on the page before any company's Reply answer has arrived: Open only, no Reply, no note (the section does not wait for the check)", async () => {
+    const never = new Promise<ReplyRights>(() => undefined);
+    const a = item("priority", { subject: "Alpha one", messageId: "ma1", threadKey: "ta1" });
+    const b = item("priority", { subject: "Beta one", messageId: "mb1", threadKey: "tb1" });
+    const results = [ok(AA, read(brief([a]), null, { reply: never })), ok(BB, read(brief([b]), null, { reply: Promise.resolve({ canReply: true, microsoft: new Set<string>() }) }))];
+    await drawFirst(results); // returns although AA's answer never arrives
+    expect(screen.getAllByTestId("attention-item")).toHaveLength(2);
+    expect(screen.queryByTestId("attention-reply")).toBeNull(); // not even BB's: the first drawing is the fail-closed one
+    expect(screen.queryByTestId("attention-reply-unavailable")).toBeNull();
+    expect(screen.getAllByTestId("attention-open")).toHaveLength(2);
+  });
+
+  const yes = (microsoft: string[] = []): Promise<ReplyRights> => Promise.resolve({ canReply: true, microsoft: new Set(microsoft) });
+  const no = (): Promise<ReplyRights> => Promise.resolve({ canReply: false, microsoft: new Set<string>() });
+  const withReply = (b: BriefingView, reply: Promise<ReplyRights> | undefined, over: Partial<BriefingRead> = {}) => read(b, null, { ...(reply ? { reply } : {}), ...over });
+
+  it("a company where the person can reply: its rows have Reply; a company where they cannot: its rows have Open only and nothing says why", async () => {
+    await draw([ok(AA, withReply(brief([item("unread", { subject: "A row" })]), yes())), ok(BB, withReply(brief([item("unread", { subject: "B row" })]), no()))]);
+    const rows = Object.fromEntries(screen.getAllByTestId("attention-item").map((r) => [r.getAttribute("data-lane"), r]));
+    expect(within(rows.AA as HTMLElement).getByTestId("attention-reply").textContent).toBe("Reply");
+    expect(within(rows.BB as HTMLElement).queryByTestId("attention-reply")).toBeNull();
+    expect(within(rows.BB as HTMLElement).queryByText(/reply/i)).toBeNull();
+    expect(within(rows.BB as HTMLElement).queryByTestId("attention-reply-unavailable")).toBeNull();
+    expect(within(rows.BB as HTMLElement).getByTestId("attention-open")).toBeTruthy();
+    expect(document.querySelectorAll("button")).toHaveLength(1);
+  });
+
+  it("no answer (a company read from before) or a refused answer: no Reply anywhere, fail closed", async () => {
+    await draw([ok(AA, withReply(brief([item("unread")]), undefined)), ok(BB, withReply(brief([item("unread")]), no()))]);
+    expect(screen.queryByText("Reply")).toBeNull();
+    expect(document.querySelectorAll("button")).toHaveLength(0);
+  });
+
+  it("clicking Reply on a row opens the drawer with THAT row's own lane and message, titled 'Reply from {mailbox} in {Company}'; the other company's drawer is never opened", async () => {
+    const a = item("unread", { subject: "A row", messageId: "msg-a", connectionId: "c1" });
+    const b = item("unread", { subject: "B row", messageId: "msg-b", connectionId: "c1" });
+    await draw([ok(AA, withReply(brief([a], {}, { mailboxOf: { c1: "a@alpha.example.test" } }), yes())), ok(BB, withReply(brief([b], {}, { mailboxOf: { c1: "b@beta.example.test" } }), yes()))]);
+    const rows = Object.fromEntries(screen.getAllByTestId("attention-item").map((r) => [r.getAttribute("data-lane"), r]));
+    fireEvent.click(within(rows.BB as HTMLElement).getByTestId("attention-reply"));
+    expect(drawer.props).toEqual([{ laneId: "BB", messageId: "msg-b", title: "Reply from b@beta.example.test in Beta Co", onClose: expect.any(Function), restored: false }]);
+    expect(screen.getByTestId("reply-drawer-stub").textContent).toBe("Reply from b@beta.example.test in Beta Co");
+    cleanup();
+    drawer.props.length = 0;
+    await draw([ok(AA, withReply(brief([a], {}, { mailboxOf: { c1: "a@alpha.example.test" } }), yes())), ok(BB, withReply(brief([b], {}, { mailboxOf: { c1: "b@beta.example.test" } }), yes()))]);
+    const rows2 = Object.fromEntries(screen.getAllByTestId("attention-item").map((r) => [r.getAttribute("data-lane"), r]));
+    fireEvent.click(within(rows2.AA as HTMLElement).getByTestId("attention-reply"));
+    expect(drawer.props.map((p) => [p.laneId, p.messageId, p.title])).toEqual([["AA", "msg-a", "Reply from a@alpha.example.test in Alpha Co"]]);
+  });
+
+  it("the same invitation in two companies (same connection id and message id in each): each row replies in its own company", async () => {
+    const mk = (s: string) => item("unread", { subject: "Invitation", messageId: "same-msg", connectionId: "same-conn", threadKey: s });
+    await draw([ok(AA, withReply(brief([mk("ta")], {}, { mailboxOf: { "same-conn": "a@alpha.example.test" } }), yes())), ok(BB, withReply(brief([mk("tb")], {}, { mailboxOf: { "same-conn": "b@beta.example.test" } }), yes()))]);
+    for (const row of screen.getAllByTestId("attention-item")) fireEvent.click(within(row).getByTestId("attention-reply"));
+    expect(drawer.props.map((p) => [p.laneId, p.messageId]).sort()).toEqual([["AA", "same-msg"], ["BB", "same-msg"]]);
+    expect(drawer.props.find((p) => p.laneId === "AA")?.title).toBe("Reply from a@alpha.example.test in Alpha Co");
+    expect(drawer.props.find((p) => p.laneId === "BB")?.title).toBe("Reply from b@beta.example.test in Beta Co");
+  });
+
+  it("two companies with the same name: the title uses the chip's label (the code is added)", async () => {
+    await draw([ok(AA, withReply(brief([item("unread")], {}, { mailboxOf: { c1: "a@x.example.test" } }), yes())), ok({ laneId: "DD", laneName: "Alpha Co" }, withReply(brief([item("unread")]), no()))]);
+    fireEvent.click(screen.getByTestId("attention-reply"));
+    expect(drawer.props[0]?.title).toBe("Reply from a@x.example.test in Alpha Co (AA)");
+  });
+
+  it("a row of a Microsoft mailbox: Reply only when that company's own Microsoft check named its connection; otherwise the fixed 'not available' line, as on company Home", async () => {
+    const m = (over: Partial<ThreadRow>) => item("unread", { connectionId: "ms1", ...over });
+    const sourceOf = { ms1: { provider: "microsoft", account: "a@ms.example.test" } };
+    await draw([ok(AA, withReply(brief([m({ subject: "ok" })], {}, { sourceOf, mailboxOf: { ms1: "a@ms.example.test" } }), yes(["ms1"]))), ok(BB, withReply(brief([m({ subject: "not granted" })], {}, { sourceOf, mailboxOf: { ms1: "b@ms.example.test" } }), yes([])))]);
+    const rows = Object.fromEntries(screen.getAllByTestId("attention-item").map((r) => [r.getAttribute("data-lane"), r]));
+    expect(within(rows.AA as HTMLElement).queryByTestId("attention-reply")).not.toBeNull();
+    expect(within(rows.BB as HTMLElement).queryByTestId("attention-reply")).toBeNull();
+    expect(within(rows.BB as HTMLElement).queryByTestId("attention-reply-unavailable")).not.toBeNull();
+  });
+
+  it("nothing is sent or proposed by drawing the list: no fetch", async () => {
+    const f = vi.spyOn(globalThis, "fetch");
+    await draw([ok(AA, withReply(brief([item("unread")]), yes())), ok(BB, withReply(brief([item("unread")]), yes()))]);
+    expect(f).not.toHaveBeenCalled();
+    f.mockRestore();
   });
 });
