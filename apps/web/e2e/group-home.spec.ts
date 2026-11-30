@@ -108,13 +108,25 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
   });
 
   // ---- 16 test 13 (with the network check)
-  test("13: two summary cards titled '{Company} summary', no Regenerate control, and no request to a briefing action, a model host or any POST / Next-Action from /group", async ({ page }) => {
+  test("13: ONE card 'Today at a glance' across both companies (chips, names, links to each Home), no Regenerate control, and no request to a briefing action, a model host or any POST / Next-Action from /group", async ({ page }) => {
     const seen: { method: string; url: string; headers: Record<string, string> }[] = [];
     page.on("request", (r) => seen.push({ method: r.method(), url: r.url(), headers: r.headers() }));
     await openGroup(page);
     await page.waitForTimeout(5_000); // a few seconds after the load: nothing may start by itself
-    for (const name of ["Nichols Capital summary", "Pub K Group summary"]) await expect(page.getByRole("heading", { level: 2, name })).toBeVisible();
-    await expect(page.getByTestId("group-summary")).toHaveCount(2);
+    await expect(page.getByRole("heading", { level: 2, name: "Today at a glance" })).toBeVisible();
+    await expect(page.getByTestId("group-combined-summary")).toHaveCount(1);
+    await expect(page.getByRole("heading", { level: 2, name: /summary$/ })).toHaveCount(0); // no per-company summary cards
+    await expect(page.getByTestId("group-summary-across")).toHaveText("Across Nichols Capital and Pub K Group");
+    const card = page.getByTestId("group-combined-summary");
+    await expect(card.getByTestId("company-chip").first()).toBeVisible();
+    expect((await card.getByTestId("company-chip").allInnerTexts()).map((c) => c.trim()).sort()).toEqual(["Nichols Capital", "Nichols Capital", "Pub K Group", "Pub K Group"]); // the shared priority carries both chips
+    await expect(card.getByTestId("group-summary-part")).toHaveCount(2);
+    for (const name of ["Nichols Capital", "Pub K Group"]) {
+      await expect(card.getByRole("heading", { level: 3, name })).toBeVisible();
+      await expect(card.getByRole("link", { name: `Full summary on ${name} Home →` })).toBeVisible();
+    }
+    await expect(card.getByRole("link", { name: /Full summary on Nichols Capital Home/ })).toHaveAttribute("href", "/NC");
+    await expect(card.getByRole("link", { name: /Full summary on Pub K Group Home/ })).toHaveAttribute("href", "/PKG");
     await expect(page.getByRole("button", { name: /regenerate|run now|prepare|refresh summary|ask jarvis/i })).toHaveCount(0);
     expect(seen.length).toBeGreaterThan(5);
     expect(seen.filter((r) => r.method !== "GET" && r.method !== "HEAD"), "no POST (no server action) from /group").toEqual([]);
@@ -250,25 +262,23 @@ update core.memberships set views = '{finance}' where lane_id = 'PKG' and user_i
 // ---------------------------------------------------------------------------------------------------- 16 test 18 and the layout at 375 px (desktop and iphone projects)
 test.describe("phone layout at 375 px", () => {
   test.use({ viewport: { width: 375, height: 812 } });
-  test("18: order approvals, attention, Today, Next 7 days, money, folded summaries; every chip inside the screen and not cut; no sideways scroll; the folded cards show they open", async ({ page, context }) => {
+  test("18: order approvals, the combined card, attention, Today, Next 7 days, money; every chip inside the screen and not cut; no sideways scroll", async ({ page, context }) => {
     await signInAs(context, OWNER);
     await openGroup(page);
     const top = async (testid: string) => (await page.getByTestId(testid).first().boundingBox())?.y ?? Number.NaN;
-    const order = ["group-approvals-line", "group-attention", "group-today", "group-ahead", "group-money"];
+    const order = ["group-approvals-line", "group-combined-summary", "group-attention", "group-today", "group-ahead", "group-money"];
     const ys = [];
     for (const id of order) ys.push(await top(id));
-    const summaryY = (await page.getByTestId("group-summary").first().boundingBox())?.y ?? Number.NaN;
-    ys.push(summaryY);
     for (const y of ys) expect(Number.isNaN(y)).toBe(false);
-    expect([...ys].sort((a, b) => a - b), `visual order of ${order.join(", ")}, summaries: ${ys.join(", ")}`).toEqual(ys);
-    // DOM order agrees with the visual order (CSS order): the approvals line, the attention card, Today, Next 7 days, Money, then the summaries
+    expect([...ys].sort((a, b) => a - b), `visual order of ${order.join(", ")}: ${ys.join(", ")}`).toEqual(ys);
+    // DOM order agrees with the visual order (CSS order): the approvals line, the combined card, the attention card, Today, Next 7 days, Money
     const domOrder = await page.evaluate(() => {
       const q = (id: string) => document.querySelector(`[data-testid="${id}"]`);
-      const els = ["group-approvals-line", "group-attention", "group-today", "group-ahead", "group-money", "group-summary"].map(q);
+      const els = ["group-approvals-line", "group-combined-summary", "group-attention", "group-today", "group-ahead", "group-money"].map(q);
       return els.map((e) => (e ? Array.prototype.indexOf.call(document.querySelectorAll("*"), e) : -1));
     });
     expect(domOrder.every((i) => i > -1), `every block exists: ${domOrder.join(", ")}`).toBe(true);
-    expect([...domOrder].sort((a, b) => a - b), `DOM order is the phone order (approvals, attention, Today, Next 7 days, money, summaries): ${domOrder.join(", ")}`).toEqual(domOrder);
+    expect([...domOrder].sort((a, b) => a - b), `DOM order is the phone order (approvals, the combined card, attention, Today, Next 7 days, money): ${domOrder.join(", ")}`).toEqual(domOrder);
     // chips fully inside the viewport and not clipped
     const boxes = await page.evaluate(() =>
       [...document.querySelectorAll("[data-testid=attention-lane-chip], [data-testid=event-company-chip], [data-testid=attention-chip]")].map((e) => {
@@ -290,23 +300,8 @@ test.describe("phone layout at 375 px", () => {
     expect(overflow.scrollWidth, `no horizontal scroll: ${JSON.stringify(overflow)}`).toBeLessThanOrEqual(overflow.innerWidth);
     // all five attention rows on a phone
     await expect(page.getByTestId("attention-item")).toHaveCount(5);
-    // folded summaries: closed, with a visible chevron, hidden from md (checked by the class), and the summary keeps its name
-    const cards = page.getByTestId("group-summary");
-    for (let i = 0; i < (await cards.count()); i++) {
-      const card = cards.nth(i);
-      expect(await card.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);
-      const marker = card.getByTestId("group-fold-marker");
-      await expect(marker).toBeVisible();
-      await expect(marker).toHaveAttribute("aria-hidden", "true");
-      await expect(card.locator("summary")).toHaveAccessibleName(/summary$/);
-      // Tailwind 4 turns the marker with the CSS `rotate` property (not `transform`).
-      const before = await marker.evaluate((m) => getComputedStyle(m).rotate);
-      await card.locator("summary").evaluate((el) => el.scrollIntoView({ block: "center" })); // clear of the fixed tab bar at the bottom of a phone screen
-      await card.locator("summary").click();
-      expect(await card.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(true);
-      await expect.poll(() => marker.evaluate((m) => getComputedStyle(m).rotate), { message: "the chevron turns when open" }).toBe("180deg");
-      expect(before).toBe("none");
-    }
+    // the combined card is not folded; each "More from {Company}" is (a native details, closed)
+    for (const d of await page.getByTestId("group-summary-more").all()) expect(await d.evaluate((e) => (e as HTMLDetailsElement).open)).toBe(false);
   });
 });
 
@@ -337,7 +332,7 @@ test.describe("accessibility of /group (spec 14)", () => {
     expect(levels[0]?.level).toBe(1);
     for (let i = 1; i < levels.length; i++) expect((levels[i] as { level: number }).level - (levels[i - 1] as { level: number }).level, `${levels[i - 1]?.text} -> ${levels[i]?.text}`).toBeLessThanOrEqual(1);
     const h2 = levels.filter((l) => l.level === 2).map((l) => l.text);
-    for (const want of ["Needs your attention", "Today", "Next 7 days", "Nichols Capital summary", "Pub K Group summary", "Money by company"]) expect(h2, want).toContain(want);
+    for (const want of ["Needs your attention", "Today", "Next 7 days", "Today at a glance", "Money by company"]) expect(h2, want).toContain(want);
   });
 
   test("every company chip has text; every Open link is named 'Open in {Company}...'", async ({ page }) => {

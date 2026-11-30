@@ -57,7 +57,8 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
     "lib/home-tz": ["HOME_TZ"],
     "lib/lane-modules": ["laneGate"],
   },
-  merge: { "@nichols/briefing/domain": ["attentionBand", "sameInvitation"] },
+  // T-318: mergeSummaries is pure; it takes the display rules and the time wording company Home's summary uses (home-text, news-time) and the stale-data line.
+  merge: { "@nichols/briefing/domain": ["attentionBand", "formatDateTimeIn", "sameInvitation", "staleDataLine"], "lib/home-text": ["fieldText", "sentencesText"], "lib/news-time": ["newsTime"] },
   // T-317: the money sum (lib/group-money-sum.ts) is pure: one date helper, and the formatting and card wording of the finance view it adds up (no loader).
   sum: { "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth"] },
   sections: {},
@@ -70,12 +71,12 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
   },
   component: {
     ...COMMON,
-    "@nichols/briefing/domain": ["aheadSummaryText", "formatDayIn", "staleDataLine"],
+    "@nichols/briefing/domain": ["aheadSummaryText", "formatDayIn"],
     "lib/home-tz": ["HOME_TZ"],
     "lib/fresh-window": ["freshWindowText"],
     "lib/home-finance": ["financeCards"],
     "components/attention-rows": ["AttentionRow", "LookAheadRow", "TodayEventRow"],
-    "components/home-ai-briefing": ["AiBriefing", "notesByMessage"],
+    "components/home-ai-briefing": ["notesByMessage"],
   },
   page: {
     ...COMMON,
@@ -711,19 +712,19 @@ describe("the scanner catches each known evasion", () => {
       "lib/home-tz": ["HOME_TZ"],
       "lib/lane-modules": ["laneGate"],
     });
-    expect(IMPORT_ALLOW.merge).toEqual({ "@nichols/briefing/domain": ["attentionBand", "sameInvitation"] });
+    expect(IMPORT_ALLOW.merge).toEqual({ "@nichols/briefing/domain": ["attentionBand", "formatDateTimeIn", "sameInvitation", "staleDataLine"], "lib/home-text": ["fieldText", "sentencesText"], "lib/news-time": ["newsTime"] });
     expect(IMPORT_ALLOW.sum).toEqual({ "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth"] });
     expect(IMPORT_ALLOW.sections).toEqual({});
     expect(IMPORT_ALLOW.component).toEqual({
       react: "*",
       "next/link": "*",
       "@nichols/ui": "*",
-      "@nichols/briefing/domain": ["aheadSummaryText", "formatDayIn", "staleDataLine"],
+      "@nichols/briefing/domain": ["aheadSummaryText", "formatDayIn"],
       "lib/home-tz": ["HOME_TZ"],
       "lib/fresh-window": ["freshWindowText"],
       "lib/home-finance": ["financeCards"],
       "components/attention-rows": ["AttentionRow", "LookAheadRow", "TodayEventRow"],
-      "components/home-ai-briefing": ["AiBriefing", "notesByMessage"],
+      "components/home-ai-briefing": ["notesByMessage"],
     });
     // The kind list of the access files no longer holds the guards; one file (the access check) is granted them on its own.
     expect(IMPORT_ALLOW.access).toEqual({

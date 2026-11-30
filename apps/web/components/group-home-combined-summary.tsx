@@ -1,0 +1,110 @@
+// Group Home: ONE combined summary card, "Today at a glance" (T-319, docs/specs/group-summary.md 5.4). Server component. It receives each company's ALREADY-STARTED read (`readBriefings`),
+// waits for all of them, and draws what the pure `mergeSummaries` made of the companies' saved summaries. No model, no run, no control, no briefing action, no server action (spec P-5, G-7).
+// The summary text was written by a model from mail: it is untrusted, drawn as text only (React escapes it); no link is made from it. Every sentence and priority is one company's, drawn with that
+// company's name or chip (`data-lane`); the only links are each company's own Home. A company the person cannot see the mail view of is absent and unnamed.
+import Link from "next/link";
+import { laneHref } from "@nichols/ui";
+import { settled, type BriefingRead, type LaneResult } from "@/lib/group-home";
+import { HOME_TZ } from "@/lib/home-tz";
+import { chipLabel, mergeSummaries, summaryLanesOf, type Company } from "@/lib/group-merge";
+
+const HOME_LINK = "self-start py-1 text-small font-medium text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center";
+
+const subtitle = (across: readonly Company[], label: (c: Company) => string): string | null => {
+  if (across.length === 0) return null;
+  if (across.length === 1) return `From ${label(across[0] as Company)}`;
+  if (across.length === 2) return `Across ${label(across[0] as Company)} and ${label(across[1] as Company)}`;
+  return `Across ${String(across.length)} companies`;
+};
+
+export async function GroupCombinedSummary({ results, now }: { results: readonly Promise<LaneResult<BriefingRead>>[]; now: Date }) {
+  const lanes = summaryLanesOf(await settled(results));
+  if (lanes.length === 0) return null;
+  const companies: Company[] = lanes.map(({ laneId, laneName }) => ({ laneId, laneName }));
+  const label = (c: Company) => chipLabel(c, companies);
+  const merged = mergeSummaries(lanes, now, HOME_TZ);
+  const sub = subtitle(merged.across, label);
+  return (
+    <section data-testid="group-combined-summary" aria-labelledby="group-glance-title" className="flex min-w-0 flex-col gap-4 rounded-card border border-border bg-card p-6 text-body text-card-foreground shadow-card">
+      <div className="flex flex-col gap-1">
+        <h2 id="group-glance-title" className="font-heading text-card-title font-semibold text-foreground">
+          Today at a glance
+        </h2>
+        {sub ? (
+          <p data-testid="group-summary-across" className="text-small text-muted-foreground">
+            {sub}
+          </p>
+        ) : null}
+      </div>
+      {merged.priorities.length > 0 ? (
+        <div data-testid="group-priorities" className="flex flex-col gap-2">
+          <h3 className="font-sans text-small font-semibold text-foreground">{merged.priorities.length === 1 ? "Top priority" : "Top priorities"}</h3>
+          <ol className="flex list-decimal flex-col gap-2 pl-5 marker:text-muted-foreground">
+            {merged.priorities.map((p) => (
+              <li key={p.key} data-testid={p.key} data-lane={p.companies[0]?.laneId} className="min-w-0 break-words">
+                <span className="font-semibold text-foreground">{p.text}</span>
+                {p.reason ? <span className="text-muted-foreground">{` – ${p.reason}`}</span> : null}{" "}
+                {p.companies.map((c) => (
+                  <span key={c.laneId} data-testid="company-chip" className="mr-1 inline-block rounded-full border border-border px-2 py-0.5 text-small text-muted-foreground">
+                    {label(c)}
+                  </span>
+                ))}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+      {merged.parts.map(({ company, lines, more, status }) => (
+        <div key={company.laneId} data-testid="group-summary-part" data-lane={company.laneId} className="flex flex-col gap-2">
+          <h3 className="font-sans text-small font-semibold text-foreground">{label(company)}</h3>
+          {lines.map((l) => (
+            <p key={l.key} data-testid={l.key} data-lane={company.laneId} className="max-w-4xl text-body text-foreground">
+              {l.text}
+            </p>
+          ))}
+          {more.length > 0 ? (
+            <details data-testid="group-summary-more" className="text-small">
+              <summary className="cursor-pointer text-primary max-md:flex max-md:min-h-11 max-md:items-center">More from {label(company)}</summary>
+              <ul className="mt-2 flex list-disc flex-col gap-1 pl-5 text-body text-foreground">
+                {more.map((l) => (
+                  <li key={l.key} data-testid={l.key} data-lane={company.laneId}>
+                    {l.text}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+          <p data-testid="group-summary-status" className="flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
+            {status.summaryAt ? <span>{status.summaryAt}</span> : null}
+            {status.partial ? <span className="rounded-full border border-border px-2 py-0.5">Partial</span> : null}
+          </p>
+          {status.failedLine ? <p className="text-small text-muted-foreground">{status.failedLine}</p> : null}
+          {status.staleLine ? (
+            <p data-testid="stale-data-line" className="text-small font-medium text-foreground">
+              {status.staleLine}
+            </p>
+          ) : null}
+          <Link href={laneHref(company.laneId)} className={HOME_LINK}>
+            Full summary on {label(company)} Home <span aria-hidden>{"→"}</span>
+          </Link>
+        </div>
+      ))}
+      {merged.without.map(({ company, kind }) => (
+        <div key={company.laneId} data-testid={`group-summary-${kind}`} data-lane={company.laneId} className="flex flex-col gap-1">
+          {kind === "unreadable" ? (
+            <p className="text-small text-muted-foreground">
+              <span className="font-medium text-foreground">{label(company)}</span>: could not be loaded. Reload in a minute.
+            </p>
+          ) : (
+            <>
+              <p className="text-body text-muted-foreground">{kind === "none" ? `No summary yet for ${label(company)}.` : `${label(company)}: the summary could not be prepared.`}</p>
+              <Link href={laneHref(company.laneId)} className={HOME_LINK}>
+                Open {label(company)} Home <span aria-hidden>{"→"}</span>
+              </Link>
+            </>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}

@@ -11,7 +11,7 @@ import { GroupApprovalLine } from "@/components/group-home-approvals";
 import { GroupAttention } from "@/components/group-home-attention";
 import { GroupAhead, GroupToday } from "@/components/group-home-calendar";
 import { GroupMoney } from "@/components/group-home-money";
-import { GroupSummary } from "@/components/group-home-summary";
+import { GroupCombinedSummary } from "@/components/group-home-combined-summary";
 import { CardSkeleton } from "@/components/page-skeleton";
 import { HomeAutoRefresh } from "@/components/home-auto-refresh";
 import { homeHeading, PageHeader } from "@nichols/ui";
@@ -44,15 +44,18 @@ export default async function Page() {
           </Suspense>
         ))}
       </div>
-      {/* Phone order (one DOM, CSS order): approvals, attention, Today, Next 7 days, money, summaries. Desktop: attention on the left (2 of 3 columns), Today and Next 7 days on the right,
-          then the summaries (one card per company, each streaming on its own) and Money by company. */}
+      {/* Phone order (one DOM, CSS order): approvals, the combined summary card, attention, Today, Next 7 days, money. Desktop: the combined card above attention in the left column
+          (2 of 3 columns), Today and Next 7 days on the right, then Money by company. */}
       <div data-testid="group-home-grid" className="grid grid-cols-1 gap-5 md:grid-cols-3">
-        <div data-testid="group-attention-slot" className="order-1 min-w-0 md:order-none md:col-span-2">
+        <div data-testid="group-attention-slot" className="order-2 flex min-w-0 flex-col gap-5 md:order-none md:col-span-2">
+          <Suspense fallback={<CardSkeleton />}>
+            <GroupCombinedSummary results={briefs} now={now} />
+          </Suspense>
           <Suspense fallback={<CardSkeleton />}>
             <GroupAttention results={briefs} now={now} />
           </Suspense>
         </div>
-        <div data-testid="group-calendar-slot" className="order-2 flex min-w-0 flex-col gap-5 md:order-none">
+        <div data-testid="group-calendar-slot" className="order-3 flex min-w-0 flex-col gap-5 md:order-none">
           <Suspense fallback={<CardSkeleton />}>
             <GroupToday results={briefs} now={now} />
           </Suspense>
@@ -60,17 +63,10 @@ export default async function Page() {
             <GroupAhead results={briefs} />
           </Suspense>
         </div>
-        <div data-testid="group-money-slot" className="order-3 min-w-0 empty:hidden md:order-none md:col-span-3 md:row-start-3">
+        <div data-testid="group-money-slot" className="order-4 min-w-0 empty:hidden md:order-none md:col-span-3">
           <Suspense fallback={null}>
             <GroupMoney results={money} />
           </Suspense>
-        </div>
-        <div data-testid="group-summaries-slot" className="order-4 grid min-w-0 gap-5 empty:hidden md:order-none md:col-span-3 md:row-start-2 md:grid-cols-2">
-          {briefs.map((result, i) => (
-            <Suspense key={group.members[i]?.laneId} fallback={<CardSkeleton />}>
-              <GroupSummary result={result} companies={companies} now={now} />
-            </Suspense>
-          ))}
         </div>
       </div>
     </div>

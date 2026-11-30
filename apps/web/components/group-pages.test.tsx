@@ -21,7 +21,7 @@ const attentionProps = vi.fn();
 vi.mock("@/components/group-home-attention", () => ({ GroupAttention: (p: { results: unknown[] }) => (attentionProps(p), <section data-testid="stub-attention" aria-label="Needs your attention" />) }));
 const stubSections = { calendar: vi.fn(), approvals: vi.fn() };
 vi.mock("@/components/group-home-money", () => ({ GroupMoney: () => <section data-testid="stub-money" aria-label="Money by company" /> }));
-vi.mock("@/components/group-home-summary", () => ({ GroupSummary: () => <section data-testid="stub-summary" aria-label="Summary" /> }));
+vi.mock("@/components/group-home-combined-summary", () => ({ GroupCombinedSummary: () => <section data-testid="stub-summary" aria-label="Today at a glance" /> }));
 vi.mock("@/components/group-home-calendar", () => ({ GroupToday: () => <section data-testid="stub-today" aria-label="Today" />, GroupAhead: () => <section data-testid="stub-ahead" aria-label="Next 7 days" /> }));
 vi.mock("@/components/group-home-approvals", () => ({ GroupApprovalLine: (p: { result: unknown }) => (stubSections.approvals(p), <span data-testid="stub-approval-line" />) }));
 const greetingProps = vi.fn();
@@ -74,17 +74,20 @@ describe("group Home", () => {
     expect(readApprovals.mock.calls[0]?.[0]).toBe(GROUP);
     expect(readFinance.mock.calls[0]?.[0]).toBe(GROUP);
     expect(screen.getByTestId("stub-money")).toBeTruthy();
-    expect(screen.getAllByTestId("stub-summary")).toHaveLength(2); // one card (own boundary) per company
+    expect(screen.getAllByTestId("stub-summary")).toHaveLength(1); // ONE combined card (T-319), no per-company summary cards
     expect(loadGroup).toHaveBeenCalled(); // the page re-checks access itself
   });
 
-  it("phone order (one DOM, CSS order): approvals, attention, Today and Next 7 days, money, summaries; the section ids and test ids carry no company", async () => {
+  it("phone order (one DOM, CSS order): approvals, the combined card, attention, Today and Next 7 days, money; the section ids and test ids carry no company", async () => {
     const { default: Page } = await import("../app/group/page");
     const { container } = render(await Page());
     const orderOf = (id: string) => /(?:^|\s)order-(\d)(?:\s|$)/.exec(container.querySelector(`[data-testid="${id}"]`)?.className ?? "")?.[1];
-    expect(["group-attention-slot", "group-calendar-slot", "group-money-slot", "group-summaries-slot"].map(orderOf)).toEqual(["1", "2", "3", "4"]);
+    // The combined card sits at the top of the attention slot (one DOM), so on a phone it comes before attention, Today, Next 7 days and money.
+    expect(["group-attention-slot", "group-calendar-slot", "group-money-slot"].map(orderOf)).toEqual(["2", "3", "4"]);
+    expect(container.querySelector('[data-testid="group-summaries-slot"]')).toBeNull();
     const dom = [...container.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
     expect(dom.indexOf("group-approvals")).toBeLessThan(dom.indexOf("group-home-grid"));
+    expect(dom.indexOf("stub-summary")).toBeLessThan(dom.indexOf("stub-attention"));
     expect(container.innerHTML).not.toMatch(/data-testid="[^"]*group-[a-z]*-[A-Z]{1,8}"/);
   });
 
