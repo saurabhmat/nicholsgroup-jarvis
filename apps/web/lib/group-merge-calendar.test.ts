@@ -61,11 +61,11 @@ describe("mergeCalendars (T-312)", () => {
     for (const l of m.legend) for (const a of l.accounts) expect(a.label).not.toContain(l.laneId === "AA" ? "b.example" : "a.example");
   });
 
-  it("a company with no accounts has no legend entry; a company that is not connected, has no access or could not be read is a notice, never an event or a legend entry", () => {
+  it("a company with no accounts has no legend entry; a company that is not connected or could not be read is a notice, never an event or a legend entry; no_access is no notice", () => {
     const m = mergeCalendars([lane(AA, { state: "not_connected" }), lane(BB, { state: "no_access" }), lane(CC, { state: "unavailable" })]);
     expect(m.events).toEqual([]);
     expect(m.legend).toEqual([]);
-    expect(m.notices.map((x) => [x.laneId, x.kind])).toEqual([["AA", "not_connected"], ["BB", "no_access"], ["CC", "unavailable"]]);
+    expect(m.notices.map((x) => [x.laneId, x.kind])).toEqual([["AA", "not_connected"], ["CC", "unavailable"]]);
   });
 
   it("one company failing does not change the other's events (per-company failure)", () => {

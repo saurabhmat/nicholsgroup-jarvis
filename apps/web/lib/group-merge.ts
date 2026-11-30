@@ -344,7 +344,7 @@ export type CalendarDataLane = Company & { data: CalendarData };
 /** An event as the group draws it: the first company's own event (its links, time, account), with every company that has the same invitation. */
 export type MergedCalendarEvent = CalendarEvent & { companies: Company[] };
 
-export type CalendarNotice = Company & { kind: "not_connected" | "no_access" | "unavailable" };
+export type CalendarNotice = Company & { kind: "not_connected" | "unavailable" };
 
 export type CalendarMerged = {
   /** Every company's events, the same invitation once; keys carry the company code (unique across the group). */
@@ -362,7 +362,7 @@ export type CalendarMerged = {
 /**
  * The companies' calendars as one: events of every connected company (each already capped at EVENT_CAP and de-duplicated inside its company by `calendarFor`), the same invitation seen in two
  * companies drawn once with both companies (`collapseInvitations`, the rule of Home's Today), sorted by start, then the company's place in the group, then the key. The legend is grouped by
- * company and every account gets its own colour across the group. A company that is not connected, has no access or could not be read is a notice. Pure: no I/O, no clock, no sum.
+ * company and every account gets its own colour across the group. A company that is not connected or could not be read is a notice; a company whose role has no calendar (`no_access`) is silent, as a hidden one (spec 13.2 test 2). Pure: no I/O, no clock, no sum.
  */
 export function mergeCalendars(lanes: readonly CalendarDataLane[]): CalendarMerged {
   const connected = lanes.flatMap((l) => (l.data.state === "connected" ? [{ laneId: l.laneId, laneName: l.laneName, events: l.data.events.map((e) => ({ ...e, key: `${l.laneId}:${e.key}` })), accounts: l.data.accounts, truncated: l.data.truncated }] : []));
@@ -370,7 +370,7 @@ export function mergeCalendars(lanes: readonly CalendarDataLane[]): CalendarMerg
   placed.sort((a, b) => startMs(a.event) - startMs(b.event) || a.place - b.place || a.event.key.localeCompare(b.event.key));
   let colour = 0;
   const legend = connected.flatMap((l) => (l.accounts.length > 0 ? [{ laneId: l.laneId, laneName: l.laneName, accounts: l.accounts.map((a): CalendarAccount => ({ ...a, colour: colour++ })) }] : []));
-  const notices = lanes.flatMap((l): CalendarNotice[] => (l.data.state === "not_connected" || l.data.state === "no_access" || l.data.state === "unavailable" ? [{ laneId: l.laneId, laneName: l.laneName, kind: l.data.state }] : []));
+  const notices = lanes.flatMap((l): CalendarNotice[] => (l.data.state === "not_connected" || l.data.state === "unavailable" ? [{ laneId: l.laneId, laneName: l.laneName, kind: l.data.state }] : []));
   return {
     events: placed.map((p) => ({ ...p.event, companies: p.companies })),
     legend,

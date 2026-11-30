@@ -102,14 +102,17 @@ describe("group Calendar, server-side render (test 23)", () => {
     expect(doc.body.textContent).toContain("<img src=x onerror=alert(1)>");
   });
 
-  it("states per company: not connected links to that company's Settings, no access says so, a failed read links to that company's Calendar; the other company's events stay", async () => {
+  it("states per company: not connected links to that company's Settings, a role with no calendar is silent (F3), a failed read links to that company's Calendar; the other company's events stay", async () => {
     const { doc } = await ssr(read("week", [ok("AA", "Alpha Co", { state: "not_connected" }), ok("BB", "Beta Co", BETA)]));
     const notice = [...doc.querySelectorAll('[data-testid="group-lane-notice"]')];
     expect(texts(notice)).toEqual(["Alpha Co: no calendar connected. Connect in Settings"]);
     expect(notice[0]?.querySelector("a")?.getAttribute("href")).toBe("/AA/settings");
     expect(doc.body.textContent).toContain("Beta only");
     const noAccess = await ssr(read("week", [ok("AA", "Alpha Co", { state: "no_access" }), ok("BB", "Beta Co", BETA)]));
-    expect(texts(noAccess.doc.querySelectorAll('[data-testid="group-lane-notice"]'))).toEqual(["Alpha Co: your role in this company does not include a calendar."]);
+    expect(noAccess.doc.querySelectorAll('[data-testid="group-lane-notice"]')).toHaveLength(0);
+    expect(noAccess.doc.body.textContent).toContain("Beta only");
+    expect(noAccess.doc.body.textContent).not.toContain("Alpha Co");
+    expect(noAccess.doc.querySelectorAll('[data-testid="calendar-legend-company"]')).toHaveLength(1);
     const dataDown = await ssr(read("month", [ok("AA", "Alpha Co", { state: "unavailable" }), ok("BB", "Beta Co", BETA)], "2026-11-23"));
     expect(texts(dataDown.doc.querySelectorAll('[data-testid="group-lane-notice"]'))).toEqual(["Alpha Co: could not load the calendar. Reload in a minute. Open its Calendar"]);
     expect(dataDown.doc.querySelector('[data-testid="group-lane-notice"] a')?.getAttribute("href")).toBe("/AA/calendar?view=month&date=2026-11-23");
@@ -132,6 +135,13 @@ describe("group Calendar, server-side render (test 23)", () => {
     const { doc } = await ssr(read("week", [state("AA", "Alpha Co", "hidden"), state("BB", "Beta Co", "no_access")]));
     expect(doc.body.textContent).toContain("No calendar to show");
     expect(doc.body.textContent).not.toContain("Alpha Co");
+  });
+
+  it("F3: no company gives a calendar (roles without one): the empty state, naming and counting no company", async () => {
+    const { doc } = await ssr(read("week", [ok("AA", "Alpha Co", { state: "no_access" }), ok("BB", "Beta Co", { state: "no_access" })]));
+    expect(doc.body.textContent).toContain("No calendar to show");
+    expect(doc.body.textContent).not.toMatch(/Alpha Co|Beta Co/);
+    expect(doc.body.textContent).not.toContain("No events in this period");
   });
 
   it("an account that needs reconnecting is named in its company's legend entry and links to THAT company's Settings", async () => {

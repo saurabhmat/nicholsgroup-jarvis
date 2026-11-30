@@ -1,7 +1,7 @@
 // Group Calendar (T-312, docs/specs/group-view.md 11.1, 9.8): the companies' calendars of the person, in Day, Week and Month, on `/group/calendar?view=&date=`. Server components. The page gives the
 // already-started reads (`readCalendars`: the company Calendar page's own `calendarFor`, once per member), this waits for all of them (a merged grid needs every answer; one company failing never
 // hides another), merges with the pure `mergeCalendars` and draws the SAME toolbar and views the company page draws (components/calendar-page.tsx), with the group's own address for every link.
-// The same invitation in two companies is one event with both company chips (in its panel). The legend is grouped by company. Per company: not connected, no access, could not load (each with a link
+// The same invitation in two companies is one event with both company chips (in its panel). The legend is grouped by company. Per company: not connected, could not load (each with a link
 // into that company), an account that needs reconnecting (named, linked to that company's Settings) and "more events than are shown". Reads nothing, writes nothing: no calendar action exists here.
 // Event text is untrusted (rule 9): drawn as text by the shared views; only https links are kept upstream.
 import Link from "next/link";
@@ -33,7 +33,8 @@ export async function GroupCalendarBody({ read }: { read: CalendarRead }) {
   const { period, today } = read;
   const companies: Company[] = all.map(({ laneId, laneName }) => ({ laneId, laneName }));
   // Companies that were read (not hidden, not refused): their own answer. A company whose read failed is a notice of its own, drawn in group order with the others.
-  const lanes: CalendarDataLane[] = all.flatMap((r) => (r.state === "ok" ? [{ laneId: r.laneId, laneName: r.laneName, data: r.value }] : []));
+  // A company whose role has no calendar (`no_access`) is as absent as a hidden one: no row, no line, no legend entry, and it does not count towards "a company gave a calendar".
+  const lanes: CalendarDataLane[] = all.flatMap((r) => (r.state === "ok" && r.value.state !== "no_access" ? [{ laneId: r.laneId, laneName: r.laneName, data: r.value }] : []));
   const merged = mergeCalendars(lanes);
   const notices = all.flatMap((r) => {
     if (r.state === "unavailable") return [{ laneId: r.laneId, laneName: r.laneName, kind: "unavailable" as const }];
@@ -69,15 +70,13 @@ export async function GroupCalendarBody({ read }: { read: CalendarRead }) {
                     Open its Calendar
                   </Link>
                 </>
-              ) : n.kind === "not_connected" ? (
+              ) : (
                 <>
                   no calendar connected.{" "}
                   <Link href={laneHref(n.laneId, "settings")} className={NOTICE_LINK}>
                     Connect in Settings
                   </Link>
                 </>
-              ) : (
-                <>your role in this company does not include a calendar.</>
               )}
             </LaneNotice>
           ))}
