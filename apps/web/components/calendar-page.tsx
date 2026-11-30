@@ -4,6 +4,7 @@
 // States: no calendar connected (link to Settings), no access, "could not load" (never an empty calendar on an error), an account that needs reconnecting (named, linked).
 import Link from "next/link";
 import { headers } from "next/headers";
+import { connection } from "next/server";
 import { cache, Suspense, type CSSProperties } from "react";
 import { Alert, AlertDescription, AlertTitle, cn, EmptyState, laneHref, PageHeader } from "@nichols/ui";
 import { guards } from "@/lib/guards";
@@ -61,12 +62,15 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 /**
  * The page's read, once per request (React cache: the key is the lane and the searchParams promise, shared by the route page and the body). T-276: the
  * route page STARTS it (startCalendar) beside the module gate; the body awaits it and is rendered only after the gate and the lane check have answered.
- * `calendarFor` calls the guards' lane check before any query. The clock is read only after the request is known (searchParams, headers).
+ * `calendarFor` calls the guards' lane check before any query. The clock is read only at request time (after `await connection()`).
  */
 const calendarData = cache(async (laneId: string, searchParams: SearchParams) => {
+  // T-326: wait for the request itself first. With runtime prefetching Next prerenders with the request's searchParams and headers() RESOLVED, only `connection()` stays pending in a
+  // prerender, so a clock read after `await headers()` was still inside the prerender ("unstable value new Date() while prerendering"). guards() does the same (T-243).
+  await connection();
   const sp = await searchParams;
   const ua = (await headers()).get("user-agent");
-  const today = ymdOf(new Date().getTime()); // the clock is read only after the request (searchParams, headers) is known
+  const today = ymdOf(new Date().getTime()); // the clock is read only at request time (after connection())
   const query = parseCalendarQuery(sp, today, defaultViewFor(ua));
   const period = periodFor(query.view, query.date);
   const data = await calendarFor(await guards(), laneId, period);
