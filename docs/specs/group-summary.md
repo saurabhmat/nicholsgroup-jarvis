@@ -245,6 +245,8 @@ brief.combined_summaries
 
 ## 7. Production (H-091, only for Part B)
 
+*(Nov 30, 2026: the database part, step 1 below, is now its own item H-093 and is run BEFORE the PR that contains T-322 is merged: the merged app's retention job calls `core.combined_summaries_purge` for every company and fails without it. The part switches nothing on. The policy step stays in H-091 and waits on D-83.)*
+
 Part A needs no production step: it ships with the next deploy of group Home (H-090 switches the group on).
 
 For Part B, Saurabh does these, never an agent, after T-320 – T-324 are merged and D-74 is (b):
