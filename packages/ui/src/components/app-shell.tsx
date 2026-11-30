@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Suspense, use, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { activeKeyFor, GROUP_BASE, menuKeyFor, MOBILE_TABS, NAV_ITEMS, navItem, pageHeading, scopeHref, SIDE_MENU, type NavKey, type NavScope } from "../lib/nav";
 import { TabIcon } from "./tab-icon";
@@ -36,6 +36,11 @@ export type AppShellProps = {
    * presentational and static: it reads nothing and has no timer; what the app returns is a client component that fetches after the shell rendered.
    */
   navAccessory?: (key: NavKey | "more") => ReactNode;
+  /**
+   * T-325, group scope only: the pages that need a company module (Inbox, Calendar, Finance, Messages), still being worked out. The shell is drawn at once with `scope.pages` (the fixed entries) and the
+   * menu and tabs add the entries of the settled list (in their usual place) when it arrives; nothing else waits for it. The list must never reject.
+   */
+  latePages?: Promise<readonly NavKey[]>;
   Link?: ShellLink;
   children: ReactNode;
 };
@@ -57,7 +62,7 @@ function Star({ className }: { className?: string }) {
  * selected while one of them is open.
  * Light theme, colours from the T-022 tokens only.
  */
-export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hiddenKeys, firstName, now, signOut, menuExtra, navAccessory, Link = DefaultLink, children }: AppShellProps) {
+export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hiddenKeys, firstName, now, signOut, menuExtra, navAccessory, latePages, Link = DefaultLink, children }: AppShellProps) {
   const inGroup = scope.kind === "group";
   // The company list: in the group scope the group is the current item and no company is; on a company page the group (if offered) is a plain item.
   const switcherLaneId = scope.kind === "lane" ? scope.laneId : "";
@@ -65,7 +70,17 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
   const hidden = new Set<NavKey>((hiddenKeys ?? []).filter((k) => k !== "home" && k !== "settings"));
   const active = activeKeyFor(scope, pathname);
   // The group has only some pages; a company has all of them.
-  const shown = (key: NavKey) => !hidden.has(key) && (scope.kind === "lane" || scope.pages.includes(key));
+  const shownIn = (pages: readonly NavKey[]) => (key: NavKey) => !hidden.has(key) && (scope.kind === "lane" || pages.includes(key));
+  const shown = shownIn(scope.kind === "group" ? scope.pages : []);
+  // The entries: with the fixed pages at once, and (T-325) again with the settled list when `latePages` is given. The list is a union: an entry is in the group menu when it is fixed or a company shows it.
+  const withLate = (render: (shown: (key: NavKey) => boolean) => ReactNode): ReactNode =>
+    latePages && scope.kind === "group" ? (
+      <Suspense fallback={render(shown)}>
+        <Late promise={latePages} render={(late) => render(shownIn([...scope.pages, ...late]))} />
+      </Suspense>
+    ) : (
+      render(shown)
+    );
   const menuActive = menuKeyFor(active);
   const heading = pageHeading(active, firstName, now);
   const segment = NAV_ITEMS.find((i) => i.key === active)?.segment ?? "";
@@ -91,7 +106,7 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
         </div>
         <LaneSwitcher lanes={lanes} currentLaneId={switcherLaneId} segment={segment} Link={Link} {...(switcherGroup ? { group: switcherGroup } : {})} />
         <nav aria-label="Main" className="flex flex-1 flex-col gap-1">
-          {SIDE_MENU.filter(shown).map((key) => {
+          {withLate((sh) => SIDE_MENU.filter(sh).map((key) => {
             const item = navItem(key);
             const selected = key === menuActive;
             return (
@@ -108,7 +123,7 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
                 {navAccessory?.(key)}
               </Link>
             );
-          })}
+          }))}
         </nav>
         {inGroup ? <p data-slot="group-menu-note" className="text-xs leading-snug text-sidebar-section">{GROUP_MENU_NOTE}</p> : null}
         {menuExtra}
@@ -147,7 +162,7 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
         data-slot="tab-bar"
         className="fixed inset-x-0 bottom-0 z-10 flex border-t border-border bg-card pb-[env(safe-area-inset-bottom)] md:hidden"
       >
-        {MOBILE_TABS.filter((tab) => tab.key === "more" || shown(tab.key)).map((tab) => {
+        {withLate((sh) => MOBILE_TABS.filter((tab) => tab.key === "more" || sh(tab.key)).map((tab) => {
           const selected = active === tab.key || (active !== null && active !== "more" && tab.covers.includes(active)) || (tab.key === "more" && active === "more");
           return (
             <Link
@@ -164,8 +179,13 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
               {tab.key === "more" ? <span className="absolute right-[28%] top-1.5 flex">{navAccessory?.("more")}</span> : null}
             </Link>
           );
-        })}
+        }))}
       </nav>
     </div>
   );
+}
+
+/** Draws what `render` makes of the settled list. Suspends until the list has arrived (the caller's Suspense shows the fixed entries meanwhile). */
+function Late({ promise, render }: { promise: Promise<readonly NavKey[]>; render: (late: readonly NavKey[]) => ReactNode }) {
+  return render(use(promise));
 }

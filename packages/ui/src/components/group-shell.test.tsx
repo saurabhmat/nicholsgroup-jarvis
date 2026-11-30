@@ -1,9 +1,9 @@
 // T-307 (spec 10, 14, 16 tests 2, 3, 21): the group entry of the company list, the shell scope, the group side menu and the iPhone tabs. Synthetic names only.
 import { describe, expect, it } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { AppShell } from "./app-shell";
 import { LaneSwitcher } from "./lane-switcher";
-import { activeKeyFor, activeKeyIn, GROUP_PAGES, groupScope, groupSegments, scopeHref } from "../lib/nav";
+import { activeKeyFor, activeKeyIn, GROUP_FIXED_PAGES, GROUP_PAGES, groupScope, groupSegments, scopeHref, type NavKey } from "../lib/nav";
 
 const BRAND = { wordmark: "Brand", product: "Jarvis · Executive Portal" };
 const ONE = [{ laneId: "AA", name: "Alpha Co" }];
@@ -29,9 +29,9 @@ describe("nav helpers", () => {
     expect(activeKeyFor(GROUP_SCOPE, "/group/contacts")).toBe("contacts");
     expect(activeKeyFor({ kind: "lane", laneId: "AA" }, "/AA/finance")).toBe("finance");
   });
-  it("the group has Home and Contacts in version 1, and Calendar (T-312) and Messages (T-315) after it", () => {
-    expect(GROUP_PAGES).toEqual(["home", "calendar", "contacts", "messages"]);
-    expect(groupSegments()).toEqual(["", "calendar", "contacts", "messages"]);
+  it("the group has Home and Contacts in version 1, and Calendar (T-312), Messages (T-315), Inbox (T-313) and Finance (T-314) in side menu order", () => {
+    expect(GROUP_PAGES).toEqual(["home", "inbox", "calendar", "finance", "contacts", "messages"]);
+    expect(groupSegments()).toEqual(["", "inbox", "calendar", "finance", "contacts", "messages"]);
   });
 });
 
@@ -97,15 +97,15 @@ describe("AppShell, group scope", () => {
       </AppShell>,
     );
 
-  it("side menu: only the group's pages (Home, Calendar, Contacts, Messages), linked under /group, plus the note about the company-only pages (test 21)", () => {
+  it("side menu: only the group's pages (Home, Inbox, Calendar, Finance, Contacts, Messages), linked under /group, plus the note about the company-only pages (test 21)", () => {
     const { container } = groupShell();
     const nav = screen.getByRole("navigation", { name: "Main" });
     const links = within(nav).getAllByRole("link");
-    expect(links.map((l) => l.textContent)).toEqual(["Home", "Calendar", "Contacts", "Messages"]);
-    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/calendar", "/group/contacts", "/group/messages"]);
+    expect(links.map((l) => l.textContent)).toEqual(["Home", "Inbox", "Calendar", "Finance", "Contacts", "Messages"]);
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/inbox", "/group/calendar", "/group/finance", "/group/contacts", "/group/messages"]);
     expect(links[0]?.getAttribute("aria-current")).toBe("page");
     expect(container.querySelector('[data-slot="group-menu-note"]')?.textContent).toBe("Settings, approvals and the assistant are in each company.");
-    for (const absent of ["Inbox", "Claude", "ChatGPT", "Finance", "Tasks", "Settings"]) expect(within(nav).queryByRole("link", { name: absent })).toBeNull();
+    for (const absent of ["Claude", "ChatGPT", "Tasks", "Settings"]) expect(within(nav).queryByRole("link", { name: absent })).toBeNull();
   });
 
   it("selects Contacts on /group/contacts", () => {
@@ -114,12 +114,12 @@ describe("AppShell, group scope", () => {
     expect(within(nav).getAllByRole("link").filter((l) => l.hasAttribute("aria-current")).map((l) => l.textContent)).toEqual(["Contacts"]);
   });
 
-  it("iPhone tabs: Home, Calendar and More; More is selected on /group/more, /group/contacts and /group/messages", () => {
-    for (const [path, selected] of [["/group", "Home"], ["/group/calendar", "Calendar"], ["/group/more", "More"], ["/group/contacts", "More"], ["/group/messages", "More"]] as const) {
+  it("iPhone tabs: Home, Inbox, Calendar and More; More is selected on /group/more, /group/finance, /group/contacts and /group/messages", () => {
+    for (const [path, selected] of [["/group", "Home"], ["/group/inbox", "Inbox"], ["/group/calendar", "Calendar"], ["/group/more", "More"], ["/group/finance", "More"], ["/group/contacts", "More"], ["/group/messages", "More"]] as const) {
       const { unmount } = groupShell({ pathname: path });
       const tabs = screen.getByRole("navigation", { name: "Tabs" });
-      expect(within(tabs).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Calendar", "More"]);
-      expect(within(tabs).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/calendar", "/group/more"]);
+      expect(within(tabs).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Inbox", "Calendar", "More"]);
+      expect(within(tabs).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/inbox", "/group/calendar", "/group/more"]);
       expect(within(tabs).getAllByRole("link").filter((l) => l.hasAttribute("aria-current")).map((l) => l.textContent)).toEqual([selected]);
       unmount();
     }
@@ -145,6 +145,36 @@ describe("AppShell, group scope", () => {
     groupShell();
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).getByRole("link", { name: "Messages" }).textContent).toBe("Messages");
+  });
+});
+
+describe("AppShell, group scope with the optional pages arriving later (T-325)", () => {
+  const late = (promise: Promise<readonly NavKey[]>) =>
+    act(async () => {
+      render(
+      <AppShell brand={BRAND} lanes={TWO} scope={groupScope("Sample Group", GROUP_FIXED_PAGES)} latePages={promise} pathname="/group" signOut={noop}>
+        <h1>Content</h1>
+      </AppShell>,
+      );
+    });
+  const names = (label: string) => within(screen.getByRole("navigation", { name: label })).getAllByRole("link").map((l) => l.textContent);
+
+  it("draws the shell, the page and the fixed entries at once; the optional entries join, in menu order, when the list arrives", async () => {
+    let release: (pages: readonly NavKey[]) => void = () => undefined;
+    await late(new Promise((resolve) => (release = resolve)));
+    expect(screen.getByRole("heading", { name: "Content" })).toBeTruthy();
+    expect(names("Main")).toEqual(["Home", "Contacts"]);
+    expect(names("Tabs")).toEqual(["Home", "More"]);
+    await act(async () => release(["inbox", "finance"]));
+    expect((await screen.findAllByRole("link", { name: "Inbox" })).length).toBe(2);
+    expect(names("Main")).toEqual(["Home", "Inbox", "Finance", "Contacts"]);
+    expect(names("Tabs")).toEqual(["Home", "Inbox", "More"]);
+    expect(screen.getByRole("heading", { name: "Content" })).toBeTruthy();
+  });
+
+  it("an empty settled list leaves exactly the fixed entries (an entry appears only when a company shows its module)", async () => {
+    await late(Promise.resolve([]));
+    expect(names("Main")).toEqual(["Home", "Contacts"]);
   });
 });
 

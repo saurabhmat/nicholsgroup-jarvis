@@ -31,9 +31,13 @@ const GOOGLE_ENTRY = ["@nichols/connectors", "google"].join("/");
 export const REQUEST_TOKEN_ALLOW: Readonly<Record<string, readonly string[]>> = {
   // T-312: the group Calendar reads the address's `view` and `date` (the reader keeps those two and validates them with the company Calendar page's parser). No other page reads the address.
   "app/group/calendar/page.tsx": ["searchParams"],
+  // T-313: the group Inbox passes the address to its reader, which looks only at `filter`, `view` and, for each MEMBER company, that company's cursor key `c.<CODE>` (the code comes from the access check, never from
+  // the address: a key for any other code is never looked at). The ONE place a lane code is built into an address key in the group view. T-314: the group Finance reads `period` only.
+  "app/group/inbox/page.tsx": ["searchParams"],
+  "app/group/finance/page.tsx": ["searchParams"],
 };
-/** Pages under app/group that may take a prop besides `children`, by path, with the names. Only the group Calendar page, for `searchParams` (see REQUEST_TOKEN_ALLOW). */
-export const PAGE_PROP_ALLOW: Readonly<Record<string, readonly string[]>> = { "app/group/calendar/page.tsx": ["searchParams"] };
+/** Pages under app/group that may take a prop besides `children`, by path, with the names. Only the group Calendar, Inbox and Finance pages, for `searchParams` (see REQUEST_TOKEN_ALLOW). */
+export const PAGE_PROP_ALLOW: Readonly<Record<string, readonly string[]>> = { "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"] };
 /**
  * Connector entry points a file REACHED from a group file may import (T-315: the Messages chat list is a live Microsoft Graph read behind the company page's own loaders, `lib/teams-chats.ts`
  * and the connect state `lib/teams-connection.ts`). By file, with the exact specifiers: a group file itself still imports no connector (BANNED), and any other reached file that imports one is
@@ -46,6 +50,9 @@ export const CONNECTOR_REACH_ALLOW: Readonly<Record<string, Readonly<Record<stri
   },
   "lib/teams-connection.ts": { "@nichols/connectors/oauth": ["MAIL_CONNECT_ROLES"], "@nichols/connectors/teams-settings": ["teamsSettingsOf"] },
   "lib/google-connection.ts": { "@nichols/connectors/oauth": ["CONNECT_ROLES", "MAIL_CONNECT_ROLES"], "@nichols/connectors/mail-policy": ["mailAccountAllowed"] },
+  // T-313: the company Inbox's list loaders live in lib/inbox.ts, which also builds the "Open in Gmail" address of one message (`gmailThreadUrl`: a pure string function, no call to Google). The group Inbox
+  // imports `inboxFor` and `waitingFor` from there and never the message reader (`messageFor`, `openMessage`, which take a body reader from the caller).
+  "lib/inbox.ts": { "@nichols/connectors/comms": ["gmailThreadUrl"] },
 };
 /**
  * Database writes that live in a file the group legitimately reaches (T-315: `lib/teams-chats.ts` reads the Teams read markers from `lib/teams-reads.ts`, which also exports `markRead`, a write).
@@ -82,6 +89,11 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
     "lib/home-finance": ["hasFinanceView", "homeFinanceFor"],
     "lib/home-tz": ["HOME_TZ"],
     "lib/lane-modules": ["laneGate"],
+    // T-313: the company Inbox page's own two list loaders, its address parser and its page size. (Not `messageFor` / `openMessage`: no body is read.)
+    "lib/inbox": ["PAGE_SIZE", "inboxFor", "isWaitingView", "parseInboxQuery", "waitingFor"],
+    // T-314: the company Finance page's other three reads and its `?period=` parser.
+    "lib/home-finance-detail": ["homeFinanceDetailFor"],
+    "lib/finance-page": ["financeOverviewFor", "financePnlFor", "parsePeriod"],
     // T-312: the company Calendar page's own loader, and the parser, the period and the day of its address.
     "lib/calendar-page": ["calendarFor"],
     "lib/calendar-time": ["parseCalendarQuery", "periodFor", "ymdOf"],
@@ -107,13 +119,17 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
     "@nichols/briefing/domain": ["aheadSummaryText", "formatDayIn"],
     "lib/home-tz": ["HOME_TZ"],
     "lib/fresh-window": ["freshWindowText"],
-    "lib/home-finance": ["financeCards"],
+    "lib/home-finance": ["connectionNote", "financeCards"],
     "components/attention-rows": ["AttentionRow", "LookAheadRow", "TodayEventRow"],
     "components/home-ai-briefing": ["notesByMessage"],
     // T-312: the company Calendar page's toolbar, views and colours (one drawing, no copy). T-315: the one function that builds a chat's address in a company's Messages page.
     "components/calendar-page": ["MonthView", "TimeView", "Toolbar", "paint"],
     "components/page-skeleton": ["CardSkeleton"],
     "lib/messages-href": ["hrefFor"],
+    // T-313: the company Inbox's row (one drawing, no copy). T-314: the company Finance page's four figure cards and its period toggle, and the report tabs' names and addresses.
+    "components/inbox-row": ["InboxListRow", "inboxWhen"],
+    "components/finance-page": ["KPI_CARDS", "PeriodLinksAt"],
+    "lib/finance-reports": ["FINANCE_TABS"],
   },
   page: {
     ...COMMON,
@@ -138,9 +154,9 @@ export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = { "lib/group-p
  * The ONLY names a group file other than lib/group-home.ts may import (as values) from lib/group-home, with how many arguments each may be called with (A2, review M1). `realDeps` and `perLane` stay
  * inside the fan-out file; a deps override or the wider `group.lanes` cannot be passed from outside. Adding a name is a decision, not an edit.
  */
-export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1 };
+export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2 };
 /** Identifiers no group file but the fan-out file may use at all. */
-export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith"];
+export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith"];
 const FANOUT_FILE = "lib/group-home.ts";
 const isGroupHomeModule = (p: string) => p.replace(/\.(?:[cm]?[jt]sx?)$/, "") === "lib/group-home";
 
@@ -651,6 +667,21 @@ describe("the scanner catches each known evasion", () => {
     ["readMessages passed on", "app/group/messages/page.tsx", 'import { readMessages } from "@/lib/group-home";\nexport default async function P() { return [g].map(readMessages); }', "a public group-home reader (readMessages) used other than as the callee of a direct call"],
     ["an opener in the Messages component", "components/group-messages-page.tsx", "export const f = (g: any) => g.requireLane('AA');", "opens a company (requireLane/requireRole/getLaneClient)"],
     ["a fetch in the Messages component", "components/group-messages-page.tsx", 'export const f = () => fetch("https://graph.example.test/chats");', "fetch / globalThis"],
+    // T-313 / T-314: Inbox reads `searchParams` (its reader keeps filter, view and the members' cursor keys), Finance reads `searchParams` (period); neither takes anything else, and no other page or component does.
+    ["the Inbox page taking params", "app/group/inbox/page.tsx", "export default async function P({ params }: { params: Promise<unknown> }) { return params; }"],
+    ["the Inbox page taking props", "app/group/inbox/page.tsx", "export default async function P(props: any) { return props.searchParams; }"],
+    ["the Inbox page reading cookies", "app/group/inbox/page.tsx", 'import { cookies } from "next/headers";\nexport default async function P({ searchParams }: any) { return (await cookies()).get("x"); }'],
+    ["the Finance page taking params", "app/group/finance/page.tsx", "export default async function P({ params }: { params: Promise<unknown> }) { return params; }"],
+    ["a group Inbox component taking the address", "components/group-inbox-page.tsx", "export const C = ({ searchParams }: any) => searchParams;", "request or storage token searchParams"],
+    ["a group Finance component taking the address", "components/group-finance-page.tsx", "export const C = ({ searchParams }: any) => searchParams;", "request or storage token searchParams"],
+    ["the Contacts page taking searchParams", "app/group/contacts/page.tsx", "export default async function P({ searchParams }: any) { return searchParams; }", "a page or layout under app/group takes more than children"],
+    ["the message reader imported by a component", "components/group-x.tsx", 'import { messageFor } from "@/lib/inbox";\nexport const X = messageFor;'],
+    ["inboxFor imported by a page", "app/group/inbox/page.tsx", 'import { inboxFor } from "@/lib/inbox";\nexport default async function P({ searchParams }: any) { return inboxFor(searchParams); }'],
+    ["the internal form readInboxWith", "components/group-x.tsx", 'import { readInboxWith } from "@/lib/group-home";\nexport const f = (g: any, q: any, d: any) => readInboxWith(g, q, d);', "readInboxWith outside the fan-out file"],
+    ["the internal form readFinancePageWith", "components/group-x.tsx", 'import { readFinancePageWith } from "@/lib/group-home";\nexport const f = (g: any, q: any, d: any) => readFinancePageWith(g, q, d);', "readFinancePageWith outside the fan-out file"],
+    ["a deps argument to readInbox", "app/group/inbox/page.tsx", 'import { readInbox } from "@/lib/group-home";\nexport default async function P({ searchParams }: any) { return readInbox(g, await searchParams, d); }', "readInbox called with more than 2 argument(s)"],
+    ["a deps argument to readFinancePage", "app/group/finance/page.tsx", 'import { readFinancePage } from "@/lib/group-home";\nexport default async function P({ searchParams }: any) { return readFinancePage(g, await searchParams, d); }', "readFinancePage called with more than 2 argument(s)"],
+    ["readInbox passed on", "app/group/inbox/page.tsx", 'import { readInbox } from "@/lib/group-home";\nexport default async function P({ searchParams }: any) { return [g].map(readInbox); }', "a public group-home reader (readInbox) used other than as the callee of a direct call"],
     ["an opener after a regex literal containing /*", "lib/group-x.ts", 'const re = /a\\/*b/;\nexport const f = (g: any) => g.requireLane("AA");'],
   ];
   it.each(BAD)("%s", (_n, rel, source, message) => {
@@ -793,7 +824,15 @@ describe("the scanner catches each known evasion", () => {
     expect(bad("lib/group-money-sum.ts", 'import { homeFinanceFor } from "./home-finance";')).toHaveLength(1);
     expect(bad("lib/group-money-sum.ts", 'import { rankAttention } from "@nichols/briefing/domain";')).toHaveLength(1);
     expect(bad("lib/group-money-sum.ts", 'import { localDate } from "@nichols/briefing/domain";\nimport { financeCards, formatAsOf, formatMonth } from "./home-finance";')).toEqual([]);
-    expect(bad("lib/group-home.ts", 'import { inboxFor } from "./inbox";')).toHaveLength(1);
+    // T-313: the fan-out file takes the company Inbox's list loaders and its parser, and never the message reader (no body is read on a group page)
+    expect(bad("lib/group-home.ts", 'import { inboxFor, waitingFor, isWaitingView, parseInboxQuery, PAGE_SIZE } from "./inbox";')).toEqual([]);
+    expect(bad("lib/group-home.ts", 'import { messageFor } from "./inbox";')).toHaveLength(1);
+    expect(bad("lib/group-home.ts", 'import { openMessage } from "./inbox";')).toHaveLength(1);
+    expect(bad("lib/group-home.ts", 'import { financeOverviewFor, financePnlFor, parsePeriod } from "./finance-page";\nimport { homeFinanceDetailFor } from "./home-finance-detail";')).toEqual([]);
+    expect(bad("lib/group-home.ts", 'import { loadFinancePnl } from "./finance-page";')).toHaveLength(1);
+    // T-314: the group Finance page does not import the sum module
+    expect(bad("components/group-finance-page.tsx", 'import { sumShown } from "@/lib/group-money-sum";')).toEqual([]); // a group-local import is free here...
+    expect(readFileSync(join(WEB, "components/group-finance-page.tsx"), "utf8")).not.toMatch(/group-money-sum|sumShown|group-home-money/); // ...so the file itself is checked
     expect(bad("lib/group-home.ts", 'import { briefingFor, loadBriefing } from "./briefing";')).toHaveLength(1);
     expect(bad("app/group/page.tsx", 'import { GroupAttention } from "@/components/group-home-attention";\nimport { x } from "@/components/home-page";')).toHaveLength(1);
     // free: types, other group files, the named neighbours
@@ -812,6 +851,9 @@ describe("the scanner catches each known evasion", () => {
       "lib/home-finance": ["hasFinanceView", "homeFinanceFor"],
       "lib/home-tz": ["HOME_TZ"],
       "lib/lane-modules": ["laneGate"],
+      "lib/inbox": ["PAGE_SIZE", "inboxFor", "isWaitingView", "parseInboxQuery", "waitingFor"],
+      "lib/home-finance-detail": ["homeFinanceDetailFor"],
+      "lib/finance-page": ["financeOverviewFor", "financePnlFor", "parsePeriod"],
       "lib/calendar-page": ["calendarFor"],
       "lib/calendar-time": ["parseCalendarQuery", "periodFor", "ymdOf"],
       "lib/teams-chats": ["loadChatLists"],
@@ -828,12 +870,15 @@ describe("the scanner catches each known evasion", () => {
       "@nichols/briefing/domain": ["aheadSummaryText", "formatDayIn"],
       "lib/home-tz": ["HOME_TZ"],
       "lib/fresh-window": ["freshWindowText"],
-      "lib/home-finance": ["financeCards"],
+      "lib/home-finance": ["connectionNote", "financeCards"],
       "components/attention-rows": ["AttentionRow", "LookAheadRow", "TodayEventRow"],
       "components/home-ai-briefing": ["notesByMessage"],
       "components/calendar-page": ["MonthView", "TimeView", "Toolbar", "paint"],
       "components/page-skeleton": ["CardSkeleton"],
       "lib/messages-href": ["hrefFor"],
+      "components/inbox-row": ["InboxListRow", "inboxWhen"],
+      "components/finance-page": ["KPI_CARDS", "PeriodLinksAt"],
+      "lib/finance-reports": ["FINANCE_TABS"],
     });
     // The kind list of the access files no longer holds the guards; one file (the access check) is granted them on its own.
     expect(IMPORT_ALLOW.access).toEqual({
@@ -860,8 +905,8 @@ describe("the scanner catches each known evasion", () => {
       "components/theme-toggle": ["ThemeToggle"],
       "app/sign-in/actions": ["signOut"],
     });
-    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1 });
-    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith"]);
+    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2 });
+    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith"]);
     expect(Object.keys(IMPORT_ALLOW.page).sort()).toEqual(["@nichols/ui", "app/sign-in/actions", "components/home-auto-refresh", "components/page-skeleton", "components/shell", "components/shell-fallback", "components/sign-out-form", "components/theme-toggle", "lib/brand", "lib/format-date", "lib/home-tz", "next/link", "next/navigation", "react"]);
     // only the fan-out kind imports a loader; no other kind lists one
     const LOADERS = ["briefingFor", "latestBriefing", "loadBriefing", "waitingCount", "homeFinanceFor", "homeFinanceDetailFor", "hasFinanceView", "laneGate", "firstNameFor", "homeFor", "inboxFor", "calendarFor", "guards"];
@@ -870,9 +915,10 @@ describe("the scanner catches each known evasion", () => {
   });
 
   it("the allow-lists are pinned: request tokens and fetch are empty, the one company opener is the fan-out file", () => {
-    // T-312: exactly one file reads the address (the group Calendar page: `searchParams`, for `view` and `date`), and it is the only page that takes a prop besides children.
-    expect(REQUEST_TOKEN_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"] });
-    expect(PAGE_PROP_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"] });
+    // T-312, T-313, T-314: exactly three files read the address, and they are the only pages that take a prop besides children: Calendar (`view`, `date`), Inbox (`filter`, `view` and the member companies'
+    // cursor keys `c.<CODE>`: the one place a lane code takes part in an address key, built from the access check's members) and Finance (`period`).
+    expect(REQUEST_TOKEN_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"] });
+    expect(PAGE_PROP_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"] });
     // T-315: the connector entry points that files REACHED from the group may import (the company Messages loaders), by file and specifier.
     expect(CONNECTOR_REACH_ALLOW).toEqual({
       "lib/teams-chats.ts": {
@@ -881,6 +927,7 @@ describe("the scanner catches each known evasion", () => {
       },
       "lib/teams-connection.ts": { "@nichols/connectors/oauth": ["MAIL_CONNECT_ROLES"], "@nichols/connectors/teams-settings": ["teamsSettingsOf"] },
       "lib/google-connection.ts": { "@nichols/connectors/oauth": ["CONNECT_ROLES", "MAIL_CONNECT_ROLES"], "@nichols/connectors/mail-policy": ["mailAccountAllowed"] },
+      "lib/inbox.ts": { "@nichols/connectors/comms": ["gmailThreadUrl"] },
     });
     expect(WRITE_NAME_DENY).toEqual({ "lib/teams-reads.ts": ["markRead"] });
     expect(FETCH_ALLOW).toEqual([]);
@@ -960,6 +1007,22 @@ describe("the 13.3 scans (T-311 acceptance 2)", () => {
     for (const rel of rels("app/group")) expect(startsWithUseServer(readFileSync(join(WEB, rel), "utf8")), rel).toBe(false);
     expect(caught("app/group/x.ts", '"use server";\nexport async function a() {}')).toContain("use server");
     expect(real.filter((r) => r.rel.startsWith("app/group/") && r.found.length > 0)).toEqual([]);
+  });
+});
+
+// T-313: the Inbox cursor keys are the ONLY place a lane code takes part in an address key in the group view. The key is built in ONE function (`cursorKeyOf`, lib/group-merge.ts) and used by exactly the reader (which
+// calls it with each MEMBER's code) and the component that writes the next page's link (which calls it with the codes of the drawn members).
+describe("the Inbox cursor key is built in one place (T-313)", () => {
+  it("no group file but lib/group-merge.ts writes a `c.` key; the reader and the component call cursorKeyOf, and nothing iterates the address", () => {
+    for (const rel of groupFiles) {
+      const text = readFileSync(join(WEB, rel), "utf8");
+      const writes = /[`"']c\.(?:\$\{|["'`])/.test(text);
+      expect(writes, rel).toBe(rel === "lib/group-merge.ts");
+    }
+    const reader = readFileSync(join(WEB, "lib/group-home.ts"), "utf8");
+    expect(reader).toMatch(/query\[cursorKeyOf\(laneId\)\]/);
+    expect(reader).not.toMatch(/Object\.(?:keys|entries|values)\(\s*query\b|for\s*\(\s*(?:const|let)\s+\w+\s+in\s+query\b/);
+    expect(reader).not.toMatch(/startsWith\(["']c\./);
   });
 });
 

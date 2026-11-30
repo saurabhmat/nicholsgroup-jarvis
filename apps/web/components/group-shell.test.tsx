@@ -33,7 +33,7 @@ describe("Shell, group scope", () => {
       </Shell>,
     );
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Calendar", "Contacts", "Messages"]);
+    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Inbox", "Calendar", "Finance", "Contacts", "Messages"]);
     expect(refreshDot).not.toHaveBeenCalled();
     expect(screen.getAllByText("Settings, approvals and the assistant are in each company.")).toHaveLength(1);
   });
@@ -93,8 +93,11 @@ describe("layout wiring (source)", () => {
   it("the group layout runs the group's own access check and passes the group scope, with every allowed company in the list", () => {
     const src = read("app/group/layout.tsx");
     expect(src).toMatch(/await loadGroup\(\)/);
-    expect(src).toMatch(/readGroupModules\(group\)/); // Calendar and Messages only when a member shows the module
-    expect(src).toMatch(/scope=\{groupScope\(group\.name, pages\)\}/);
+    expect(src).toMatch(/readGroupModules\(group\)/); // Inbox, Calendar, Finance and Messages only when a member shows the module
+    // T-325: the shell is drawn with the fixed entries; the optional ones arrive as a promise (`latePages`) and are never awaited by the layout
+    expect(src).toMatch(/scope=\{groupScope\(group\.name, GROUP_FIXED_PAGES\)\}/);
+    expect(src).toMatch(/latePages=\{late\}/);
+    expect(src).not.toMatch(/await readGroupModules/);
     expect(src).toMatch(/group\.lanes\.map/);
     expect(src).not.toMatch(/MessagesDot/);
   });

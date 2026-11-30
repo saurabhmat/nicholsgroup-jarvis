@@ -18,6 +18,8 @@ const readFinance = vi.fn();
 const readCalendars = vi.fn();
 const readMessages = vi.fn();
 const readGroupModules = vi.fn();
+const readInbox = vi.fn();
+const readFinancePage = vi.fn();
 vi.mock("@/lib/group-home", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/group-home")>()),
   readBriefings: (...a: unknown[]) => readBriefings(...a),
@@ -26,6 +28,8 @@ vi.mock("@/lib/group-home", async (importActual) => ({
   readCalendars: (...a: unknown[]) => readCalendars(...a),
   readMessages: (...a: unknown[]) => readMessages(...a),
   readGroupModules: (...a: unknown[]) => readGroupModules(...a),
+  readInbox: (...a: unknown[]) => readInbox(...a),
+  readFinancePage: (...a: unknown[]) => readFinancePage(...a),
 }));
 // T-312 / T-315: the two new sections are async server components, tested on their own (group-calendar-page.test.tsx, group-messages-page.test.tsx); here a stub records what each was given.
 const calendarProps = vi.fn();
@@ -33,6 +37,11 @@ const messagesProps = vi.fn();
 vi.mock("@/components/group-calendar-page", () => ({ GroupCalendar: (p: { read: unknown }) => (calendarProps(p), <section data-testid="stub-calendar" aria-label="Calendar" />) }));
 vi.mock("@/components/group-messages-page", () => ({ GroupMessages: (p: { results: unknown }) => (messagesProps(p), <section data-testid="stub-messages" aria-label="Messages" />) }));
 // The sections are async server components; here a stub records what each was given (each is tested on its own: group-home-*.test.tsx).
+// T-313 / T-314: the Inbox and Finance bodies are async server components, tested on their own (group-inbox-page.test.tsx, group-finance-page.test.tsx); here a stub records what each was given.
+const inboxProps = vi.fn();
+const financeProps = vi.fn();
+vi.mock("@/components/group-inbox-page", () => ({ GroupInbox: (p: { read: unknown }) => (inboxProps(p), <section data-testid="stub-inbox" aria-label="Messages" />) }));
+vi.mock("@/components/group-finance-page", () => ({ GroupFinanceBody: (p: { read: unknown }) => (financeProps(p), <section data-testid="stub-finance" aria-label="Finance by company" />) }));
 const attentionProps = vi.fn();
 vi.mock("@/components/group-home-attention", () => ({ GroupAttention: (p: { results: unknown[] }) => (attentionProps(p), <section data-testid="stub-attention" aria-label="Needs your attention" />) }));
 const stubSections = { calendar: vi.fn(), approvals: vi.fn() };
@@ -66,7 +75,11 @@ beforeEach(() => {
   attentionProps.mockClear();
   calendarProps.mockClear();
   messagesProps.mockClear();
-  readGroupModules.mockReset().mockResolvedValue({ calendar: true, messages: true });
+  readGroupModules.mockReset().mockResolvedValue({ inbox: true, calendar: true, finance: true, messages: true });
+  readInbox.mockReset().mockReturnValue({ filter: "all", waiting: false, pageSize: 50, now: new Date(), results: [] });
+  readFinancePage.mockReset().mockReturnValue({ period: "mtd", results: [] });
+  inboxProps.mockClear();
+  financeProps.mockClear();
   readCalendars.mockReset().mockReturnValue({ today: "2026-11-12", period: { view: "week", date: "2026-11-12", days: [] }, results: [] });
   readMessages.mockReset().mockReturnValue([]);
   readBriefings.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "hidden" })));
@@ -161,12 +174,13 @@ describe("group Contacts", () => {
 });
 
 describe("group More (iPhone)", () => {
-  it("lists Contacts and Messages (Calendar has a tab), then 'Open a company' with one link per member, then theme and sign-out", async () => {
+  it("lists Finance, Contacts and Messages (Inbox and Calendar have a tab), then 'Open a company' with one link per member, then theme and sign-out", async () => {
     const { default: Page } = await import("../app/group/more/page");
     const { container } = render(await Page());
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("More");
     const links = screen.getAllByRole("link");
     expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+      ["Finance", "/group/finance"],
       ["Contacts", "/group/contacts"],
       ["Messages", "/group/messages"],
       ["Alpha Co", "/AA"],
@@ -180,10 +194,10 @@ describe("group More (iPhone)", () => {
   });
 
   it("Messages is listed only when a member shows it (T-315)", async () => {
-    readGroupModules.mockResolvedValue({ calendar: true, messages: false });
+    readGroupModules.mockResolvedValue({ inbox: true, calendar: true, finance: true, messages: false });
     const { default: Page } = await import("../app/group/more/page");
     render(await Page());
-    expect(screen.getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/group/contacts", "/AA", "/BB"]);
+    expect(screen.getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/group/finance", "/group/contacts", "/AA", "/BB"]);
   });
 
   it("links only to companies the group check returned (a person with a third company outside the group sees no link to it)", async () => {
@@ -218,5 +232,33 @@ describe("group Messages page (T-315)", () => {
     expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Messages");
     expect(messagesProps).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("group Inbox page (T-313)", () => {
+  it("passes the address and the verified group to the reader, with no extra argument; draws the header and the list", async () => {
+    const { default: Page } = await import("../app/group/inbox/page");
+    const query = { filter: "unread", "c.AA": "x|y" };
+    const { container } = render(await Page({ searchParams: Promise.resolve(query) }));
+    expect(loadGroup).toHaveBeenCalled();
+    expect(readInbox).toHaveBeenCalledTimes(1);
+    expect(readInbox.mock.calls[0]?.[0]).toBe(GROUP);
+    expect(readInbox.mock.calls[0]).toHaveLength(2);
+    expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Inbox");
+    expect(inboxProps).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("group Finance page (T-314)", () => {
+  it("passes the address and the verified group to the reader, with no extra argument; draws the header and the columns", async () => {
+    const { default: Page } = await import("../app/group/finance/page");
+    const { container } = render(await Page({ searchParams: Promise.resolve({ period: "ytd" }) }));
+    expect(readFinancePage).toHaveBeenCalledTimes(1);
+    expect(readFinancePage.mock.calls[0]?.[0]).toBe(GROUP);
+    expect(readFinancePage.mock.calls[0]).toHaveLength(2);
+    expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("Finance");
+    expect(financeProps).toHaveBeenCalledTimes(1);
   });
 });

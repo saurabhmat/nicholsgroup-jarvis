@@ -12,7 +12,7 @@ export default async function Page() {
   const group = await loadGroup();
   const tabKeys = new Set(MOBILE_TABS.map((t) => t.key));
   const shown = await readGroupModules(group);
-  const offered = GROUP_PAGES.filter((key) => (key === "calendar" ? shown.calendar : key === "messages" ? shown.messages : true));
+  const offered = GROUP_PAGES.filter((key) => (key === "inbox" ? shown.inbox : key === "calendar" ? shown.calendar : key === "finance" ? shown.finance : key === "messages" ? shown.messages : true));
   const pages = offered.filter((key) => !tabKeys.has(key));
   const scope = groupScope(group.name, offered);
   const row = "flex items-center gap-2 px-4 py-3 text-body min-h-11";

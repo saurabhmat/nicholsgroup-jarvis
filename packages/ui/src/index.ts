@@ -30,6 +30,7 @@ export {
   activeKeyFor,
   activeKeyIn,
   GROUP_BASE,
+  GROUP_FIXED_PAGES,
   GROUP_PAGES,
   groupPagePaths,
   groupScope,

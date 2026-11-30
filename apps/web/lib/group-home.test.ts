@@ -16,6 +16,9 @@ vi.mock("./first-name", () => ({ firstNameFor: (...a: unknown[]) => live.deps.fi
 vi.mock("./approvals-count", () => ({ waitingCount: (...a: unknown[]) => live.deps.waitingCount?.(...a) }));
 vi.mock("./home-finance", async (importActual) => ({ ...(await importActual<typeof import("./home-finance")>()), homeFinanceFor: (...a: unknown[]) => live.deps.homeFinanceFor?.(...a), hasFinanceView: (...a: unknown[]) => live.deps.hasFinanceView?.(...a) }));
 vi.mock("./briefing", async (importActual) => ({ ...(await importActual<typeof import("./briefing")>()), briefingFor: (...a: unknown[]) => live.deps.briefingFor?.(...a), latestBriefing: (...a: unknown[]) => live.deps.latestBriefing?.(...a) }));
+vi.mock("./inbox", async (importActual) => ({ ...(await importActual<typeof import("./inbox")>()), inboxFor: (...a: unknown[]) => live.deps.inboxFor?.(...a), waitingFor: (...a: unknown[]) => live.deps.waitingFor?.(...a) }));
+vi.mock("./home-finance-detail", async (importActual) => ({ ...(await importActual<typeof import("./home-finance-detail")>()), homeFinanceDetailFor: (...a: unknown[]) => live.deps.homeFinanceDetailFor?.(...a) }));
+vi.mock("./finance-page", async (importActual) => ({ ...(await importActual<typeof import("./finance-page")>()), financePnlFor: (...a: unknown[]) => live.deps.financePnlFor?.(...a), financeOverviewFor: (...a: unknown[]) => live.deps.financeOverviewFor?.(...a) }));
 vi.mock("./calendar-page", async (importActual) => ({ ...(await importActual<typeof import("./calendar-page")>()), calendarFor: (...a: unknown[]) => live.deps.calendarFor?.(...a) }));
 vi.mock("./teams-chats", async (importActual) => ({ ...(await importActual<typeof import("./teams-chats")>()), loadChatLists: (...a: unknown[]) => live.deps.loadChatLists?.(...a) }));
 vi.mock("./teams-connection", async (importActual) => ({ ...(await importActual<typeof import("./teams-connection")>()), teamsSectionFor: (...a: unknown[]) => live.deps.teamsSectionFor?.(...a) }));
@@ -23,7 +26,7 @@ import { dayWindow } from "@nichols/briefing/domain";
 import { eventsWindow } from "./briefing";
 import { AuthError } from "@nichols/core/auth";
 import type { LaneGate } from "./lane-modules";
-import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readFinance, readFinanceWith, readGroupModules, readGroupModulesWith, readMessages, readMessagesWith, settled, type GroupDeps, type GroupMember } from "./group-home";
+import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readFinance, readFinanceWith, readFinancePage, readFinancePageWith, readGroupModules, readGroupModulesWith, readInbox, readInboxWith, readMessages, readMessagesWith, settled, type GroupDeps, type GroupMember } from "./group-home";
 import { HOME_TZ } from "./home-tz";
 import { isLoadedGroup, loadGroup } from "./group-page";
 
@@ -216,14 +219,15 @@ describe("readBriefingsWith: briefingFor and latestBriefing, once per member, wi
     expect(b).toMatchObject({ laneId: "BB", state: "ok", value: { isAdmin: false } }); // BB's role check refused: that answer is BB's alone
   });
 
-  it("a company that hides Mail and Calendar is hidden and nothing else of it is read; the other company is complete", async () => {
+  it("a company that hides Mail and Calendar is hidden (its answer is dropped; T-325: its SQL reads start beside the gate, as the company page's do); the other company is complete", async () => {
     const { deps, calls } = fakeDeps({
       laneGate: async (id: string) => (id === "AA" ? { limited: true, visible: (m: string) => m !== "comms" && m !== "calendar", newsShown: false } : allVisible),
     });
     const out = await settled(readBriefingsWith(group, NOW, deps));
     expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
-    expect(lanesOf(calls.briefingFor, 1)).toEqual(["BB"]);
-    expect(lanesOf(calls.requireLane)).toEqual(["BB"]);
+    expect(out[0]).toEqual({ laneId: "AA", laneName: "First Co", state: "hidden" }); // nothing of the hidden company's answer reaches the page
+    expect(lanesOf(calls.briefingFor, 1)).toEqual(["AA", "BB"]);
+    expect(lanesOf(calls.requireLane)).toEqual(["AA", "BB"]);
   });
 
   it("a company that hides only Calendar keeps its mail and shows no calendar (and the reverse)", async () => {
@@ -295,11 +299,12 @@ describe("readApprovalsWith: waitingCount once per member with that member's lan
     }
     expect(calls.laneGate.map((c) => c[0]).sort()).toEqual(["AA", "BB"]);
   });
-  it("a company that hides Approvals is hidden and its count is never read; the other is complete", async () => {
+  it("a company that hides Approvals is hidden (its count is dropped: T-325 starts the SQL read beside the gate); the other is complete", async () => {
     const { deps, calls } = fakeDeps({ laneGate: async (id: string) => (id === "AA" ? { limited: true, visible: (m: string) => m !== "approvals", newsShown: false } : allVisible) });
     const out = await settled(readApprovalsWith(group, deps));
     expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
-    expect(calls.waitingCount.map((c) => c[1])).toEqual(["BB"]);
+    expect(out[0]).toEqual({ laneId: "AA", laneName: "First Co", state: "hidden" });
+    expect(calls.waitingCount.map((c) => c[1])).toEqual(["AA", "BB"]);
   });
   it("one company's read failing is that company's unavailable and does not touch the other", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -329,11 +334,12 @@ describe("readFinanceWith: homeFinanceFor once per member with that member's lan
     expect(lanesOf(calls.laneGate)).toEqual(["AA", "BB"]);
     expect(lanesOf(calls.requireLane)).toEqual([]); // finance opens no company through requireLane
   });
-  it("a company that hides Finance is hidden and not read; the other is complete", async () => {
+  it("a company that hides Finance is hidden (its figures are dropped: T-325 starts the SQL read beside the gate); the other is complete", async () => {
     const { deps, calls } = fakeDeps({ laneGate: async (id: string) => (id === "AA" ? { limited: true, visible: (m: string) => m !== "finance", newsShown: false } : allVisible) });
     const out = await settled(readFinanceWith(group, deps));
     expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
-    expect(calls.homeFinanceFor.map((c) => c[1])).toEqual(["BB"]);
+    expect(out[0]).toEqual({ laneId: "AA", laneName: "First Co", state: "hidden" });
+    expect(calls.homeFinanceFor.map((c) => c[1])).toEqual(["AA", "BB"]);
   });
   it("a role without the finance view (no_access) is no_access, and an outage is shown only to a holder of the view (hasFinanceView, asked for THAT company)", async () => {
     const { deps, calls } = fakeDeps({ homeFinanceFor: async (_g: unknown, id: string) => (id === "AA" ? { state: "no_access" } : { state: "unavailable" }) } as unknown as Partial<GroupDeps>);
@@ -567,11 +573,12 @@ describe("readCalendarsWith: calendarFor once per member with that member's lane
     expect(far.period.date < "2029-01-01").toBe(true);
   });
 
-  it("a company that hides Calendar is hidden and not read; the other is complete", async () => {
+  it("a company that hides Calendar is hidden (its events are dropped: T-325 starts the SQL read beside the gate); the other is complete", async () => {
     const { deps, calendarCalls } = calendarDeps(undefined, { laneGate: async (id: string) => (id === "AA" ? { ...allVisible, visible: (m: string) => m !== "calendar" } : allVisible) as LaneGate });
     const out = await settled(readCalendarsWith(group, {}, deps, NOW).results);
     expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
-    expect(lanesOf(calendarCalls, 1)).toEqual(["BB"]);
+    expect(out[0]).toEqual({ laneId: "AA", laneName: "First Co", state: "hidden" });
+    expect(lanesOf(calendarCalls, 1)).toEqual(["AA", "BB"]);
   });
 
   it("refused mid-request: requireLane rejects for one company; that company is no_access, the other is complete (13.2 test 3)", async () => {
@@ -691,12 +698,13 @@ describe("readMessagesWith: the company's own chat-list read once per member wit
     expect(await kinds(() => teamsView(), () => ({ kind: "busy", seconds: 5 }))).toBe("unavailable");
   });
 
-  it("a company that hides Messages is hidden and nothing else of it is read; the other is complete", async () => {
+  it("a company that hides Messages is hidden: its connect state (SQL) starts beside the gate (T-325) and is dropped, and NO Microsoft Graph read is made for it; the other is complete", async () => {
     const { deps, sectionCalls, listCalls } = messagesDeps(undefined, { laneGate: async (id: string) => (id === "BB" ? { ...allVisible, visible: (m: string) => m !== "messages" } : allVisible) as LaneGate });
     const out = await settled(readMessagesWith(group, deps));
     expect(out.map((r) => r.state)).toEqual(["ok", "hidden"]);
-    expect(lanesOf(sectionCalls, 1)).toEqual(["AA"]);
-    expect(listCalls).toHaveLength(1);
+    expect(out[1]).toEqual({ laneId: "BB", laneName: "Second Co", state: "hidden" });
+    expect(lanesOf(sectionCalls, 1)).toEqual(["AA", "BB"]);
+    expect(listCalls).toHaveLength(1); // the chat-list (Graph) read: only the company that shows Messages
   });
 
   it("refused mid-request: requireLane rejects for one company; that company is no_access and its list is never read; the other is complete (13.2 test 3)", async () => {
@@ -788,18 +796,18 @@ describe("readMessages (public): once per member, for the object loadGroup retur
 describe("readGroupModulesWith: laneGate once per member with that member's lane id", () => {
   it("Calendar and Messages are offered when at least one member shows the module", async () => {
     const { deps, calls } = fakeDeps({ laneGate: async (id: string) => (calls.laneGate.push([id]), id === "AA" ? ({ ...allVisible, visible: (m: string) => m !== "calendar" && m !== "messages" } as LaneGate) : ({ ...allVisible, visible: (m: string) => m === "calendar" } as LaneGate)) });
-    expect(await readGroupModulesWith(group, deps)).toEqual({ calendar: true, messages: false });
+    expect(await readGroupModulesWith(group, deps)).toEqual({ inbox: true, calendar: true, finance: true, messages: false });
     expect(lanesOf(calls.laneGate)).toEqual(["AA", "BB"]);
     const none = fakeDeps({ laneGate: async () => ({ ...allVisible, visible: () => false }) as LaneGate });
-    expect(await readGroupModulesWith(group, none.deps)).toEqual({ calendar: false, messages: false });
+    expect(await readGroupModulesWith(group, none.deps)).toEqual({ inbox: false, calendar: false, finance: false, messages: false });
     const all = fakeDeps();
-    expect(await readGroupModulesWith(group, all.deps)).toEqual({ calendar: true, messages: true });
+    expect(await readGroupModulesWith(group, all.deps)).toEqual({ inbox: true, calendar: true, finance: true, messages: true });
   });
 
   it("a member whose module list cannot be read (a throw) shows nothing, and does not stop the other", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { deps } = fakeDeps({ laneGate: async (id: string) => { if (id === "AA") throw new Error("x"); return allVisible; } });
-    expect(await readGroupModulesWith(group, deps)).toEqual({ calendar: true, messages: true });
+    expect(await readGroupModulesWith(group, deps)).toEqual({ inbox: true, calendar: true, finance: true, messages: true });
   });
 
 });
@@ -808,8 +816,199 @@ describe("readGroupModules (public): laneGate once per member, for the object lo
   it("the public form takes the object loadGroup returned", async () => {
     const { deps, calls } = fakeDeps();
     const g = await loadedGroup(deps);
-    expect(await readGroupModules(g)).toEqual({ calendar: true, messages: true });
+    expect(await readGroupModules(g)).toEqual({ inbox: true, calendar: true, finance: true, messages: true });
     expect(lanesOf(calls.laneGate)).toEqual(["AA", "BB"]);
     expect(() => readGroupModules({ members: g.members } as never)).toThrow(/loadGroup/);
+  });
+});
+
+
+// ---------------------------------------------------------------------------------------------------------------- Inbox (T-313)
+const NOW_ISO = "2026-11-12T15:00:00.000Z";
+function inboxDeps(over: Partial<GroupDeps> = {}) {
+  const inboxCalls: unknown[][] = [];
+  const waitingCalls: unknown[][] = [];
+  const { deps, calls } = fakeDeps({
+    inboxFor: async (...a: unknown[]) => (inboxCalls.push(a), { filter: "all", rows: [], next: null }),
+    waitingFor: async (...a: unknown[]) => (waitingCalls.push(a), { rows: [], freshHours: 24 }),
+    ...over,
+  } as unknown as Partial<GroupDeps>);
+  return { deps, calls, inboxCalls, waitingCalls };
+}
+const AA_CURSOR = "2026-11-10T10:00:00.000Z|m-aa-1";
+const BB_CURSOR = "2026-11-11T10:00:00.000Z|m-bb-1";
+
+describe("readInboxWith: inboxFor once per member with that member's lane id and that member's own cursor", () => {
+  it("each member is read once with exactly its own lane id and cursor; a key for a company outside the group, 'group', a lower-case code or a lane the person can open but that is not a member is never looked at", async () => {
+    const { deps, inboxCalls } = inboxDeps();
+    const read = readInboxWith(group, { filter: "unread", "c.AA": AA_CURSOR, "c.BB": BB_CURSOR, "c.CC": "2026-11-09T10:00:00.000Z|m-cc-1", "c.group": AA_CURSOR, "c.aa": BB_CURSOR, c: AA_CURSOR, "c.NL": BB_CURSOR }, deps, new Date(NOW_ISO));
+    await settled(read.results);
+    expect(read.filter).toBe("unread");
+    expect(inboxCalls.map((c) => [c[1], c[2]])).toEqual([
+      ["AA", { filter: "unread", before: "2026-11-10T10:00:00.000Z", bid: "m-aa-1" }],
+      ["BB", { filter: "unread", before: "2026-11-11T10:00:00.000Z", bid: "m-bb-1" }],
+    ]);
+    // one company's cursor never reaches another company's read, and nothing of CC / group / NL appears in any call
+    expect(JSON.stringify(inboxCalls)).not.toMatch(/m-cc-1|CC|group|NL/);
+    for (const c of inboxCalls) expect(c).toHaveLength(3);
+  });
+
+  it("a key counts only for a member: with the third company NOT in the group nothing about it is read, and a company that IS a member is matched to its own key even when keys are given in another order", async () => {
+    const { deps, inboxCalls } = inboxDeps();
+    await settled(readInboxWith({ members: [members[1] as GroupMember, members[0] as GroupMember] }, { "c.AA": AA_CURSOR, "c.BB": BB_CURSOR }, deps, new Date(NOW_ISO)).results);
+    expect(inboxCalls.map((c) => [c[1], (c[2] as { bid: string }).bid])).toEqual([["BB", "m-bb-1"], ["AA", "m-aa-1"]]);
+  });
+
+  it("each value is validated by the company cursor's own rules before a loader sees it: a malformed, repeated or half value is no cursor (that company's first page), never an error", async () => {
+    const { deps, inboxCalls } = inboxDeps();
+    const bad = ["garbage", "", "|", "2026-11-10T10:00:00.000Z", "|m1", "not-a-date|m1", "2026-11-10T10:00:00.000Z|a/b", "2026-11-10T10:00:00.000Z|id|x", "2026-11-10T10:00:00.000Z|..", "2026-11-10T10:00:00.000Z|" + "x".repeat(513)];
+    for (const v of bad) {
+      inboxCalls.length = 0;
+      const out = await settled(readInboxWith(group, { "c.AA": v, "c.BB": [AA_CURSOR, BB_CURSOR] }, deps, new Date(NOW_ISO)).results);
+      expect(out.map((r) => r.state), v).toEqual(["ok", "ok"]);
+      expect(inboxCalls.map((c) => c[2]), v).toEqual([{ filter: "all" }, { filter: "all" }]);
+    }
+  });
+
+  it("'end' marks a company that has no older mail: it is not read, and its result says so; the other company is read from its own cursor", async () => {
+    const { deps, inboxCalls } = inboxDeps();
+    const out = await settled(readInboxWith(group, { "c.AA": "end", "c.BB": BB_CURSOR }, deps, new Date(NOW_ISO)).results);
+    expect(out[0]).toMatchObject({ laneId: "AA", state: "ok", value: { kind: "ended" } });
+    expect(inboxCalls.map((c) => c[1])).toEqual(["BB"]);
+  });
+
+  it("the filter is validated by the company page's parser (anything unknown or repeated is 'all')", async () => {
+    const { deps, inboxCalls } = inboxDeps();
+    for (const f of [undefined, "nope", ["unread", "all"]]) {
+      inboxCalls.length = 0;
+      const read = readInboxWith(group, { filter: f as string }, deps, new Date(NOW_ISO));
+      await settled(read.results);
+      expect(read.filter).toBe("all");
+      expect(inboxCalls.map((c) => c[2])).toEqual([{ filter: "all" }, { filter: "all" }]);
+    }
+  });
+
+  it("?view=waiting calls waitingFor once per member (with the page's instant), never inboxFor, and looks at no cursor", async () => {
+    const { deps, inboxCalls, waitingCalls } = inboxDeps();
+    const read = readInboxWith(group, { view: "waiting", "c.AA": AA_CURSOR }, deps, new Date(NOW_ISO));
+    const out = await settled(read.results);
+    expect(read.waiting).toBe(true);
+    expect(inboxCalls).toEqual([]);
+    expect(waitingCalls.map((c) => c[1])).toEqual(["AA", "BB"]);
+    for (const c of waitingCalls) expect(c[2]).toEqual(new Date(NOW_ISO));
+    expect(out.map((r) => (r.state === "ok" ? r.value.kind : r.state))).toEqual(["waiting", "waiting"]);
+  });
+
+  it("a company that hides Mail is hidden (T-325: its SQL read starts beside the gate and is dropped); the other is complete", async () => {
+    const { deps, inboxCalls } = inboxDeps({ laneGate: async (id: string) => (id === "AA" ? { ...allVisible, visible: (m: string) => m !== "comms" } : allVisible) as LaneGate });
+    const out = await settled(readInboxWith(group, {}, deps, new Date(NOW_ISO)).results);
+    expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
+    expect(out[0]).toEqual({ laneId: "AA", laneName: "First Co", state: "hidden" });
+    expect(inboxCalls.map((c) => c[1])).toEqual(["AA", "BB"]);
+  });
+
+  it("refused mid-request: the lane check rejects for one company; it is no_access and the other is complete (13.2 test 3)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = inboxDeps({ inboxFor: async (_g: unknown, id: string) => { if (id === "BB") throw new AuthError("forbidden"); return { filter: "all", rows: [], next: null }; } } as unknown as Partial<GroupDeps>);
+    const out = await settled(readInboxWith(group, {}, deps, new Date(NOW_ISO)).results);
+    expect(out.map((r) => r.state)).toEqual(["ok", "no_access"]);
+  });
+
+  it("a loader that throws is that company's unavailable, logged by lane id and section only", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = inboxDeps({ inboxFor: async (_g: unknown, id: string) => { if (id === "AA") throw new Error("a secret subject"); return { filter: "all", rows: [], next: null }; } } as unknown as Partial<GroupDeps>);
+    const out = await settled(readInboxWith(group, {}, deps, new Date(NOW_ISO)).results);
+    expect(out.map((r) => r.state)).toEqual(["unavailable", "ok"]);
+    expect(warn.mock.calls).toEqual([["[group] section unavailable", { laneId: "AA", section: "inbox", error: "Error" }]]);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/secret/);
+  });
+
+  it("the public form takes only the object loadGroup returned", () => {
+    expect(() => readInbox({ members } as never, {})).toThrow(/loadGroup/);
+    expect(() => readInbox({ ...group } as never, {})).toThrow(/loadGroup/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- Finance (T-314)
+function financeDeps(over: Partial<GroupDeps> = {}) {
+  const c = { detail: [] as unknown[][], pnl: [] as unknown[][], overview: [] as unknown[][] };
+  const { deps, calls } = fakeDeps({
+    homeFinanceDetailFor: async (...a: unknown[]) => (c.detail.push(a), { state: "ok" }),
+    financePnlFor: async (...a: unknown[]) => (c.pnl.push(a), { state: "ok" }),
+    financeOverviewFor: async (...a: unknown[]) => (c.overview.push(a), { state: "ok" }),
+    homeFinanceFor: async (...a: unknown[]) => (calls0.push(a), { state: "ok" }),
+    ...over,
+  } as unknown as Partial<GroupDeps>);
+  const calls0: unknown[][] = [];
+  return { deps, calls, homeCalls: calls0, ...c };
+}
+
+describe("readFinancePageWith: the four company Finance reads once per member with that member's lane id", () => {
+  it("each of the four loaders is called exactly once per member with exactly that member's lane id (the P&L with the page's period), never a lane outside the members, 'group' or undefined", async () => {
+    const f = financeDeps();
+    const read = readFinancePageWith(group, { period: "ytd" }, f.deps);
+    const out = await settled(read.results);
+    expect(read.period).toBe("ytd");
+    expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "ok"], ["BB", "ok"]]);
+    expect(f.homeCalls.map((c) => c[1])).toEqual(["AA", "BB"]);
+    expect(f.detail.map((c) => c[1])).toEqual(["AA", "BB"]);
+    expect(f.overview.map((c) => c[1])).toEqual(["AA", "BB"]);
+    expect(f.pnl.map((c) => [c[1], c[2]])).toEqual([["AA", "ytd"], ["BB", "ytd"]]);
+    expect(JSON.stringify([f.homeCalls, f.detail, f.pnl, f.overview].map((l) => l.map((c) => c.slice(1))))).not.toMatch(/CC|group/);
+  });
+
+  it("the period is the company page's parser's: anything unknown or repeated is the default", async () => {
+    const f = financeDeps();
+    for (const p of [undefined, "decade", ["week", "ytd"]]) expect(readFinancePageWith(group, { period: p as string }, f.deps).period).toBe("mtd");
+    expect(readFinancePageWith(group, { period: "week" }, f.deps).period).toBe("week");
+  });
+
+  it("a company that hides Finance is hidden (T-325: its SQL reads start beside the gate and are dropped); the other is complete", async () => {
+    const f = financeDeps({ laneGate: async (id: string) => (id === "AA" ? { ...allVisible, visible: (m: string) => m !== "finance" } : allVisible) as LaneGate });
+    const out = await settled(readFinancePageWith(group, {}, f.deps).results);
+    expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
+    expect(out[0]).toEqual({ laneId: "AA", laneName: "First Co", state: "hidden" });
+  });
+
+  it("a role without the finance view is no_access (absent), and an outage is shown only to a holder of the view, asked for THAT company", async () => {
+    const f = financeDeps({ homeFinanceFor: async (_g: unknown, id: string) => (id === "AA" ? { state: "no_access" } : { state: "unavailable" }) } as unknown as Partial<GroupDeps>);
+    const out = await settled(readFinancePageWith(group, {}, f.deps).results);
+    expect(out.map((r) => r.state)).toEqual(["no_access", "no_access"]); // BB: an outage, and the fake says the caller has no finance view in BB
+    expect(f.calls.hasFinanceView.map((c) => c[1])).toEqual(["BB"]);
+    const holder = financeDeps({ homeFinanceFor: async () => ({ state: "ok" }), financeOverviewFor: async () => ({ state: "unavailable" }), hasFinanceView: async (_g: unknown, id: string) => id === "BB" } as unknown as Partial<GroupDeps>);
+    const out2 = await settled(readFinancePageWith(group, {}, holder.deps).results);
+    expect(out2.map((r) => r.state)).toEqual(["no_access", "ok"]);
+  });
+
+  it("refused mid-request: one company is no_access; a failing loader is that company's unavailable, logged by lane id and section; the other is complete", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const f = financeDeps({ financePnlFor: async (_g: unknown, id: string) => { if (id === "BB") throw new AuthError("forbidden"); if (id === "AA") throw new Error("12,345.67"); return { state: "ok" }; } } as unknown as Partial<GroupDeps>);
+    const out = await settled(readFinancePageWith(group, {}, f.deps).results);
+    expect(out.map((r) => r.state)).toEqual(["unavailable", "no_access"]);
+    expect(warn.mock.calls).toEqual([["[group] section unavailable", { laneId: "AA", section: "finance", error: "Error" }], ["[group] section unavailable", { laneId: "BB", section: "finance", error: "AuthError" }]]);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/12,345/);
+  });
+});
+
+describe("readInbox (public): inboxFor once per member, for the object loadGroup returned", () => {
+  it("one list read per member through the real readers (faked loaders), each from its own cursor, never CC; a hand-built group is refused", async () => {
+    const { deps, inboxCalls } = inboxDeps();
+    const g = await loadedGroup(deps);
+    const read = readInbox(g, { "c.BB": BB_CURSOR, "c.CC": AA_CURSOR });
+    await settled(read.results);
+    expect(inboxCalls.map((c) => [c[1], c[2]])).toEqual([["AA", { filter: "all" }], ["BB", { filter: "all", before: "2026-11-11T10:00:00.000Z", bid: "m-bb-1" }]]);
+    expect(() => readInbox({ members: g.members } as never, {})).toThrow(/loadGroup/);
+  });
+});
+
+describe("readFinancePage (public): the four reads once per member, for the object loadGroup returned", () => {
+  it("one set of four reads per member through the real readers (faked loaders), never CC; a hand-built group is refused", async () => {
+    const f = financeDeps();
+    const g = await loadedGroup(f.deps);
+    const out = await settled(readFinancePage(g, { period: "week" }).results);
+    expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "ok"], ["BB", "ok"]]);
+    expect(f.detail.map((c) => c[1])).toEqual(["AA", "BB"]);
+    expect(f.pnl.map((c) => [c[1], c[2]])).toEqual([["AA", "week"], ["BB", "week"]]);
+    expect(() => readFinancePage({ members: g.members } as never, {})).toThrow(/loadGroup/);
   });
 });

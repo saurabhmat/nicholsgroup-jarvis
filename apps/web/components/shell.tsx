@@ -20,6 +20,8 @@ export function Shell(props: {
   group?: AppShellProps["group"];
   /** Navigation entries the company does not use (lib/lane-modules.ts). */
   hiddenKeys?: readonly NavKey[];
+  /** T-325 (group scope): the pages that need a company module, arriving after the shell is drawn (see AppShellProps.latePages). */
+  latePages?: AppShellProps["latePages"];
   /** The session user's first name for the phone header band's Home title. */
   firstName?: string;
   /** The server's time (the greeting), so the client render never reads the clock (T-243). */

@@ -3,27 +3,16 @@
 // T-260: a viewer with a Microsoft mailbox sees Google and Microsoft mail together, each row with its provider and account and "Open in Gmail" / "Open in Outlook".
 import Link from "next/link";
 import { cache, Suspense } from "react";
-import { Alert, AlertDescription, AlertTitle, Badge, cn, EmptyState, laneHref, PageHeader } from "@nichols/ui";
-import { senderLabel } from "@nichols/briefing/domain";
+import { Alert, AlertDescription, AlertTitle, cn, EmptyState, laneHref, PageHeader } from "@nichols/ui";
 import { guards } from "@/lib/guards";
-import { inboxFor, INBOX_FILTERS, isWaitingView, waitingFor, type InboxFilter, type InboxRow, type InboxView, type WaitingView } from "@/lib/inbox";
+import { inboxFor, INBOX_FILTERS, isWaitingView, waitingFor, type InboxFilter, type InboxView, type WaitingView } from "@/lib/inbox";
 import { loadLane } from "@/lib/lane-page";
 import { freshWindowText } from "@/lib/fresh-window";
+import { InboxListRow as Row, inboxWhen as when } from "./inbox-row";
 import { CardSkeleton } from "./page-skeleton";
 import { timed } from "@/lib/timed";
 
 const FILTER_LABEL: Record<InboxFilter, string> = { all: "All", unread: "Unread", important: "Important" };
-const TZ = "America/New_York";
-const TIME = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: TZ });
-const DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: TZ });
-const YMD = new Intl.DateTimeFormat("en-CA", { timeZone: TZ });
-
-/** Today's mail by time, older mail by date (business time zone). */
-function when(iso: string, now: Date): string {
-  const d = new Date(iso);
-  return YMD.format(d) === YMD.format(now) ? TIME.format(d) : DATE.format(d);
-}
-
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 type InboxData = { now: Date; waiting: WaitingView | null; view: InboxView | null };
 
@@ -139,50 +128,5 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
         </div>
       ) : null}
     </>
-  );
-}
-
-function Row({ row, href, when: time }: { row: InboxRow; href: string; when: string }) {
-  const sender = row.fromName || row.fromAddress ? senderLabel(row.fromName, row.fromAddress) : "(unknown sender)";
-  return (
-    <li>
-      {/* No prefetch: opening a message reads it live from its provider; a list view must not read 50 bodies nobody opened. */}
-      <Link href={href} prefetch={false} className={cn("flex items-start gap-3 px-4 py-3 hover:bg-muted sm:px-5", !row.isRead && "bg-primary-tint/40")}>
-        <span aria-hidden className={cn("mt-2 size-2 shrink-0 rounded-full", row.isRead ? "bg-transparent" : "bg-primary")} />
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex items-baseline justify-between gap-3">
-            <span className={cn("truncate text-body", row.isRead ? "text-foreground" : "font-semibold text-foreground")}>
-              {sender}
-              {row.isRead ? null : <span className="sr-only"> (unread)</span>}
-            </span>
-            <span className="shrink-0 text-small tabular-nums text-muted-foreground">{time}</span>
-          </span>
-          <span className="flex items-center gap-2">
-            <span className={cn("truncate text-body", row.isRead ? "text-muted-foreground" : "text-foreground")}>{row.subject ?? "(no subject)"}</span>
-            {row.isImportant ? (
-              <Badge variant="gold" className="shrink-0">
-                Important
-              </Badge>
-            ) : null}
-            {row.hasAttachments ? (
-              <Badge variant="muted" className="shrink-0">
-                Attachment
-              </Badge>
-            ) : null}
-          </span>
-        </span>
-      </Link>
-      {/* T-260: outside the row's link (a link cannot hold a link). Only for a viewer with a non-Google mailbox; a Google-only list has no such line. */}
-      {row.source ? (
-        <div data-testid="inbox-source" className="flex flex-wrap items-center gap-x-3 px-4 pb-3 pl-9 text-small text-muted-foreground sm:px-5 sm:pl-10">
-          <span data-testid="inbox-source-label">{row.source.label}</span>
-          {row.source.openUrl ? (
-            <a href={row.source.openUrl} target="_blank" rel="noopener noreferrer" data-testid="inbox-open-in" className="font-medium text-primary underline-offset-2 hover:underline">
-              {row.source.openLabel}
-            </a>
-          ) : null}
-        </div>
-      ) : null}
-    </li>
   );
 }
