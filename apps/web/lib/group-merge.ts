@@ -1,8 +1,12 @@
 // Group Home merges (T-308 to T-310, docs/specs/group-view.md 9.4, 9.5). PURE functions: they receive results that were already read, company by company, and do no I/O, read
 // no clock (the instant is passed in), and call no database. Every output row carries its company ({ laneId, laneName }); nothing here adds a number across companies
 // (spec P-7, rule 7): counts stay per company. The order of the input list is the group order (by code) and is the tie-break everywhere below.
-import { attentionBand, sameInvitation, type AttentionThread, type DayEvent, type NotableEvent, type SourceTag } from "@nichols/briefing/domain";
-import type { CalendarSection, MailSection } from "./briefing";
+import { attentionBand, formatDateTimeIn, sameInvitation, staleDataLine, type AttentionThread, type CoverageItem, type DayEvent, type NotableEvent, type SourceTag } from "@nichols/briefing/domain";
+import type { CalendarSection, MailSection, SavedBriefingView } from "./briefing";
+import type { BriefingRead, LaneResult } from "./group-home";
+import { hasMailView, mailFailed } from "./group-sections";
+import { fieldText, sentencesText } from "./home-text";
+import { newsTime } from "./news-time";
 
 /** The company a row belongs to: its code and its display name from the lane record (never from row content). */
 export type Company = { laneId: string; laneName: string };
@@ -216,4 +220,111 @@ export function mergeAhead(lanes: readonly CalendarLane[], limit = 8): AheadMerg
   });
   const perCompany = lanes.flatMap((l) => (l.calendar.access && l.calendar.aheadSummary ? [{ laneId: l.laneId, laneName: l.laneName, ...l.calendar.aheadSummary }] : []));
   return { rows: shown.map((p) => ({ event: p.event, companies: p.companies })), moreIn, perCompany };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Today at a glance (T-318, docs/specs/group-summary.md 5)
+
+/** One company as the combined summary takes it: its read worked (`ok`) or its mail could not be read (`failed_read`), with its own saved summary and coverage. */
+export type SummaryLane = Company & { state: "ok" | "failed_read"; saved: SavedBriefingView | null; coverage: CoverageItem[] };
+
+/**
+ * The companies the combined card includes, in group order: exactly those the per-company card drew in version 1 (the person holds the mail view, or the mail read failed). A company where
+ * the person lacks the mail view, that hides Mail or that refused is absent and unnamed. Pure: reads nothing.
+ */
+export function summaryLanesOf(results: readonly LaneResult<BriefingRead>[]): SummaryLane[] {
+  const out: SummaryLane[] = [];
+  for (const r of results) {
+    if (mailFailed(r)) out.push({ laneId: r.laneId, laneName: r.laneName, state: "failed_read", saved: null, coverage: [] });
+    else if (r.state === "ok" && hasMailView(r.value)) out.push({ laneId: r.laneId, laneName: r.laneName, state: "ok", saved: r.value.saved, coverage: r.value.brief.coverage });
+  }
+  return out;
+}
+
+export const SUMMARY_PRIORITIES_MAX = 5;
+const PRIORITIES_PER_COMPANY = 3;
+const LINES_SHOWN = 2;
+
+export type MergedPriority = { key: string; text: string; reason: string | null; /** The first company is the one whose text is drawn; more than one only for equal texts. */ companies: Company[] };
+export type MergedLine = { key: string; text: string };
+export type CompanyStatus = {
+  /** "Summary at {time}" (never for a failed summary). */
+  summaryAt: string | null;
+  partial: boolean;
+  /** "A newer attempt at {time} could not be prepared; this is the last good summary." */
+  failedLine: string | null;
+  /** The company's stale-data line, prefixed with the company name. */
+  staleLine: string | null;
+};
+export type CompanyPart = { company: Company; lines: MergedLine[]; more: MergedLine[]; status: CompanyStatus };
+export type WithoutText = { company: Company; kind: "none" | "failed" | "unreadable" };
+export type MergedSummary = {
+  priorities: MergedPriority[];
+  /** Companies with a summary, in group order. */
+  parts: CompanyPart[];
+  /** Companies without text, in group order (drawn after the parts). */
+  without: WithoutText[];
+  /** The companies with text, for the subtitle. */
+  across: Company[];
+};
+
+const sameText = (t: string): string => t.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+
+/**
+ * Merges the companies' already-saved summaries by rules, no model: priorities round-robin by rank in group order (at most 5; equal texts are drawn once with every company that has them),
+ * the first two lines per company and the rest as "more", a status per company, and the companies without text listed after. Pure: the instant and the zone are arguments. No output item joins the
+ * text of two companies: every priority, line and status line is one company's (a duplicate priority carries the first company's text).
+ */
+export function mergeSummaries(lanes: readonly SummaryLane[], now: Date, tz: string): MergedSummary {
+  const companies: Company[] = lanes.map(({ laneId, laneName }) => ({ laneId, laneName }));
+  const usable = (l: SummaryLane): SavedBriefingView | null => (l.state === "ok" && l.saved && l.saved.status !== "failed" ? l.saved : null);
+  // Priorities, per company, after the display rules (a text with a masked placeholder is dropped).
+  const own = lanes.map((l) => {
+    const saved = usable(l);
+    const list = saved ? saved.content.priorities.flatMap((p) => {
+      const text = fieldText(p.text, tz);
+      return text ? [{ text, reason: fieldText(p.reason, tz) }] : [];
+    }) : [];
+    return list;
+  });
+  const priorities: MergedPriority[] = [];
+  for (let rank = 0; rank < PRIORITIES_PER_COMPANY; rank++) {
+    lanes.forEach((l, i) => {
+      const p = own[i]?.[rank];
+      if (!p) return;
+      const company = companies[i] as Company;
+      const twin = priorities.find((x) => sameText(x.text) === sameText(p.text));
+      if (twin) {
+        if (!twin.companies.some((c) => c.laneId === company.laneId)) twin.companies.push(company);
+        return;
+      }
+      if (priorities.length >= SUMMARY_PRIORITIES_MAX) return;
+      priorities.push({ key: `${l.laneId}:p${String(rank + 1)}`, text: p.text, reason: p.reason, companies: [company] });
+    });
+  }
+  const parts: CompanyPart[] = [];
+  const without: WithoutText[] = [];
+  lanes.forEach((l, i) => {
+    const company = companies[i] as Company;
+    if (l.state === "failed_read") return void without.push({ company, kind: "unreadable" });
+    if (!l.saved) return void without.push({ company, kind: "none" });
+    const saved = usable(l);
+    if (!saved) return void without.push({ company, kind: "failed" });
+    const all = saved.content.lines.flatMap((t, idx) => {
+      const text = sentencesText(t, tz);
+      return text ? [{ key: `${l.laneId}:line${String(idx)}`, text }] : [];
+    });
+    const stale = staleDataLine(l.coverage, now, saved.preparedAt);
+    parts.push({
+      company,
+      lines: all.slice(0, LINES_SHOWN),
+      more: all.slice(LINES_SHOWN),
+      status: {
+        summaryAt: `Summary at ${newsTime(saved.preparedAt, tz, now)}`,
+        partial: saved.status === "partial",
+        failedLine: saved.lastFailedAt ? `A newer attempt at ${formatDateTimeIn(saved.lastFailedAt, tz)} could not be prepared; this is the last good summary.` : null,
+        staleLine: stale ? `${chipLabel(company, companies)}: ${stale}` : null,
+      },
+    });
+  });
+  return { priorities, parts, without, across: parts.map((p) => p.company) };
 }
