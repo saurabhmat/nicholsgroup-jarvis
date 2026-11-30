@@ -1,7 +1,8 @@
-// T-312 and T-315 (docs/specs/group-view.md 16 tests 23 and 26, 10.3, 10.4) in a browser, against the LOCAL stack with the SYNTHETIC two-company fixture. WRITTEN, NOT RUN by the builder: the lead runs Playwright once.
+// T-312, T-313, T-314 and T-315 (docs/specs/group-view.md 16 tests 23, 24, 25 and 26, 10.3, 10.4) in a browser, against the LOCAL stack with the SYNTHETIC two-company fixture. WRITTEN, NOT RUN by the builder: the lead runs Playwright once.
 // Run: E2E_GROUP_VIEW=1 GROUP_SEED=1 E2E_SPECS=e2e/group-pages.spec.ts pnpm e2e:brain --project=desktop   (and --project=iphone for the tabs and More)
 // Same switches, skip rule and session helper as group-home.spec.ts. The fixture has calendar events in both companies (today: a shared board sync in both with the same meeting link, a PKG pricing call and an NC
-// lender call that overlap), and NO Teams connection: the Messages page can only honestly show each company's connect state.
+// lender call that overlap), mail in both companies (NC and PKG threads at 0.5, 1, 2, 2.5 ... hours, see fixtures/group-home.sql: NC 1 is the newest, PKG 1 the next), finance for PKG only (one QuickBooks connection; NC lists
+// only comms and calendar), and NO Teams connection: the Messages page can only honestly show each company's connect state.
 import { expect, test, type Page } from "@playwright/test";
 import { sql } from "../scripts/e2e-sql.mjs";
 import { OWNER, makeSignIn } from "./group-session";
@@ -88,24 +89,151 @@ test.describe("group Calendar and Messages for the owner (member of NC and PKG)"
     expectReadOnly(seen);
   });
 
-  test("10.3: the side menu has Calendar and Messages as group pages (under /group), and no company-only page", async ({ page }) => {
+  test("24: /group/inbox lists both companies' mail newest first, each row with its company chip, in the company Inbox's own row; a row's link opens in ITS company; a forged cursor key changes nothing; no POST, no Next-Action", async ({ page }) => {
+    test.skip(!isDesktop(), "content checks run once, on the desktop project");
+    const seen = watch(page);
+    await page.goto("/group/inbox");
+    await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+    const list = page.getByTestId("group-inbox-list");
+    await expect(list).toBeVisible({ timeout: 60_000 });
+    const rows = list.locator("li");
+    expect(await rows.count()).toBeGreaterThanOrEqual(4);
+    // the fixture's newest mail is NC 1 (0.5 h), then PKG 1 (1 h): newest first across the two companies
+    await expect(rows.nth(0)).toContainText("Fixture NC 1");
+    await expect(rows.nth(0).getByTestId("inbox-company-chip")).toHaveText("Nichols Capital");
+    await expect(rows.nth(1)).toContainText("Fixture PKG 1");
+    await expect(rows.nth(1).getByTestId("inbox-company-chip")).toHaveText("Pub K Group");
+    // every row opens in its own company, and the chip says which one
+    for (const row of await rows.all()) {
+      const href = (await row.locator("a").first().getAttribute("href")) ?? "";
+      const lane = (await row.getByTestId("inbox-company-chip").getAttribute("data-lane")) ?? "";
+      expect(href, href).toMatch(new RegExp(`^/${lane}/inbox/[^/]+$`));
+    }
+    await expect(rows.nth(0).locator("a").first()).toHaveAttribute("href", "/NC/inbox/g311-nc1");
+    await expect(rows.nth(1).locator("a").first()).toHaveAttribute("href", "/PKG/inbox/g311-pkg1");
+    // no reply, no mark-read, no form: a read-only list
+    await expect(page.locator("main form, main button")).toHaveCount(0);
+    const before = await list.innerText();
+    // forged keys: a company outside the group, one the person can open but that is not a member, group, lower case, and a malformed value for a member
+    await page.goto("/group/inbox?c.NL=2026-11-01T00:00:00.000Z%7Cx&c.XX=2026-11-01T00:00:00.000Z%7Cx&c.group=2026-11-01T00:00:00.000Z%7Cx&c.nc=2026-11-01T00:00:00.000Z%7Cx&c.PKG=garbage");
+    await expect(page.getByTestId("group-inbox-list")).toBeVisible({ timeout: 60_000 });
+    expect(await page.getByTestId("group-inbox-list").innerText()).toBe(before);
+    await expect(page.locator("main")).not.toContainText("Nichols Law");
+    // a row opens the message in its own company
+    await page.goto("/group/inbox");
+    await page.getByTestId("group-inbox-list").locator("li").nth(0).locator("a").first().click();
+    await expect(page).toHaveURL(/\/NC\/inbox\/g311-nc1$/);
+    await page.waitForTimeout(2_000);
+    expectReadOnly(seen);
+  });
+
+  test("24: the filters: Unread, Important and Still waiting are links in the group's own address; Still waiting lists no cursor", async ({ page }) => {
+    test.skip(!isDesktop(), "content checks run once, on the desktop project");
+    await page.goto("/group/inbox");
+    const nav = page.getByRole("navigation", { name: "Filter mail" });
+    await expect(nav.getByRole("link")).toHaveText(["All", "Unread", "Important", "Still waiting"]);
+    await expect(nav.getByRole("link", { name: "Unread" })).toHaveAttribute("href", "/group/inbox?filter=unread");
+    await nav.getByRole("link", { name: "Still waiting" }).click();
+    await expect(page).toHaveURL(/\/group\/inbox\?view=waiting$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+    await expect(page.getByTestId("group-inbox-older")).toHaveCount(0);
+  });
+
+  test("25: /group/finance shows ONE company (only PKG has QuickBooks in the fixture): its four figure cards, 'book balance', the caption, no total, and no row or text for NC; no POST, no Next-Action", async ({ page }) => {
+    test.skip(!isDesktop(), "content checks run once, on the desktop project");
+    const seen = watch(page);
+    await page.goto("/group/finance");
+    await expect(page.getByRole("heading", { level: 1, name: /Finance/ })).toBeVisible();
+    const cols = page.getByTestId("group-finance-company");
+    await expect(cols).toHaveCount(1, { timeout: 60_000 });
+    await expect(cols.first()).toHaveAttribute("data-lane", "PKG");
+    await expect(cols.first().getByRole("heading", { level: 2 })).toHaveText("Pub K Group");
+    await expect(cols.first().getByRole("heading", { level: 3 })).toHaveText(["Cash", "Accounts receivable", "Bills due in 14 days", "Net income"]);
+    await expect(cols.first()).toContainText(/book balance/i);
+    await expect(page.getByTestId("money-caption")).toHaveText("By company. Not a group total. Only companies whose finance you can see are listed.");
+    // links into the company's own pages
+    for (const seg of ["finance", "finance/receivables", "finance/weekly", "finance/cash"]) await expect(cols.first().locator(`a[href="/PKG/${seg}"]`)).toHaveCount(1);
+    await expect(page.locator("main")).not.toContainText("Nichols Capital");
+    await expect(page.locator("main")).not.toContainText(/sum of|total of/i);
+    await expect(page.getByTestId("money-sum-row")).toHaveCount(0);
+    // the period toggle stays in the group and applies to the (one) company
+    await page.getByTestId("finance-period").getByRole("link", { name: "Year to date" }).click();
+    await expect(page).toHaveURL(/\/group\/finance\?period=ytd$/);
+    await expect(page.getByTestId("group-finance-company")).toHaveCount(1);
+    await expect(page.getByTestId("group-finance-company").first()).toContainText("Year to date");
+    await page.waitForTimeout(3_000);
+    expectReadOnly(seen);
+  });
+
+  test("10.3: the side menu has Inbox, Calendar, Finance and Messages as group pages (under /group; Finance because PKG shows it), and no company-only page", async ({ page }) => {
     test.skip(!isDesktop(), "content checks run once, on the desktop project");
     await page.goto("/group");
     const menu = page.getByRole("navigation", { name: "Main" });
+    // the optional entries join after the shell is drawn (T-325): wait for them
+    await expect(menu.getByRole("link", { name: "Finance" })).toBeVisible({ timeout: 30_000 });
     const links = (await menu.getByRole("link").allInnerTexts()).map((t) => t.trim()).filter(Boolean);
-    expect(links).toEqual(expect.arrayContaining(["Home", "Calendar", "Contacts", "Messages"]));
-    for (const forbidden of ["Inbox", "Finance", "Approvals", "Projects", "Settings", "Claude"]) expect(links, forbidden).not.toContain(forbidden);
+    expect(links).toEqual(["Home", "Inbox", "Calendar", "Finance", "Contacts", "Messages"]);
+    for (const forbidden of ["Approvals", "Projects", "Settings", "Claude"]) expect(links, forbidden).not.toContain(forbidden);
+    await expect(menu.getByRole("link", { name: "Inbox" })).toHaveAttribute("href", "/group/inbox");
     await expect(menu.getByRole("link", { name: "Calendar" })).toHaveAttribute("href", "/group/calendar");
+    await expect(menu.getByRole("link", { name: "Finance" })).toHaveAttribute("href", "/group/finance");
     await expect(menu.getByRole("link", { name: "Messages" })).toHaveAttribute("href", "/group/messages");
   });
 
-  test("10.4: on the phone the tabs are Home, Calendar and More, and More lists Messages", async ({ page }) => {
+  test("10.4: on the phone the tabs are Home, Inbox, Calendar and More, and More lists Finance, Contacts and Messages", async ({ page }) => {
     test.skip(isDesktop(), "phone layout, run on the iphone project");
     await page.goto("/group");
     const tabs = page.getByRole("navigation", { name: "Tabs" });
-    await expect(tabs.getByRole("link")).toHaveText(["Home", "Calendar", "More"]);
+    await expect(tabs.getByRole("link", { name: "Inbox" })).toBeVisible({ timeout: 30_000 });
+    await expect(tabs.getByRole("link")).toHaveText(["Home", "Inbox", "Calendar", "More"]);
+    await expect(tabs.getByRole("link", { name: "Inbox" })).toHaveAttribute("href", "/group/inbox");
     await expect(tabs.getByRole("link", { name: "Calendar" })).toHaveAttribute("href", "/group/calendar");
     await page.goto("/group/more");
-    await expect(page.getByRole("list", { name: "Group pages" }).getByRole("link", { name: "Messages" })).toHaveAttribute("href", "/group/messages");
+    const more = page.getByRole("list", { name: "Group pages" });
+    await expect(more.getByRole("link", { name: "Finance" })).toHaveAttribute("href", "/group/finance");
+    await expect(more.getByRole("link", { name: "Messages" })).toHaveAttribute("href", "/group/messages");
+  });
+  test("T-325 M1: nothing in the menu or the tab bar moves or changes width when the optional entries arrive (sampled from the first paint to the settled state)", async ({ page }) => {
+    // Samples the geometry on every animation frame and every DOM change, from before the page's own script runs. Contacts' top (menu) and every tab's width (tab bar) must be the same in every sample taken
+    // once the slot exists, and the slot count must not change; a jump would show as two different values.
+    await page.addInitScript(() => {
+      type Sample = { contactsTop: number | null; menuRows: number; tabWidths: number[] };
+      const samples: Sample[] = [];
+      (window as unknown as { __navSamples: Sample[] }).__navSamples = samples;
+      const take = () => {
+        const menu = document.querySelector('nav[aria-label="Main"]');
+        const tabs = document.querySelector('nav[aria-label="Tabs"]');
+        if (!menu || !tabs) return;
+        // A streamed Suspense boundary leaves a <template> marker as a child until it settles: it is not an entry. A sample taken before the page's styles apply (nothing laid out yet) is skipped.
+        const rows = [...menu.children].filter((c) => c.tagName !== "TEMPLATE");
+        const slots = [...tabs.children].filter((c) => c.tagName !== "TEMPLATE");
+        const menuBox = menu.getBoundingClientRect();
+        const tabBox = tabs.getBoundingClientRect();
+        if (menuBox.width === 0 && tabBox.width === 0) return;
+        if ([...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => !(l as HTMLLinkElement).sheet)) return; // the styles have not applied yet
+        const contacts = menu.querySelector('a[href="/group/contacts"]');
+        samples.push({ contactsTop: contacts && menuBox.width > 0 ? Math.round(contacts.getBoundingClientRect().top) : null, menuRows: rows.length, tabWidths: slots.map((c) => Math.round(c.getBoundingClientRect().width)) });
+      };
+      new MutationObserver(take).observe(document, { childList: true, subtree: true });
+      const loop = () => { take(); requestAnimationFrame(loop); };
+      requestAnimationFrame(loop);
+    });
+    await page.goto("/group", { waitUntil: "commit" });
+    const nav = page.getByRole("navigation", { name: isDesktop() ? "Main" : "Tabs" });
+    await expect(nav.getByRole("link", { name: "Inbox" })).toBeVisible({ timeout: 60_000 });
+    await page.waitForTimeout(1_500);
+    const samples = await page.evaluate(() => (window as unknown as { __navSamples: { contactsTop: number | null; menuRows: number; tabWidths: number[] }[] }).__navSamples);
+    expect(samples.length).toBeGreaterThan(1);
+    // The distinct consecutive samples, kept in every failure message so a jump can be read off.
+    const trail = JSON.stringify(samples.filter((x, i) => i === 0 || JSON.stringify(x) !== JSON.stringify(samples[i - 1])));
+    test.info().annotations.push({ type: "nav-samples", description: trail });
+    if (isDesktop()) {
+      const tops = new Set(samples.map((x) => x.contactsTop).filter((t) => t !== null));
+      expect([...tops], `Contacts stays at one top ${trail}`).toHaveLength(1);
+      expect(new Set(samples.map((x) => x.menuRows)).size, "the menu has one row count from the first sample").toBe(1);
+    } else {
+      expect(new Set(samples.map((x) => x.tabWidths.length)).size, `the tab bar has one slot count from the first sample ${trail}`).toBe(1);
+      for (let i = 0; i < (samples[0]?.tabWidths.length ?? 0); i++) expect(new Set(samples.map((x) => x.tabWidths[i])).size, `tab ${i} keeps its width`).toBe(1);
+    }
   });
 });

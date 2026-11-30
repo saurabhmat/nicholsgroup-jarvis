@@ -6,14 +6,20 @@
 // One company failing never hides or delays another: each member's read is its own promise that never rejects; a failure is that company's `unavailable` (or `no_access`
 // when its own check refused), logged with the lane id, the section and an error NAME only.
 import { AuthError, type Guards } from "@nichols/core/auth";
+import type { LaneModule } from "@nichols/core/lane-config";
 import type { LaneSummary } from "@nichols/core/lanes";
 import { waitingCount } from "./approvals-count";
 import { calendarFor, type CalendarData } from "./calendar-page";
 import { parseCalendarQuery, periodFor, ymdOf, type Period, type Ymd } from "./calendar-time";
 import { briefingFor, latestBriefing, withSummaryApplied, type BriefingView, type MailSection, type SavedBriefingView } from "./briefing";
 import { firstNameFor } from "./first-name";
+import { parsePeriod, financeOverviewFor, financePnlFor, type FinanceOverview, type FinancePeriod, type FinancePnl } from "./finance-page";
 import { hasFinanceView, homeFinanceFor, type HomeFinanceView } from "./home-finance";
+import { homeFinanceDetailFor, type HomeFinanceDetail } from "./home-finance-detail";
+import { inboxFor, isWaitingView, PAGE_SIZE, parseInboxQuery, waitingFor, type InboxCursor, type InboxFilter, type InboxView, type WaitingView } from "./inbox";
+import type { NavKey } from "@nichols/ui";
 import { guards } from "./guards";
+import { CURSOR_END, cursorKeyOf } from "./group-merge";
 import { isLoadedGroup, type LoadedGroup } from "./group-page";
 import { HOME_TZ } from "./home-tz";
 import { laneGate, type LaneGate } from "./lane-modules";
@@ -32,6 +38,13 @@ export type GroupDeps = {
   waitingCount: typeof waitingCount;
   homeFinanceFor: typeof homeFinanceFor;
   hasFinanceView: typeof hasFinanceView;
+  /** T-313: the company Inbox page's own two list loaders. */
+  inboxFor: typeof inboxFor;
+  waitingFor: typeof waitingFor;
+  /** T-314: the company Finance page's own other three reads (`homeFinanceFor` is above). */
+  homeFinanceDetailFor: typeof homeFinanceDetailFor;
+  financePnlFor: typeof financePnlFor;
+  financeOverviewFor: typeof financeOverviewFor;
   /** T-312: the company Calendar page's own loader. */
   calendarFor: typeof calendarFor;
   /** T-315: the company Messages page's own connect state (`teamsSectionFor` with `messagesStateOf`, as its `messagesState`). */
@@ -43,7 +56,7 @@ export type GroupDeps = {
 };
 // Repeats exactly the two calls of the company Messages page's private `messagesState` (components/messages-page.tsx): `teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true })`, then `messagesStateOf`.
 const teamsChatState = async (g: Guards, laneId: string): Promise<MessagesState> => messagesStateOf(await teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true }));
-const realDeps: GroupDeps = { guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, calendarFor, teamsChatState, loadChatLists };
+const realDeps: GroupDeps = { guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists };
 
 /** A member company as the group sections carry it: its code and display name from the lane record (never from row content). */
 export type GroupMember = Pick<LaneSummary, "laneId" | "name">;
@@ -97,6 +110,20 @@ export function settled<T>(results: readonly Promise<LaneResult<T>>[]): Promise<
 }
 
 /**
+ * T-325: starts a company's first read BESIDE its module gate, as the company pages do since T-276 (their read starts with the gate, not after it): the gate is the module list (`laneGate`, shared
+ * with the menu through the request's cache) and the read is whatever the section needs first. The caller awaits the gate first and drops the read's answer when the company hides the module, so a
+ * hidden company is still never drawn; a failure of a read nobody uses is swallowed here (it can never be an unhandled rejection), and a failure of a read that IS used reaches the caller when it awaits `read`.
+ * Only SQL reads are started this way: an external call (Teams) still waits for the gate.
+ */
+function beside<R>(deps: GroupDeps, laneId: string, start: () => Promise<R>): { gate: Promise<LaneGate>; read: Promise<R> } {
+  const gate = deps.laneGate(laneId);
+  const read = start();
+  read.catch(() => undefined);
+  return { gate, read };
+}
+const shows = async (gate: Promise<LaneGate>, module: LaneModule): Promise<boolean> => (await gate).visible(module);
+
+/**
  * The greeting's first name: the person's own profile row, read through the FIRST member's lane check (the same row whichever company is asked). One read, one member, through
  * `perLane`. Undefined when it cannot be read: the greeting then has no name.
  */
@@ -146,13 +173,8 @@ export type BriefingRead = {
  */
 export function readBriefingsWith(group: { readonly members: readonly GroupMember[] }, now: Date, deps: GroupDeps): Promise<LaneResult<BriefingRead>>[] {
   return perLane(group, "briefing", async (laneId): Promise<LaneOutcome<BriefingRead>> => {
-    // The module list first: it never throws (an unreadable list means "shows everything"), and it tells a failed company which sections it belongs to.
-    const gate = await deps.laneGate(laneId);
-    const mailShown = gate.visible("comms");
-    const calendarShown = gate.visible("calendar");
-    if (!mailShown && !calendarShown) return hiddenLane;
-    const shown: ShownParts = { mail: mailShown, calendar: calendarShown };
-    try {
+    // The module list (never throws: an unreadable list means "shows everything") and the company's reads start together (T-325); the list tells a failed company which sections it belongs to.
+    const { gate: gateP, read } = beside(deps, laneId, async () => {
       const g = await deps.guards();
       const { client } = await g.requireLane(laneId);
       const [brief, saved, isAdmin] = await Promise.all([
@@ -160,6 +182,15 @@ export function readBriefingsWith(group: { readonly members: readonly GroupMembe
         deps.latestBriefing(client, laneId),
         g.requireRole(laneId, ["owner", "admin_technical"]).then(() => true, () => false),
       ]);
+      return { brief, saved, isAdmin };
+    });
+    const gate = await gateP;
+    const mailShown = gate.visible("comms");
+    const calendarShown = gate.visible("calendar");
+    if (!mailShown && !calendarShown) return hiddenLane;
+    const shown: ShownParts = { mail: mailShown, calendar: calendarShown };
+    try {
+      const { brief, saved, isAdmin } = await read;
       if (brief.unavailable) return { state: "unavailable", shown };
       return okLane<BriefingRead>({
         brief,
@@ -192,8 +223,9 @@ export function readBriefings(group: LoadedGroup, now: Date): Promise<LaneResult
  */
 export function readApprovalsWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<LaneResult<number>>[] {
   return perLane(group, "approvals", async (laneId) => {
-    if (!(await deps.laneGate(laneId)).visible("approvals")) return hiddenLane;
-    return okLane(await deps.waitingCount(await deps.guards(), laneId));
+    const { gate, read } = beside(deps, laneId, async () => deps.waitingCount(await deps.guards(), laneId));
+    if (!(await shows(gate, "approvals"))) return hiddenLane;
+    return okLane(await read);
   });
 }
 
@@ -213,9 +245,13 @@ export type FinanceRead = { finance: Exclude<HomeFinanceView, { state: "no_acces
  */
 export function readFinanceWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<LaneResult<FinanceRead>>[] {
   return perLane(group, "money", async (laneId) => {
-    if (!(await deps.laneGate(laneId)).visible("finance")) return hiddenLane;
-    const g = await deps.guards();
-    const [finance, isAdmin] = await Promise.all([deps.homeFinanceFor(g, laneId), g.requireRole(laneId, ["owner", "admin_technical"]).then(() => true, () => false)]);
+    const { gate, read } = beside(deps, laneId, async () => {
+      const g = await deps.guards();
+      const [finance, isAdmin] = await Promise.all([deps.homeFinanceFor(g, laneId), g.requireRole(laneId, ["owner", "admin_technical"]).then(() => true, () => false)]);
+      return { g, finance, isAdmin };
+    });
+    if (!(await shows(gate, "finance"))) return hiddenLane;
+    const { g, finance, isAdmin } = await read;
     if (finance.state === "no_access") return noAccessLane;
     if (finance.state === "unavailable" && !(await deps.hasFinanceView(g, laneId))) return noAccessLane;
     return okLane<FinanceRead>({ finance, isAdmin });
@@ -246,8 +282,9 @@ export function readCalendarsWith(group: { readonly members: readonly GroupMembe
   const q = parseCalendarQuery({ view: query.view, date: query.date }, today);
   const period = periodFor(q.view, q.date);
   const results = perLane(group, "calendar", async (laneId): Promise<LaneOutcome<CalendarData>> => {
-    if (!(await deps.laneGate(laneId)).visible("calendar")) return hiddenLane;
-    return okLane(await deps.calendarFor(await deps.guards(), laneId, period));
+    const { gate, read } = beside(deps, laneId, async () => deps.calendarFor(await deps.guards(), laneId, period));
+    if (!(await shows(gate, "calendar"))) return hiddenLane;
+    return okLane(await read);
   });
   return { today, period, results };
 }
@@ -295,10 +332,14 @@ function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 async function readOneMessages(laneId: string, deps: GroupDeps): Promise<LaneOutcome<MessagesRead>> {
-  if (!(await deps.laneGate(laneId)).visible("messages")) return hiddenLane;
-  const g = await deps.guards();
+  // The connect state is a SQL read and starts beside the module gate (T-325, as the company page does); the Microsoft Graph chat-list read below still waits for both: nothing external is called for a company that hides Messages.
   // This repeats exactly the two calls of the company Messages page's private `messagesState` (`teamsSectionFor` with `keepEmpty`, then `messagesStateOf`); a test compares the two call sites.
-  const state = await deps.teamsChatState(g, laneId);
+  const { gate, read } = beside(deps, laneId, async () => {
+    const g = await deps.guards();
+    return { g, state: await deps.teamsChatState(g, laneId) };
+  });
+  if (!(await shows(gate, "messages"))) return hiddenLane;
+  const { g, state } = await read;
   switch (state.kind) {
     case "no_access":
     case "not_enabled":
@@ -335,16 +376,119 @@ export function readMessages(group: LoadedGroup): Promise<LaneResult<MessagesRea
   return readMessagesWith(group, realDeps);
 }
 
+// ---------------------------------------------------------------------------------------------------------------- Inbox (T-313)
+
+/** The address of a group page that reads parts of it (Inbox: `filter`, `view`, one cursor per member company `c.<CODE>`; Finance: `period`). Nothing else is looked at. */
+type PageQuery = Readonly<Record<string, string | string[] | undefined>>;
+
+/** What one company's Inbox read gave: its own page of the list (or of "Still waiting"), and the cursor it was read from. A company whose cursor said it has no older mail is not read: `ended`. */
+export type InboxLaneRead = { kind: "ended" } | { kind: "list"; view: InboxView; since: InboxCursor | null } | { kind: "waiting"; view: WaitingView };
+
+/** The page's filter and view (validated by the company Inbox page's own parser) and one promise per company. */
+export type InboxRead = { filter: InboxFilter; waiting: boolean; /** The company page's own page size: the merged page shows this many rows. */ pageSize: number; now: Date; /** The validated cursor each company was GIVEN (a position, `end`, or none), kept whatever its read does: a company whose read fails keeps it in the next link. Never taken from the address at draw time. */ given: Readonly<Record<string, InboxCursor | typeof CURSOR_END | null>>; results: Promise<LaneResult<InboxLaneRead>>[] };
+
+/**
+ * One company's cursor from its address value: `<before>|<id>`, checked by the company Inbox page's own rules (`parseInboxQuery`: a real date and a message id of the allowed characters), or
+ * `end`. Anything else (missing, repeated, malformed) is no cursor: the company's first page.
+ */
+export function laneCursorOf(raw: unknown): InboxCursor | typeof CURSOR_END | null {
+  if (typeof raw !== "string") return null;
+  if (raw === CURSOR_END) return CURSOR_END;
+  const bar = raw.indexOf("|");
+  if (bar < 0) return null;
+  return parseInboxQuery({ before: raw.slice(0, bar), bid: raw.slice(bar + 1) }).cursor;
+}
+
+/**
+ * Per company: its own Inbox page read (`inboxFor`, or `waitingFor` for `?view=waiting`; the loaders the company page calls), once per member with that member's lane id and that member's OWN cursor, only
+ * when the company's module list shows Mail (otherwise `hidden`). The address is read for `filter`, `view` and the cursor keys, and the key looked up for a company is built from THAT MEMBER's code (the
+ * members come from the access check): a key for any other code is never looked at, so it cannot name a company, reach a loader or change anything. Each value is validated by the company
+ * cursor's own parser before a loader sees it, and a company's cursor is only ever passed to that company's read. No message body is read (the loaders return list metadata).
+ */
+export function readInboxWith(group: { readonly members: readonly GroupMember[] }, query: PageQuery, deps: GroupDeps, now: Date = new Date()): InboxRead {
+  const filter = parseInboxQuery({ filter: query.filter }).filter;
+  const waiting = isWaitingView({ view: query.view });
+  // "Still waiting" has no paging: the cursors are not looked at.
+  const givenOf = (laneId: string) => (waiting ? null : laneCursorOf(query[cursorKeyOf(laneId)]));
+  const givenAll: Record<string, InboxCursor | typeof CURSOR_END | null> = {};
+  for (const m of group.members) if (typeof m.laneId === "string" && LANE_CODE.test(m.laneId)) givenAll[m.laneId] = givenOf(m.laneId);
+  const results = perLane(group, "inbox", async (laneId): Promise<LaneOutcome<InboxLaneRead>> => {
+    const given = givenAll[laneId] ?? null;
+    if (given === CURSOR_END) {
+      // The module gate comes first: an `end` cursor never makes a company that hides Mail count as drawn.
+      if (!(await shows(deps.laneGate(laneId), "comms"))) return hiddenLane;
+      return okLane<InboxLaneRead>({ kind: "ended" });
+    }
+    const { gate, read } = beside(deps, laneId, async (): Promise<InboxLaneRead> => {
+      const g = await deps.guards();
+      if (waiting) return { kind: "waiting", view: await deps.waitingFor(g, laneId, now) };
+      // The loader parses its own address; it is given only this company's validated cursor.
+      return { kind: "list", since: given, view: await deps.inboxFor(g, laneId, { filter, ...(given ? { before: given.before, bid: given.id } : {}) }) };
+    });
+    if (!(await shows(gate, "comms"))) return hiddenLane;
+    return okLane(await read);
+  });
+  return { filter, waiting, pageSize: PAGE_SIZE, now, given: givenAll, results };
+}
+
+/** Per company: the Inbox reads (see `readInboxWith`), for the group `loadGroup()` returned and the page's own address. */
+export function readInbox(group: LoadedGroup, query: PageQuery): InboxRead {
+  if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
+  return readInboxWith(group, query, realDeps);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Finance overview (T-314)
+
+/** One company's Overview figures: the four reads the company Finance page makes (the same shape as its `FinanceData`). */
+export type FinanceOverviewRead = { finance: HomeFinanceView; detail: HomeFinanceDetail; pnl: FinancePnl; overview: FinanceOverview };
+
+/** The page's period (validated by the company Finance page's own parser) and one promise per company. */
+export type FinancePageRead = { period: FinancePeriod; results: Promise<LaneResult<FinanceOverviewRead>>[] };
+
+/**
+ * Per company: the four reads of the company Finance page (`homeFinanceFor`, `homeFinanceDetailFor`, `financePnlFor`, `financeOverviewFor`, each with that company's lane id, the period for the P&L), started
+ * together beside the module gate, and the company page's outage rule (an outage is shown only to a holder of that company's finance view, `hasFinanceView`). A company that hides Finance is `hidden`; a role
+ * without the finance view is `no_access`: absent and unnamed. From the address only `period` is taken. No figure is added across companies and no query is made for several lanes.
+ */
+export function readFinancePageWith(group: { readonly members: readonly GroupMember[] }, query: PageQuery, deps: GroupDeps): FinancePageRead {
+  const period = parsePeriod(query.period);
+  const results = perLane(group, "finance", async (laneId): Promise<LaneOutcome<FinanceOverviewRead>> => {
+    const { gate, read } = beside(deps, laneId, async () => {
+      const g = await deps.guards();
+      const [finance, detail, pnl, overview] = await Promise.all([deps.homeFinanceFor(g, laneId), deps.homeFinanceDetailFor(g, laneId), deps.financePnlFor(g, laneId, period), deps.financeOverviewFor(g, laneId)]);
+      return { g, data: { finance, detail, pnl, overview } };
+    });
+    if (!(await shows(gate, "finance"))) return hiddenLane;
+    const { g, data } = await read;
+    if (data.finance.state === "no_access") return noAccessLane;
+    // The company page's rule: an outage is shown only to a caller who holds the finance view (the check runs only during an outage).
+    if ([data.finance, data.detail, data.pnl, data.overview].some((v) => v.state === "unavailable") && !(await deps.hasFinanceView(g, laneId))) return noAccessLane;
+    return okLane<FinanceOverviewRead>(data);
+  });
+  return { period, results };
+}
+
+/** Per company: the Finance overview reads (see `readFinancePageWith`), for the group `loadGroup()` returned and the page's own address. */
+export function readFinancePage(group: LoadedGroup, query: PageQuery): FinancePageRead {
+  if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
+  return readFinancePageWith(group, query, realDeps);
+}
+
 // ---------------------------------------------------------------------------------------------------------------- Menu (T-312, T-315)
 
-/** Which of the pages that depend on a company module the group menu offers: Calendar and Messages when at least one member shows the module (its own module list; spec 10.3). */
-export type GroupModulesShown = { calendar: boolean; messages: boolean };
+/** Which of the pages that depend on a company module the group menu offers: each when at least one member shows the module (its own module list; spec 10.3). Inbox is the mail module (`comms`). */
+export type GroupModulesShown = { inbox: boolean; calendar: boolean; finance: boolean; messages: boolean };
 
 /** Per company: the module list (`laneGate`, once per member with that member's lane id), by the fan-out. Never throws: a failed company shows nothing. */
 export async function readGroupModulesWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<GroupModulesShown> {
   const gates = await settled(perLane(group, "modules", async (laneId) => okLane(await deps.laneGate(laneId))));
-  const any = (m: "calendar" | "messages") => gates.some((r) => r.state === "ok" && r.value.visible(m));
-  return { calendar: any("calendar"), messages: any("messages") };
+  const any = (m: LaneModule) => gates.some((r) => r.state === "ok" && r.value.visible(m));
+  return { inbox: any("comms"), calendar: any("calendar"), finance: any("finance"), messages: any("messages") };
+}
+
+/** The group pages to offer: every page of `pages` except those that need a company module no member shows (Inbox: mail; Calendar; Finance; Messages). One rule for the menu (layout) and the More page. */
+export function offeredGroupPages(pages: readonly NavKey[], shown: GroupModulesShown): NavKey[] {
+  return pages.filter((key) => (key === "inbox" ? shown.inbox : key === "calendar" ? shown.calendar : key === "finance" ? shown.finance : key === "messages" ? shown.messages : true));
 }
 
 /** The group menu's module-dependent pages (see `readGroupModulesWith`), for the group `loadGroup()` returned. */

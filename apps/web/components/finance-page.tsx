@@ -52,12 +52,17 @@ async function loadData(laneId: string, period: FinancePeriod): Promise<FinanceD
 }
 
 function PeriodLinks({ laneId, period }: { laneId: string; period: FinancePeriod }) {
+  return <PeriodLinksAt base={laneHref(laneId, "finance")} period={period} />;
+}
+
+/** The period toggle for a Finance page at `base` (the company's, or the group's). */
+export function PeriodLinksAt({ base, period }: { base: string; period: FinancePeriod }) {
   return (
     <nav aria-label="Period" data-testid="finance-period" className="inline-flex max-w-full flex-wrap overflow-hidden rounded-control border border-border bg-card">
       {PERIODS.map((p) => (
         <Link
           key={p.key}
-          href={p.key === DEFAULT_PERIOD ? laneHref(laneId, "finance") : `${laneHref(laneId, "finance")}?period=${p.key}`}
+          href={p.key === DEFAULT_PERIOD ? base : `${base}?period=${p.key}`}
           aria-current={period === p.key ? "page" : undefined}
           data-period={p.key}
           className={`px-3 py-2 text-body ${period === p.key ? "bg-primary font-semibold text-primary-foreground" : "text-foreground hover:bg-accent"}`}
@@ -91,7 +96,8 @@ function Footer({ lines, connectLink, laneId }: { lines: string[]; connectLink?:
   );
 }
 
-type CardProps = { laneId: string; period: FinancePeriod; data: FinanceData };
+/** `level` is the heading level of the card's title: h2 on the company page (the default); the group Finance page puts a company name above and uses h3. */
+type CardProps = { laneId: string; period: FinancePeriod; data: FinanceData; level?: "h2" | "h3" };
 const asOfLine = (iso: string | null) => (iso ? `As of ${formatAsOf(iso)}` : null);
 const present = (xs: (string | null)[]) => xs.filter((x): x is string => x !== null);
 
@@ -107,8 +113,8 @@ function emptyProps(e: { text: string; connectLink: boolean }, laneId: string) {
   return { statusText: e.text, footer: <Footer lines={[]} connectLink={e.connectLink} laneId={laneId} /> };
 }
 
-function CashCard({ laneId, data }: CardProps) {
-  const head = { label: "Cash", headingLevel: "h2", bookBalance: true, qualifier: "Per QuickBooks, not the bank" } as const;
+function CashCard({ laneId, data, level = "h2" }: CardProps) {
+  const head = { label: "Cash", headingLevel: level, bookBalance: true, qualifier: "Per QuickBooks, not the bank" } as const;
   const e = pageEmpty(data.finance);
   if (e) return <KpiCard {...head} {...emptyProps(e, laneId)} />;
   const cash = financeCards(data.finance).find((c) => c.key === "cash");
@@ -116,11 +122,11 @@ function CashCard({ laneId, data }: CardProps) {
   return <KpiCard {...head} {...(cash?.value ? { value: cash.value } : { statusText: cash?.statusText ?? UNAVAILABLE })} footer={<Footer lines={lines} laneId={laneId} />} />;
 }
 
-function ArCard({ laneId, data }: CardProps) {
+function ArCard({ laneId, data, level = "h2" }: CardProps) {
   const { detail, overview } = data;
-  const head = { label: "Accounts receivable", headingLevel: "h2", qualifier: "Open invoices" } as const;
+  const head = { label: "Accounts receivable", headingLevel: level, qualifier: "Open invoices" } as const;
   const e = pageEmpty(data.finance);
-  if (e) return <KpiCard label={head.label} headingLevel="h2" {...emptyProps(e, laneId)} />;
+  if (e) return <KpiCard label={head.label} headingLevel={level} {...emptyProps(e, laneId)} />;
   const lines = present([
     overview.state === "ok" ? "All open invoices; equals the receivables aging total" : null,
     asOfLine(overview.state === "ok" ? overview.asOf : null),
@@ -130,9 +136,9 @@ function ArCard({ laneId, data }: CardProps) {
   return <KpiCard {...head} {...value} footer={<Footer lines={lines} laneId={laneId} />} />;
 }
 
-function BillsCard({ laneId, data }: CardProps) {
+function BillsCard({ laneId, data, level = "h2" }: CardProps) {
   const { detail } = data;
-  const head = { label: "Bills due in 14 days", headingLevel: "h2", qualifier: "Point in time" } as const;
+  const head = { label: "Bills due in 14 days", headingLevel: level, qualifier: "Point in time" } as const;
   const e = pageEmpty(data.finance);
   if (e) return <KpiCard {...head} {...emptyProps(e, laneId)} />;
   const lines = present([
@@ -144,10 +150,10 @@ function BillsCard({ laneId, data }: CardProps) {
   return <KpiCard {...head} {...value} footer={<Footer lines={lines} laneId={laneId} />} />;
 }
 
-function NetIncomeCard({ laneId, period, data }: CardProps) {
+function NetIncomeCard({ laneId, period, data, level = "h2" }: CardProps) {
   const { pnl } = data;
   const e = pageEmpty(data.finance);
-  if (e) return <KpiCard label="Net income" headingLevel="h2" qualifier={PERIOD_LABEL[period]} {...emptyProps(e, laneId)} />;
+  if (e) return <KpiCard label="Net income" headingLevel={level} qualifier={PERIOD_LABEL[period]} {...emptyProps(e, laneId)} />;
   const window = pnl.state === "ok" && pnl.windowStart && pnl.windowEnd ? formatRange(pnl.windowStart, pnl.windowEnd) : null;
   const qualifier = window ? `${PERIOD_LABEL[period]} · ${window}` : PERIOD_LABEL[period];
   if (pnl.state === "ok" && pnl.reason === null && pnl.net !== null && pnl.income !== null && pnl.expenses !== null) {
@@ -157,13 +163,14 @@ function NetIncomeCard({ laneId, period, data }: CardProps) {
       asOfLine(pnl.reportAsOf),
       pnl.partial ? "Excludes payroll accounts" : null,
     ]);
-    return <KpiCard label="Net income" headingLevel="h2" qualifier={qualifier} value={formatMoney(pnl.net)} footer={<Footer lines={lines} laneId={laneId} />} />;
+    return <KpiCard label="Net income" headingLevel={level} qualifier={qualifier} value={formatMoney(pnl.net)} footer={<Footer lines={lines} laneId={laneId} />} />;
   }
   const statusText = pnl.state === "unavailable" ? UNAVAILABLE : pnl.state === "ok" && pnl.reason ? pnlReasonText(pnl.reason) : "Not available yet";
-  return <KpiCard label="Net income" headingLevel="h2" qualifier={qualifier} statusText={statusText} footer={<Footer lines={[]} laneId={laneId} />} />;
+  return <KpiCard label="Net income" headingLevel={level} qualifier={qualifier} statusText={statusText} footer={<Footer lines={[]} laneId={laneId} />} />;
 }
 
-const KPI_CARDS = [
+/** The four figure cards of the Overview, shared with the group Finance page (T-314): one drawing, no copy. */
+export const KPI_CARDS = [
   { key: "cash", label: "Cash", Card: CashCard },
   { key: "ar", label: "Accounts receivable", Card: ArCard },
   { key: "bills", label: "Bills due in 14 days", Card: BillsCard },

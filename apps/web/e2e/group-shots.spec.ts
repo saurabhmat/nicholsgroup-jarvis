@@ -47,6 +47,11 @@ test("capture the group Home and company Home for comparison", async ({ browser 
   // T-312, T-315: the group Calendar (week) and the group Messages page, light only.
   await take("group-calendar-1440x900-light", "/group/calendar?view=week", 1440, 900, "light");
   await take("group-calendar-375x812-light", "/group/calendar?view=week", 375, 812, "light");
+  // T-313, T-314: the group Inbox and the group Finance page, light only.
+  await take("group-inbox-1440x900-light", "/group/inbox", 1440, 900, "light");
+  await take("group-inbox-375x812-light", "/group/inbox", 375, 812, "light");
+  await take("group-finance-1440x900-light", "/group/finance", 1440, 900, "light");
+  await take("group-finance-375x812-light", "/group/finance", 375, 812, "light");
   await take("group-messages-1440x900-light", "/group/messages", 1440, 900, "light");
   await take("group-messages-375x812-light", "/group/messages", 375, 812, "light");
 });

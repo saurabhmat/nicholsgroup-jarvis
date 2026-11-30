@@ -292,7 +292,7 @@ describe("group-merge.ts is pure", () => {
     const src = readFileSync(`${__dirname}/group-merge.ts`, "utf8").replace(/\/\/.*$/gm, "");
     expect(src).not.toMatch(/Date\.now|new Date\(\s*\)|Math\.random|\bawait\b|\basync\b|\bfetch\b|console\./);
     const imports = [...src.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
-    expect(imports).toEqual(["@nichols/briefing/domain", "./briefing", "./calendar-page", "./group-home", "./group-sections", "./home-text", "./news-time"]);
+    expect(imports).toEqual(["@nichols/briefing/domain", "./briefing", "./calendar-page", "./group-home", "./group-sections", "./inbox", "./home-text", "./news-time"]);
     expect(src).not.toMatch(/\.(rpc|from|schema)\s*\(/);
   });
 });

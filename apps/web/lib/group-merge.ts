@@ -6,6 +6,7 @@ import type { CalendarSection, MailSection, SavedBriefingView } from "./briefing
 import type { CalendarAccount, CalendarData, CalendarEvent } from "./calendar-page";
 import type { BriefingRead, GroupChatRow, LaneResult } from "./group-home";
 import { hasMailView, mailFailed } from "./group-sections";
+import type { InboxCursor, InboxRow } from "./inbox";
 import { fieldText, sentencesText } from "./home-text";
 import { newsTime } from "./news-time";
 
@@ -397,4 +398,81 @@ export function mergeChats(lanes: readonly ChatLane[]): MergedChat[] {
   const all = lanes.flatMap((l, place) => l.rows.map((row) => ({ company: { laneId: l.laneId, laneName: l.laneName }, row, place, ms: at(row) })));
   all.sort((a, b) => (a.ms === b.ms ? 0 : b.ms > a.ms ? 1 : -1) || a.place - b.place || a.row.ord - b.row.ord || a.row.key.localeCompare(b.row.key));
   return all.map(({ company, row }) => ({ company, row }));
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Inbox (T-313)
+
+/** One company's Inbox page as the merge takes it: the rows of its own page (newest first, its own order), the cursor it was read from and the cursor of its next page. */
+export type InboxLane = Company & {
+  rows: readonly InboxRow[];
+  /** The company's cursor for this page (null: its first page). */
+  since: InboxCursor | null;
+  /** The company's own next-page cursor (null: it has no older mail). */
+  next: InboxCursor | null;
+  /** The read failed: nothing was seen, so the company's cursor must stay where it was (it is not "finished"). */
+  failed?: true;
+  /** The company's cursor said it has no older mail: it was not read. */
+  ended?: true;
+};
+
+/** The address key of one company's Inbox cursor. The code is ALWAYS a member's: the reader builds the key from each member of the access check and never takes a code from the address. */
+export const cursorKeyOf = (laneId: string): string => `c.${laneId}`;
+/** The cursor value that says a company has no older mail than the page before. */
+export const CURSOR_END = "end";
+
+/** What one company's cursor is in the NEXT page's address: a position, "the end" (no older mail), or nothing (its first page, still unseen). */
+export type NextCursor = InboxCursor | "end" | null;
+
+export type MergedInboxRow = { company: Company; row: InboxRow };
+export type InboxMerged = {
+  /** At most `limit` rows, newest first. */
+  rows: MergedInboxRow[];
+  /** Per company, the cursor its next page starts from. A cursor moves only past the company's OWN shown rows. */
+  next: { laneId: string; cursor: NextCursor }[];
+  /** Some company has older mail than this page shows. */
+  more: boolean;
+};
+
+const rowMs = (r: InboxRow): number => {
+  const ms = Date.parse(r.receivedAt);
+  return Number.isNaN(ms) ? 0 : ms;
+};
+
+/**
+ * Merges the companies' Inbox pages: newest first, ties by the company's place in the group, then the row's place in its own company's list (that list is already ordered by time and message id by
+ * the company's SQL, and a company's rows are never re-ordered here, so its shown rows are always a prefix of its page). Shows the first `limit` (the company page's own page size, 50). A company's next cursor
+ * advances only past ITS shown rows: all of its page shown -> its own next cursor (or the end); some of it shown -> the last row shown; none shown -> where it was. Paging forward therefore shows every
+ * message exactly once. Pure: no read, no clock.
+ */
+export function mergeInbox(lanes: readonly InboxLane[], limit: number): InboxMerged {
+  type Candidate = { place: number; index: number; row: InboxRow };
+  const candidates: Candidate[] = lanes.flatMap((lane, place) => lane.rows.map((row, index) => ({ place, index, row })));
+  candidates.sort((a, b) => rowMs(b.row) - rowMs(a.row) || a.place - b.place || a.index - b.index);
+  const shown = candidates.slice(0, Math.max(0, limit));
+  const shownIn = lanes.map((_, place) => shown.filter((s) => s.place === place).length);
+  let more = false;
+  const next = lanes.map((lane, place): { laneId: string; cursor: NextCursor } => {
+    const n = shownIn[place] ?? 0;
+    if (lane.ended) return { laneId: lane.laneId, cursor: "end" };
+    if (lane.failed) {
+      // Its cursor stays where it was. A company already being paged (it has a cursor) may have older mail: the "older" link stays so the list never ends silently; a first page that failed has nothing to page from.
+      if (lane.since !== null) more = true;
+      return { laneId: lane.laneId, cursor: lane.since };
+    }
+    let cursor: NextCursor;
+    if (n < lane.rows.length) {
+      if (n === 0) cursor = lane.since;
+      else {
+        const last = lane.rows[n - 1] as InboxRow;
+        cursor = { before: last.receivedAt, id: last.messageId };
+      }
+    } else cursor = lane.next ?? "end";
+    if (cursor !== "end") more = true;
+    return { laneId: lane.laneId, cursor };
+  });
+  return {
+    rows: shown.map(({ place, row }) => ({ company: { laneId: (lanes[place] as InboxLane).laneId, laneName: (lanes[place] as InboxLane).laneName }, row })),
+    next,
+    more,
+  };
 }

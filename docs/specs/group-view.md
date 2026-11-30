@@ -377,7 +377,7 @@ The order is by cost and risk: read-only SQL first, live provider reads last.
 ### 11.2 Inbox (T-313)
 
 - `inboxFor` per member (`apps/web/lib/inbox.ts:128`) with the same filter (all, unread, important).
-- Merge: newest first, ties by group order then message id.
+- Merge: newest first, ties by group order then message id. *(As built, Nov 30, 2026: ties go by company order and then by the company's own SQL order, never a re-sort by id in JavaScript, which could disagree with the database's ordering and break the keyset. A company's cursor survives a failure of its read. An `end` cursor is honoured only after the module check. "Still waiting" has no paging: its loader returns every waiting thread.)*
 - **Paging:** each lane keeps its own keyset cursor (`before`, `id`, `:125`). The group cursor is one `(before, id)` pair per lane in the URL (`?c.NC=…&c.PKG=…`, each validated by `parseInboxQuery`'s rules; a code not in the group is ignored). A page shows the newest 50 of the per-lane pages, and each lane's cursor advances only past its own shown rows.
 - "Still waiting" (`?view=waiting`) uses `waitingFor` per lane, merged newest first.
 - Opening a row goes to `/{lane}/inbox/{messageId}`. The body is read there, live, by the company page (rule 6 unchanged). The group Inbox reads no body.
@@ -405,6 +405,7 @@ The group Contacts page is the same placeholder every company shows (`apps/web/a
 ## 12. Performance
 
 - **Header first.** The group header waits only for `loadGroup()`, which is one `listLanes` read already made by the layout and memoised.
+- *(As built, Nov 30, 2026, T-325:)* after the access check every company's reads for a page start in ONE step; a company that hides the page's module has its first read started beside its module list and the answer dropped (as the company pages do since T-276; module hiding is a display setting, not an access control, and no provider call starts before the module list has answered). The layout draws the shell without waiting for the module lists; the optional menu entries arrive into reserved slots. Measured locally: the heading about 0.1 s after a menu click, every section in 0.4 to 0.7 s, no group page slower than its company page.
 - **Fan-out in parallel.** For each member, the reads start together (`Promise.allSettled` across lanes, and inside each lane the same `Promise.all` company Home uses). Finance reads start as early as company Home's `startFinance` does (`apps/web/components/home-page.tsx:282`), per lane.
 - **Streaming (as T-276).** Each section has its own `Suspense` boundary.
   - Per-company sections (approvals lines, summaries, money rows) stream **per company**: each company's card or row has its own boundary, so a slow company never holds a fast one.
