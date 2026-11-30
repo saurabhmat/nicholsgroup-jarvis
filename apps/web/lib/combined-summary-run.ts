@@ -1,0 +1,323 @@
+// The combined summary run, Part B (T-322, docs/specs/group-summary.md 6.2 - 6.9). ONE model call across the companies a person OWNS, written only from those companies' already-saved
+// summaries, then one stored copy per company. This is the first code that puts two companies' text into one model call, so every step keeps a company's text, access and writes apart:
+//   - every read and write goes through THAT company's own client, got through `g.requireRole(laneId, ["owner"])` (rule 1); no service-role client; no SQL takes several lanes
+//     except the save's `p_lanes` (data, checked by the database against the caller's own lanes);
+//   - the model gets only what `combinedRequest` (T-321) builds from each summary's lines and priorities, wrapped as untrusted data, with NO tools and NO server tools; its reply passes
+//     `checkCombined` before anything is stored; the output is stored only in `brief.combined_summaries`, never anywhere else, never given to another model (rules 7, 9);
+//   - nothing here reaches mail, calendar, a connector, the approvals module or a finance table: `tests/combined-summary-structure.test.ts` walks this file's imports and fails if it could.
+// Server-only: `server-only` below makes a client bundle that imports this file fail to build. Logs are `[combined-summary]` lines with lane ids, counts, durations, token counts and codes.
+import "server-only";
+import { randomUUID } from "node:crypto";
+import type { LLMProvider, LLMResult } from "@nichols/ai";
+import { checkCombined, classifyFailure, combinedRequest, type CombinedCompany, type CombinedMember, type CombinedRequest } from "@nichols/briefing/domain";
+import type { Guards } from "@nichols/core/auth";
+import { combinedDeps } from "./combined-deps";
+import { combinedEligible, type CombinedEligible } from "./combined-summary";
+
+/** The gates the database answers a claim with, plus `unavailable` for a claim that errored (an error is a refusal). */
+export type CombinedGate = "running" | "cap_reached" | "rate_limited" | "cooldown" | "unavailable";
+const GATES: readonly string[] = ["running", "cap_reached", "rate_limited", "cooldown"];
+
+/** What a run answered. Codes only; never a company, a summary or a provider message. */
+export type CombinedRunResult =
+  /** Fewer than two companies qualify: no claim, no model call, nothing stored. */
+  | { kind: "nothing" }
+  /** Another run for the same person and set is in progress in this process (the briefing run's `busy`): joined by returning, the model is not called again. */
+  | { kind: "running" }
+  /** A company refused its claim (or the claim errored): every claim already taken was released, no model call. */
+  | { kind: "refused"; gate: CombinedGate }
+  /** One copy per company was stored (same `comboId`, `lanes` and sources). */
+  | { kind: "ready"; comboId: string; laneIds: string[] }
+  /** The run failed after the claims: a `failed` copy was stored where the database allowed (so the card can say it could not be prepared), the rest released. `code` is a fixed code. */
+  | { kind: "failed"; code: string };
+
+export type CombinedRunOpts = {
+  /** The model provider (the caller builds it and checks it is configured). */
+  provider: LLMProvider;
+  /** True only for the Regenerate button: the database also applies its 30-minute rule. */
+  regenerate?: boolean;
+  /** The whole run's bound; default 45 s. */
+  timeoutMs?: number;
+  /** Clock for tidyModelText and the retry budget (tests). */
+  now?: () => Date;
+  /** A new combo id (tests); default a random uuid. */
+  newId?: () => string;
+};
+
+/** The whole run is bounded at 45 seconds (spec 6.6), claims and saves included. */
+export const COMBINED_TIMEOUT_MS = 45_000;
+/** No retry of an unusable reply once this much of the run has elapsed: it could not finish inside the bound. */
+export const COMBINED_RETRY_ONLY_BEFORE_MS = 25_000;
+
+class CombinedTimeout extends Error {
+  constructor() {
+    super("combined summary timed out");
+    this.name = "CombinedTimeout";
+  }
+}
+
+const LANE_RE = /^[A-Z]{1,8}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Lane codes are upper-case ASCII, so code-unit order is byte order (the database sorts `collate "C"`). */
+const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+type Part = { laneId: string; elig: CombinedEligible };
+/** A claim that is still open at the database. */
+type Open = { laneId: string; elig: CombinedEligible; claim: string };
+
+const inFlight = new Map<string, symbol>();
+
+/** The failure of the model step: `code` is what is stored. */
+class StepFailed extends Error {
+  constructor(readonly code: string) {
+    super(code);
+    this.name = "StepFailed";
+  }
+}
+
+/**
+ * Runs one combined summary for the person `g` belongs to. `members` are the person's member companies from the SERVER's own lane list (never from a client): `{ laneId, name }` with the name
+ * from the lane record. Order of calls (every call through that company's own client):
+ *  1. eligibility per member, in parallel, reads only (`combinedEligible`: owner, policy `summary`, categories still allow, own latest summary not failed). Any error excludes the company;
+ *  2. fewer than two qualify: return `nothing` (no claim, no call);
+ *  3. single flight on `combined:{userId}:{sorted lanes}`: a second call while one runs returns `running` (as the briefing run returns `busy`);
+ *  4. a `combined` claim in EVERY qualifying company, in sorted order. The set was decided in step 1; a refusing company is NEVER dropped to carry on with the rest (a smaller set would be a
+ *     different paragraph, written from different summaries than the person was told). Any refusal or error releases every claim already taken and returns the gate. A released claim still
+ *     counts toward the day's 4 and starts the 10-minute pause (database rule);
+ *  5. ONE model call (`combinedRequest` exactly as returned; one retry only for an unusable reply, only inside the bound), then `checkCombined`;
+ *  6. one save per company with ONE new combo id, the same sorted lanes and the same source ids; `ready` with `{ lines, notes: [] }`.
+ * Failure after the claims (provider error, unusable or ungrounded reply, the bound, a save refused): for every company whose claim is still open a `failed` copy `{ lines: [], notes: [code] }`
+ * is saved (it closes the claim and lets the card say "could not be prepared"); a company where that save is refused too gets its claim released. The reader shows nothing for a set that has
+ * a failed or a missing copy. The same for every failure, so the card has one path.
+ */
+export async function runCombinedSummary(g: Pick<Guards, "requireRole">, members: readonly CombinedMember[], opts: CombinedRunOpts): Promise<CombinedRunResult> {
+  const timeoutMs = opts.timeoutMs ?? COMBINED_TIMEOUT_MS;
+  const now = opts.now ?? (() => new Date());
+  const startedMs = Date.now();
+
+  // 1. Eligibility. A member whose code is not a plain lane code, or that repeats, is never read.
+  const seen = new Set<string>();
+  const checked = await Promise.all(
+    members.map(async (m): Promise<Part | null> => {
+      if (typeof m.laneId !== "string" || !LANE_RE.test(m.laneId) || seen.has(m.laneId)) return null;
+      seen.add(m.laneId);
+      const elig = await combinedEligible(g, m.laneId);
+      return elig ? { laneId: m.laneId, elig } : null;
+    }),
+  );
+  const parts = checked.filter((p): p is Part => p !== null).sort((a, b) => byCode(a.laneId, b.laneId));
+  // 2. Fewer than two (or more than the database takes, or two different people): nothing to do.
+  if (parts.length < 2 || parts.length > 8 || new Set(parts.map((p) => p.elig.userId)).size !== 1) return { kind: "nothing" };
+  const laneIds = parts.map((p) => p.laneId);
+  const userId = (parts[0] as Part).elig.userId;
+
+  // 3. Single flight.
+  const key = `combined:${userId}:${laneIds.join(",")}`;
+  if (inFlight.has(key)) return { kind: "running" };
+  const token = Symbol(key);
+  inFlight.set(key, token);
+  const release = () => {
+    if (inFlight.get(key) === token) inFlight.delete(key); // never frees a newer run's key
+  };
+
+  const controller = new AbortController();
+  const live = () => {
+    if (controller.signal.aborted) throw new CombinedTimeout();
+  };
+  // Claims still open at the database. A claim leaves this map the moment its save or release is started.
+  const open = new Map<string, Open>();
+
+  const releaseClaim = async (o: Open): Promise<void> => {
+    try {
+      const r = await o.elig.client.schema("core").rpc("briefing_claim_combined_release", { p_lane: o.laneId, p_claim: o.claim });
+      if (r.error) console.error("[combined-summary] release refused", { laneId: o.laneId, code: r.error.code ?? "unknown" });
+    } catch {
+      console.error("[combined-summary] release failed", { laneId: o.laneId });
+    }
+  };
+
+  const saveCopy = (o: Open, comboId: string, sources: string[], status: "ready" | "failed", content: { lines: string[]; notes: string[] }, model: string | null) =>
+    o.elig.client.schema("core").rpc("combined_summary_save_own", {
+      p_lane: o.laneId,
+      p_combo: comboId,
+      p_lanes: laneIds,
+      p_sources: sources,
+      p_status: status,
+      p_content: content,
+      p_model: model ?? "none",
+    });
+
+  const sources = parts.map((p) => p.elig.source.id);
+  let comboId = "";
+  /** Every still-open claim gets a `failed` copy (closes it); a refused failed save releases the claim instead. Never throws. */
+  const closeAllFailed = async (code: string, model: string | null): Promise<void> => {
+    const all = [...open.values()];
+    open.clear();
+    await Promise.all(
+      all.map(async (o) => {
+        try {
+          const r = await saveCopy(o, comboId, sources, "failed", { lines: [], notes: [code] }, model);
+          if (r.error) throw new Error(r.error.code ?? "save");
+        } catch (e) {
+          console.error("[combined-summary] failed copy not saved", { laneId: o.laneId, code: errCode(e) });
+          await releaseClaim(o);
+        }
+      }),
+    );
+  };
+
+  let model: string | null = null;
+  const work = (async (): Promise<CombinedRunResult> => {
+    // 4. Claims: every qualifying company, in sorted order, all or nothing.
+    for (const p of parts) {
+      live();
+      let id: string | null = null;
+      let gate: CombinedGate | null = null;
+      try {
+        const r = await p.elig.client.schema("core").rpc("briefing_claim_combined", { p_lane: p.laneId, p_regenerate: opts.regenerate === true });
+        const d = r.data as { id?: unknown; gate?: unknown } | null;
+        if (r.error || typeof d !== "object" || d === null) gate = "unavailable";
+        else if (typeof d.gate === "string") gate = GATES.includes(d.gate) ? (d.gate as CombinedGate) : "unavailable";
+        else if (typeof d.id === "string" && UUID_RE.test(d.id)) id = d.id;
+        else gate = "unavailable";
+        if (r.error) console.error("[combined-summary] claim refused", { laneId: p.laneId, code: r.error.code ?? "unknown" });
+      } catch {
+        gate = "unavailable";
+      }
+      if (id === null) {
+        // One refusal ends the run: the claims already taken are released (they still count), no model call.
+        const held = [...open.values()];
+        open.clear();
+        await Promise.all(held.map(releaseClaim));
+        console.info("[combined-summary] refused", { laneIds, laneId: p.laneId, gate: gate ?? "unavailable" });
+        return { kind: "refused", gate: gate ?? "unavailable" };
+      }
+      const taken: Open = { laneId: p.laneId, elig: p.elig, claim: id };
+      if (controller.signal.aborted) {
+        // The bound passed while this claim was being taken: the timeout path has already closed the others; this one is released here.
+        await releaseClaim(taken);
+        throw new CombinedTimeout();
+      }
+      open.set(p.laneId, taken);
+    }
+    comboId = (opts.newId ?? randomUUID)();
+
+    // 5. The model call.
+    const companies: CombinedCompany[] = parts.map((p) => ({
+      laneId: p.laneId,
+      name: (members.find((m) => m.laneId === p.laneId) as CombinedMember).name, // the lane record's name, never summary text
+      summaryAt: p.elig.source.preparedAt,
+      lines: p.elig.source.lines,
+      priorities: p.elig.source.priorities,
+    }));
+    let lines: string[];
+    try {
+      lines = await modelStep(opts.provider, companies, members, controller.signal, laneIds, startedMs, now, (m) => {
+        model = m;
+      });
+    } catch (e) {
+      if (controller.signal.aborted) throw e instanceof CombinedTimeout ? e : new CombinedTimeout();
+      const code = e instanceof StepFailed ? e.code : classifyFailure(e);
+      console.error("[combined-summary] model step failed", { laneIds, code, error: e instanceof Error ? e.name : typeof e });
+      await closeAllFailed(code, model);
+      return { kind: "failed", code };
+    }
+
+    // 6. One save per company, sorted order, one combo id.
+    for (const p of parts) {
+      live();
+      const o = open.get(p.laneId) as Open;
+      open.delete(p.laneId);
+      try {
+        const r = await saveCopy(o, comboId, sources, "ready", { lines, notes: [] }, model);
+        if (r.error) throw Object.assign(new Error("save refused"), { code: r.error.code });
+      } catch (e) {
+        // A refused save (for example a policy changed since the claim: 23514) leaves a partial set: the rest get a failed copy, this claim is released or closed. The reader shows nothing for it.
+        console.error("[combined-summary] save failed", { laneIds, laneId: p.laneId, code: errCode(e) });
+        open.set(p.laneId, o);
+        await closeAllFailed("save_failed", model);
+        return { kind: "failed", code: "save_failed" };
+      }
+    }
+    console.info("[combined-summary] saved", { laneIds, lines: lines.length, ms: Date.now() - startedMs });
+    return { kind: "ready", comboId, laneIds };
+  })();
+
+  const settled = work.then(
+    () => undefined,
+    () => undefined,
+  );
+  const ceiling = setTimeout(release, 2 * timeoutMs);
+  ceiling.unref?.();
+  void settled.finally(() => {
+    clearTimeout(ceiling);
+    release();
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const limit = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), timeoutMs);
+    });
+    const first = await Promise.race([work.catch((e: unknown) => (e instanceof CombinedTimeout ? ("timeout" as const) : Promise.reject(e))), limit]);
+    if (first !== "timeout") return first;
+    // The bound: stop the model call, every later write of the run refuses (`live`), and every claim still open is closed with a failed copy (or released).
+    controller.abort();
+    console.error("[combined-summary] run timed out", { laneIds, code: "timeout" });
+    if (comboId === "") comboId = (opts.newId ?? randomUUID)();
+    await closeAllFailed("timeout", model);
+    return { kind: "failed", code: "timeout" };
+  } catch (e) {
+    // Nothing is expected to reach here (the work handles its own failures); close what is open and report a fixed code.
+    controller.abort();
+    console.error("[combined-summary] run error", { laneIds, error: e instanceof Error ? e.name : typeof e });
+    if (comboId === "") comboId = (opts.newId ?? randomUUID)();
+    await closeAllFailed("provider_error", model);
+    return { kind: "failed", code: "provider_error" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const errCode = (e: unknown): string => (typeof (e as { code?: unknown } | null)?.code === "string" ? (e as { code: string }).code : e instanceof Error ? e.name : "unknown");
+
+/** The text of a completed reply, or null for anything else (refused, cut off, no text). */
+const replyText = (res: LLMResult): string | null => (res.status === "completed" ? res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("") : null);
+
+/**
+ * The model call and the output checks. The request is `combinedRequest(companies, combinedDeps)` as returned (no tools, no server tools, no brain profile, tier fast, 1,500 tokens, low
+ * effort); only the abort signal is added. ONE retry, only for an unusable reply (`output_invalid`), only before COMBINED_RETRY_ONLY_BEFORE_MS. Throws `StepFailed(code)` for a reply the checks
+ * reject (`lines_ungrounded`, `output_invalid`) and lets a provider error through (classified by the caller). Logs counts and codes only.
+ */
+async function modelStep(
+  provider: LLMProvider,
+  companies: readonly CombinedCompany[],
+  members: readonly CombinedMember[],
+  signal: AbortSignal,
+  laneIds: readonly string[],
+  startedMs: number,
+  now: () => Date,
+  setModel: (m: string) => void,
+): Promise<string[]> {
+  let request: CombinedRequest;
+  try {
+    request = combinedRequest(companies, combinedDeps); // throws a fixed code when the wrapper is a no-op
+  } catch (e) {
+    throw new StepFailed(e instanceof Error && e.message === "wrapper_not_applied" ? "wrapper_not_applied" : "request_invalid");
+  }
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const t0 = Date.now();
+    const res = await provider.complete({ ...request, signal });
+    if (signal.aborted) throw new CombinedTimeout();
+    setModel(res.model);
+    console.info("[combined-summary] model_call", { laneIds, attempt, status: res.status, inputTokens: res.usage.inputTokens, outputTokens: res.usage.outputTokens, ms: Date.now() - t0 });
+    const text = replyText(res);
+    const out = text === null ? ({ status: "failed", code: "output_invalid" } as const) : checkCombined(text, companies, members, { containsUntrustedTag: combinedDeps.containsUntrustedTag, now: now() });
+    if (out.status === "ok") return out.lines;
+    if (out.code === "output_invalid" && attempt === 1 && Date.now() - startedMs < COMBINED_RETRY_ONLY_BEFORE_MS) {
+      console.error("[combined-summary] retry", { laneIds, code: out.code });
+      continue;
+    }
+    throw new StepFailed(out.code);
+  }
+  throw new StepFailed("output_invalid");
+}

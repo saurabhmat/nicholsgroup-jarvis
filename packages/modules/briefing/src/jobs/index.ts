@@ -88,6 +88,16 @@ export async function purgeBriefingRuns(client: Rpc, laneId: LaneId, keepDays: n
   return data;
 }
 
+/**
+ * Combined-summary retention (T-322; core.combined_summaries_purge: deletes the expired copies of ONE lane, any lane that exists). Takes the lane and nothing else: a copy lives 24 hours from its
+ * save, whatever the lane's retention days. `client` must be the job client (service_role only).
+ */
+export async function purgeCombinedSummaries(client: Rpc, laneId: LaneId): Promise<number> {
+  const { data, error } = await client.schema("core").rpc("combined_summaries_purge", { p_lane: laneId });
+  if (error || typeof data !== "number") throw new Error("combined summaries purge failed");
+  return data;
+}
+
 /** News retention (brief.news_purge: floor 1 day, lane cap, never this month's rows). `client` must be the job client. */
 export async function purgeNews(client: Rpc, laneId: LaneId, keepDays: number): Promise<number> {
   const { data, error } = await client.schema("core").rpc("news_purge", { p_lane: laneId, p_keep_days: keepDays });

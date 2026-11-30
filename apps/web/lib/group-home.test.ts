@@ -24,11 +24,12 @@ vi.mock("./finance-page", async (importActual) => ({ ...(await importActual<type
 vi.mock("./calendar-page", async (importActual) => ({ ...(await importActual<typeof import("./calendar-page")>()), calendarFor: (...a: unknown[]) => live.deps.calendarFor?.(...a) }));
 vi.mock("./teams-chats", async (importActual) => ({ ...(await importActual<typeof import("./teams-chats")>()), loadChatLists: (...a: unknown[]) => live.deps.loadChatLists?.(...a) }));
 vi.mock("./teams-connection", async (importActual) => ({ ...(await importActual<typeof import("./teams-connection")>()), teamsSectionFor: (...a: unknown[]) => live.deps.teamsSectionFor?.(...a) }));
+vi.mock("./combined-summary", async (importActual) => ({ ...(await importActual<typeof import("./combined-summary")>()), combinedEligible: (...a: unknown[]) => live.deps.combinedEligible?.(...a), latestCombined: (...a: unknown[]) => live.deps.latestCombined?.(...a) }));
 import { dayWindow } from "@nichols/briefing/domain";
 import { eventsWindow } from "./briefing";
 import { AuthError } from "@nichols/core/auth";
 import type { LaneGate } from "./lane-modules";
-import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readFinance, readFinanceWith, readFinancePage, readFinancePageWith, readGroupModules, readGroupModulesWith, offeredGroupPages, readInbox, readInboxWith, readMessages, readMessagesWith, settled, type GroupDeps, type GroupMember } from "./group-home";
+import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readCombined, readCombinedWith, readFinance, readFinanceWith, readFinancePage, readFinancePageWith, readGroupModules, readGroupModulesWith, offeredGroupPages, readInbox, readInboxWith, readMessages, readMessagesWith, settled, type GroupDeps, type GroupMember } from "./group-home";
 import { HOME_TZ } from "./home-tz";
 import { isLoadedGroup, loadGroup } from "./group-page";
 
@@ -1095,5 +1096,70 @@ describe("offeredGroupPages: the one rule for which group pages are shown (layou
     expect(offeredGroupPages(pages, { inbox: true, calendar: true, finance: true, messages: true })).toEqual([...pages]);
     expect(offeredGroupPages(pages, { inbox: false, calendar: true, finance: false, messages: false })).toEqual(["home", "calendar", "contacts"]);
     expect(offeredGroupPages(pages, { inbox: false, calendar: false, finance: false, messages: false })).toEqual(["home", "contacts"]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- T-322 combined summary
+// `combinedEligible` (the rule the combined run also uses) and `latestCombined` are faked with recorders. Each company has its own client object, so a read that crossed lanes shows as the wrong client.
+
+function combinedFakes(eligible: (laneId: string) => unknown = (id) => ({ userId: "u1", client: { marker: `client:${id}` }, source: { id: `sum-${id}`, preparedAt: "2026-11-12T13:00:00Z", lines: ["SECRET-LINE"], priorities: [] } }), over: Partial<GroupDeps> = {}) {
+  const eligibleCalls: unknown[][] = [];
+  const latestCalls: unknown[][] = [];
+  const { deps } = fakeDeps({
+    combinedEligible: (async (...a: unknown[]) => (eligibleCalls.push(a), eligible(a[1] as string))) as unknown as GroupDeps["combinedEligible"],
+    latestCombined: (async (...a: unknown[]) => (latestCalls.push(a), null)) as unknown as GroupDeps["latestCombined"],
+    ...over,
+  });
+  return { deps, eligibleCalls, latestCalls };
+}
+
+describe("readCombinedWith: combinedEligible and latestCombined once per member, with that member's own client and lane", () => {
+  it("one eligibility check per member (the guards and exactly that lane) and one stored-copy read per qualifying member, through that company's OWN client; never CC, 'group' or an array", async () => {
+    const { deps, eligibleCalls, latestCalls } = combinedFakes();
+    const out = await settled(readCombinedWith(group, deps));
+    expect(out).toEqual([
+      { laneId: "AA", laneName: "First Co", state: "ok", value: { qualifies: true, summaryId: "sum-AA", summaryAt: "2026-11-12T13:00:00Z", copy: null } },
+      { laneId: "BB", laneName: "Second Co", state: "ok", value: { qualifies: true, summaryId: "sum-BB", summaryAt: "2026-11-12T13:00:00Z", copy: null } },
+    ]);
+    expect(eligibleCalls.map((c) => c[1])).toEqual(["AA", "BB"]);
+    for (const c of eligibleCalls) {
+      expect(c).toHaveLength(2);
+      expect(typeof c[1]).toBe("string");
+      expect(["CC", "group"]).not.toContain(c[1]);
+    }
+    expect(latestCalls.map((c) => [(c[0] as { marker: string }).marker, c[1]])).toEqual([["client:AA", "AA"], ["client:BB", "BB"]]);
+    // what comes back carries no summary text, and no client
+    expect(JSON.stringify(out)).not.toContain("SECRET-LINE");
+    expect(JSON.stringify(out)).not.toContain("client:");
+  });
+
+  it("a company that does not qualify contributes only `qualifies: false` (no detail) and its stored copy is never read; the other is unaffected", async () => {
+    const { deps, latestCalls } = combinedFakes((id) => (id === "AA" ? null : { userId: "u1", client: { marker: `client:${id}` }, source: { id: "s", preparedAt: "2026-11-12T13:00:00Z", lines: [], priorities: [] } }));
+    const out = await settled(readCombinedWith(group, deps));
+    expect(out[0]).toEqual({ laneId: "AA", laneName: "First Co", state: "ok", value: { qualifies: false } });
+    expect(out[1]).toMatchObject({ state: "ok", value: { qualifies: true } });
+    expect(latestCalls.map((c) => c[1])).toEqual(["BB"]);
+  });
+
+  it("a failing read is that company's unavailable (logged by name only) and does not touch the other", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = combinedFakes((id) => {
+      if (id === "AA") throw new Error("SECRET-MESSAGE");
+      return null;
+    });
+    const out = await settled(readCombinedWith(group, deps));
+    expect(out.map((r) => r.state)).toEqual(["unavailable", "ok"]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("SECRET-MESSAGE");
+  });
+});
+
+describe("readCombined (public): once per member, for the object loadGroup returned", () => {
+  it("one eligibility check per member through the real reader (faked loaders), never CC; a hand-built group is refused", async () => {
+    const { deps, eligibleCalls } = combinedFakes();
+    const g = await loadedGroup(deps);
+    const out = await settled(readCombined(g));
+    expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "ok"], ["BB", "ok"]]);
+    expect(eligibleCalls.map((c) => c[1])).toEqual(["AA", "BB"]);
+    expect(() => readCombined({ members: g.members } as never)).toThrow(/loadGroup/);
   });
 });

@@ -12,6 +12,7 @@ import { waitingCount } from "./approvals-count";
 import { calendarFor, type CalendarData } from "./calendar-page";
 import { parseCalendarQuery, periodFor, ymdOf, type Period, type Ymd } from "./calendar-time";
 import { briefingFor, latestBriefing, withSummaryApplied, type BriefingView, type MailSection, type SavedBriefingView } from "./briefing";
+import { combinedEligible, latestCombined, type CombinedCopy } from "./combined-summary";
 import { firstNameFor } from "./first-name";
 import { parsePeriod, financeOverviewFor, financePnlFor, type FinanceOverview, type FinancePeriod, type FinancePnl } from "./finance-page";
 import { hasFinanceView, homeFinanceFor, type HomeFinanceView } from "./home-finance";
@@ -55,13 +56,16 @@ export type GroupDeps = {
   teamsChatState: (g: Guards, laneId: string) => Promise<MessagesState>;
   /** T-315: the company Messages page's own chat-list read (`ChatListColumn` calls it). */
   loadChatLists: typeof loadChatLists;
+  /** T-322: the combined summary's two per-company reads (lib/combined-summary): the eligibility rule the run uses, and this company's own stored copy. Reads only. */
+  combinedEligible: typeof combinedEligible;
+  latestCombined: typeof latestCombined;
   /** T-315 F2: the deadline of one company's Messages read, in ms (tests inject a short one; the public reader uses `MESSAGES_DEADLINE_MS`). */
   messagesDeadlineMs?: number;
 };
 // Repeats exactly the two calls of the company Messages page's private `messagesState` (components/messages-page.tsx): `teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true })`, then `messagesStateOf`.
 const teamsChatState = async (g: Guards, laneId: string): Promise<MessagesState> => messagesStateOf(await teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true }));
 // T-316: this file never holds the approvals module's own dependencies: the Microsoft reply check comes ready-made (a read) from lib/reply-microsoft-live.
-const realDeps: GroupDeps = { emailWriteAllowed, microsoftReplyable: microsoftReplyableFor, guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists };
+const realDeps: GroupDeps = { emailWriteAllowed, microsoftReplyable: microsoftReplyableFor, guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists, combinedEligible, latestCombined };
 
 /** A member company as the group sections carry it: its code and display name from the lane record (never from row content). */
 export type GroupMember = Pick<LaneSummary, "laneId" | "name">;
@@ -498,6 +502,35 @@ export function readFinancePageWith(group: { readonly members: readonly GroupMem
 export function readFinancePage(group: LoadedGroup, query: PageQuery): FinancePageRead {
   if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
   return readFinancePageWith(group, query, realDeps);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Combined summary (T-322)
+
+/**
+ * What one company answered about the combined paragraph. `qualifies: false` carries NO detail (not why, not a name, not a time): a company that is not owned, whose policy is not `summary`,
+ * whose categories narrowed, whose summary is missing or failed, or whose read failed contributes only this. A qualifying company gives the id and time of its current latest summary and its own
+ * stored copy of the newest paragraph (null: none, or unreadable).
+ */
+export type CombinedLaneRead = { qualifies: false } | { qualifies: true; summaryId: string; summaryAt: string; copy: CombinedCopy | null };
+
+/**
+ * Per company: `combinedEligible` (the rule the combined run uses; one call per member, through that company's own `requireRole` and client) and, for a qualifying company, `latestCombined`
+ * with that SAME client (one call per member). Reads only; no model, no claim, no write. `pickCombined` (lib/group-merge) decides, purely, whether a paragraph may be shown.
+ */
+export function readCombinedWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<LaneResult<CombinedLaneRead>>[] {
+  return perLane(group, "combined", async (laneId): Promise<LaneOutcome<CombinedLaneRead>> => {
+    const g = await deps.guards();
+    const e = await deps.combinedEligible(g, laneId);
+    if (!e) return okLane<CombinedLaneRead>({ qualifies: false });
+    const copy = await deps.latestCombined(e.client, laneId);
+    return okLane<CombinedLaneRead>({ qualifies: true, summaryId: e.source.id, summaryAt: e.source.preparedAt, copy });
+  });
+}
+
+/** Per company: the combined summary reads (see `readCombinedWith`), for the group `loadGroup()` returned. */
+export function readCombined(group: LoadedGroup): Promise<LaneResult<CombinedLaneRead>>[] {
+  if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
+  return readCombinedWith(group, realDeps);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Menu (T-312, T-315)

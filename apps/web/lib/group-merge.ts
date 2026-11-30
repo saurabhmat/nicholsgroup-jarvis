@@ -4,7 +4,8 @@
 import { attentionBand, formatDateTimeIn, sameInvitation, staleDataLine, type AttentionThread, type BriefEvent, type CoverageItem, type DayEvent, type NotableEvent, type SourceTag } from "@nichols/briefing/domain";
 import type { CalendarSection, MailSection, SavedBriefingView } from "./briefing";
 import type { CalendarAccount, CalendarData, CalendarEvent } from "./calendar-page";
-import type { BriefingRead, GroupChatRow, LaneResult } from "./group-home";
+import type { CombinedCopy } from "./combined-summary";
+import type { BriefingRead, CombinedLaneRead, GroupChatRow, LaneResult } from "./group-home";
 import { hasMailView, mailFailed } from "./group-sections";
 import type { InboxCursor, InboxRow } from "./inbox";
 import { fieldText, sentencesText } from "./home-text";
@@ -474,5 +475,49 @@ export function mergeInbox(lanes: readonly InboxLane[], limit: number): InboxMer
     rows: shown.map(({ place, row }) => ({ company: { laneId: (lanes[place] as InboxLane).laneId, laneName: (lanes[place] as InboxLane).laneName }, row })),
     next,
     more,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Combined paragraph (T-322)
+
+/**
+ * What the card may draw of the model-written paragraph (spec 6.3, 6.8). `show` carries the sentences, the companies it covers (names from the lane records) and the EARLIEST summary time of the
+ * summaries it was written from. The other three carry nothing: `none` (nothing stored, or fewer than two companies qualify, or a read is unknown), `stale` (a copy exists but does not match
+ * this render) and `failed` (the newest matching set is a failed one).
+ */
+export type CombinedPick = { state: "show"; lines: string[]; companies: Company[]; summaryAt: string } | { state: "none" | "stale" | "failed" };
+
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/**
+ * Whether a paragraph may be shown, from each member company's own answer. Nothing in SQL ties the copies of one paragraph together (each company holds its own row), so ALL of these must hold,
+ * compared element by element: at least two companies qualify on this render; each qualifying company returned a copy; every copy has the SAME `combo_id`, the SAME `lanes` and the SAME
+ * `source_briefing_ids`; `lanes` is exactly the sorted set of the companies qualifying now (not a subset, not a superset); each company's source id is its CURRENT latest summary; every copy is
+ * `ready`; every copy holds identical lines. A mismatch is `stale`; a matching set with a failed copy is `failed`; an unreadable or unknown company (`unavailable`) is `none`. Pure.
+ */
+export function pickCombined(results: readonly LaneResult<CombinedLaneRead>[]): CombinedPick {
+  const none = { state: "none" } as const;
+  const stale = { state: "stale" } as const;
+  if (new Set(results.map((r) => r.laneId)).size !== results.length) return none;
+  // A company whose read failed is unknown: it may or may not qualify, so no paragraph is judged on this render.
+  if (results.some((r) => r.state === "unavailable")) return none;
+  const qual = results.flatMap((r) => (r.state === "ok" && r.value.qualifies ? [{ r, v: r.value }] : [])).sort((a, b) => (a.r.laneId < b.r.laneId ? -1 : a.r.laneId > b.r.laneId ? 1 : 0));
+  if (qual.length < 2) return none;
+  const copies = qual.map((q) => q.v.copy);
+  if (copies.every((c) => c === null)) return none;
+  const have = copies.filter((c): c is CombinedCopy => c !== null);
+  if (have.length !== copies.length) return stale; // a missing copy
+  const first = have[0] as CombinedCopy;
+  const lanes = qual.map((q) => q.r.laneId);
+  const current = qual.map((q) => q.v.summaryId);
+  const matches = have.every((c) => c.comboId === first.comboId && sameList(c.lanes, first.lanes) && sameList(c.sourceIds, first.sourceIds));
+  if (!matches || !sameList(first.lanes, lanes) || !sameList(first.sourceIds, current)) return stale;
+  if (have.some((c) => c.status !== "ready")) return { state: "failed" };
+  if (!have.every((c) => sameList(c.lines, first.lines)) || first.lines.length === 0) return stale;
+  return {
+    state: "show",
+    lines: [...first.lines],
+    companies: qual.map((q) => ({ laneId: q.r.laneId, laneName: q.r.laneName })),
+    summaryAt: qual.map((q) => q.v.summaryAt).reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a)),
   };
 }
