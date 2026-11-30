@@ -38,7 +38,10 @@ export type GroupDeps = {
   teamsChatState: (g: Guards, laneId: string) => Promise<MessagesState>;
   /** T-315: the company Messages page's own chat-list read (`ChatListColumn` calls it). */
   loadChatLists: typeof loadChatLists;
+  /** T-315 F2: the deadline of one company's Messages read, in ms (tests inject a short one; the public reader uses `MESSAGES_DEADLINE_MS`). */
+  messagesDeadlineMs?: number;
 };
+// Repeats exactly the two calls of the company Messages page's private `messagesState` (components/messages-page.tsx): `teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true })`, then `messagesStateOf`.
 const teamsChatState = async (g: Guards, laneId: string): Promise<MessagesState> => messagesStateOf(await teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true }));
 const realDeps: GroupDeps = { guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, calendarFor, teamsChatState, loadChatLists };
 
@@ -272,39 +275,58 @@ export type MessagesRead =
  * account, or a company without Teams, is `no_access` (no line). A failed list is the company's own state, never an empty list.
  */
 export function readMessagesWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<LaneResult<MessagesRead>>[] {
-  return perLane(group, "messages", async (laneId): Promise<LaneOutcome<MessagesRead>> => {
-    if (!(await deps.laneGate(laneId)).visible("messages")) return hiddenLane;
-    const g = await deps.guards();
-    const state = await deps.teamsChatState(g, laneId);
-    switch (state.kind) {
-      case "no_access":
-      case "not_enabled":
-        return noAccessLane;
-      case "unavailable":
-        return okLane<MessagesRead>({ kind: "unavailable" });
-      case "paused":
-        return okLane<MessagesRead>({ kind: "paused" });
-      case "not_connected":
-        return okLane<MessagesRead>({ kind: "not_connected" });
-      case "reconnect":
-        return okLane<MessagesRead>({ kind: "reconnect" });
-      case "connected": {
-        if (!state.laneFeatures.includes("chat_read")) return okLane<MessagesRead>({ kind: "no_chats" });
-        // Every usable account that reads chats gets its label on its rows, whatever the number of accounts (the group list always says which account a chat is in).
-        const sources: ChatSource[] = state.accounts.flatMap((a, ord) => (a.usable && a.has.includes("chat_read") ? [{ connectionId: a.connectionId, label: a.label, account: a.account, ord }] : []));
-        if (sources.length === 0) return okLane<MessagesRead>({ kind: "no_chats" });
-        const { client, session } = await g.requireLane(laneId as Parameters<Guards["requireLane"]>[0]);
-        const view = await deps.loadChatLists({ laneId, userId: session.userId, client }, sources, { selectedKey: null, selectedConn: null });
-        if (view.kind !== "ok") return okLane<MessagesRead>({ kind: view.kind === "reconnect" ? "reconnect" : "unavailable" });
-        return okLane<MessagesRead>({
-          kind: "chats",
-          rows: view.rows.map(({ key, conn, account, accountName, at, ord, title, preview, time, external }) => ({ key, conn, account, accountName, at, ord, title, preview, time, external })),
-          notes: (view.notes ?? []).map((n) => ({ label: n.label, kind: n.kind })),
-          more: view.moreCursor !== null,
-        });
-      }
-    }
+  return perLane(group, "messages", (laneId) => withDeadline(readOneMessages(laneId, deps), deps.messagesDeadlineMs ?? MESSAGES_DEADLINE_MS));
+}
+
+/** T-315 F2: how long one company's Messages read may take before that company shows "could not be loaded" (a Graph call may take 12 s, the fallback path about 36 s). Not applied to the SQL readers (bounded by the statement timeout). */
+export const MESSAGES_DEADLINE_MS = 8000;
+
+/** The error a read that outran its deadline fails with; the log line carries its name (`Timeout`) only. */
+class Timeout extends Error {}
+
+/** `work`, or a `Timeout` rejection after `ms`. The timer is cleared when `work` finishes first; a late result or rejection of `work` is dropped (never an unhandled rejection). */
+function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Timeout("deadline")), ms);
   });
+  work.catch(() => undefined); // a rejection after the deadline is swallowed here; the race below handles the one before it
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+async function readOneMessages(laneId: string, deps: GroupDeps): Promise<LaneOutcome<MessagesRead>> {
+  if (!(await deps.laneGate(laneId)).visible("messages")) return hiddenLane;
+  const g = await deps.guards();
+  // This repeats exactly the two calls of the company Messages page's private `messagesState` (`teamsSectionFor` with `keepEmpty`, then `messagesStateOf`); a test compares the two call sites.
+  const state = await deps.teamsChatState(g, laneId);
+  switch (state.kind) {
+    case "no_access":
+    case "not_enabled":
+      return noAccessLane;
+    case "unavailable":
+      return okLane<MessagesRead>({ kind: "unavailable" });
+    case "paused":
+      return okLane<MessagesRead>({ kind: "paused" });
+    case "not_connected":
+      return okLane<MessagesRead>({ kind: "not_connected" });
+    case "reconnect":
+      return okLane<MessagesRead>({ kind: "reconnect" });
+    case "connected": {
+      if (!state.laneFeatures.includes("chat_read")) return okLane<MessagesRead>({ kind: "no_chats" });
+      // Every usable account that reads chats gets its label on its rows, whatever the number of accounts (the group list always says which account a chat is in).
+      const sources: ChatSource[] = state.accounts.flatMap((a, ord) => (a.usable && a.has.includes("chat_read") ? [{ connectionId: a.connectionId, label: a.label, account: a.account, ord }] : []));
+      if (sources.length === 0) return okLane<MessagesRead>({ kind: "no_chats" });
+      const { client, session } = await g.requireLane(laneId as Parameters<Guards["requireLane"]>[0]);
+      const view = await deps.loadChatLists({ laneId, userId: session.userId, client }, sources, { selectedKey: null, selectedConn: null });
+      if (view.kind !== "ok") return okLane<MessagesRead>({ kind: view.kind === "reconnect" ? "reconnect" : "unavailable" });
+      return okLane<MessagesRead>({
+        kind: "chats",
+        rows: view.rows.map(({ key, conn, account, accountName, at, ord, title, preview, time, external }) => ({ key, conn, account, accountName, at, ord, title, preview, time, external })),
+        notes: (view.notes ?? []).map((n) => ({ label: n.label, kind: n.kind })),
+        more: view.moreCursor !== null,
+      });
+    }
+  }
 }
 
 /** Per company: the chat lists (see `readMessagesWith`), for the group `loadGroup()` returned. */

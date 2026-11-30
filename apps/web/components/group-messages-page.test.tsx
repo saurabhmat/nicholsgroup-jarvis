@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { GroupMessages } from "./group-messages-page";
 import type { GroupChatRow, LaneResult, MessagesRead } from "@/lib/group-home";
 
-vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => <a href={href} {...rest}>{children}</a> }));
+vi.mock("next/link", () => ({ default: ({ href, children, prefetch, ...rest }: { href: string; children: ReactNode; prefetch?: boolean }) => <a href={href} data-prefetch={String(prefetch)} {...rest}>{children}</a> }));
 afterEach(cleanup);
 
 const CA = "11111111-1111-4111-8111-111111111111";
@@ -42,6 +42,11 @@ describe("group Messages (test 26)", () => {
     expect(text(within(rows[1] as HTMLElement).getByTestId("chat-account"))).toBe("alpha.example.test");
     expect(rows[0]?.textContent).toContain("Chat b1");
     expect(rows[0]?.textContent).toContain("preview b1");
+  });
+
+  it("F2: a chat row's link is not prefetched (opening a chat reads it live from Microsoft; a list must not)", async () => {
+    await draw([ok("AA", "Alpha Co", chats([chat("a1", T(10)), chat("a2", T(8))])), ok("BB", "Beta Co", chats([]))]);
+    expect(rowsOf().map((r) => r.getAttribute("data-prefetch"))).toEqual(["false", "false"]);
   });
 
   it("no unread dot, no send box, no form, no button, no script: a read-only list of links", async () => {

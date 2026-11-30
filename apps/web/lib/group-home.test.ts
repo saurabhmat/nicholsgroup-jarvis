@@ -718,6 +718,61 @@ describe("readMessagesWith: the company's own chat-list read once per member wit
   });
 });
 
+describe("readMessagesWith: a deadline per company (F2)", () => {
+  const never = () => new Promise<never>(() => undefined);
+  it("a company slower than the deadline is unavailable, logged once by lane id, section and error name; the other company's rows are complete and in order", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = messagesDeps({ lists: (id) => (id === "AA" ? never() : { kind: "ok", rows: [chatRow({ key: "k1" }), chatRow({ key: "k2", at: "2026-11-12T13:00:00.000Z" })], moreCursor: null }) });
+    const out = await settled(readMessagesWith(group, { ...deps, messagesDeadlineMs: 20 }));
+    expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "unavailable"], ["BB", "ok"]]);
+    const b = out[1];
+    expect(b?.state === "ok" && b.value.kind === "chats" && b.value.rows.map((r) => r.key)).toEqual(["k1", "k2"]);
+    expect(warn.mock.calls).toEqual([["[group] section unavailable", { laneId: "AA", section: "messages", error: "Timeout" }]]);
+  });
+
+  it("a read that rejects after the deadline is swallowed (no unhandled rejection)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const unhandled: unknown[] = [];
+    const on = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", on);
+    try {
+      const { deps } = messagesDeps({ lists: () => new Promise((_, reject) => setTimeout(() => reject(new Error("late")), 60)) });
+      const out = await settled(readMessagesWith({ members: group.members.slice(0, 1) }, { ...deps, messagesDeadlineMs: 10 }));
+      expect(out[0]?.state).toBe("unavailable");
+      await new Promise((r) => setTimeout(r, 120));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", on);
+    }
+  });
+
+  it("a fast read is unaffected and leaves no pending timer", async () => {
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    const clears = vi.spyOn(globalThis, "clearTimeout");
+    const { deps } = messagesDeps();
+    const out = await settled(readMessagesWith(group, { ...deps, messagesDeadlineMs: 60_000 }));
+    expect(out.map((r) => r.state)).toEqual(["ok", "ok"]);
+    const deadlines = timers.mock.calls.filter((c) => c[1] === 60_000).length;
+    expect(deadlines).toBe(2);
+    expect(clears.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(timers.mock.results.filter((_, i) => timers.mock.calls[i]?.[1] === 60_000).every((r) => clears.mock.calls.some((c) => c[0] === r.value))).toBe(true);
+  });
+
+  it("the public reader uses the 8 second constant", async () => {
+    const { MESSAGES_DEADLINE_MS } = await import("./group-home");
+    expect(MESSAGES_DEADLINE_MS).toBe(8000);
+  });
+
+  it("the fan-out's Teams state read repeats the two calls of the company Messages page's messagesState", () => {
+    const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
+    const call = /messagesStateOf\(await teamsSectionFor\(([^)]*)\)\)/;
+    const company = call.exec(src("../components/messages-page.tsx"))?.[1];
+    const group = call.exec(src("./group-home.ts"))?.[1];
+    expect(company).toBe("g, laneId, undefined, undefined, { keepEmpty: true }");
+    expect(group).toBe(company);
+  });
+});
+
 describe("readMessages (public): once per member, for the object loadGroup returned", () => {
   it("one chat list per member through the real state read (faked connection view and list), never CC; a hand-built group is refused", async () => {
     const m = messagesDeps();

@@ -54,7 +54,7 @@ export async function GroupMessages({ results }: { results: readonly Promise<Lan
         <ul data-testid="group-chat-list" className="divide-y divide-border rounded-card border border-border bg-card">
           {rows.map(({ company, row }) => (
             <li key={`${company.laneId}:${row.conn}:${row.key}`}>
-              <Link href={hrefFor(company.laneId, row.key, null, row.conn)} data-testid="group-chat-row" data-lane={company.laneId} data-conn={row.conn} className="flex min-h-14 flex-col gap-1 px-4 py-3 hover:bg-muted focus-visible:bg-muted">
+              <Link href={hrefFor(company.laneId, row.key, null, row.conn)} prefetch={false} data-testid="group-chat-row" data-lane={company.laneId} data-conn={row.conn} className="flex min-h-14 flex-col gap-1 px-4 py-3 hover:bg-muted focus-visible:bg-muted">
                 <span className="flex items-baseline justify-between gap-2">
                   <span dir="auto" className="min-w-0 truncate text-body font-medium">
                     {row.title}
