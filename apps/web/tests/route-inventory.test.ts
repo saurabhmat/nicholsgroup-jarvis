@@ -271,6 +271,8 @@ describe("server actions inventory", () => {
   const actions = all.filter((f) => /\.tsx?$/.test(f) && /^\s*"use server"/m.test(src(join(APP, f)).slice(0, 200))).sort();
   const ACTIONS: Record<string, RegExp> = {
     "[laneId]/briefing-actions.ts": /requireRole/,
+    // T-323: the group's own session (`listLanes`, AAL2), then each company's owner check inside lib/combined-summary-run.ts; nothing else is read from the caller.
+    "group/combined-summary-actions.ts": /g\.listLanes\(\)/,
     "[laneId]/news-actions.ts": /requireRole\(laneId as LaneId, \["owner"\]\)/,
     "mfa/actions.ts": /mfa\(\)/,
     "sign-in/actions.ts": /auth\(\)/,
