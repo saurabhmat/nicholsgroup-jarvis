@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // T-323 (docs/specs/group-summary.md 6.6 - 6.8, 10 tests 7 - 12): Part B on the combined card: the model-written paragraph, its states, the automatic start and the Regenerate menu, with FAKE actions
 // (nothing here calls a model, a database or a server). Part A's own tests are in group-home-combined-summary.test.tsx and are not edited. Synthetic names only.
+import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SavedBriefingView } from "@/lib/briefing";
@@ -15,6 +16,7 @@ vi.mock("@/app/group/combined-summary-actions", () => ({
   regenerateCombinedSummary: (...a: unknown[]) => acts.regen(...a),
   combinedSummaryState: (...a: unknown[]) => acts.state(...a),
 }));
+import { CombinedSummaryMenu } from "./combined-summary-menu";
 import { GroupCombinedSummary } from "./group-home-combined-summary";
 
 const NOW = new Date("2026-11-12T13:00:00Z");
@@ -39,7 +41,20 @@ const q = (c: typeof AA, laneId: L, c2: CombinedCopy | null): Promise<LaneResult
 const notQ = (c: typeof AA): Promise<LaneResult<CombinedLaneRead>> => Promise.resolve({ ...c, state: "ok", value: { qualifies: false } });
 const down = (c: typeof AA): Promise<LaneResult<CombinedLaneRead>> => Promise.resolve({ ...c, state: "unavailable" } as LaneResult<CombinedLaneRead>);
 const good = () => [q(AA, "AA", copy()), q(BB, "BB", copy())];
-const draw = async (combined: Promise<LaneResult<CombinedLaneRead>>[] | undefined, parts = [part(AA), part(BB)]) => render(await GroupCombinedSummary({ results: parts, now: NOW, combined }));
+/**
+ * What the server does with the card's async server components (Part B's two boundaries): call each one and put its answer in its place, down the whole tree. The client components
+ * (the menu, the auto component) are not async and are left for the browser renderer. `skipAsync`: leave an async component out (what the page shows while its Part B is still pending).
+ */
+async function resolveServer(node: ReactNode, skipAsync = false): Promise<ReactNode> {
+  if (Array.isArray(node)) return Promise.all(node.map((n) => resolveServer(n, skipAsync)));
+  if (!isValidElement(node)) return node;
+  const el = node as ReactElement<{ children?: ReactNode }>;
+  if (typeof el.type === "function" && el.type.constructor.name === "AsyncFunction") return skipAsync ? null : resolveServer(await (el.type as (p: unknown) => Promise<ReactNode>)(el.props), skipAsync);
+  if (el.props.children === undefined) return el;
+  return cloneElement(el, undefined, ...(await Promise.all(Children.toArray(el.props.children).map((c) => resolveServer(c, skipAsync)))));
+}
+const card = async (combined: Promise<LaneResult<CombinedLaneRead>>[] | undefined, parts = [part(AA), part(BB)]) => resolveServer(await GroupCombinedSummary({ results: parts, now: NOW, combined }));
+const draw = async (combined: Promise<LaneResult<CombinedLaneRead>>[] | undefined, parts = [part(AA), part(BB)]) => render(await card(combined, parts));
 const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 /** Every string only Part B can put on the card. */
@@ -119,7 +134,7 @@ describe("Part B: the automatic start (spec 10 tests 7, 10)", () => {
     await advance(12_000);
     expect(nav.refresh).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("combined-summary-updating")).toBeNull();
-    rerender(await GroupCombinedSummary({ results: [part(AA), part(BB)], now: NOW, combined: [q(AA, "AA", null), q(BB, "BB", null)] }));
+    rerender(await card([q(AA, "AA", null), q(BB, "BB", null)]));
     await advance(60_000);
     expect(acts.ensure).toHaveBeenCalledTimes(1);
     expect(nav.refresh).toHaveBeenCalledTimes(1);
@@ -328,5 +343,112 @@ describe("Part B: Regenerate and the gates (spec 10 test 12)", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.getByTestId("combined-summary-menu-button").getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(screen.getByTestId("combined-summary-menu-button"));
+  });
+});
+
+describe("T-323 review: Part A does not wait for Part B", () => {
+  it("the card is returned while a company's `combined` read never resolves: Part A is all there, Part B is not drawn (its boundaries are still pending)", async () => {
+    const never = new Promise<LaneResult<CombinedLaneRead>>(() => undefined);
+    const tree = await Promise.race([GroupCombinedSummary({ results: [part(AA), part(BB)], now: NOW, combined: [q(AA, "AA", null), never] }), new Promise<"waited">((r) => setTimeout(() => r("waited"), 1000))]);
+    // (fake timers are on: advance them so the race's timer could fire if the card waited)
+    expect(tree).not.toBe("waited");
+    const pending = await resolveServer(tree as ReactNode, true); // every async boundary left out, as the page shows it before Part B is known
+    render(pending);
+    expect(screen.getByTestId("group-priorities")).toBeTruthy();
+    expect(screen.getAllByTestId("group-summary-part")).toHaveLength(2);
+    expect(screen.getByTestId("group-summary-across").textContent).toBe("Across Alpha Co and Beta Co");
+    expect(document.body.textContent).not.toMatch(PART_B);
+    expect(acts.state).not.toHaveBeenCalled();
+    expect(acts.ensure).not.toHaveBeenCalled();
+  });
+
+  it("Part B sits in its own empty-fallback Suspense boundaries, above Part A in the DOM", async () => {
+    const tree = (await GroupCombinedSummary({ results: [part(AA), part(BB)], now: NOW, combined: good() })) as ReactElement<{ children?: ReactNode }>;
+    const kids = Children.toArray(tree.props.children) as ReactElement<{ fallback?: unknown; children?: ReactNode }>[];
+    const boundaries: ReactElement<{ fallback?: unknown }>[] = [];
+    const find = (n: ReactNode) => {
+      if (Array.isArray(n)) return n.forEach(find);
+      if (!isValidElement(n)) return;
+      const e = n as ReactElement<{ fallback?: unknown; children?: ReactNode }>;
+      if (typeof e.type === "symbol" && String(e.type).includes("suspense")) boundaries.push(e);
+      Children.forEach(e.props.children, find);
+    };
+    kids.forEach(find);
+    expect(boundaries.length).toBeGreaterThanOrEqual(2);
+    for (const b of boundaries) expect(b.props.fallback).toBeNull();
+    await draw(good());
+    const para = screen.getByTestId("group-combined-paragraph");
+    expect(para.compareDocumentPosition(screen.getByTestId("group-priorities")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("T-323 review: Regenerate recovers without a full reload", () => {
+  const menu = (gate: boolean) => <CombinedSummaryMenu gate={gate} />;
+  const item = () => screen.getByTestId("combined-summary-regenerate");
+  const openMenu = async () => {
+    fireEvent.click(screen.getByTestId("combined-summary-menu-button"));
+    await flush();
+  };
+
+  it("refused once ('Try again later'), then a later open with no gate reported: enabled again", async () => {
+    acts.regen.mockResolvedValue({ kind: "refused", gate: "cooldown" });
+    render(menu(false));
+    await openMenu();
+    fireEvent.click(item());
+    await flush();
+    expect(item().getAttribute("aria-disabled")).toBe("true");
+    // the pause is over: the state read on the next open says there is no gate now
+    acts.state.mockResolvedValue(idle);
+    fireEvent.click(screen.getByTestId("combined-summary-menu-button")); // close
+    await openMenu();
+    expect(item().getAttribute("aria-disabled")).toBe("false");
+    expect(screen.queryByTestId("combined-summary-regenerate-reason")).toBeNull();
+  });
+
+  it("a gate reported on open disables it, and the same read later without it enables it again", async () => {
+    render(menu(false));
+    acts.state.mockResolvedValue({ ...idle, gate: "cap_reached" });
+    await openMenu();
+    expect(item().getAttribute("aria-disabled")).toBe("true");
+    acts.state.mockResolvedValue(idle);
+    fireEvent.click(screen.getByTestId("combined-summary-menu-button"));
+    await openMenu();
+    expect(item().getAttribute("aria-disabled")).toBe("false");
+  });
+
+  it("a new `gate` prop (after router.refresh()) is followed in both directions", async () => {
+    const { rerender } = render(menu(true));
+    expect(item().getAttribute("aria-disabled")).toBe("true");
+    rerender(menu(false));
+    expect(item().getAttribute("aria-disabled")).toBe("false");
+    rerender(menu(true));
+    expect(item().getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("a Regenerate that answers after the menu is gone starts no poll and refreshes nothing", async () => {
+    let answer: (v: unknown) => void = () => undefined;
+    acts.regen.mockReturnValue(new Promise((r) => (answer = r)));
+    const { unmount } = render(menu(false));
+    await openMenu();
+    fireEvent.click(item());
+    await flush();
+    unmount();
+    answer({ kind: "started" });
+    await flush();
+    acts.state.mockClear();
+    await advance(60_000);
+    expect(acts.state).not.toHaveBeenCalled();
+    expect(nav.refresh).not.toHaveBeenCalled();
+    // and a final answer after unmount does not refresh either
+    cleanup();
+    acts.regen.mockReturnValue(new Promise((r) => (answer = r)));
+    const second = render(menu(false));
+    await openMenu();
+    fireEvent.click(item());
+    await flush();
+    second.unmount();
+    answer({ kind: "ready" });
+    await flush();
+    expect(nav.refresh).not.toHaveBeenCalled();
   });
 });

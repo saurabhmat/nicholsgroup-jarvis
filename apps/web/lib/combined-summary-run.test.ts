@@ -37,6 +37,8 @@ type Spec = {
   config?: Record<string, unknown>;
   claim?: Record<string, unknown>;
   save?: Record<string, unknown>;
+  /** T-323 review: what `combined_summary_latest` answers per company (the rows array, or "error"); default: no stored copy. */
+  latest?: Record<string, unknown>;
   userId?: Record<string, string>;
 };
 
@@ -66,6 +68,10 @@ function world(spec: Spec = {}) {
       rpc: async (fn: string, args: Record<string, unknown>) => {
         log.push({ lane, fn, args });
         if (fn === "briefing_latest") return { data: spec.summaries?.[lane] === undefined ? [base(lane)] : spec.summaries[lane], error: null };
+        if (fn === "combined_summary_latest") {
+          const r = spec.latest?.[lane];
+          return r === "error" ? { data: null, error: { code: "x" } } : { data: r ?? [], error: null };
+        }
         if (fn === "briefing_claim_combined") {
           const r = spec.claim?.[lane];
           if (r === "error") return { data: null, error: { code: "42501" } };
@@ -93,7 +99,7 @@ function world(spec: Spec = {}) {
     },
   };
   const by = (fn: string) => log.filter((e) => e.fn === fn);
-  const writes = () => log.filter((e) => e.fn !== "briefing_latest").map((e) => `${e.lane}:${e.fn}`);
+  const writes = () => log.filter((e) => e.fn !== "briefing_latest" && e.fn !== "combined_summary_latest").map((e) => `${e.lane}:${e.fn}`);
   return { g: g as never, log, by, writes };
 }
 
@@ -361,17 +367,41 @@ describe("output: one retry for an unusable reply, none otherwise; a rejected se
     expect(w.by("combined_summary_save_own")[0]?.args.p_content).toEqual({ lines: ["Payroll runs Friday."], notes: [] });
   });
 
-  it("a provider error is a fixed code (never its message); failed copies are saved", async () => {
+  it("a provider error is a fixed code (never its message) and a PASSING problem: nothing is stored, every open claim is released (no failed copy, so a later page load retries)", async () => {
     const w = world();
     const p = createMockProvider([new LLMProviderError("unknown")]);
     expect(await run(w, p)).toEqual({ kind: "failed", code: "provider_error" });
-    expect(w.by("combined_summary_save_own").every((e) => e.args.p_status === "failed")).toBe(true);
+    expect(w.by("combined_summary_save_own")).toHaveLength(0);
+    expect(w.by("briefing_claim_combined_release").map((e) => [e.lane, e.args.p_claim])).toEqual([["AA", CLAIM("AA")], ["BB", CLAIM("BB")]]);
+    expect(w.writes()).toEqual(["AA:briefing_claim_combined", "BB:briefing_claim_combined", "AA:briefing_claim_combined_release", "BB:briefing_claim_combined_release"]);
     expect(JSON.stringify(errors)).not.toMatch(/Alpha Co|Zebrafish/);
+  });
+
+  it("which failures store a failed copy and which release, every claim closed either way: content failures save, provider problems release", async () => {
+    const closed = (w: World) => w.by("combined_summary_save_own").length + w.by("briefing_claim_combined_release").length;
+    const cases: [string, LLMProvider, string, "saved" | "released"][] = [
+      ["output_invalid after the retry", createMockProvider([textResult("no"), textResult("no")]), "output_invalid", "saved"],
+      ["lines_ungrounded", createMockProvider([jsonResult({ lines: ["Beta Co owes $9,999 today."] })]), "lines_ungrounded", "saved"],
+      ["a provider error", createMockProvider([new LLMProviderError("unknown")]), "provider_error", "released"],
+    ];
+    for (const [name, provider, code, how] of cases) {
+      const w = world();
+      expect(await run(w, provider), name).toEqual({ kind: "failed", code });
+      expect(w.by("combined_summary_save_own").every((e) => e.args.p_status === "failed"), name).toBe(true);
+      expect(w.by("combined_summary_save_own").length, name).toBe(how === "saved" ? 2 : 0);
+      expect(w.by("briefing_claim_combined_release").length, name).toBe(how === "released" ? 2 : 0);
+      expect(closed(w), name).toBe(2); // no claim is left open
+    }
+    vi.spyOn(combinedDeps, "wrapUntrusted").mockImplementation((t: string) => t);
+    const w = world();
+    expect(await run(w, mockOk())).toEqual({ kind: "failed", code: "wrapper_not_applied" });
+    expect(closed(w)).toBe(2);
+    expect(w.by("combined_summary_save_own")).toHaveLength(2);
   });
 });
 
 describe("the bound", () => {
-  it("at the time bound the model call is aborted, every claim is closed with a failed copy `timeout`, and the run answers failed `timeout`; a late reply writes nothing", async () => {
+  it("at the time bound the model call is aborted, every claim is RELEASED (nothing stored: a passing problem), and the run answers failed `timeout`; a late reply writes nothing", async () => {
     vi.useFakeTimers();
     const w = world();
     let signal: AbortSignal | undefined;
@@ -394,7 +424,8 @@ describe("the bound", () => {
     await vi.advanceTimersByTimeAsync(2);
     expect(out).toEqual({ kind: "failed", code: "timeout" });
     expect(signal?.aborted).toBe(true);
-    expect(w.by("combined_summary_save_own").map((e) => [e.lane, e.args.p_status, e.args.p_content])).toEqual([["AA", "failed", { lines: [], notes: ["timeout"] }], ["BB", "failed", { lines: [], notes: ["timeout"] }]]);
+    expect(w.by("combined_summary_save_own")).toHaveLength(0);
+    expect(w.by("briefing_claim_combined_release").map((e) => [e.lane, e.args.p_claim])).toEqual([["AA", CLAIM("AA")], ["BB", CLAIM("BB")]]);
     // the model answers after the bound: nothing more is written
     const before = w.log.length;
     finish(jsonResult(GOOD_REPLY));
@@ -573,7 +604,7 @@ describe("startCombinedSummary / combinedSummaryPoll (T-323): the start the acti
       expect(p.calls).toHaveLength(0);
       expect(k.kept).toHaveLength(0);
     }
-    expect(await combinedSummaryPoll(world({ role: { BB: "viewer" } }).g, members("AA", "BB"))).toEqual({ eligible: false, running: false, gate: null, failed: false, configured: true, hint: null });
+    expect(await combinedSummaryPoll(world({ role: { BB: "viewer" } }).g, members("AA", "BB"))).toEqual({ eligible: false, running: false, gate: null, configured: true, hint: null });
   });
 
   it("the model is not set up: not_configured, after the owner check (a non-owner still gets nothing), with no claim and no model call", async () => {
@@ -610,19 +641,21 @@ describe("startCombinedSummary / combinedSummaryPoll (T-323): the start the acti
       const p = mockOk();
       expect(await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: true, provider: p, ...keep() })).toEqual({ kind: "refused", gate });
       expect(p.calls).toHaveLength(0);
-      expect(await combinedSummaryPoll(w.g, members("AA", "BB"))).toMatchObject({ eligible: true, running: false, gate, failed: false });
+      expect(await combinedSummaryPoll(w.g, members("AA", "BB"))).toMatchObject({ eligible: true, running: false, gate });
     }
     const ok = world();
     expect(await startCombinedSummary(ok.g, members("AA", "BB"), { regenerate: false, provider: mockOk(), newId: () => COMBO, ...keep() })).toEqual({ kind: "ready" });
-    expect(await combinedSummaryPoll(ok.g, members("AA", "BB"))).toMatchObject({ running: false, gate: null, failed: false });
+    expect(await combinedSummaryPoll(ok.g, members("AA", "BB"))).toMatchObject({ running: false, gate: null });
   });
 
-  it("a failed run answers failed with no code, and the poll says failed", async () => {
+  it("a failed run answers failed with no code, and the poll says it is no longer running (the poll has no `failed` field)", async () => {
     const w = world();
     const bad = createMockProvider([jsonResult({ lines: [] })]);
     const r = await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: false, provider: bad, ...keep() });
     expect(r).toEqual({ kind: "failed" });
-    expect(await combinedSummaryPoll(w.g, members("AA", "BB"))).toMatchObject({ failed: true, running: false });
+    const poll = await combinedSummaryPoll(w.g, members("AA", "BB"));
+    expect(poll).toMatchObject({ running: false });
+    expect("failed" in poll).toBe(false);
   });
 
   it("every company is opened BEFORE the answer: once the request is over (no cookies), the run still works from what was resolved and a company that was not resolved is refused, never looked up late", async () => {
@@ -666,7 +699,7 @@ describe("startCombinedSummary / combinedSummaryPoll (T-323): the start the acti
     expect(await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: false, provider: mockOk(), ...keep() })).toEqual({ kind: "running" });
     s.release();
     await k.kept[0];
-    expect(await combinedSummaryPoll(w.g, members("AA", "BB"))).toMatchObject({ running: false, failed: false });
+    expect(await combinedSummaryPoll(w.g, members("AA", "BB"))).toMatchObject({ running: false });
   });
 
   it("the poll makes no claim, no model call and no write; the hint is given to an owner of two companies only, names only", async () => {
@@ -677,6 +710,97 @@ describe("startCombinedSummary / combinedSummaryPoll (T-323): the start the acti
     expect(typeof p.hint).toBe("string");
     expect(w.log).toEqual([]);
     const viewer = await combinedSummaryPoll(world({ role: { BB: "viewer" } }).g, members("AA", "BB"));
-    expect(viewer).toEqual({ eligible: false, running: false, gate: null, failed: false, configured: true, hint: null });
+    expect(viewer).toEqual({ eligible: false, running: false, gate: null, configured: true, hint: null });
+  });
+
+  // ------------------------------------------------------------------------------------------------------------ T-323 review: the server decides whether an automatic run is needed
+  /** What `combined_summary_latest` returns for a company: one stored copy of the paragraph for the set AA + BB. */
+  const stored = (over: { status?: "ready" | "failed"; sources?: string[]; lanes?: string[]; lines?: string[] } = {}) => {
+    const [sa, sb] = [SUM.AA as string, SUM.BB as string];
+    const status = over.status ?? "ready";
+    return [{ combo_id: COMBO, lanes: over.lanes ?? ["AA", "BB"], source_briefing_ids: over.sources ?? [sa, sb], status, content: { lines: status === "ready" ? (over.lines ?? ["Open items remain."]) : [], notes: status === "ready" ? [] : ["output_invalid"] }, model: "m", prepared_at: "2026-11-12T15:00:00Z" }];
+  };
+  const both = (rows: unknown) => ({ AA: rows, BB: rows });
+
+  it("ensure with a matching stored paragraph: ready, NO claim, NO model call, nothing written; the copies were read through each company's own client", async () => {
+    const w = world({ latest: both(stored()) });
+    const p = mockOk();
+    const k = keep();
+    expect(await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: false, provider: p, ...k })).toEqual({ kind: "ready" });
+    expect(w.by("briefing_claim_combined")).toHaveLength(0);
+    expect(w.writes()).toEqual([]);
+    expect(p.calls).toHaveLength(0);
+    expect(w.by("combined_summary_latest").map((e) => [e.lane, e.args])).toEqual([["AA", { p_lane: "AA" }], ["BB", { p_lane: "BB" }]]);
+  });
+
+  it("ensure with a matching FAILED set: failed, no claim, no model call (the automatic start never retries a failed set)", async () => {
+    const w = world({ latest: both(stored({ status: "failed" })) });
+    const p = mockOk();
+    expect(await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: false, provider: p, ...keep() })).toEqual({ kind: "failed" });
+    expect(w.by("briefing_claim_combined")).toHaveLength(0);
+    expect(p.calls).toHaveLength(0);
+  });
+
+  it("ensure with a stale set (a summary changed since), a partial set, an unreadable copy or no copy: a run (claims, one model call, saves)", async () => {
+    const OLD = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    for (const latest of [both(stored({ sources: [SUM.AA as string, OLD] })), { AA: stored(), BB: [] }, { AA: stored(), BB: "error" }, both([]), both(stored({ lanes: ["AA", "BB", "CC"], sources: [SUM.AA as string, SUM.BB as string, SUM.CC as string] }))]) {
+      const w = world({ latest });
+      const p = mockOk();
+      expect(await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: false, provider: p, newId: () => COMBO, ...keep() }), JSON.stringify(latest)).toEqual({ kind: "ready" });
+      expect(w.by("briefing_claim_combined")).toHaveLength(2);
+      expect(p.calls).toHaveLength(1);
+    }
+  });
+
+  it("Regenerate with a matching set still runs (the database's 30-minute rule decides, not this read): claims with the flag, one model call, and no read of the stored copies", async () => {
+    const w = world({ latest: both(stored()) });
+    const p = mockOk();
+    expect(await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: true, provider: p, newId: () => COMBO, ...keep() })).toEqual({ kind: "ready" });
+    expect(w.by("briefing_claim_combined").map((e) => e.args.p_regenerate)).toEqual([true, true]);
+    expect(p.calls).toHaveLength(1);
+    expect(w.by("combined_summary_latest")).toHaveLength(0);
+  });
+
+  it("a `current` answer leaves what the process knew of the person's attempts as it was (it was not an attempt)", async () => {
+    const refused = world({ claim: { BB: { id: null, gate: "cooldown" } } });
+    expect(await startCombinedSummary(refused.g, members("AA", "BB"), { regenerate: true, provider: mockOk(), ...keep() })).toEqual({ kind: "refused", gate: "cooldown" });
+    expect(await startCombinedSummary(world({ latest: both(stored()) }).g, members("AA", "BB"), { regenerate: false, provider: mockOk(), ...keep() })).toEqual({ kind: "ready" });
+    expect(await combinedSummaryPoll(refused.g, members("AA", "BB"))).toMatchObject({ running: false, gate: "cooldown" });
+  });
+
+  // ------------------------------------------------------------------------------------------------------------ T-323 review: smaller items
+  it("a keepAlive that throws: nothing starts (no claim, no model call, no read of the stored copies) and the answer is `unavailable`", async () => {
+    const w = world();
+    const p = mockOk();
+    const r = await startCombinedSummary(w.g, members("AA", "BB"), {
+      regenerate: false,
+      provider: p,
+      keepAlive: () => {
+        throw new Error("after is not available here");
+      },
+    });
+    expect(r).toEqual({ kind: "unavailable" });
+    expect(w.log.filter((e) => e.fn !== "briefing_latest")).toEqual([]);
+    expect(p.calls).toHaveLength(0);
+    expect(await combinedSummaryPoll(w.g, members("AA", "BB"))).toMatchObject({ running: false }); // no run is open
+  });
+
+  it("the run is registered with keepAlive BEFORE the first claim", async () => {
+    const w = world();
+    let claimsWhenKept = -1;
+    await startCombinedSummary(w.g, members("AA", "BB"), { regenerate: false, provider: mockOk(), newId: () => COMBO, keepAlive: () => void (claimsWhenKept = w.by("briefing_claim_combined").length) });
+    expect(claimsWhenKept).toBe(0);
+  });
+
+  it("the attempt state is keyed by person AND the set of companies: a gate learned for AA + BB does not show for AA + CC; the bounds still hold", async () => {
+    const refused = world({ claim: { BB: { id: null, gate: "cap_reached" } } });
+    expect(await startCombinedSummary(refused.g, members("AA", "BB"), { regenerate: true, provider: mockOk(), ...keep() })).toEqual({ kind: "refused", gate: "cap_reached" });
+    expect(await combinedSummaryPoll(refused.g, members("AA", "BB"))).toMatchObject({ gate: "cap_reached" });
+    expect(await combinedSummaryPoll(world().g, members("AA", "CC"))).toMatchObject({ eligible: true, gate: null, running: false });
+    expect(await combinedSummaryPoll(world().g, members("AA", "BB"))).toMatchObject({ gate: "cap_reached" });
+    // older than 30 minutes: forgotten
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 31 * 60_000);
+    expect(await combinedSummaryPoll(world().g, members("AA", "BB"))).toMatchObject({ gate: null });
   });
 });

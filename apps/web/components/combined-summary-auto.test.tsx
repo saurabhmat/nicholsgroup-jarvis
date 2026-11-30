@@ -18,7 +18,7 @@ beforeEach(() => {
   vi.setSystemTime((t += 7 * 86_400_000));
   nav.refresh.mockReset();
   acts.ensure.mockReset().mockResolvedValue({ kind: "started" });
-  acts.state.mockReset().mockResolvedValue({ eligible: true, running: true, gate: null, failed: false, configured: true, hint: null });
+  acts.state.mockReset().mockResolvedValue({ eligible: true, running: true, gate: null, configured: true, hint: null });
 });
 afterEach(() => {
   cleanup();
@@ -79,5 +79,58 @@ describe("CombinedSummaryAuto", () => {
     await advance(12_000);
     expect(container.textContent).toBe("");
     expect(nav.refresh).not.toHaveBeenCalled();
+  });
+
+  it("ensure resolves after unmount: no interval, no refresh, no state read", async () => {
+    let answer: (v: unknown) => void = () => undefined;
+    acts.ensure.mockReturnValue(new Promise((r) => (answer = r)));
+    const { unmount } = render(<CombinedSummaryAuto running={false} />);
+    await flush();
+    unmount();
+    answer({ kind: "started" });
+    await flush();
+    await advance(60_000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(acts.state).not.toHaveBeenCalled();
+    expect(nav.refresh).not.toHaveBeenCalled();
+    // a final answer after unmount refreshes nothing either
+    acts.ensure.mockReturnValue(new Promise((r) => (answer = r)));
+    await advance(11 * 60_000); // past the ten-minute guard of a remount
+    const again = render(<CombinedSummaryAuto running={false} />);
+    await flush();
+    again.unmount();
+    answer({ kind: "ready" });
+    await flush();
+    expect(nav.refresh).not.toHaveBeenCalled();
+  });
+
+  it("under React strict mode with a run already open (running): the poll survives the double effect, polls, and refreshes once when the run ends", async () => {
+    const { container } = render(
+      <StrictMode>
+        <CombinedSummaryAuto running />
+      </StrictMode>,
+    );
+    await flush();
+    expect(acts.ensure).not.toHaveBeenCalled(); // a run is open: nothing is started
+    expect(container.textContent).toBe("Updating the combined summary…");
+    expect(vi.getTimerCount()).toBe(1); // ONE interval, not none and not two
+    await advance(12_000);
+    expect(acts.state).toHaveBeenCalledTimes(1);
+    expect(nav.refresh).not.toHaveBeenCalled(); // still running
+    acts.state.mockResolvedValue({ eligible: true, running: false, gate: null, configured: true, hint: null });
+    await advance(12_000);
+    expect(nav.refresh).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toBe("");
+  });
+
+  it("under React strict mode a start that is answered `started` polls once (one interval)", async () => {
+    render(
+      <StrictMode>
+        <CombinedSummaryAuto running={false} />
+      </StrictMode>,
+    );
+    await flush();
+    expect(acts.ensure).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
   });
 });

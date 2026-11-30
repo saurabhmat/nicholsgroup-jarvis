@@ -481,6 +481,12 @@ export function actionFileViolations(sf: ts.SourceFile): string[] {
       else if (!(st.exportClause && ts.isNamedExports(st.exportClause) && st.exportClause.elements.every((e) => e.isTypeOnly))) v.push("the action file exports a name that is not a function declared as an export");
     } else if (exported && (ts.isVariableStatement(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st))) v.push("the action file exports something that is not an async function");
   }
+  // T-323 review: Next calls an action with whatever the client serialised. With no parameter nothing of it is bound by name, but `arguments` would bring it back: the identifier is banned anywhere in the file
+  // (also `.call` / `.apply` / `.bind` on one of the three exports, which could hand an action values to capture).
+  walkNodes(sf, (n) => {
+    if (ts.isIdentifier(n) && n.text === "arguments") v.push("the action file uses arguments");
+    if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && (ACTION_EXPORTS as readonly string[]).includes(n.expression.text) && /^(?:call|apply|bind)$/.test(n.name.text)) v.push(`the action file uses ${n.name.text} on ${n.expression.text}`);
+  });
   const sorted = [...names].sort();
   if (JSON.stringify(sorted) !== JSON.stringify([...ACTION_EXPORTS].sort())) v.push(`the action file exports ${JSON.stringify(sorted)}, not exactly ${JSON.stringify([...ACTION_EXPORTS].sort())}`);
   return v;
@@ -1379,6 +1385,10 @@ describe("the only server action under app/group is combined-summary-actions.ts 
       ["a non-async export", ok().replace("export async function combinedSummaryState", "export function combinedSummaryState")],
       ["no use server directive", ok().replace('"use server";\n', "")],
       ["an export through a function expression", ok().replace("export async function combinedSummaryState() { return 1; }", "export const combinedSummaryState = async () => 1;")],
+      ["arguments read in an action (a client value without a parameter)", ok().replace("export async function ensureCombinedSummary() { return 1; }", "export async function ensureCombinedSummary() { const lane = arguments[0]; return lane; }")],
+      ["arguments in a helper", ok("function h() { return arguments.length; }")],
+      ["apply on an export", ok("void ensureCombinedSummary.apply(null, [1]);")],
+      ["call on an export", ok("void regenerateCombinedSummary.call(null, 1);")],
     ];
     for (const [name, text] of bad) expect(actionFileViolations(sf(text)), name).not.toEqual([]);
     // the same checks run in the group scan of the real path

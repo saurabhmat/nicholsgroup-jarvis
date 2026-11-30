@@ -3,7 +3,7 @@
 // body reader, the approvals module, the briefing's reply proposals, any reply module, any `*-actions` ("use server") file, or a finance write. Each rule has a bad sample that must fail.
 // Why a small walker here and not the one in group-structure.test.ts: that file is a test file (importing it would register its whole suite a second time), and its walker answers a different
 // question (it FORBIDS the AI module for group files; this run uses it on purpose). The two share the same parser (typescript) and the same import-resolution idea (`@/` and relative paths).
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -25,9 +25,10 @@ function importsIn(path: string, text: string): Imp[] {
       if (c?.name) names.push("default");
       if (c?.namedBindings) {
         if (ts.isNamespaceImport(c.namedBindings)) names.push("*");
-        else for (const e of c.namedBindings.elements) names.push((e.propertyName ?? e.name).text);
+        else for (const e of c.namedBindings.elements) if (!e.isTypeOnly) names.push((e.propertyName ?? e.name).text); // an inline `type X` is erased
       }
-      out.push({ spec: n.moduleSpecifier.text, typeOnly: c?.isTypeOnly === true, names });
+      const allInlineTypes = !!c?.namedBindings && ts.isNamedImports(c.namedBindings) && c.namedBindings.elements.length > 0 && c.namedBindings.elements.every((e) => e.isTypeOnly) && !c.name;
+      out.push({ spec: n.moduleSpecifier.text, typeOnly: c?.isTypeOnly === true || allInlineTypes, names });
     } else if (ts.isExportDeclaration(n) && n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier)) {
       const names = n.exportClause && ts.isNamedExports(n.exportClause) ? n.exportClause.elements.map((e) => (e.propertyName ?? e.name).text) : ["*"];
       out.push({ spec: n.moduleSpecifier.text, typeOnly: n.isTypeOnly, names });
@@ -141,8 +142,9 @@ describe("combined-summary-run.ts: what its import graph may reach", () => {
     const text = realRead(RUN) as string;
     expect(text).not.toMatch(/getLaneClient|getLaneJobClient|createClient|service_role|SERVICE_ROLE|lane-router/);
     expect(text).not.toMatch(/\bfetch\(|globalThis/);
-    // No company-specific or group wording in a key, kind or log field (spec 6.4).
-    expect(text.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/group/i);
+    // No company-specific or group wording in a key, kind or log field (spec 6.4). Import lines are left out: T-323's review has the run read the stored copies with the card's own pure rule
+    // (`pickCombined` from ./group-merge, and its two types from ./group-home), so those two file names say "group"; no key, kind, log field or string of the run does.
+    expect(text.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^import .*$/gm, "")).not.toMatch(/group/i);
   });
 
   // Bad samples: each must be reported.
@@ -176,5 +178,83 @@ describe("combined-summary-run.ts: what its import graph may reach", () => {
   it("leaves type-only imports, a read of the fin schema, and the allowed imports alone", () => {
     expect(run('import type { X } from "@nichols/connectors/facade";\nimport type { Y } from "./briefing-proposals";\nimport { ok } from "./ok";', { "lib/ok.ts": 'export const ok = (c: any) => c.schema("fin").from("entries").select("*");' })).toEqual([]);
     expect(run('import { randomUUID } from "node:crypto";\nimport { combinedRequest } from "@nichols/briefing/domain";\nimport { combinedDeps } from "./combined-deps";')).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- who may import the run and the action file (T-323 review)
+// The run starts a model call; the action file is the only door to it. Across ALL of apps/web (not only group files; tests and the e2e folder excepted) only the action file imports the run's start and
+// poll functions, and only the three pinned files import the action file. A company page that imports `startCombinedSummary` would be a second, unreviewed way to start a model call.
+const RUN_BASE = "lib/combined-summary-run";
+const ACTION_BASE = "app/group/combined-summary-actions";
+const ACTION_PATH = `${ACTION_BASE}.ts`;
+const RUN_NAMES = ["combinedSummaryPoll", "startCombinedSummary"];
+const ACTION_IMPORTERS = ["components/combined-summary-auto.tsx", "components/combined-summary-menu.tsx", "components/group-home-combined-summary.tsx"];
+const baseOf = (from: string, spec: string): string | null => {
+  const b = localPath(from, spec);
+  return b === null ? null : b.replace(/\.(?:tsx?|jsx?|mjs)$/, "");
+};
+
+/** Violations over a set of files (path relative to apps/web -> text): who imports the run (value imports; type-only ones are erased) and who imports the action file. */
+export function importerViolations(files: Readonly<Record<string, string>>): string[] {
+  const out: string[] = [];
+  for (const [path, text] of Object.entries(files)) {
+    for (const imp of importsIn(path, text)) {
+      const base = baseOf(path, imp.spec);
+      if (base === null) continue;
+      if (base === RUN_BASE && path !== ACTION_PATH && !imp.typeOnly) out.push(`${path} imports the combined run`);
+      if (base === RUN_BASE && path === ACTION_PATH && !imp.typeOnly && imp.names.some((n) => !RUN_NAMES.includes(n))) out.push(`${path} imports a name from the run other than ${RUN_NAMES.join(" and ")}`);
+      if (base === ACTION_BASE && !imp.typeOnly && !ACTION_IMPORTERS.includes(path)) out.push(`${path} imports the combined summary action file`);
+    }
+  }
+  return out;
+}
+
+const SKIP_DIRS = new Set(["node_modules", ".next", "e2e", "tests", "coverage", "__snapshots__", "public"]);
+const isTestFile = (p: string) => /\.(?:test|spec)\.[a-z]+$/.test(p);
+function webFiles(dir = ""): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(join(WEB, dir))) {
+    if (SKIP_DIRS.has(name) || name.startsWith(".")) continue;
+    const rel = dir === "" ? name : `${dir}/${name}`;
+    if (statSync(join(WEB, rel)).isDirectory()) out.push(...webFiles(rel));
+    else if (/\.(?:tsx?|jsx?|mjs)$/.test(name) && !isTestFile(rel) && !name.endsWith(".d.ts")) out.push(rel);
+  }
+  return out;
+}
+
+describe("who imports the combined run and the action file, across apps/web", () => {
+  it("the real tree: only the action file imports the run (two names), and only the three pinned files import the action file", () => {
+    const files = Object.fromEntries(webFiles().map((p) => [p, readFileSync(join(WEB, p), "utf8")]));
+    expect(Object.keys(files).length).toBeGreaterThan(100); // an empty walk would pass
+    expect(Object.keys(files)).toContain(ACTION_PATH);
+    expect(importerViolations(files)).toEqual([]);
+    // every one of the three really imports it (a pinned name nobody uses is a stale pin)
+    for (const f of ACTION_IMPORTERS) expect(importsIn(f, files[f] as string).some((i) => baseOf(f, i.spec) === ACTION_BASE), f).toBe(true);
+  });
+
+  it.each([
+    ["a company page importing startCombinedSummary", { "app/[laneId]/page.tsx": 'import { startCombinedSummary } from "@/lib/combined-summary-run";' }],
+    ["a lib file importing the run by a relative path", { "lib/helper.ts": 'import { combinedSummaryPoll } from "./combined-summary-run";' }],
+    ["a component importing the run", { "components/x.tsx": 'import { runCombinedSummary } from "../lib/combined-summary-run";' }],
+    ["a re-export of the run", { "lib/barrel.ts": 'export { startCombinedSummary } from "@/lib/combined-summary-run";' }],
+    ["a dynamic import of the run", { "app/api/x/route.ts": 'export const f = () => import("@/lib/combined-summary-run");' }],
+    ["the action file importing another name from the run", { [ACTION_PATH]: 'import { runCombinedSummary } from "@/lib/combined-summary-run";' }],
+    ["a company page importing the action file", { "app/[laneId]/page.tsx": 'import { ensureCombinedSummary } from "@/app/group/combined-summary-actions";' }],
+    ["the group Home page importing the action file", { "app/group/page.tsx": 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";' }],
+    ["a lib file re-exporting the action file", { "lib/x.ts": 'export * from "../app/group/combined-summary-actions";' }],
+    ["a fourth component importing the action file", { "components/briefing-auto.tsx": 'import { regenerateCombinedSummary } from "@/app/group/combined-summary-actions";' }],
+  ])("fails on %s", (_n, files) => {
+    expect(importerViolations(files as Record<string, string>).length).toBeGreaterThan(0);
+  });
+
+  it("leaves the allowed edges alone: the action file importing the run's two names, the three pinned files importing the action file, and type-only imports", () => {
+    expect(
+      importerViolations({
+        [ACTION_PATH]: 'import { combinedSummaryPoll, startCombinedSummary, type CombinedPoll } from "@/lib/combined-summary-run";',
+        "components/combined-summary-menu.tsx": 'import { regenerateCombinedSummary } from "@/app/group/combined-summary-actions";',
+        "components/group-home-combined-summary.tsx": 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";',
+        "lib/types.ts": 'import type { CombinedStart } from "./combined-summary-run";\nimport type { CombinedPoll } from "@/app/group/combined-summary-actions";',
+      }),
+    ).toEqual([]);
   });
 });

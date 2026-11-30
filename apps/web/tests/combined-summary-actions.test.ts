@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   afters: [] as Promise<unknown>[],
   log: [] as { lane: string; fn: string; args: Record<string, unknown> }[],
   listed: 0,
+  latest: [] as unknown,
 }));
 vi.mock("@/lib/group-setting", () => ({ readGroupSetting: () => h.setting }));
 vi.mock("@nichols/ai/config", () => ({ getLLMProvider: () => (h.provider === null ? { configured: false, missing: ["K"], refused: [] } : { configured: true, provider: h.provider }) }));
@@ -41,6 +42,7 @@ const client = (lane: string) => ({
     rpc: async (fn: string, args: Record<string, unknown>) => {
       h.log.push({ lane, fn, args });
       if (fn === "briefing_latest") return { data: [{ id: SUM[lane], status: "ready", trigger: "manual", prepared_at: "2026-11-12T13:00:00Z", content: { lines: [`Open item at ${lane}.`], priorities: [], notes: [] }, source_refs: [] }], error: null };
+      if (fn === "combined_summary_latest") return { data: h.latest, error: null };
       if (fn === "briefing_claim_combined") return { data: { id: `${lane.toLowerCase().repeat(8).slice(0, 8)}-0000-4000-8000-000000000000`, gate: null, regenerate: args.p_regenerate }, error: null };
       return { data: "ok", error: null };
     },
@@ -59,6 +61,7 @@ beforeEach(() => {
   h.afters.length = 0;
   h.log.length = 0;
   h.listed = 0;
+  h.latest = [];
   vi.spyOn(console, "info").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -150,6 +153,21 @@ describe("ensureCombinedSummary / regenerateCombinedSummary", () => {
   });
 });
 
+describe("T-323 review: the server decides whether an automatic run is needed", () => {
+  it("a direct call of ensureCombinedSummary with a matching stored paragraph starts nothing (no claim, no model call, nothing in after()); Regenerate still runs", async () => {
+    const row = [{ combo_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", lanes: ["AA", "BB"], source_briefing_ids: [SUM.AA, SUM.BB], status: "ready", content: { lines: ["Open items remain."], notes: [] }, model: "m", prepared_at: "2026-11-12T15:00:00Z" }];
+    h.latest = row;
+    const p = GOOD();
+    h.provider = p;
+    expect(await ensureCombinedSummary()).toEqual({ kind: "ready" });
+    expect(claims()).toEqual([]);
+    expect(p.calls).toHaveLength(0);
+    expect(await regenerateCombinedSummary()).toEqual({ kind: "ready" });
+    expect(claims()).toEqual(["AA", "BB"]);
+    expect(p.calls).toHaveLength(1);
+  });
+});
+
 describe("combinedSummaryState", () => {
   it("is a read: no claim, no save, no model call; it says whether the person is eligible and the AI set up", async () => {
     const p = GOOD();
@@ -163,7 +181,7 @@ describe("combinedSummaryState", () => {
   it("for a person who is not an owner of two companies it is the quiet answer, with no hint even when the AI is not set up", async () => {
     h.provider = null;
     h.roles.AA = "viewer";
-    expect(await combinedSummaryState()).toEqual({ eligible: false, running: false, gate: null, failed: false, configured: true, hint: null });
+    expect(await combinedSummaryState()).toEqual({ eligible: false, running: false, gate: null, configured: true, hint: null });
   });
 
   it("for an owner with the AI not set up it carries the hint (names only)", async () => {

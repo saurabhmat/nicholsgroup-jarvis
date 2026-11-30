@@ -242,7 +242,8 @@ export function checkCombined(raw: unknown, companies: readonly CombinedCompany[
     // 6. display clean-up, then masking.
     // wrapUntrusted escapes "&", so the model may answer "&amp;": show "&" (only that entity, once; never &lt; or &gt;).
     const out = maskText(tidyModelText(s.replace(/&amp;/gi, "&"), deps.now));
-    if (out.trim() === "") continue;
+    // The clean-up and the masking can lengthen a sentence (a date written out, a masked figure): the 400-character limit holds for what is STORED, which the database enforces, so check again.
+    if (out.trim() === "" || out.length > COMBINED_MAX_LINE_CHARS) continue;
     kept.push(out);
   }
   return kept.length === 0 ? { status: "failed", code: "lines_ungrounded" } : { status: "ok", lines: kept };

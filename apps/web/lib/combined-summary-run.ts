@@ -15,7 +15,9 @@ import { adminHint } from "@nichols/briefing/hints";
 import { AuthError, type Guards } from "@nichols/core/auth";
 import { aiSetupFailure } from "./briefing-setup";
 import { combinedDeps } from "./combined-deps";
-import { combinedEligible, type CombinedEligible } from "./combined-summary";
+import { combinedEligible, latestCombined, type CombinedEligible } from "./combined-summary";
+import { pickCombined } from "./group-merge";
+import type { CombinedLaneRead, LaneResult } from "./group-home";
 
 /** The gates the database answers a claim with, plus `unavailable` for a claim that errored (an error is a refusal). */
 export type CombinedGate = "running" | "cap_reached" | "rate_limited" | "cooldown" | "unavailable";
@@ -31,7 +33,12 @@ export type CombinedRunResult =
   | { kind: "refused"; gate: CombinedGate }
   /** One copy per company was stored (same `comboId`, `lanes` and sources). */
   | { kind: "ready"; comboId: string; laneIds: string[] }
-  /** The run failed after the claims: a `failed` copy was stored where the database allowed (so the card can say it could not be prepared), the rest released. `code` is a fixed code. */
+  /** Only with `onlyIfNeeded`: the stored copies already match the current summaries (`failed`: they are a matching FAILED set). No claim, no model call, nothing written. */
+  | { kind: "current"; failed: boolean }
+  /**
+   * The run failed after the claims. `code` is a fixed code. A failure of the CONTENT (the reply or the request could not be used, or a save was refused) stored a `failed` copy where the database allowed
+   * (so the card can say it could not be prepared), the rest released; a provider error or the time bound stored NOTHING (every open claim was released), so a later page load tries again.
+   */
   | { kind: "failed"; code: string };
 
 export type CombinedRunOpts = {
@@ -39,6 +46,11 @@ export type CombinedRunOpts = {
   provider: LLMProvider;
   /** True only for the Regenerate button: the database also applies its 30-minute rule. */
   regenerate?: boolean;
+  /**
+   * The automatic start: after eligibility the stored copies are read (each through its own company's client) and judged by `pickCombined`; a matching set (shown or failed) answers `current` with no claim and no
+   * model call. Ignored when `regenerate` is true. Default false (the run alone does not read the stored copies).
+   */
+  onlyIfNeeded?: boolean;
   /** The whole run's bound; default 45 s. */
   timeoutMs?: number;
   /** Clock for tidyModelText and the retry budget (tests). */
@@ -89,9 +101,13 @@ class StepFailed extends Error {
  *     counts toward the day's 4 and starts the 10-minute pause (database rule);
  *  5. ONE model call (`combinedRequest` exactly as returned; one retry only for an unusable reply, only inside the bound), then `checkCombined`;
  *  6. one save per company with ONE new combo id, the same sorted lanes and the same source ids; `ready` with `{ lines, notes: [] }`.
- * Failure after the claims (provider error, unusable or ungrounded reply, the bound, a save refused): for every company whose claim is still open a `failed` copy `{ lines: [], notes: [code] }`
- * is saved (it closes the claim and lets the card say "could not be prepared"); a company where that save is refused too gets its claim released. The reader shows nothing for a set that has
- * a failed or a missing copy. The same for every failure, so the card has one path.
+ * Failure after the claims has two paths (T-323 review):
+ *  - A PASSING problem (a provider error: rate limit, overload, network; or the time bound): nothing is stored and every open claim is RELEASED. The released claims still count toward the day's 4 and
+ *    start the database's 10-minute pause, so a later page load retries by itself and the cost stays bounded; the card keeps whatever it showed.
+ *  - A failure of the CONTENT (`output_invalid` after the retry, `lines_ungrounded`, `wrapper_not_applied`, `request_invalid`) or a refused save: for every company whose claim is still open a `failed` copy
+ *    `{ lines: [], notes: [code] }` is saved (it closes the claim and lets the card say "could not be prepared"); a company where that save is refused too gets its claim released. The same summaries
+ *    would fail the same way, so that state stays until a summary changes, the copy expires or Regenerate is pressed. The reader shows nothing for a set that has a failed or a missing copy.
+ * In neither path is a claim left open.
  */
 export async function runCombinedSummary(g: Pick<Guards, "requireRole">, members: readonly CombinedMember[], opts: CombinedRunOpts): Promise<CombinedRunResult> {
   const timeoutMs = opts.timeoutMs ?? COMBINED_TIMEOUT_MS;
@@ -113,6 +129,22 @@ export async function runCombinedSummary(g: Pick<Guards, "requireRole">, members
   if (parts.length < 2 || parts.length > 8 || new Set(parts.map((p) => p.elig.userId)).size !== 1) return { kind: "nothing" };
   const laneIds = parts.map((p) => p.laneId);
   const userId = (parts[0] as Part).elig.userId;
+
+  // 2b. The automatic start only runs when no stored set matches (the server decides this, not the page that called): the stored copies are read through each company's OWN client (the one eligibility
+  // returned) and judged by the same pure rule the card uses. A matching shown set or a matching failed set answers `current`: no claim, no model call. Regenerate skips this (the database's own rule decides).
+  if (opts.onlyIfNeeded === true && opts.regenerate !== true) {
+    const reads = await Promise.all(
+      parts.map(async (p): Promise<LaneResult<CombinedLaneRead>> => ({
+        laneId: p.laneId,
+        laneName: (members.find((m) => m.laneId === p.laneId) as CombinedMember).name,
+        state: "ok",
+        value: { qualifies: true, summaryId: p.elig.source.id, summaryAt: p.elig.source.preparedAt, copy: await latestCombined(p.elig.client, p.laneId) },
+      })),
+    );
+    const pick = pickCombined(reads);
+    if (pick.state === "show") return { kind: "current", failed: false };
+    if (pick.state === "failed") return { kind: "current", failed: true };
+  }
 
   // 3. Single flight.
   const key = `combined:${userId}:${laneIds.join(",")}`;
@@ -137,6 +169,13 @@ export async function runCombinedSummary(g: Pick<Guards, "requireRole">, members
     } catch {
       console.error("[combined-summary] release failed", { laneId: o.laneId });
     }
+  };
+
+  /** Releases every still-open claim and stores nothing (a passing problem). Never throws. */
+  const releaseAll = async (): Promise<void> => {
+    const all = [...open.values()].sort((a, b) => byCode(a.laneId, b.laneId));
+    open.clear();
+    await Promise.all(all.map(releaseClaim));
   };
 
   const saveCopy = (o: Open, comboId: string, sources: string[], status: "ready" | "failed", content: { lines: string[]; notes: string[] }, model: string | null) =>
@@ -222,7 +261,9 @@ export async function runCombinedSummary(g: Pick<Guards, "requireRole">, members
       if (controller.signal.aborted) throw e instanceof CombinedTimeout ? e : new CombinedTimeout();
       const code = e instanceof StepFailed ? e.code : classifyFailure(e);
       console.error("[combined-summary] model step failed", { laneIds, code, error: e instanceof Error ? e.name : typeof e });
-      await closeAllFailed(code, model);
+      // A failure of the content stays (a failed copy per open claim); a provider problem is passing: release, store nothing.
+      if (e instanceof StepFailed) await closeAllFailed(code, model);
+      else await releaseAll();
       return { kind: "failed", code };
     }
 
@@ -263,18 +304,16 @@ export async function runCombinedSummary(g: Pick<Guards, "requireRole">, members
     });
     const first = await Promise.race([work.catch((e: unknown) => (e instanceof CombinedTimeout ? ("timeout" as const) : Promise.reject(e))), limit]);
     if (first !== "timeout") return first;
-    // The bound: stop the model call, every later write of the run refuses (`live`), and every claim still open is closed with a failed copy (or released).
+    // The bound: stop the model call, every later write of the run refuses (`live`), and every claim still open is released (a passing problem: nothing is stored).
     controller.abort();
     console.error("[combined-summary] run timed out", { laneIds, code: "timeout" });
-    if (comboId === "") comboId = (opts.newId ?? randomUUID)();
-    await closeAllFailed("timeout", model);
+    await releaseAll();
     return { kind: "failed", code: "timeout" };
   } catch (e) {
-    // Nothing is expected to reach here (the work handles its own failures); close what is open and report a fixed code.
+    // Nothing is expected to reach here (the work handles its own failures); release what is open and report a fixed code.
     controller.abort();
     console.error("[combined-summary] run error", { laneIds, error: e instanceof Error ? e.name : typeof e });
-    if (comboId === "") comboId = (opts.newId ?? randomUUID)();
-    await closeAllFailed("provider_error", model);
+    await releaseAll();
     return { kind: "failed", code: "provider_error" };
   } finally {
     clearTimeout(timer);
@@ -353,34 +392,37 @@ export type CombinedPoll = {
   running: boolean;
   /** The gate the newest start of this person was refused with (a pause or the day's cap), or null. */
   gate: CombinedGate | null;
-  /** The newest start of this person failed after it began. */
-  failed: boolean;
   /** The AI is set up for this deployment. */
   configured: boolean;
   /** The admin hint for a deployment that is not set up (variable NAMES only); null when set up. Only ever given to an eligible person (an owner). */
   hint: string | null;
 };
-const QUIET_POLL: CombinedPoll = { eligible: false, running: false, gate: null, failed: false, configured: true, hint: null };
+/** The one quiet answer: not an owner of two or more companies, no session, or the read failed. */
+const QUIET: CombinedPoll = { eligible: false, running: false, gate: null, configured: true, hint: null };
 
-/** The newest start of each person in THIS process (best effort: another server instance knows nothing of it; the database decides every gate, and a stored paragraph is what the page shows). */
-type Attempt = { at: number; running: boolean; gate: CombinedGate | null; failed: boolean };
+/**
+ * The newest start of each person AND set of companies in THIS process (best effort: another server instance knows nothing of it; the database decides every gate, and a stored paragraph is what the
+ * page shows). The key holds the sorted set, so a gate learned for an old set never pre-disables Regenerate for a new one.
+ */
+type Attempt = { at: number; running: boolean; gate: CombinedGate | null };
 const attempts = new Map<string, Attempt>();
 const ATTEMPT_KEEP_MS = 30 * 60_000;
 const ATTEMPT_MAX = 500;
 const RUNNING_STALE_MS = 2 * COMBINED_TIMEOUT_MS;
 
-function attemptOf(userId: string, nowMs: number): Attempt | null {
-  const a = attempts.get(userId);
+const attemptKey = (userId: string, lanes: readonly string[]): string => `${userId}|${lanes.join(",")}`;
+function attemptOf(key: string, nowMs: number): Attempt | null {
+  const a = attempts.get(key);
   if (!a) return null;
   if (nowMs - a.at > ATTEMPT_KEEP_MS) {
-    attempts.delete(userId);
+    attempts.delete(key);
     return null;
   }
   return a.running && nowMs - a.at > RUNNING_STALE_MS ? { ...a, running: false } : a;
 }
-function setAttempt(userId: string, a: Attempt): void {
-  attempts.delete(userId);
-  attempts.set(userId, a);
+function setAttempt(key: string, a: Attempt): void {
+  attempts.delete(key);
+  attempts.set(key, a);
   for (const k of attempts.keys()) {
     if (attempts.size <= ATTEMPT_MAX) break;
     attempts.delete(k); // the oldest first (insertion order)
@@ -392,7 +434,7 @@ type RoleAnswer = Awaited<ReturnType<Guards["requireRole"]>>;
  * The member companies this person OWNS, resolved NOW (request cookies are readable only before `after()`), and a `requireRole` that answers only from what was resolved: any other company, and any
  * role but owner, is refused here and never looked up late. Null when fewer than two are owned or the answers name two different people.
  */
-async function ownedNow(g: Pick<Guards, "requireRole">, members: readonly CombinedMember[]): Promise<{ userId: string; pinned: Pick<Guards, "requireRole"> } | null> {
+async function ownedNow(g: Pick<Guards, "requireRole">, members: readonly CombinedMember[]): Promise<{ userId: string; key: string; pinned: Pick<Guards, "requireRole"> } | null> {
   const got = new Map<string, RoleAnswer>();
   await Promise.all(
     members.map(async (m) => {
@@ -413,7 +455,8 @@ async function ownedNow(g: Pick<Guards, "requireRole">, members: readonly Combin
       return hit;
     },
   };
-  return { userId: [...users][0] as string, pinned };
+  const userId = [...users][0] as string;
+  return { userId, key: attemptKey(userId, [...got.keys()].sort(byCode)), pinned };
 }
 
 /** The configured model provider, or null (any error is "not configured"). */
@@ -451,21 +494,36 @@ export async function startCombinedSummary(g: Pick<Guards, "requireRole">, membe
   if (owned === null) return { kind: "nothing" };
   const provider = o.provider ?? configuredProvider();
   if (provider === null) return { kind: "not_configured" };
-  const { userId } = owned;
-  setAttempt(userId, { at: Date.now(), running: true, gate: null, failed: false });
-  const work: Promise<CombinedRunResult> = runCombinedSummary(owned.pinned, members, { provider, regenerate: o.regenerate, timeoutMs: o.timeoutMs, newId: o.newId, now: o.now }).then(
+  const { key } = owned;
+  // The run is registered with `keepAlive` BEFORE anything starts: if `after` refuses, nothing has begun and the start answers `unavailable`. The registered promise settles with the run's result.
+  let settle: (r: CombinedRunResult | PromiseLike<CombinedRunResult>) => void = () => undefined;
+  const kept = new Promise<CombinedRunResult>((resolve) => (settle = resolve));
+  try {
+    o.keepAlive(kept);
+  } catch {
+    return { kind: "unavailable" };
+  }
+  const before = attempts.get(key);
+  setAttempt(key, { at: Date.now(), running: true, gate: null });
+  const work: Promise<CombinedRunResult> = runCombinedSummary(owned.pinned, members, { provider, regenerate: o.regenerate, onlyIfNeeded: !o.regenerate, timeoutMs: o.timeoutMs, newId: o.newId, now: o.now }).then(
     (r) => {
       // A `running` answer means another start of this person is in progress: that one owns the record.
       if (r.kind === "running") return r;
-      setAttempt(userId, { at: Date.now(), running: false, gate: r.kind === "refused" ? r.gate : null, failed: r.kind === "failed" });
+      // `current` made no attempt (nothing was claimed): what was known before stays.
+      if (r.kind === "current") {
+        if (before) setAttempt(key, before);
+        else attempts.delete(key);
+        return r;
+      }
+      setAttempt(key, { at: Date.now(), running: false, gate: r.kind === "refused" ? r.gate : null });
       return r;
     },
     (): CombinedRunResult => {
-      setAttempt(userId, { at: Date.now(), running: false, gate: null, failed: true });
+      setAttempt(key, { at: Date.now(), running: false, gate: null });
       return { kind: "failed", code: "provider_error" };
     },
   );
-  o.keepAlive(work);
+  settle(work);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const first = await Promise.race([work, new Promise<"waiting">((resolve) => (timer = setTimeout(() => resolve("waiting"), o.windowMs ?? 2500)))]);
   clearTimeout(timer);
@@ -479,25 +537,27 @@ export async function startCombinedSummary(g: Pick<Guards, "requireRole">, membe
       return { kind: "refused", gate: first.gate };
     case "ready":
       return { kind: "ready" };
+    case "current":
+      return first.failed ? { kind: "failed" } : { kind: "ready" };
     default:
       return { kind: "failed" };
   }
 }
 
 /**
- * The poll: no claim, no model call, no write. Who owns what (reads the person's own roles), whether the AI is set up (names only), and what this process knows of the person's newest start. A person who
+ * The poll (`g` null: no session, the quiet answer): no claim, no model call, no write. Who owns what (reads the person's own roles), whether the AI is set up (names only), and what this process knows of the person's newest start. A person who
  * does not own two or more of the companies gets the quiet answer, with no hint.
  */
-export async function combinedSummaryPoll(g: Pick<Guards, "requireRole">, members: readonly CombinedMember[]): Promise<CombinedPoll> {
+export async function combinedSummaryPoll(g: Pick<Guards, "requireRole"> | null, members: readonly CombinedMember[]): Promise<CombinedPoll> {
+  if (g === null) return QUIET; // no session (or the session could not be read): the action asks with null
   const owned = await ownedNow(g, members);
-  if (owned === null) return QUIET_POLL;
+  if (owned === null) return QUIET;
   const setup = aiSetupFailure();
-  const a = attemptOf(owned.userId, Date.now());
+  const a = attemptOf(owned.key, Date.now());
   return {
     eligible: true,
     running: a?.running === true,
     gate: a?.gate ?? null,
-    failed: a?.failed === true,
     configured: setup === null,
     hint: setup === null ? null : adminHint(setup.code, setup.names),
   };

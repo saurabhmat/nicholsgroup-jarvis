@@ -219,6 +219,20 @@ describe("checkCombined: check 6, tidy then mask", () => {
   });
 });
 
+describe("checkCombined: the length is checked again after the clean-up (T-323 review)", () => {
+  it("a sentence of 399 characters that the masking lengthens past 400 is dropped (the database would refuse the save); a short one next to it is kept", () => {
+    const fee: CombinedCompany = { ...alpha, lines: ["The fee is $5."] };
+    const long = "$5 ".repeat(133).trim(); // 398 characters; each "$5" becomes "[amount]"
+    expect(long.length).toBeLessThanOrEqual(400);
+    const r = run([long, "Payroll runs Friday."], [fee, beta]);
+    expect(okLines(r)).toEqual(["Payroll runs Friday."]);
+    // the same sentence a little shorter still fits after the masking
+    const fits = "$5 ".repeat(40).trim();
+    expect(okLines(run([fits], [fee, beta]))?.[0]).toBe(Array.from({ length: 40 }, () => "[amount]").join(" "));
+    expect(Math.max(...(okLines(run([fits], [fee, beta])) ?? ["x"]).map((l) => l.length))).toBeLessThanOrEqual(400);
+  });
+});
+
 describe("checkCombined: order and result", () => {
   it("applies the checks in order: an ungrounded timestamp is dropped by check 4 before check 6 could rewrite it", () => {
     expect(run(["Call at 2026-12-31T13:42:00Z please."])).toEqual({ status: "failed", code: "lines_ungrounded" });

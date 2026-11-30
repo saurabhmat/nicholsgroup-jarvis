@@ -17,7 +17,6 @@ import { combinedSummaryPoll, startCombinedSummary, type CombinedPoll, type Comb
 
 const NOTHING: CombinedStart = { kind: "nothing" };
 const UNAVAILABLE: CombinedStart = { kind: "unavailable" };
-const QUIET: CombinedPoll = { eligible: false, running: false, gate: null, failed: false, configured: true, hint: null };
 
 /** The session's own group: the guards' lane list, narrowed by the group setting. Null for no group, no session, a session that needs MFA or a person who may not (all the same answer); any other error is thrown. */
 async function sessionGroup() {
@@ -56,8 +55,8 @@ export async function regenerateCombinedSummary(): Promise<CombinedStart> {
 export async function combinedSummaryState(): Promise<CombinedPoll> {
   try {
     const s = await sessionGroup();
-    return s === null ? QUIET : await combinedSummaryPoll(s.g, s.members);
+    return await combinedSummaryPoll(s?.g ?? null, s?.members ?? []); // no group or no session: the run's own quiet answer
   } catch {
-    return QUIET;
+    return combinedSummaryPoll(null, []);
   }
 }

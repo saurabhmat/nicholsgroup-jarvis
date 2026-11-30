@@ -4,7 +4,8 @@
 // `disabled`, so the reason stays reachable). It imports nothing but the action file, React and the router (the guard pins that): `regenerateCombinedSummary` takes no argument, so nothing about a
 // company reaches the server from here.
 // "Try again later" is the one wording for every pause: the daily cap, the 10-minute pause after any attempt and the 30 minutes after ANY combined attempt (including the automatic one) are the
-// database's gates; none is an error and none shows a code. The state read on opening the menu (no claim, no model call) tells it what this server process already knows.
+// database's gates; none is an error and none shows a code. The state read on opening the menu (no claim, no model call) tells it what this server process already knows, in BOTH directions: a pause that
+// has ended enables the item again without a reload, and a new `gate` prop (after router.refresh()) is followed. A start that answers after the menu is gone begins no poll and refreshes nothing.
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { combinedSummaryState, regenerateCombinedSummary } from "@/app/group/combined-summary-actions";
@@ -18,6 +19,12 @@ export function CombinedSummaryMenu({ gate: initialGate }: { /** A pause or the 
   const refreshRef = useRef(router.refresh);
   const [open, setOpen] = useState(false);
   const [later, setLater] = useState(initialGate);
+  const [seenGate, setSeenGate] = useState(initialGate);
+  if (initialGate !== seenGate) {
+    // The server rendered a different answer (after router.refresh()): follow it (state derived from a changed prop, during render).
+    setSeenGate(initialGate);
+    setLater(initialGate);
+  }
   const [updating, setUpdating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -25,16 +32,19 @@ export function CombinedSummaryMenu({ gate: initialGate }: { /** A pause or the 
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const polling = useRef<number | null>(null);
+  const mounted = useRef(false);
 
   useEffect(() => {
     refreshRef.current = router.refresh;
   });
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       if (polling.current !== null) window.clearInterval(polling.current);
-    },
-    [],
-  );
+      polling.current = null;
+    };
+  }, []);
 
   const poll = useCallback(() => {
     if (polling.current !== null) return;
@@ -88,7 +98,7 @@ export function CombinedSummaryMenu({ gate: initialGate }: { /** A pause or the 
     // What this process knows now (a pause, a run that is open); the database still decides when the item is pressed.
     void combinedSummaryState().then(
       (s) => {
-        if (s.gate !== null) setLater(true);
+        setLater(s.gate !== null); // what the server knows NOW, either way
         setBusy(s.running); // a run the page started itself is open: its own line shows it; Regenerate waits
       },
       () => undefined,
@@ -102,9 +112,11 @@ export function CombinedSummaryMenu({ gate: initialGate }: { /** A pause or the 
     try {
       r = await regenerateCombinedSummary();
     } catch {
+      if (!mounted.current) return;
       setMessage("The combined summary could not be started. Try again in a minute.");
       return;
     }
+    if (!mounted.current) return; // the menu is gone: no poll, no refresh
     switch (r.kind) {
       case "started":
       case "running":
