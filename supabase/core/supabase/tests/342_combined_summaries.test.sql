@@ -8,7 +8,7 @@
 -- direct DML refused; the guard trigger for service_role; the claim gates (not in the 6 cap, not in run state, 4 per New York day across midnight,
 -- the pause, the Regenerate interval, one running); purge.
 begin;
-select plan(136);
+select plan(164);
 \ir helpers/lane_rls.psql
 
 create temp table ids (k text primary key, id uuid);
@@ -28,6 +28,11 @@ create function pg_temp.save_sql(p_lane text, p_lanes text, p_sources text, p_co
                 '00000000-0000-4000-8000-0000000c0001', p_lanes, p_sources, p_status, p_content, 'mock');
 $$;
 
+-- The same, with a combo id of the caller's choice.
+create function pg_temp.save_c(p_combo text, p_lane text, p_lanes text, p_sources text) returns text language sql as $$
+  select format('select core.combined_summary_save_own(%L, %L::uuid, %L::text[], %L::uuid[], ''ready'', ''{"lines":["x"]}'', ''mock'')', p_lane, p_combo, p_lanes, p_sources);
+$$;
+
 update core.lanes set enabled = true where code in ('APK', 'NC');
 update core.lane_policies set cross_lane_summary_allowed = 'summary' where lane_id in ('PKG', 'APK', 'NC');
 delete from brief.briefing_runs;
@@ -43,6 +48,7 @@ insert into ids select 'nc', core.briefing_save('NC', pg_temp.uid('owner@example
 insert into ids select 'apk', core.briefing_save('APK', pg_temp.uid('owner@example.test'), 'schedule', 'ready', now() - interval '1 day', now(), '{"lines":["a"]}', '[]', '[]', 'mock');
 insert into ids select 'pkg', core.briefing_save('PKG', pg_temp.uid('owner@example.test'), 'schedule', 'ready', now() - interval '1 day', now(), '{"lines":["a"]}', '[]', '[]', 'mock');
 insert into ids select 'admin_pkg', core.briefing_save('PKG', pg_temp.uid('admin-technical@example.test'), 'schedule', 'ready', now() - interval '1 day', now(), '{"lines":["a"]}', '[]', '[]', 'mock');
+insert into ids select 'failed_nc', core.briefing_save('NC', pg_temp.uid('owner@example.test'), 'schedule', 'failed', now() - interval '1 day', now(), '{}', '[]', '[]', 'mock');
 insert into ids select 'failed_pkg', core.briefing_save('PKG', pg_temp.uid('owner@example.test'), 'schedule', 'failed', now() - interval '1 day', now(), '{}', '[]', '[]', 'mock');
 reset role;
 create function pg_temp.id(p_k text) returns text language sql as $$ select id::text from ids where k = p_k $$;
@@ -119,6 +125,22 @@ select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('n
 select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('nc', 'pkg'), '{"lines":["' || repeat('x', 17000) || '"]}')), '23514: combined_summaries_content_check', 'a content over 16384 bytes is refused');
 select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('nc', 'pkg'), '{"lines":["x"]}', 'partial')), '23514: combined_summaries_status_check', 'a status other than ready or failed is refused');
 reset role;
+-- M2: EVERY source is verified, in the position of its lane (here position 1 is NC's; the PKG copy's own source in position 2 is fine)
+select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('admin_pkg', 'pkg'))), '23514: the source must be the owner''s own non-failed briefing in this lane', 'M2: another person''s briefing in the OTHER lane''s position is refused');
+select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('failed_nc', 'pkg'))), '23514: the source must be the owner''s own non-failed briefing in this lane', 'M2: a failed briefing in the OTHER lane''s position is refused');
+select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', '{' || gen_random_uuid() || ',' || pg_temp.id('pkg') || '}')), '23514: the source must be the owner''s own non-failed briefing in this lane', 'M2: a random uuid in the OTHER lane''s position is refused');
+select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('pkg', 'nc'))), '23514: the source must be the owner''s own non-failed briefing in this lane', 'M2: the right briefings in the wrong positions are refused');
+-- M3: content items are bounded (constraint combined_summaries_content_check)
+select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('nc', 'pkg'), '{"lines":["a","b","c","d","e"]}')), '23514: combined_summaries_content_check', 'M3: five lines are refused');
+select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('nc', 'pkg'), '{"lines":["' || repeat('x', 401) || '"]}')), '23514: combined_summaries_content_check', 'M3: a 401-character line is refused');
+select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('nc', 'pkg'), '{"lines":[5]}')), '23514: combined_summaries_content_check', 'M3: a non-string line is refused');
+select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('nc', 'pkg'), '{"lines":[{"text":"x"}]}')), '23514: combined_summaries_content_check', 'M3: a nested object as a line is refused');
+select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('nc', 'pkg'), '{"lines":[],"notes":["Free text, with spaces"]}')), '23514: combined_summaries_content_check', 'M3: free text in notes is refused');
+select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('nc', 'pkg'), '{"lines":[],"notes":["a","b","c","d","e","f","g","h","i"]}')), '23514: combined_summaries_content_check', 'M3: nine notes are refused');
+select is(pg_temp.refusal_msg(pg_temp.save_sql('PKG', '{NC,PKG}', pg_temp.src('nc', 'pkg'), '{"lines":[],"notes":[null]}')), '23514: combined_summaries_content_check', 'M3: a null note is refused');
+select ok(brief.combined_content_ok(('{"lines":["' || repeat('x', 400) || '","b","c","d"],"notes":["a","b","c","d","e","f","g","h"]}')::jsonb), 'M3: boundary: four 400-character lines and eight notes are accepted');
+select ok(brief.combined_content_ok('{"lines":[],"notes":["lines_ungrounded"]}'::jsonb) and brief.combined_content_ok('{}'::jsonb) and brief.combined_content_ok('{"lines":["x"]}'::jsonb) and brief.combined_content_ok(('{"notes":["' || repeat('a', 64) || '"]}')::jsonb), 'M3: a failed run''s content, an empty object, lines only and a 64-character code are accepted');
+select ok(not brief.combined_content_ok(('{"notes":["' || repeat('a', 65) || '"]}')::jsonb) and not brief.combined_content_ok('[]'::jsonb) and not brief.combined_content_ok('{"lines":"x"}'::jsonb) and not brief.combined_content_ok('{"notes":["Upper"]}'::jsonb) and not brief.combined_content_ok('null'::jsonb), 'M3: a 65-character code, a non-object, a string for lines and an uppercase code are refused');
 select is((select count(*)::int from brief.combined_summaries), 0, 'none of the refused saves stored anything');
 
 -- policy none or status in the row's lane (the owner role and the claim are fine)
@@ -195,6 +217,19 @@ reset role;
 select is((select failures from loop_result), '', '40 consecutive saves never trip the expiry check (the save has one clock read)');
 select is((select count(*)::int from brief.combined_summaries where lane_id = 'PKG'), 41, 'and all 40 were stored');
 delete from brief.combined_summaries where lane_id = 'PKG' and combo_id <> '00000000-0000-4000-8000-0000000c0001';
+-- L6: the save needs a FRESH claim (started within 10 minutes)
+delete from brief.briefing_runs;
+insert into brief.briefing_runs (lane_id, owner_user_id, kind, started_at) values ('PKG', pg_temp.uid('owner@example.test'), 'combined', now() - interval '11 minutes');
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is(pg_temp.refusal_msg(pg_temp.save_c('00000000-0000-4000-8000-0000000c0020', 'PKG', '{NC,PKG}', pg_temp.src('nc', 'pkg'))), 'P0001: no_open_claim', 'L6: a running claim 11 minutes old is not a claim: no_open_claim');
+reset role;
+update brief.briefing_runs set started_at = now() - interval '9 minutes';
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is(pg_temp.refusal_msg(pg_temp.save_c('00000000-0000-4000-8000-0000000c0020', 'PKG', '{NC,PKG}', pg_temp.src('nc', 'pkg'))), 'ok', 'L6: a running claim 9 minutes old saves');
+reset role;
+delete from brief.combined_summaries where lane_id = 'PKG' and combo_id <> '00000000-0000-4000-8000-0000000c0001';
 
 select is((select string_agg(lane_id, ',' order by lane_id) from brief.combined_summaries), 'NC,PKG', 'each copy has its own lane id');
 
@@ -251,6 +286,7 @@ select is((select count(*)::int from brief.combined_summaries), 0, 'CROSS-LANE: 
 reset role;
 update core.lanes set enabled = true where code = 'NC';
 -- case 4: rows that were never the reader's lanes (inserted with the guard trigger off, as a hostile or buggy writer might): the admin belongs to PKG and APK, not NC
+update core.memberships set role = 'owner' where user_id = pg_temp.uid('admin-technical@example.test') and lane_id in ('PKG', 'APK');
 set local session_replication_role = replica;
 insert into brief.combined_summaries (combo_id, lane_id, owner_user_id, lanes, source_briefing_ids, status, content, expires_at) values
   ('00000000-0000-4000-8000-0000000c0010', 'PKG', pg_temp.uid('admin-technical@example.test'), '{APK,PKG}', array[gen_random_uuid(), gen_random_uuid()], 'ready', '{"lines":["control"]}', now() + interval '1 hour'),
@@ -262,7 +298,44 @@ select is((select string_agg(combo_id::text, ',') from brief.combined_summaries)
 select is((select count(*)::int from brief.combined_summaries where combo_id = '00000000-0000-4000-8000-0000000c0011'), 0, 'CROSS-LANE: the row listing a lane the reader never belonged to is not selectable, and not counted');
 reset role;
 delete from brief.combined_summaries where owner_user_id = pg_temp.uid('admin-technical@example.test');
+update core.memberships set role = 'admin_technical' where user_id = pg_temp.uid('admin-technical@example.test') and lane_id in ('PKG', 'APK');
 
+-- M1: the read re-checks, for every listed lane, the owner role and the policy summary NOW (own_mail alone is held by viewers and admins too)
+update core.memberships set role = 'viewer' where user_id = pg_temp.uid('owner@example.test') and lane_id = 'NC';
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is((select count(*)::int from brief.combined_summaries), 0, 'M1: demoted to viewer in one listed lane (still own_mail there): no row from the table');
+select is((select count(*)::int from core.combined_summary_latest('PKG')) + (select count(*)::int from core.combined_summary_latest('NC')), 0, 'M1: demoted to viewer in one listed lane: nothing from core.combined_summary_latest');
+reset role;
+update core.memberships set role = 'owner' where user_id = pg_temp.uid('owner@example.test') and lane_id = 'NC';
+update core.lane_policies set cross_lane_summary_allowed = 'none' where lane_id = 'NC';
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is((select count(*)::int from brief.combined_summaries) + (select count(*)::int from core.combined_summary_latest('PKG')), 0, 'M1: a listed lane''s policy set to none: nothing is readable');
+reset role;
+update core.lane_policies set cross_lane_summary_allowed = 'status' where lane_id = 'NC';
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is((select count(*)::int from brief.combined_summaries) + (select count(*)::int from core.combined_summary_latest('PKG')), 0, 'M1: a listed lane''s policy set to status: nothing is readable');
+reset role;
+update core.lane_policies set cross_lane_summary_allowed = 'none' where lane_id = 'PKG';
+update core.lane_policies set cross_lane_summary_allowed = 'summary' where lane_id = 'NC';
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is((select count(*)::int from brief.combined_summaries), 0, 'M1: the policy of the other listed lane (PKG) set to none: nothing is readable');
+reset role;
+update core.lane_policies set cross_lane_summary_allowed = 'summary' where lane_id = 'PKG';
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is((select count(*)::int from brief.combined_summaries) || '/' || (select count(*)::int from core.combined_summary_latest('PKG')), '2/1', 'M1: positive control: with the role and both policies back, both copies and latest are readable again');
+reset role;
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role anon;
+select is(pg_temp.refusal($$select core.combined_lanes_readable('{NC,PKG}')$$), '42501', 'M1: anon cannot call the policy helper');
+reset role;
+select ok(has_function_privilege('authenticated', 'core.combined_lanes_readable(text[])', 'execute') and not has_function_privilege('anon', 'core.combined_lanes_readable(text[])', 'execute')
+          and not has_function_privilege('service_role', 'core.combined_lanes_readable(text[])', 'execute')
+          and (select prosecdef and proconfig = array['search_path=""'] from pg_proc where oid = 'core.combined_lanes_readable(text[])'::regprocedure), 'M1: the helper is a definer with an empty search_path, for authenticated only');
 -- expired
 update brief.combined_summaries set prepared_at = now() - interval '25 hours', expires_at = now() - interval '1 hour';
 select pg_temp.claims('owner@example.test', 'aal2');
@@ -339,13 +412,19 @@ select is((select core.briefing_claim_regenerate('PKG') ->> 'gate'), 'cap_reache
 select is((select core.briefing_claim_combined('PKG') ->> 'gate'), null, 'six summary claims today: a combined claim is still granted (own cap)');
 reset role;
 
--- 4 per owner and lane per New York day, lost ones count
+-- 4 per owner and lane per New York day, lost ones count. Boundary: three claims today (one lost), all old enough for the pause and the Regenerate interval:
+-- the 4th is GRANTED, the 5th (with the 4th done and old) is refused. A cap of 3 or 5 fails one of these two.
 delete from brief.briefing_runs;
 insert into brief.briefing_runs (lane_id, owner_user_id, kind, status, finished_at, started_at)
-select 'PKG', pg_temp.uid('owner@example.test'), 'combined', case when n = 1 then 'lost' else 'done' end, now() - interval '3 hours', now() - interval '3 hours' - n * interval '1 minute' from generate_series(1, 4) n;
+select 'PKG', pg_temp.uid('owner@example.test'), 'combined', case when n = 1 then 'lost' else 'done' end, now() - interval '2 hours', now() - interval '3 hours' - n * interval '1 minute' from generate_series(1, 3) n;
 select pg_temp.claims('owner@example.test', 'aal2');
 set local role authenticated;
-select is((select core.briefing_claim_combined('PKG') ->> 'gate'), 'cap_reached', 'four combined claims today (one of them lost): the fifth is refused');
+select is((select core.briefing_claim_combined('PKG', true) ->> 'gate'), null, 'three combined claims today (one lost), all older than 30 minutes: the 4th (a Regenerate) is GRANTED');
+reset role;
+update brief.briefing_runs set status = 'done', finished_at = now() - interval '2 hours', started_at = now() - interval '3 hours' where status = 'running';
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is((select core.briefing_claim_combined('PKG') ->> 'gate'), 'cap_reached', 'four combined claims today, none recent: the 5th is refused with cap_reached');
 select is((select core.briefing_claim_combined('NC') ->> 'gate'), null, 'the cap is per lane: NC is unaffected');
 reset role;
 -- across midnight Eastern: four claims whose New York day is yesterday do not count today, even if made minutes ago
@@ -372,7 +451,7 @@ select is((select string_agg((t at time zone 'America/New_York')::date::text, ',
   timestamptz '2026-11-02 03:59:00+00', timestamptz '2026-11-02 05:01:00+00']) with ordinality as x (t, n)),
   '2026-11-29,2026-11-30,2026-03-08,2026-03-09,2026-11-01,2026-11-02', 'the New York day of an instant is right either side of midnight, across both clock changes');
 insert into brief.briefing_runs (lane_id, owner_user_id, kind) values ('NC', pg_temp.uid('owner@example.test'), 'combined');
-select is((select day from brief.briefing_runs where lane_id = 'NC' and kind = 'combined'), (now() at time zone 'America/New_York')::date, 'the day column defaults to the New York date');
+select ok((select day in ((started_at at time zone 'America/New_York')::date, ((started_at + interval '1 second') at time zone 'America/New_York')::date) from brief.briefing_runs where lane_id = 'NC' and kind = 'combined'), 'the day column defaults to the New York date of the claim''s own start time (read from the row, not from now(): cannot flip at midnight)');
 
 -- the 10-minute pause, the one-running gate and the Regenerate interval
 delete from brief.briefing_runs;
@@ -435,19 +514,36 @@ select pg_temp.claims('owner@example.test', 'aal2');
 set local role authenticated;
 select is(pg_temp.refusal($$select core.briefing_claim_combined('ZZ')$$), '42501', 'a lane the caller does not belong to: no claim');
 select is(pg_temp.refusal($$select core.briefing_claim_combined('PKG', null)$$), '42501', 'a null Regenerate flag is refused');
--- release: own claim only
-select is((select core.briefing_claim_combined('PKG') ->> 'gate'), null, 'a claim for the release test');
-create temp table rel (id uuid);
+-- release: the owner's own open combined claim only
+reset role;
+delete from brief.briefing_runs;
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is((select core.briefing_claim_combined('PKG') ->> 'gate'), null, 'a fresh claim for the release tests');
+reset role;
+create temp table rel (id uuid, auto_id uuid);
 grant all on rel to public;
-insert into rel select id from brief.briefing_runs where kind = 'combined' and status = 'running' and lane_id = 'PKG';
+insert into brief.briefing_runs (lane_id, owner_user_id, kind) values ('PKG', pg_temp.uid('owner@example.test'), 'auto');
+insert into rel select (select id from brief.briefing_runs where kind = 'combined' and status = 'running'), (select id from brief.briefing_runs where kind = 'auto' and status = 'running');
+select pg_temp.claims('admin-technical@example.test', 'aal2');
+set local role authenticated;
+select is((select core.briefing_claim_combined_release('PKG', (select id from rel))), false, 'another user (admin_technical, who holds own_mail) releasing the owner''s running claim gets false');
+reset role;
+select is((select status from brief.briefing_runs where id = (select id from rel)), 'running', '... and the owner''s claim is still running');
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is((select core.briefing_claim_combined_release('PKG', (select auth_id from (select auto_id as auth_id from rel) x))), false, 'the owner releasing their own claim of ANOTHER kind (auto) through the combined release gets false');
+reset role;
+select is((select status from brief.briefing_runs where id = (select auto_id from rel)), 'running', '... and the auto claim is unchanged');
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
 select is((select core.briefing_claim_combined_release('PKG', (select id from rel))), true, 'the owner releases their own open combined claim');
 reset role;
 select is((select status from brief.briefing_runs where id = (select id from rel)), 'lost', 'closed as lost (it still counts toward the 4 a day)');
-select pg_temp.claims('admin-technical@example.test', 'aal2');
+select pg_temp.claims('owner@example.test', 'aal2');
 set local role authenticated;
-select is(pg_temp.refusal_msg(format($$select core.briefing_claim_combined_release('PKG', %L)$$, (select id from rel))), 'ok', 'another user''s release call is answered without error ...');
+select is((select core.briefing_claim_combined_release('PKG', (select id from rel))), false, 'a second release of the same claim gets false');
 reset role;
-select is((select status from brief.briefing_runs where id = (select id from rel)), 'lost', '... and changes nothing (the row was already closed; the update only matches the caller''s own running claim)');
 
 -- ---------------------------------------------------------------- purge
 delete from brief.briefing_runs;

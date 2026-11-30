@@ -751,6 +751,9 @@ isOneToOne: false
               "all_day": boolean,"calendar_id": string,"connection_id": string,"connection_ids": (string)[],"end_at": string,"end_date": string,"event_id": string,"location": string,"online_meeting_url": string,"organizer_email": string,"organizer_name": string,"provider": string,"source_url": string,"start_at": string,"start_date": string,"status": string,"timezone": string,"title": string
             }[]
                            },
+"combined_lanes_readable":
+{ Args: { "p_lanes": (string)[] }; Returns: boolean
+                           },
 "combined_summaries_purge":
 { Args: { "p_lane": string }; Returns: number
                            },

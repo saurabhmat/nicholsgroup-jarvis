@@ -112,7 +112,7 @@ begin
     when 'brain.import_candidates' then format('lane_id = any (pg_temp.lanes_with(%1$s, ''brain'')) and user_id = %1$s and created_at > now() - interval ''24 hours''', u)
     when 'brief.briefings' then format('lane_id = any (pg_temp.lanes_with(%1$s, ''own_mail'')) and owner_user_id = %1$s', u)
     when 'brief.briefing_runs' then format('lane_id = any (pg_temp.lanes_with(%1$s, ''own_mail'')) and owner_user_id = %1$s', u)
-    when 'brief.combined_summaries' then format('lane_id = any (pg_temp.lanes_with(%1$s, ''own_mail'')) and lanes <@ pg_temp.lanes_with(%1$s, ''own_mail'') and owner_user_id = %1$s and expires_at > now()', u)
+    when 'brief.combined_summaries' then format('lane_id = any (pg_temp.lanes_with(%1$s, ''own_mail'')) and lanes <@ pg_temp.lanes_with(%1$s, ''own_mail'') and owner_user_id = %1$s and expires_at > now() and not exists (select 1 from unnest(lanes) as ul (c) where not exists (select 1 from core.memberships mm where mm.user_id = %1$s and mm.lane_id = ul.c and mm.role = ''owner'') or not exists (select 1 from core.lane_policies pp where pp.lane_id = ul.c and pp.cross_lane_summary_allowed = ''summary''))', u)
     when 'core.lane_config_current' then format('lane_id = any (pg_temp.lanes_with(%s, ''config''))', u)
     else format('lane_id = any (pg_temp.lanes_with(%s, %L))', u, v)
   end;
