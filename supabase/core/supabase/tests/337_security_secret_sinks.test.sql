@@ -26,6 +26,7 @@ insert into reviewed_unguarded values
   ('fin.normalize_runs.counts', 'counters'),
   ('fin.normalize_runs.reallocations', 'amounts and account ids'),
   ('brief.briefings.content', 'AI briefing output built from metadata (no bodies); governed by lane policy retention (rule 6 catalog, test 339)'),
+  ('brief.combined_summaries.content', 'the sentences of a combined paragraph written from saved summaries; keys limited to lines and notes, 16384 bytes, 24 hours (T-320; rule 6 catalog, test 339)'),
   ('brief.briefings.coverage', 'counters and source states'),
   ('brief.briefings.source_refs', 'ids and labels'),
   ('act.proposed_actions.payload', 'the exact approved content (hashed); typed per action type and purged after use (rule 6 catalog, test 339)'),

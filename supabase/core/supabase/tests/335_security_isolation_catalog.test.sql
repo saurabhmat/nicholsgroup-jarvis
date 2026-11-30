@@ -42,7 +42,7 @@ select is((select def from role_check) ~ '^CHECK \(\(role = ANY \(ARRAY\[''owner
 create temp table pin (name text primary key, view text not null) on commit drop;
 insert into pin values
   ('audit.events','audit'), ('brain.document_versions','brain'), ('brain.documents','brain'), ('brain.employees','brain'), ('brain.import_candidates','brain'),
-  ('brain.imports','brain'), ('brain.section_completions','brain'), ('brain.skills','brain'), ('brief.briefing_runs','own_mail'), ('brief.briefings','own_mail'),
+  ('brain.imports','brain'), ('brain.section_completions','brain'), ('brain.skills','brain'), ('brief.briefing_runs','own_mail'), ('brief.briefings','own_mail'), ('brief.combined_summaries','own_mail'),
   ('brief.news_digests','briefing'), ('cal.event_index','own_mail'), ('comms.message_index','own_mail'), ('core.connections','connections'),
   ('core.connector_api_errors','health'), ('core.job_failures','health'), ('core.lane_config','config'), ('core.lane_policies','lane_policies'),
   ('core.lanes','lanes'), ('core.memberships','memberships'), ('core.push_subscriptions','health'), ('core.sync_cursors','health'),
@@ -67,8 +67,8 @@ select is((select coalesce(array_agg(name order by name), '{}') from subject whe
 select is((select coalesce(array_agg(name order by name), '{}') from ((select name from pin) union all (select name from private_ok)) x where name not in (select name from subject))
           || (select coalesce(array_agg(name order by name), '{}') from private_ok where name in (select name from subject where readable)), '{}'::text[],
   'no stale pin or private entry, and no private entry became readable');
-select is((select count(*) filter (where readable) || '+' || count(*) filter (where not readable) || '=' || count(*) from subject), '40+7=47',
-  'catalog count: 40 readable (39 tables and the view) + 7 private = 47 relations in the app schemas (a change must be classified on purpose)');
+select is((select count(*) filter (where readable) || '+' || count(*) filter (where not readable) || '=' || count(*) from subject), '41+7=48',
+  'catalog count: 41 readable (40 tables and the view) + 7 private = 48 relations in the app schemas (a change must be classified on purpose)');
 
 -- ---------------------------------------------------------------- the oracle
 create function pg_temp.lanes_with(p_uid uuid, p_view text) returns text[] language sql as $$
@@ -112,6 +112,7 @@ begin
     when 'brain.import_candidates' then format('lane_id = any (pg_temp.lanes_with(%1$s, ''brain'')) and user_id = %1$s and created_at > now() - interval ''24 hours''', u)
     when 'brief.briefings' then format('lane_id = any (pg_temp.lanes_with(%1$s, ''own_mail'')) and owner_user_id = %1$s', u)
     when 'brief.briefing_runs' then format('lane_id = any (pg_temp.lanes_with(%1$s, ''own_mail'')) and owner_user_id = %1$s', u)
+    when 'brief.combined_summaries' then format('lane_id = any (pg_temp.lanes_with(%1$s, ''own_mail'')) and lanes <@ pg_temp.lanes_with(%1$s, ''own_mail'') and owner_user_id = %1$s and expires_at > now()', u)
     when 'core.lane_config_current' then format('lane_id = any (pg_temp.lanes_with(%s, ''config''))', u)
     else format('lane_id = any (pg_temp.lanes_with(%s, %L))', u, v)
   end;

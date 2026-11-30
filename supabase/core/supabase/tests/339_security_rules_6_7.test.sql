@@ -16,6 +16,7 @@ insert into body_policy values
   ('brain.skills.body_md', 'owner-authored skills text'),
   ('brain.employees.instructions_md', 'owner-authored instructions'),
   ('brief.briefings.content', 'AI briefing built from metadata only (no bodies); purged by the retention job (30 days at most)'),
+  ('brief.combined_summaries.content', 'a model-written paragraph built only from saved summaries (no mail or calendar text, no replies; keys lines and notes, 16384 bytes); expires after 24 hours and is purged per lane (T-320)'),
   ('act.proposed_actions.payload', 'the composed outbound text (email bodyText, Teams text): stored only if lane policy store_outbound_drafts, hashed, purged at every terminal state (payload_purged_at)'),
   ('raw.source_records.payload', 'provider records, service role only, body fields purged by the retention job (policy class)'),
   ('fin.report_cache.payload', 'QuickBooks report figures (no free text with digits runs: fin.report_cache_guard)'),
