@@ -39,11 +39,20 @@ export const PAGE_PROP_ALLOW: Readonly<Record<string, readonly string[]>> = { "a
  * and the connect state `lib/teams-connection.ts`). By file, with the exact specifiers: a group file itself still imports no connector (BANNED), and any other reached file that imports one is
  * reported. Adding a file or a specifier here is a decision, not an edit.
  */
-export const CONNECTOR_REACH_ALLOW: Readonly<Record<string, readonly string[]>> = {
-  "lib/teams-chats.ts": ["@nichols/connectors/teams-reader", "@nichols/connectors/teams-pure"],
-  "lib/teams-connection.ts": ["@nichols/connectors/oauth", "@nichols/connectors/teams-settings"],
-  "lib/google-connection.ts": ["@nichols/connectors/oauth", "@nichols/connectors/mail-policy"],
+export const CONNECTOR_REACH_ALLOW: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  "lib/teams-chats.ts": {
+    "@nichols/connectors/teams-reader": ["listChats", "listMessages", "openChat"],
+    "@nichols/connectors/teams-pure": ["callBlockReason", "chatIsUnread", "openChatUrl"],
+  },
+  "lib/teams-connection.ts": { "@nichols/connectors/oauth": ["MAIL_CONNECT_ROLES"], "@nichols/connectors/teams-settings": ["teamsSettingsOf"] },
+  "lib/google-connection.ts": { "@nichols/connectors/oauth": ["CONNECT_ROLES", "MAIL_CONNECT_ROLES"], "@nichols/connectors/mail-policy": ["mailAccountAllowed"] },
 };
+/**
+ * Database writes that live in a file the group legitimately reaches (T-315: `lib/teams-chats.ts` reads the Teams read markers from `lib/teams-reads.ts`, which also exports `markRead`, a write).
+ * By resolved file, with the names no reached file may import from it (a namespace, default or re-export import counts as importing them). The file is not moved: the company Messages page and
+ * its route keep their imports unchanged, and the reach rule reports the name instead.
+ */
+export const WRITE_NAME_DENY: Readonly<Record<string, readonly string[]>> = { "lib/teams-reads.ts": ["markRead"] };
 /**
  * Files that may open a company (`requireLane`, `requireRole`, `getLaneClient`, `getLaneJobClient`). Exactly one: the fan-out file, which has the fake-loader test (lib/group-home.test.ts) that
  * proves each loader is called once per member with exactly the members' lane ids (spec 13.3), never "group", an array or undefined. Adding a file here is a decision, not an edit.
@@ -170,7 +179,7 @@ const strLike = (n: ts.Node | undefined): string | null => (n && (ts.isStringLit
 const isConcat = (n: ts.Node): boolean => ts.isTemplateExpression(n) || (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken && (strLike(n.left) !== null || strLike(n.right) !== null || ts.isTemplateExpression(n.left) || ts.isTemplateExpression(n.right) || isConcat(n.left) || isConcat(n.right)));
 
 /** A literal import specifier with whether the import is type-only and the value names it brings (default = "default", namespace = "*"). */
-type ImportInfo = { spec: string; typeOnly: boolean; names: string[] };
+type ImportInfo = { spec: string; typeOnly: boolean; names: string[]; /** True for `export ... from "x"` (a re-export). */ reexport?: true };
 /** Every import, re-export, dynamic import and require in a parsed file. A computed dynamic import or require is reported separately. */
 export function importsOf(sf: ts.SourceFile): { imports: ImportInfo[]; computed: string[] } {
   const imports: ImportInfo[] = [];
@@ -187,7 +196,7 @@ export function importsOf(sf: ts.SourceFile): { imports: ImportInfo[]; computed:
       imports.push({ spec: n.moduleSpecifier.text, typeOnly: c?.isTypeOnly === true || (c?.namedBindings !== undefined && ts.isNamedImports(c.namedBindings) && c.namedBindings.elements.length > 0 && c.namedBindings.elements.every((e) => e.isTypeOnly) && !c.name), names });
     } else if (ts.isExportDeclaration(n) && n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier)) {
       const names = n.exportClause && ts.isNamedExports(n.exportClause) ? n.exportClause.elements.filter((e) => !e.isTypeOnly).map((e) => (e.propertyName ?? e.name).text) : ["*"];
-      imports.push({ spec: n.moduleSpecifier.text, typeOnly: n.isTypeOnly, names });
+      imports.push({ spec: n.moduleSpecifier.text, typeOnly: n.isTypeOnly, names, reexport: true });
     } else if (ts.isCallExpression(n) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(n.expression) && n.expression.text === "require"))) {
       const lit = strLike(n.arguments[0]);
       if (lit === null) computed.push(n.expression.kind === ts.SyntaxKind.ImportKeyword ? "import() with a computed argument" : "require() with a computed argument");
@@ -270,8 +279,16 @@ export function reachableForbidden(start: string, source: string, read: (path: s
       if (!f || seen.has(f.path)) continue;
       seen.add(f.path);
       const chain = [...cur.chain, f.path];
+      // A write that lives in a reached file (the Teams read markers' `markRead`): importing it by name, as a namespace or as a re-export is reported.
+      for (const n of WRITE_NAME_DENY[f.path] ?? []) if (imp.names.some((x) => x === n || x === "*" || x === "default")) out.push(`${chain.join(" > ")} > ${n}`);
       // A reached file that imports an AI or connector module: a group page may never lead to a model call or an external API (rule 4, 9).
-      for (const inner of factsOf(f.path, f.text).imports) if (!inner.typeOnly && AI_OR_CONNECTOR_IMPORT.test(inner.spec) && !(CONNECTOR_REACH_ALLOW[f.path] ?? []).includes(inner.spec)) out.push(`${chain.join(" > ")} > ${inner.spec}`);
+      for (const inner of factsOf(f.path, f.text).imports) {
+        if (inner.typeOnly || !AI_OR_CONNECTOR_IMPORT.test(inner.spec)) continue;
+        const names = CONNECTOR_REACH_ALLOW[f.path]?.[inner.spec];
+        if (names === undefined) out.push(`${chain.join(" > ")} > ${inner.spec}`);
+        else if (inner.reexport === true) out.push(`${chain.join(" > ")} > ${inner.spec} (re-export)`);
+        else for (const n of inner.names) if (!names.includes(n)) out.push(`${chain.join(" > ")} > ${inner.spec} (${n === "*" ? "namespace import" : n})`);
+      }
       if (WRITE_MODULE_DENY.test(f.path)) out.push(chain.join(" > "));
       else if (factsOf(f.path, f.text).useServer && !SERVER_ACTION_REACH_ALLOW.includes(f.path)) out.push(chain.join(" > "));
       else queue.push({ path: f.path, text: f.text, chain });
@@ -730,13 +747,30 @@ describe("the scanner catches each known evasion", () => {
     const files: Record<string, string> = {
       "lib/teams-chats.ts": 'import { listChats } from "@nichols/connectors/teams-reader";\nexport const a = listChats;',
       "lib/other.ts": 'import { listChats } from "@nichols/connectors/teams-reader";\nexport const b = listChats;',
-      "lib/teams-connection.ts": 'import { x } from "@nichols/connectors/oauth";\nimport { w } from "@nichols/connectors/teams-send";\nexport const c = [x, w];',
+      "lib/teams-connection.ts": 'import { MAIL_CONNECT_ROLES as x } from "@nichols/connectors/oauth";\nimport { w } from "@nichols/connectors/teams-send";\nexport const c = [x, w];',
     };
     const read = (p: string) => files[p] ?? null;
     const run = (src: string) => reachableForbidden("components/group-x.tsx", src, read);
     expect(run('import { a } from "@/lib/teams-chats";')).toEqual([]);
     expect(run('import { b } from "@/lib/other";')).toEqual(["components/group-x.tsx > lib/other.ts > @nichols/connectors/teams-reader"]);
     expect(run('import { c } from "@/lib/teams-connection";')).toEqual(["components/group-x.tsx > lib/teams-connection.ts > @nichols/connectors/teams-send"]);
+  });
+
+  it("F1: an allowed file importing a name it does not import today from an allowed specifier, a namespace or a re-export, or any file reaching markRead, is reported with its own message", () => {
+    const one = (path: string, src: string) => reachableForbidden("components/group-x.tsx", 'import { z } from "@/' + path.replace(/\.ts$/, "") + '";', (p) => (p === path ? src : null));
+    expect(one("lib/teams-connection.ts", 'import { teamsSettingsOf, disconnectTeams } from "@nichols/connectors/teams-settings";\nexport const a = [teamsSettingsOf, disconnectTeams];')).toEqual(["components/group-x.tsx > lib/teams-connection.ts > @nichols/connectors/teams-settings (disconnectTeams)"]);
+    expect(one("lib/google-connection.ts", 'import { CONNECT_ROLES, oauthFlow } from "@nichols/connectors/oauth";\nexport const a = [CONNECT_ROLES, oauthFlow];')).toEqual(["components/group-x.tsx > lib/google-connection.ts > @nichols/connectors/oauth (oauthFlow)"]);
+    expect(one("lib/google-connection.ts", 'import { createConnectHandlers } from "@nichols/connectors/oauth";\nexport const a = createConnectHandlers;')).toEqual(["components/group-x.tsx > lib/google-connection.ts > @nichols/connectors/oauth (createConnectHandlers)"]);
+    expect(one("lib/teams-chats.ts", 'import * as reader from "@nichols/connectors/teams-reader";\nexport const a = reader;')).toEqual(["components/group-x.tsx > lib/teams-chats.ts > @nichols/connectors/teams-reader (namespace import)"]);
+    expect(one("lib/teams-chats.ts", 'export { listChats } from "@nichols/connectors/teams-reader";')).toEqual(["components/group-x.tsx > lib/teams-chats.ts > @nichols/connectors/teams-reader (re-export)"]);
+    expect(one("lib/teams-chats.ts", 'import { listChats, openChat } from "@nichols/connectors/teams-reader";\nexport const a = [listChats, openChat];')).toEqual([]); // names it imports today (and a subset) stay fine
+    // markRead (a database write in a file the group reaches) imported by a name, a namespace or a re-export; reading the markers stays fine
+    const reads = { "lib/teams-reads.ts": "export const readMarkersMany = 1;\nexport const markRead = 2;" };
+    const reach = (src: string) => reachableForbidden("app/group/messages/page.tsx", src, (p) => reads[p as keyof typeof reads] ?? null);
+    expect(reach('import { markRead } from "@/lib/teams-reads";')).toEqual(["app/group/messages/page.tsx > lib/teams-reads.ts > markRead"]);
+    expect(reach('import * as r from "@/lib/teams-reads";')).toEqual(["app/group/messages/page.tsx > lib/teams-reads.ts > markRead"]);
+    expect(reach('export { markRead } from "@/lib/teams-reads";')).toEqual(["app/group/messages/page.tsx > lib/teams-reads.ts > markRead"]);
+    expect(reach('import { readMarkersMany } from "@/lib/teams-reads";')).toEqual([]);
   });
 
   it("the allow-list of imports: a new value import in each kind of file fails until it is added to IMPORT_ALLOW; types are free; other group files are free", () => {
@@ -834,10 +868,14 @@ describe("the scanner catches each known evasion", () => {
     expect(PAGE_PROP_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"] });
     // T-315: the connector entry points that files REACHED from the group may import (the company Messages loaders), by file and specifier.
     expect(CONNECTOR_REACH_ALLOW).toEqual({
-      "lib/teams-chats.ts": ["@nichols/connectors/teams-reader", "@nichols/connectors/teams-pure"],
-      "lib/teams-connection.ts": ["@nichols/connectors/oauth", "@nichols/connectors/teams-settings"],
-      "lib/google-connection.ts": ["@nichols/connectors/oauth", "@nichols/connectors/mail-policy"],
+      "lib/teams-chats.ts": {
+        "@nichols/connectors/teams-reader": ["listChats", "listMessages", "openChat"],
+        "@nichols/connectors/teams-pure": ["callBlockReason", "chatIsUnread", "openChatUrl"],
+      },
+      "lib/teams-connection.ts": { "@nichols/connectors/oauth": ["MAIL_CONNECT_ROLES"], "@nichols/connectors/teams-settings": ["teamsSettingsOf"] },
+      "lib/google-connection.ts": { "@nichols/connectors/oauth": ["CONNECT_ROLES", "MAIL_CONNECT_ROLES"], "@nichols/connectors/mail-policy": ["mailAccountAllowed"] },
     });
+    expect(WRITE_NAME_DENY).toEqual({ "lib/teams-reads.ts": ["markRead"] });
     expect(FETCH_ALLOW).toEqual([]);
     expect(COMPANY_OPENER_ALLOW).toEqual(["lib/group-home.ts"]);
   });
