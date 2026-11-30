@@ -11,7 +11,9 @@ vi.mock("next/navigation", () => ({ redirect: (to: string) => { throw new Error(
 vi.mock("next/server", () => ({ connection: async () => undefined }));
 vi.mock("./group-setting", () => ({ readGroupSetting: () => ({ name: "Sample Group", lanes: ["AA", "BB"] }) }));
 vi.mock("./guards", () => ({ guards: async () => ({ ...((await live.deps.guards?.()) as object), listLanes: async () => live.lanes, requireSession: async () => ({ userId: "u1" }) }) }));
-vi.mock("./lane-modules", () => ({ laneGate: (...a: unknown[]) => live.deps.laneGate?.(...a) }));
+vi.mock("./lane-modules", () => ({ laneGate: (...a: unknown[]) => live.deps.laneGate?.(...a), emailWriteAllowed: (...a: unknown[]) => live.deps.emailWriteAllowed?.(...a) }));
+vi.mock("./reply-microsoft-rows", () => ({ replyableMicrosoftConnections: (_deps: unknown, ...a: unknown[]) => live.deps.microsoftReplyable?.(...a) }));
+vi.mock("@nichols/approvals/wire", () => ({ approvalsDeps: { marker: "approvals-deps" } }));
 vi.mock("./first-name", () => ({ firstNameFor: (...a: unknown[]) => live.deps.firstNameFor?.(...a) }));
 vi.mock("./approvals-count", () => ({ waitingCount: (...a: unknown[]) => live.deps.waitingCount?.(...a) }));
 vi.mock("./home-finance", async (importActual) => ({ ...(await importActual<typeof import("./home-finance")>()), homeFinanceFor: (...a: unknown[]) => live.deps.homeFinanceFor?.(...a), hasFinanceView: (...a: unknown[]) => live.deps.hasFinanceView?.(...a) }));
@@ -146,6 +148,8 @@ function fakeDeps(over: Partial<GroupDeps> = {}) {
     waitingCount: [] as unknown[][],
     homeFinanceFor: [] as unknown[][],
     hasFinanceView: [] as unknown[][],
+    emailWriteAllowed: [] as unknown[][],
+    microsoftReplyable: [] as unknown[][],
   };
   const client = (laneId: string) => ({ marker: `client:${laneId}` });
   const g = {
@@ -168,6 +172,8 @@ function fakeDeps(over: Partial<GroupDeps> = {}) {
     waitingCount: async (...a: unknown[]) => (calls.waitingCount.push(a), a[1] === "AA" ? 2 : 0),
     homeFinanceFor: async (...a: unknown[]) => (calls.homeFinanceFor.push(a), { state: "not_connected", lastSyncAt: null }),
     hasFinanceView: async (...a: unknown[]) => (calls.hasFinanceView.push(a), a[1] === "AA"),
+    emailWriteAllowed: async (...a: unknown[]) => (calls.emailWriteAllowed.push(a), true),
+    microsoftReplyable: async (...a: unknown[]) => (calls.microsoftReplyable.push(a), new Set<string>()),
     ...over,
   } as unknown as GroupDeps;
   return { deps, calls };
@@ -182,7 +188,7 @@ describe("readBriefingsWith: briefingFor and latestBriefing, once per member, wi
     const out = await settled(readBriefingsWith(group, NOW, deps));
     expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "ok"], ["BB", "ok"]]);
     for (const [name, list] of Object.entries(calls)) {
-      if (["firstNameFor", "waitingCount", "homeFinanceFor", "hasFinanceView"].includes(name)) continue;
+      if (["firstNameFor", "waitingCount", "homeFinanceFor", "hasFinanceView", "emailWriteAllowed", "microsoftReplyable"].includes(name)) continue;
       const laneArgs = lanesOf(list, name === "briefingFor" || name === "latestBriefing" ? 1 : 0);
       expect([...laneArgs].sort(), name).toEqual(["AA", "BB"]);
       for (const l of laneArgs) {
@@ -204,6 +210,51 @@ describe("readBriefingsWith: briefingFor and latestBriefing, once per member, wi
       expect(c).toHaveLength(2);
     }
     expect(calls.requireRole.every((c) => JSON.stringify(c[1]) === JSON.stringify(["owner", "admin_technical"]))).toBe(true);
+  });
+
+  // T-316: the Reply answers are company Home's own, read once per member after that company's reads, with that member's own client and lane id.
+  describe("reply rights (T-316)", () => {
+    const microsoftMail = { access: true as const, attention: [], more: 0, fresh: [], stillWaiting: [], money: [], mailboxOf: {}, sourceOf: { c1: { provider: "microsoft" }, c2: { provider: "google" } } };
+    const one = (id: string) => ({ members: [members.find((m) => m.laneId === id) as GroupMember] });
+    it("the owner of a company that does not limit itself can reply; the policy is not even read; a company with no Microsoft row asks no Microsoft check", async () => {
+      const { deps, calls } = fakeDeps();
+      const [a] = await settled(readBriefingsWith(one("AA"), NOW, deps));
+      const rights = await (a as { value: { reply: Promise<unknown> } }).value.reply;
+      expect(rights).toEqual({ canReply: true, microsoft: new Set() });
+      expect(calls.emailWriteAllowed).toEqual([]);
+      expect(calls.microsoftReplyable).toEqual([]);
+    });
+    it("a limited company whose policy allows no email write: no Reply (asked with that company's own client and lane id, once)", async () => {
+      const { deps, calls } = fakeDeps({ laneGate: async () => ({ limited: true, visible: () => true, newsShown: false }), emailWriteAllowed: async (...a: unknown[]) => (calls.emailWriteAllowed.push(a), false) } as unknown as Partial<GroupDeps>);
+      const [a] = await settled(readBriefingsWith(one("AA"), NOW, deps));
+      expect(await (a as { value: { reply: Promise<unknown> } }).value.reply).toEqual({ canReply: false, microsoft: new Set() });
+      expect(calls.emailWriteAllowed).toEqual([[{ marker: "client:AA" }, "AA"]]);
+    });
+    it("a person who is not owner or admin_technical there (BB's role check refuses): no Reply, nothing asked", async () => {
+      const { deps, calls } = fakeDeps();
+      const [b] = await settled(readBriefingsWith(one("BB"), NOW, deps));
+      expect(await (b as { value: { reply: Promise<unknown> } }).value.reply).toEqual({ canReply: false, microsoft: new Set() });
+      expect(calls.emailWriteAllowed).toEqual([]);
+      expect(calls.microsoftReplyable).toEqual([]);
+    });
+    it("a company with a Microsoft mailbox: the Microsoft check is asked once with that lane id and its own sources; its answer is kept; a failing check means none", async () => {
+      const { deps, calls } = fakeDeps({ briefingFor: async (_c: unknown, id: string) => BRIEF(id, { mail: microsoftMail }), microsoftReplyable: async (...a: unknown[]) => (calls.microsoftReplyable.push(a), new Set(["c1"])) } as unknown as Partial<GroupDeps>);
+      const [a] = await settled(readBriefingsWith(one("AA"), NOW, deps));
+      expect(await (a as { value: { reply: Promise<unknown> } }).value.reply).toEqual({ canReply: true, microsoft: new Set(["c1"]) });
+      expect(calls.microsoftReplyable).toEqual([["AA", microsoftMail.sourceOf]]);
+      const { deps: d2 } = fakeDeps({ briefingFor: async (_c: unknown, id: string) => BRIEF(id, { mail: microsoftMail }), microsoftReplyable: async () => { throw new Error("boom"); } } as unknown as Partial<GroupDeps>);
+      const [b] = await settled(readBriefingsWith(one("AA"), NOW, d2));
+      expect(await (b as { value: { reply: Promise<unknown> } }).value.reply).toEqual({ canReply: true, microsoft: new Set() });
+    });
+    it("a company that hides Mail has no Reply and asks nothing; the answer never delays the briefing result", async () => {
+      const { deps, calls } = fakeDeps({ laneGate: async () => ({ limited: true, visible: (m: string) => m !== "comms", newsShown: false }) });
+      const [a] = await settled(readBriefingsWith(one("AA"), NOW, deps));
+      expect(await (a as { value: { reply: Promise<unknown> } }).value.reply).toEqual({ canReply: false, microsoft: new Set() });
+      expect(calls.emailWriteAllowed).toEqual([]);
+      const { deps: slow } = fakeDeps({ microsoftReplyable: () => new Promise(() => undefined), briefingFor: async (_c: unknown, id: string) => BRIEF(id, { mail: microsoftMail }) } as unknown as Partial<GroupDeps>);
+      const out = await settled(readBriefingsWith(one("AA"), NOW, slow)); // resolves although the check never answers
+      expect(out[0]?.state).toBe("ok");
+    });
   });
 
   it("a person with a third company outside the group: that company is never read", async () => {

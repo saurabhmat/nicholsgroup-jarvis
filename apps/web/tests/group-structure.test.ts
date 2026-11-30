@@ -72,6 +72,18 @@ export const SERVER_ACTION_REACH_ALLOW: readonly string[] = ["app/sign-in/action
 /** Modules no group file may reach through any chain of imports: anything that writes (reply, news refresh, briefing runs, Messages send) or is a server action. Matched on the file's base name. */
 export const WRITE_MODULE_DENY = /(?:^|\/)(?:reply-drawer|reply-action|reply-client|reply|news-refresh|news-run|briefing-auto|briefing-actions|news-actions|messages-send|teams-send[\w-]*|[\w-]+-actions)\.(?:ts|tsx|js|mjs)$/;
 
+/**
+ * T-316 (Reply on a group Home row): the ONE way a group file may reach a write module. By EDGE: the importing file (path relative to apps/web) -> the write module it may import -> the exact value names it may
+ * import from it. Every other edge to a file matching WRITE_MODULE_DENY (a second importer, another name, a namespace, default or re-export import) is reported, so the Calendar, Inbox, Finance, Messages and
+ * Contacts pages, which never import the attention list, still reach no reply module. The chain is the company Home's own Reply control: the attention list draws `ReplyAction`, which opens `ReplyDrawer`,
+ * which calls the existing company route through `reply-client` (`/api/lanes/{laneId}/approvals`, which re-checks everything and only PROPOSES; the send waits for the approval step, rule 5). Adding an edge is a decision, not an edit.
+ */
+export const REPLY_REACH_ALLOW: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  "components/group-home-attention.tsx": { "components/reply-action.tsx": ["ReplyAction"] },
+  "components/reply-action.tsx": { "components/reply-drawer.tsx": ["ReplyDrawer"] },
+  "components/reply-drawer.tsx": { "lib/reply-client.ts": ["callApprovals", "errorText", "invalidAddresses", "splitAddresses", "stepUpHref"] },
+};
+
 type Allow = Readonly<Record<string, readonly string[] | "*">>;
 /** Free for every group file: React, links and the shared UI package. */
 const COMMON: Allow = { react: "*", "next/link": "*", "@nichols/ui": "*" };
@@ -148,7 +160,13 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
 };
 
 /** Imports granted to ONE file on top of its kind's list (by path relative to apps/web). Only the access check opens the guards (to read the person's own lane list and session). */
-export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = { "lib/group-page.ts": { "lib/guards": ["guards"] } };
+export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = {
+  "lib/group-page.ts": { "lib/guards": ["guards"] },
+  // T-316: company Home's two Reply answers, read once per member company in the fan-out file (reads only; `approvalsDeps` is only the argument of the Microsoft reply check, which calls its `readFacts`).
+  "lib/group-home.ts": { "lib/lane-modules": ["emailWriteAllowed"], "lib/reply-microsoft-rows": ["replyableMicrosoftConnections"], "@nichols/approvals/wire": ["approvalsDeps"] },
+  // T-316: the attention list is the one group component that draws company Home's Reply control (see REPLY_REACH_ALLOW).
+  "components/group-home-attention.tsx": { "components/reply-action": ["ReplyAction"] },
+};
 
 /**
  * The ONLY names a group file other than lib/group-home.ts may import (as values) from lib/group-home, with how many arguments each may be called with (A2, review M1). `realDeps` and `perLane` stay
@@ -267,6 +285,8 @@ function resolveFile(rel: string, spec: string, read: (path: string) => string |
   return null;
 }
 
+const REPLY_TARGETS = new Set(Object.values(REPLY_REACH_ALLOW).flatMap((m) => Object.keys(m)));
+
 /** Parsed value imports per file path (module level, so every group file's walk shares them). */
 const PARSED = new Map<string, { text: string; imports: ImportInfo[]; useServer: boolean }>();
 
@@ -296,6 +316,15 @@ export function reachableForbidden(start: string, source: string, read: (path: s
       // A write that lives in a reached file (the Teams read markers' `markRead`): importing it by name, as a namespace or as a re-export is reported. Checked on EVERY import
       // of that file, before the "already walked" test: a second import statement, or a later file importing it, is the same write.
       for (const n of WRITE_NAME_DENY[f.path] ?? []) if (imp.names.some((x) => x === n || x === "*" || x === "default")) out.push(`${[...cur.chain, f.path].join(" > ")} > ${n}`);
+      // T-316: a pinned reply module is reached only along an edge of REPLY_REACH_ALLOW, with exactly the names listed (checked on EVERY import, like the write names above).
+      const pinned = WRITE_MODULE_DENY.test(f.path) && REPLY_TARGETS.has(f.path);
+      if (pinned) {
+        const allowed = REPLY_REACH_ALLOW[cur.path]?.[f.path];
+        if (allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
+          out.push([...cur.chain, f.path].join(" > "));
+          continue;
+        }
+      }
       if (seen.has(f.path)) continue;
       seen.add(f.path);
       const chain = [...cur.chain, f.path];
@@ -307,7 +336,7 @@ export function reachableForbidden(start: string, source: string, read: (path: s
         else if (inner.reexport === true) out.push(`${chain.join(" > ")} > ${inner.spec} (re-export)`);
         else for (const n of inner.names) if (!names.includes(n)) out.push(`${chain.join(" > ")} > ${inner.spec} (${n === "*" ? "namespace import" : n})`);
       }
-      if (WRITE_MODULE_DENY.test(f.path)) out.push(chain.join(" > "));
+      if (WRITE_MODULE_DENY.test(f.path) && !pinned) out.push(chain.join(" > "));
       else if (factsOf(f.path, f.text).useServer && !SERVER_ACTION_REACH_ALLOW.includes(f.path)) out.push(chain.join(" > "));
       else queue.push({ path: f.path, text: f.text, chain });
     }
@@ -757,6 +786,60 @@ describe("the scanner catches each known evasion", () => {
     for (const fine of ["components/attention-rows.tsx", "components/home-ai-briefing.tsx", "lib/reply-text.ts", "lib/news-time.ts"]) expect(WRITE_MODULE_DENY.test(fine), fine).toBe(false);
   });
 
+  it("T-316: a reply module is reached only along the three pinned edges with the pinned names; every other edge, name, namespace, default or re-export, and every other write module, is reported (a bad sample for each change)", () => {
+    const files: Record<string, string> = {
+      "components/group-home-attention.tsx": 'import { ReplyAction } from "./reply-action";\nexport const A = ReplyAction;',
+      "components/reply-action.tsx": '"use client";\nimport { ReplyDrawer } from "./reply-drawer";\nexport const ReplyAction = ReplyDrawer;',
+      "components/reply-drawer.tsx": '"use client";\nimport { callApprovals } from "@/lib/reply-client";\nexport const ReplyDrawer = callApprovals;',
+      "lib/reply-client.ts": "export const callApprovals = 1;\nexport const other = 2;",
+      "components/group-calendar-page.tsx": 'import { LaneNotice } from "./group-lane-notice";',
+      "components/group-lane-notice.tsx": "export const LaneNotice = 1;",
+      "components/news-refresh.tsx": '"use client";\nexport const N = 1;',
+      "components/messages-send.tsx": '"use client";\nexport const M = 1;',
+      "lib/x-actions.ts": '"use server";\nexport const x = 1;',
+      "lib/reply.ts": "export const r = 1;",
+    };
+    const run = (rel: string, src: string) => reachableForbidden(rel, src, (q) => (q === rel ? src : (files[q] ?? null)));
+    const real = (rel: string) => run(rel, files[rel] as string);
+    // the real shape: the attention list > ReplyAction > ReplyDrawer > the client helper: allowed
+    expect(real("components/group-home-attention.tsx")).toEqual([]);
+    // the pages that only draw a company line reach nothing
+    expect(real("components/group-calendar-page.tsx")).toEqual([]);
+    // BAD: any other group file importing the Reply control, the drawer or the helper (Calendar, Inbox, Finance, Messages, Contacts pages)
+    for (const [name, spec, mod] of [["ReplyAction", "@/components/reply-action", "components/reply-action.tsx"], ["ReplyDrawer", "@/components/reply-drawer", "components/reply-drawer.tsx"], ["callApprovals", "@/lib/reply-client", "lib/reply-client.ts"]] as const) {
+      for (const rel of ["components/group-calendar-page.tsx", "components/group-inbox-page.tsx", "components/group-finance-page.tsx", "components/group-messages-page.tsx", "app/group/contacts/page.tsx"]) {
+        expect(run(rel, `import { ${name} } from "${spec}";`), `${rel} > ${name}`).toEqual([`${rel} > ${mod}`]);
+      }
+    }
+    // BAD: the allowed importer taking another name, a namespace, a default, or re-exporting
+    expect(run("components/group-home-attention.tsx", 'import { ReplyAction, ReplyTrigger } from "./reply-action";')).toEqual(["components/group-home-attention.tsx > components/reply-action.tsx"]);
+    expect(run("components/group-home-attention.tsx", 'import * as R from "./reply-action";')).toEqual(["components/group-home-attention.tsx > components/reply-action.tsx"]);
+    expect(run("components/group-home-attention.tsx", 'import R from "./reply-action";')).toEqual(["components/group-home-attention.tsx > components/reply-action.tsx"]);
+    expect(run("components/group-home-attention.tsx", 'export { ReplyAction } from "./reply-action";')).toEqual(["components/group-home-attention.tsx > components/reply-action.tsx"]);
+    // BAD: the attention list importing the drawer or the helper directly, or the Reply control importing the helper
+    expect(run("components/group-home-attention.tsx", 'import { ReplyDrawer } from "./reply-drawer";')).toEqual(["components/group-home-attention.tsx > components/reply-drawer.tsx"]);
+    expect(run("components/group-home-attention.tsx", 'import { callApprovals } from "@/lib/reply-client";')).toEqual(["components/group-home-attention.tsx > lib/reply-client.ts"]);
+    // BAD: a second importer of an already-walked reply module is still reported (the walk does not hide it)
+    expect(run("components/group-home-attention.tsx", 'import { ReplyAction } from "./reply-action";\nimport { ReplyDrawer } from "./reply-drawer";')).toEqual(["components/group-home-attention.tsx > components/reply-drawer.tsx"]);
+    // BAD: every other write module stays denied, from the attention list too
+    for (const [spec, mod] of [["./news-refresh", "components/news-refresh.tsx"], ["./messages-send", "components/messages-send.tsx"], ["@/lib/x-actions", "lib/x-actions.ts"], ["@/lib/reply", "lib/reply.ts"]] as const) {
+      expect(run("components/group-home-attention.tsx", `import { z } from "${spec}";`), spec).toEqual([`components/group-home-attention.tsx > ${mod}`]);
+    }
+  });
+
+  it("T-316: a group file other than the attention list imports no reply module (the import allow-list), and the fan-out file's new imports are the pinned ones only", () => {
+    const bad = (rel: string, src: string) => importViolations(rel, src);
+    expect(bad("components/group-calendar-page.tsx", 'import { ReplyAction } from "@/components/reply-action";')).toEqual(["import not on the allow-list: @/components/reply-action"]);
+    expect(bad("components/group-home-attention.tsx", 'import { ReplyAction } from "@/components/reply-action";')).toEqual([]);
+    expect(bad("components/group-home-attention.tsx", 'import { ReplyDrawer } from "@/components/reply-drawer";')).toHaveLength(1);
+    expect(bad("components/group-home-attention.tsx", 'import { ReplyTrigger } from "@/components/reply-action";')).toHaveLength(1);
+    expect(bad("lib/group-home.ts", 'import { approvalsDeps } from "@nichols/approvals/wire";')).toEqual([]);
+    expect(bad("lib/group-home.ts", 'import { approveAndExecuteEmail } from "@nichols/approvals/wire";')).toHaveLength(1);
+    expect(bad("lib/group-home.ts", 'import { handleApprovals } from "@/lib/approvals";')).toHaveLength(1);
+    expect(bad("lib/group-merge.ts", 'import { approvalsDeps } from "@nichols/approvals/wire";')).toHaveLength(1);
+    expect(bad("lib/group-home.ts", 'import { emailWriteAllowed, hiddenModuleResponse } from "@/lib/lane-modules";')).toHaveLength(1);
+  });
+
   it("the reach rule reports a reached file that imports an AI or connector module (and ignores a type-only import of one)", () => {
     const files: Record<string, string> = {
       "lib/ai-user.ts": 'import { run } from "@nichols/ai";\nexport const a = run;',
@@ -888,7 +971,7 @@ describe("the scanner catches each known evasion", () => {
       "@nichols/core/auth": ["AuthError"],
       "@nichols/core/env/server": ["getGroupViewSetting"],
     });
-    expect(IMPORT_ALLOW_FILE).toEqual({ "lib/group-page.ts": { "lib/guards": ["guards"] } });
+    expect(IMPORT_ALLOW_FILE["lib/group-page.ts"]).toEqual({ "lib/guards": ["guards"] }); // the whole table is pinned in the T-316 test below
     expect(IMPORT_ALLOW.page).toEqual({
       react: "*",
       "next/link": "*",
@@ -912,6 +995,21 @@ describe("the scanner catches each known evasion", () => {
     const LOADERS = ["briefingFor", "latestBriefing", "loadBriefing", "waitingCount", "homeFinanceFor", "homeFinanceDetailFor", "hasFinanceView", "laneGate", "firstNameFor", "homeFor", "inboxFor", "calendarFor", "guards"];
     for (const kind of ["merge", "sum", "sections", "component", "page"] as const) for (const names of Object.values(IMPORT_ALLOW[kind])) if (names !== "*") for (const n of names) expect(LOADERS, `${kind}: ${n}`).not.toContain(n);
     expect(SERVER_ACTION_REACH_ALLOW).toEqual(["app/sign-in/actions.ts"]);
+  });
+
+  it("T-316: the one-file import grants and the reply edges are pinned (a new import, a new edge or another name is a visible edit here)", () => {
+    expect(IMPORT_ALLOW_FILE).toEqual({
+      "lib/group-page.ts": { "lib/guards": ["guards"] },
+      "lib/group-home.ts": { "lib/lane-modules": ["emailWriteAllowed"], "lib/reply-microsoft-rows": ["replyableMicrosoftConnections"], "@nichols/approvals/wire": ["approvalsDeps"] },
+      "components/group-home-attention.tsx": { "components/reply-action": ["ReplyAction"] },
+    });
+    expect(REPLY_REACH_ALLOW).toEqual({
+      "components/group-home-attention.tsx": { "components/reply-action.tsx": ["ReplyAction"] },
+      "components/reply-action.tsx": { "components/reply-drawer.tsx": ["ReplyDrawer"] },
+      "components/reply-drawer.tsx": { "lib/reply-client.ts": ["callApprovals", "errorText", "invalidAddresses", "splitAddresses", "stepUpHref"] },
+    });
+    // The deny-list itself is unchanged: every write module stays denied except along those three edges.
+    for (const bad of ["components/news-refresh.tsx", "components/briefing-auto.tsx", "app/[laneId]/briefing-actions.ts", "app/[laneId]/news-actions.ts", "components/messages-send.tsx", "lib/teams-send-x.ts", "lib/reply.ts", "lib/x-actions.ts"]) expect(WRITE_MODULE_DENY.test(bad), bad).toBe(true);
   });
 
   it("the allow-lists are pinned: request tokens and fetch are empty, the one company opener is the fan-out file", () => {
@@ -1026,9 +1124,49 @@ describe("the Inbox cursor key is built in one place (T-313)", () => {
   });
 });
 
-describe("version 1 writes nothing", () => {
-  it("no server action under app/group", () => {
-    for (const rel of rels("app/group")) expect(readFileSync(join(WEB, rel), "utf8"), rel).not.toMatch(/["']use server["']/);
+// T-316: "version 1 writes nothing" is now this precise statement. (1) No server action under app/group, no route handler, no fetch in any group file. (2) The only write a group page can lead to is a reply PROPOSAL, made
+// by the person's own click and submit in the drawer, through the company route of the row's own lane (`/api/lanes/{laneId}/approvals`, the existing route, whose server side is unchanged and re-checks the lane, the role, the
+// connection and the policy). (3) The reply target of a group row is built from the row's own `{ laneId, connectionId, messageId }` and from nothing else. (4) Every other write module stays denied (the deny-list test above).
+describe("a group page writes nothing but a reply proposal through the row's own company (T-316)", () => {
+  const attention = () => readFileSync(join(WEB, "components/group-home-attention.tsx"), "utf8");
+  it("no server action and no route handler under app/group", () => {
+    for (const rel of rels("app/group")) {
+      expect(readFileSync(join(WEB, rel), "utf8"), rel).not.toMatch(/["']use server["']/);
+      expect(rel, rel).not.toMatch(/(?:^|\/)route\.[tj]sx?$/);
+    }
+  });
+  it("only the attention list mentions the Reply control, the drawer, the reply helper or the approvals route; no group file calls fetch or names an approvals route", () => {
+    for (const rel of groupFiles) {
+      const text = readFileSync(join(WEB, rel), "utf8");
+      const tokens = [...text.matchAll(/\b(ReplyAction|ReplyDrawer|callApprovals|reply-client|reply-drawer|reply-action)\b/g)].map((m) => m[1]);
+      if (rel !== "components/group-home-attention.tsx") expect(tokens, rel).toEqual([]);
+      expect(text, rel).not.toMatch(/\/approvals\b.*\bfetch\b|\bfetch\s*\(|\/api\/lanes/);
+    }
+  });
+  it("the Reply control on a group row is built from the row's own target and the company's own answer, and from nothing else", () => {
+    const text = attention();
+    const sf = sourceFile("components/group-home-attention.tsx", text);
+    const found: { attrs: string[]; param: string | null; inRows: boolean }[] = [];
+    walkNodes(sf, (n) => {
+      if (!ts.isJsxSelfClosingElement(n) || n.tagName.getText(sf) !== "ReplyAction") return;
+      const attrs = n.attributes.properties.map((a) => (ts.isJsxAttribute(a) ? `${a.name.getText(sf)}=${a.initializer ? a.initializer.getText(sf) : ""}` : a.getText(sf)));
+      let arrow: ts.Node | undefined = n;
+      while (arrow && !ts.isArrowFunction(arrow)) arrow = arrow.parent;
+      const first = arrow && ts.isArrowFunction(arrow) ? arrow.parameters[0]?.name.getText(sf) ?? null : null;
+      found.push({ attrs, param: first, inRows: !!arrow });
+    });
+    // exactly one control, written as `<ReplyAction canReply target={target} drawerTitle={title} />` inside the `reply` arrow whose parameter is `target`: the ids are the ones AttentionRow built from the row
+    expect(found).toEqual([{ attrs: ["canReply=", "target={target}", "drawerTitle={title}"], param: "target", inRows: true }]);
+    // the title is made from the row's own mailbox and its own company label; the drawer's lane and message come from `target` inside ReplyAction (components/reply-action.tsx)
+    expect(text).toMatch(/const title = replyTitle\(row\.mailbox, label\(row\)\);/);
+    // the company's answer is looked up by the row's own lane id, and only a "yes" gives the row a control
+    expect(text).toMatch(/const own = rights\.get\(row\.laneId\);/);
+    expect(text).toMatch(/own\?\.canReply \? \{ reply:/);
+    // nothing about the address, another row, the group or storage takes part
+    for (const token of ["useParams", "usePathname", "searchParams", "params", "sessionStorage", "localStorage", "location", "group.lanes", "merged.rows["]) expect(text, token).not.toContain(token);
+  });
+  it("the Reply control is drawn only after the person's own click: no group file starts a proposal, a draft or a send by itself", () => {
+    for (const rel of groupFiles) expect(readFileSync(join(WEB, rel), "utf8"), rel).not.toMatch(/propose_reply|draft_reply|reply_context|approve_and_execute|\bapprove\b\s*:/);
   });
 });
 

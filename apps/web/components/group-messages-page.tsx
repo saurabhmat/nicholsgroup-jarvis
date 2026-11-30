@@ -8,7 +8,7 @@ import { Badge, EmptyState, laneHref } from "@nichols/ui";
 import { settled, type LaneResult, type MessagesRead } from "@/lib/group-home";
 import { chipLabel, mergeChats, type ChatLane, type Company } from "@/lib/group-merge";
 import { hrefFor } from "@/lib/messages-href";
-import { LaneNotice } from "./group-home-attention";
+import { LaneNotice } from "./group-lane-notice";
 
 const LINK = "text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center";
 

@@ -11,7 +11,7 @@ import { HOME_TZ } from "@/lib/home-tz";
 import { calendarFailed } from "@/lib/group-sections";
 import { chipLabel, dayKeyIn, mergeAhead, mergeToday, type CalendarLane, type Company } from "@/lib/group-merge";
 import { LookAheadRow, TodayEventRow } from "./attention-rows";
-import { LaneNotice } from "./group-home-attention";
+import { LaneNotice } from "./group-lane-notice";
 
 const CHIP = "inline-flex w-fit max-w-full items-center gap-1 whitespace-normal rounded-control border border-border bg-card px-2 py-0.5 text-left text-small font-medium text-foreground";
 

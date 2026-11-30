@@ -11,7 +11,7 @@ import { chipLabel, cursorKeyOf, mergeInbox, type Company, type InboxLane, type 
 import { freshWindowText } from "@/lib/fresh-window";
 import { InboxListRow, inboxWhen } from "./inbox-row";
 import { CardSkeleton } from "./page-skeleton";
-import { LaneNotice } from "./group-home-attention";
+import { LaneNotice } from "./group-lane-notice";
 
 const BASE = `${GROUP_BASE}/inbox`;
 const FILTERS = [

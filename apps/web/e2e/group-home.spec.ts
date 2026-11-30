@@ -22,6 +22,9 @@ test.beforeAll(() => sql("update core.lanes set enabled = true where code = 'NC'
 const isDesktop = () => test.info().project.name === "desktop";
 const onlyDesktop = () => test.skip(!isDesktop(), "content checks run once, on the desktop project");
 
+/** A check in the LOCAL database: runs a `select count(*)` and fails the test (the psql call throws) when the count is not `want`. */
+const sqlCheck = (query: string, want: number) => sql(`do $$ begin if (${query}) <> ${String(want)} then raise exception 'expected ${String(want)} from: ${query.replace(/'/g, "''")}'; end if; end $$;`);
+
 /** Visible text of an element (innerText: what a person reads). */
 const textOf = (page: Page, testid: string) => page.getByTestId(testid).innerText();
 
@@ -129,10 +132,60 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
     await expect(card.getByRole("link", { name: /Full summary on Pub K Group Home/ })).toHaveAttribute("href", "/PKG");
     await expect(page.getByRole("button", { name: /regenerate|run now|prepare|refresh summary|ask jarvis/i })).toHaveCount(0);
     expect(seen.length).toBeGreaterThan(5);
-    expect(seen.filter((r) => r.method !== "GET" && r.method !== "HEAD"), "no POST (no server action) from /group").toEqual([]);
+    // T-316: loading the page (and waiting) sends nothing that writes: the only POST a group page can lead to is a reply request after the person clicked Reply (test 22 below).
+    expect(seen.filter((r) => r.method !== "GET" && r.method !== "HEAD"), "no POST (no server action) on load of /group").toEqual([]);
     expect(seen.filter((r) => "next-action" in r.headers), "no request carries a Next-Action header").toEqual([]);
     expect(seen.filter((r) => /briefing|anthropic|openai|api\.anthropic|generativelanguage/i.test(r.url)), "no briefing action or model host").toEqual([]);
     for (const r of seen.filter((x) => /^https?:/.test(x.url))) expect(new URL(r.url).hostname, r.url).toBe("127.0.0.1"); // every request goes to the local server (no model or other external host)
+  });
+
+  // ---- T-316 (Reply on a row, in the row's own company). Local fixture: PKG's policy (seed) allows an email write, NC's (seed default) allows none, and the owner owns the mailbox in both; so the owner sees Reply on
+  // PKG rows and on no NC row. To make that independent of the seed, this describe sets both policies itself and puts them back in afterAll (synthetic data, LOCAL database only).
+  test.describe("T-316: Reply on a row", () => {
+    test.beforeAll(() => sql("update core.lane_policies set write_actions_allowed = '{}' where lane_id = 'NC'; update core.lane_policies set write_actions_allowed = array['email_draft','email_send','calendar','monday','notion']::text[] where lane_id = 'PKG';"));
+    test.afterAll(() => sql("update core.lane_policies set write_actions_allowed = '{}' where lane_id = 'NC'; update core.lane_policies set write_actions_allowed = array['email_draft','email_send','calendar','monday','notion']::text[] where lane_id = 'PKG';")); // the seed's own values (supabase/core/supabase/seed.sql)
+
+    test("22: Reply shows on the rows of the company that allows it (PKG) and on no row of the one that does not (NC), with nothing that says why", async ({ page }) => {
+      await openGroup(page);
+      const rows = page.getByTestId("attention-item");
+      await expect(rows).toHaveCount(5);
+      for (const row of await rows.all()) {
+        const lane = await row.getAttribute("data-lane");
+        await expect(row.getByTestId("attention-reply"), String(lane)).toHaveCount(lane === "PKG" ? 1 : 0);
+        if (lane === "NC") await expect(row).not.toContainText(/reply/i);
+      }
+    });
+
+    test("22: Reply opens the drawer titled with the mailbox and the company; submitting makes ONE proposal in PKG (none in NC) and sends nothing; only that company's route is called, and only after the click", async ({ page }) => {
+      const seen: { method: string; url: string; body: string | null }[] = [];
+      page.on("request", (r) => seen.push({ method: r.method(), url: r.url(), body: r.postData() }));
+      await openGroup(page);
+      await page.waitForTimeout(3_000);
+      expect(seen.filter((r) => r.method !== "GET" && r.method !== "HEAD"), "no POST before the click").toEqual([]);
+      sqlCheck("select count(*) from act.proposed_actions where lane_id = 'PKG' and id <> '00000000-0000-4000-8000-0000003110d1'", 0);
+      const row = page.getByTestId("attention-item").filter({ hasText: "Fixture PKG 1" });
+      await row.getByTestId("attention-reply").click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByRole("heading", { level: 2 })).toHaveText("Reply from ops@example.test in Pub K Group");
+      await expect(page.getByTestId("sends-as")).toBeVisible();
+      await page.getByTestId("reply-body").fill("Synthetic reply text.");
+      await page.getByTestId("reply-save").click();
+      await expect(page.getByTestId("reply-saved")).toBeVisible();
+      await expect(page.getByTestId("reply-saved").locator("a")).toHaveAttribute("href", /^\/PKG\/approvals#action-/);
+      const writes = seen.filter((r) => r.method !== "GET" && r.method !== "HEAD");
+      expect(writes.length).toBeGreaterThan(0);
+      for (const w of writes) {
+        expect(w.method).toBe("POST");
+        expect(new URL(w.url).pathname, w.url).toBe("/api/lanes/PKG/approvals"); // the row's own company, never NC
+        expect(["reply_context", "draft_reply", "propose_reply"], String(w.body)).toContain((JSON.parse(w.body ?? "{}") as { action?: string }).action);
+      }
+      expect(writes.filter((w) => (JSON.parse(w.body ?? "{}") as { action?: string }).action === "propose_reply")).toHaveLength(1);
+      expect(JSON.stringify(writes.map((w) => w.body))).not.toMatch(/approve|connectionId|laneId/);
+      // one NEW proposal, in PKG; none in NC; nothing executed (the fixture's own proposal is the other row)
+      sqlCheck("select count(*) from act.proposed_actions where lane_id = 'PKG' and id <> '00000000-0000-4000-8000-0000003110d1'", 1);
+      sqlCheck("select count(*) from act.proposed_actions where lane_id = 'NC'", 0);
+      sqlCheck("select count(*) from act.proposed_actions where status::text in ('executing','executed','verified','approved')", 0);
+    });
   });
 
   // ---- 16 test 14

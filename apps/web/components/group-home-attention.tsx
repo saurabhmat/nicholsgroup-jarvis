@@ -4,27 +4,22 @@
 // of the row's own company. Nothing is added across companies: the counts shown are each company's own. Mail text (subjects, senders) is untrusted and drawn as text only.
 import Link from "next/link";
 import { EmptyState, laneHref, PageSection } from "@nichols/ui";
-import { settled, type BriefingRead, type LaneResult } from "@/lib/group-home";
+import { settled, type BriefingRead, type LaneResult, type ReplyRights } from "@/lib/group-home";
 import { HOME_TZ } from "@/lib/home-tz";
 import { mailFailed, needsMailReconnect, noMailbox } from "@/lib/group-sections";
 import { chipLabel, mergeAttention, type AttentionLane, type Company } from "@/lib/group-merge";
 import { freshWindowText } from "@/lib/fresh-window";
-import { AttentionRow } from "./attention-rows";
+import { AttentionRow, type ReplyTarget } from "./attention-rows";
+import { LaneNotice } from "./group-lane-notice";
+import { ReplyAction } from "./reply-action";
 import { notesByMessage } from "./home-ai-briefing";
 import type { AttentionNote } from "@nichols/briefing/domain";
 
-const MORE_LINK = "inline-flex items-center py-1 text-small text-muted-foreground underline-offset-2 hover:text-foreground hover:underline max-md:min-h-11";
+/** The Reply drawer's heading on the group Home: the mailbox the reply is sent from and the company it is in (a company name is never read from the message). */
+export const replyTitle = (mailbox: string | undefined, company: string): string => (mailbox ? `Reply from ${mailbox} in ${company}` : `Reply in ${company}`);
 
-/** One company's line inside a section: its own name, then its own text. Never a text of two companies. */
-export function LaneNotice({ company, children, testId = "group-lane-notice" }: { company: string; children: React.ReactNode; testId?: string }) {
-  return (
-    <p data-testid={testId} className="text-small text-muted-foreground">
-      <span className="font-medium text-foreground">{company}</span>
-      {": "}
-      {children}
-    </p>
-  );
-}
+const NO_RIGHTS: ReplyRights = { canReply: false, microsoft: new Set<string>() };
+const MORE_LINK = "inline-flex items-center py-1 text-small text-muted-foreground underline-offset-2 hover:text-foreground hover:underline max-md:min-h-11";
 
 /** Where a notice about a company's connections leads: its own Settings for owner and admin_technical, plain text for everyone else. */
 function SettingsLink({ laneId, isAdmin, children }: { laneId: string; isAdmin: boolean; children: React.ReactNode }) {
@@ -52,6 +47,9 @@ export async function GroupAttention({ results, now }: { results: readonly Promi
   // A company is "failed" for this section when its whole read failed (and it shows mail, or nothing is known) or only its mail part did. Its line is drawn; an empty-state sentence is not.
   const unavailable = all.filter(mailFailed);
   const readable = all.flatMap((r) => (r.state === "ok" && r.value.mailShown && r.value.mail.access ? [{ r, read: r.value }] : []));
+  // T-316: Reply on a row is company Home's control, in the row's OWN company. Whether it shows is that company's own answer for this person (`BriefingRead.reply`: owner or admin_technical, the
+  // lane policy allows an email write, the Microsoft reply check), awaited here for the companies that contribute rows (it never rejects). No answer, or "no": the row has Open only, and says nothing about why.
+  const rights = new Map<string, ReplyRights>(await Promise.all(readable.map(async ({ r, read }): Promise<[string, ReplyRights]> => [r.laneId, (await read.reply) ?? NO_RIGHTS])));
   const n = merged.contributing.length;
   const note = n === 0 ? undefined : `Top 5 across ${String(n)} ${n === 1 ? "company" : "companies"} ${merged.commonFreshHours !== null ? `from the last ${freshWindowText(merged.commonFreshHours)}` : "from each company's attention window"}`;
   return (
@@ -64,7 +62,11 @@ export async function GroupAttention({ results, now }: { results: readonly Promi
         ))}
         {merged.rows.length > 0 ? (
           <ol role="list" data-testid="attention-list" className="flex flex-col divide-y divide-border">
-            {merged.rows.map((row, index) => (
+            {merged.rows.map((row, index) => {
+              const own = rights.get(row.laneId);
+              // The Reply control is built from the row's own `{ laneId, connectionId, messageId }` (the `target` AttentionRow makes from the row) and from nothing else: not the address, not another row, not the group.
+              const title = replyTitle(row.mailbox, label(row));
+              return (
               <AttentionRow
                 key={`${row.laneId}:${row.item.key}`}
                 laneId={row.laneId}
@@ -79,8 +81,10 @@ export async function GroupAttention({ results, now }: { results: readonly Promi
                 tz={HOME_TZ}
                 phoneRows={Number.POSITIVE_INFINITY}
                 company={{ name: label(row) }}
+                {...(own?.canReply ? { reply: (target: ReplyTarget) => <ReplyAction canReply target={target} drawerTitle={title} />, microsoftReply: own.microsoft } : {})}
               />
-            ))}
+              );
+            })}
           </ol>
         ) : n > 0 && unavailable.length === 0 && readable.every(({ read }) => noMailbox(read)) ? null /* no company has a mailbox: only the "no mailbox connected" lines below, no claim that mail was read */ : n > 0 && unavailable.length === 0 ? (
           <p className="text-body text-muted-foreground">Nothing new needs you in the mail that was read (newsletters, calendar invitations, auto-replies, codes and automated alerts are left out).</p>

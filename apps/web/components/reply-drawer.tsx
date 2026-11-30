@@ -130,7 +130,8 @@ const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.
 const when = (iso: string): string => etDate(iso) ?? "an earlier date";
 const whenTime = (iso: string): string => etDateTime(iso) ?? "soon";
 
-export function ReplyDrawer({ laneId, messageId, restored = false, onClose }: { laneId: string; messageId: string; restored?: boolean; onClose: () => void }) {
+/** `title` replaces the heading when given (the group Home names the mailbox and the company: "Reply from {mailbox} in {Company}", T-316); company Home gives none and its heading is unchanged. */
+export function ReplyDrawer({ laneId, messageId, restored = false, title, onClose }: { laneId: string; messageId: string; restored?: boolean; title?: string; onClose: () => void }) {
   const router = useRouter();
   const inHome = useHomeScope() !== null; // the open marker belongs to Home (where the trigger clears it)
   const inHomeRef = useRef(inHome);
@@ -488,7 +489,7 @@ export function ReplyDrawer({ laneId, messageId, restored = false, onClose }: { 
         <header className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
           <div className="min-w-0">
             <h2 id={titleId} className="break-words font-heading text-card-title font-semibold text-primary">
-              {who ? `Reply to ${who}` : "Reply"}
+              {title ?? (who ? `Reply to ${who}` : "Reply")}
             </h2>
             {ctx ? (
               <p data-testid="reply-header-subject" className="mt-0.5 break-words text-small text-muted-foreground">

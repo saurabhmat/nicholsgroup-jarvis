@@ -22,7 +22,9 @@ import { guards } from "./guards";
 import { CURSOR_END, cursorKeyOf } from "./group-merge";
 import { isLoadedGroup, type LoadedGroup } from "./group-page";
 import { HOME_TZ } from "./home-tz";
-import { laneGate, type LaneGate } from "./lane-modules";
+import { emailWriteAllowed, laneGate, type LaneGate } from "./lane-modules";
+import { replyableMicrosoftConnections } from "./reply-microsoft-rows";
+import { approvalsDeps } from "@nichols/approvals/wire";
 import { loadChatLists, type ChatRowView, type ChatSource } from "./teams-chats";
 import { teamsSectionFor } from "./teams-connection";
 import { messagesStateOf, type MessagesState } from "./teams-messages";
@@ -45,6 +47,9 @@ export type GroupDeps = {
   homeFinanceDetailFor: typeof homeFinanceDetailFor;
   financePnlFor: typeof financePnlFor;
   financeOverviewFor: typeof financeOverviewFor;
+  /** T-316: company Home's two Reply answers (lib/lane-modules `emailWriteAllowed`; the Microsoft reply check `replyableMicrosoftConnections` with the approvals module's own fact reader). Reads only. */
+  emailWriteAllowed: (client: unknown, laneId: string) => Promise<boolean>;
+  microsoftReplyable: (laneId: string, sourceOf: Readonly<Record<string, { provider: string }>> | undefined) => Promise<ReadonlySet<string>>;
   /** T-312: the company Calendar page's own loader. */
   calendarFor: typeof calendarFor;
   /** T-315: the company Messages page's own connect state (`teamsSectionFor` with `messagesStateOf`, as its `messagesState`). */
@@ -56,7 +61,9 @@ export type GroupDeps = {
 };
 // Repeats exactly the two calls of the company Messages page's private `messagesState` (components/messages-page.tsx): `teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true })`, then `messagesStateOf`.
 const teamsChatState = async (g: Guards, laneId: string): Promise<MessagesState> => messagesStateOf(await teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true }));
-const realDeps: GroupDeps = { guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists };
+// T-316: `approvalsDeps` is used ONLY as the argument of the Microsoft reply check, which calls its `readFacts` (a read); nothing is proposed, approved or executed from here.
+const microsoftReplyable: GroupDeps["microsoftReplyable"] = (laneId, sourceOf) => replyableMicrosoftConnections(approvalsDeps, laneId, sourceOf);
+const realDeps: GroupDeps = { emailWriteAllowed, microsoftReplyable, guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists };
 
 /** A member company as the group sections carry it: its code and display name from the lane record (never from row content). */
 export type GroupMember = Pick<LaneSummary, "laneId" | "name">;
@@ -164,7 +171,17 @@ export type BriefingRead = {
   calendarShown: boolean;
   /** The caller is owner or admin_technical in THIS company (company Settings opens for them: the "no mailbox connected" line links there). */
   isAdmin: boolean;
+  /**
+   * T-316: whether company Home would draw Reply for this person in this company, and for which Microsoft connections. Started after the company's reads answered and awaited only by the
+   * attention rows (no other section waits for it); it never rejects (a failure means no Reply). The same answers as company Home: owner or admin_technical (`isAdmin`), the lane policy allows
+   * an email write (asked only when the company limits itself, as Home does), and the Microsoft reply check for that company's own Microsoft rows.
+   */
+  reply?: Promise<ReplyRights>;
 };
+
+/** What the Reply control needs for one company (see `BriefingRead.reply`). */
+export type ReplyRights = { canReply: boolean; microsoft: ReadonlySet<string> };
+const NO_REPLY: ReplyRights = { canReply: false, microsoft: new Set<string>() };
 
 /**
  * Per company: its module list (`laneGate`), then, when it shows Mail or Calendar, the SAME two reads company Home makes (`briefingFor`, `latestBriefing`) with that company's client,
@@ -182,7 +199,7 @@ export function readBriefingsWith(group: { readonly members: readonly GroupMembe
         deps.latestBriefing(client, laneId),
         g.requireRole(laneId, ["owner", "admin_technical"]).then(() => true, () => false),
       ]);
-      return { brief, saved, isAdmin };
+      return { brief, saved, isAdmin, client };
     });
     const gate = await gateP;
     const mailShown = gate.visible("comms");
@@ -190,8 +207,18 @@ export function readBriefingsWith(group: { readonly members: readonly GroupMembe
     if (!mailShown && !calendarShown) return hiddenLane;
     const shown: ShownParts = { mail: mailShown, calendar: calendarShown };
     try {
-      const { brief, saved, isAdmin } = await read;
+      const { brief, saved, isAdmin, client } = await read;
       if (brief.unavailable) return { state: "unavailable", shown };
+      const mailOpen = mailShown && brief.mail.access;
+      const reply: Promise<ReplyRights> =
+        mailOpen && isAdmin
+          ? (async () => {
+              if ((await gateP).limited && !(await deps.emailWriteAllowed(client, laneId))) return NO_REPLY;
+              const sourceOf = brief.mail.access ? brief.mail.sourceOf : undefined;
+              const microsoft = Object.values(sourceOf ?? {}).some((t) => t.provider === "microsoft") ? await deps.microsoftReplyable(laneId, sourceOf).catch((): ReadonlySet<string> => new Set<string>()) : new Set<string>();
+              return { canReply: true, microsoft };
+            })().catch(() => NO_REPLY)
+          : Promise.resolve(NO_REPLY);
       return okLane<BriefingRead>({
         brief,
         saved,
@@ -201,6 +228,7 @@ export function readBriefingsWith(group: { readonly members: readonly GroupMembe
         mailShown,
         calendarShown,
         isAdmin,
+        reply,
       });
     } catch (e) {
       if (e instanceof AuthError) throw e; // refused: no_access, no line

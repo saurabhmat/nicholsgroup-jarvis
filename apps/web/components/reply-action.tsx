@@ -20,7 +20,7 @@ export type ReplyTarget = {
   proposalId: string | null;
 };
 
-export function ReplyAction({ target, canReply = false }: { target: ReplyTarget; canReply?: boolean }) {
+export function ReplyAction({ target, canReply = false, drawerTitle }: { target: ReplyTarget; canReply?: boolean; /** The drawer's heading when it is not the default (the group Home, T-316). */ drawerTitle?: string }) {
   if (!canReply) {
     return (
       <Link href={inboxHref(target.laneId, target.messageId)} data-testid="attention-reply" data-has-draft={target.proposalId ? "true" : "false"} className={buttonVariants({ variant: "outline", size: "sm" })}>
@@ -28,7 +28,7 @@ export function ReplyAction({ target, canReply = false }: { target: ReplyTarget;
       </Link>
     );
   }
-  return <ReplyTrigger target={target} />;
+  return <ReplyTrigger target={target} {...(drawerTitle ? { drawerTitle } : {})} />;
 }
 
 /** This page load is a reload or back/forward (not a fresh navigation). Unknown counts as fresh. */
@@ -41,7 +41,7 @@ function reloaded(): boolean {
   }
 }
 
-function ReplyTrigger({ target }: { target: ReplyTarget }) {
+function ReplyTrigger({ target, drawerTitle }: { target: ReplyTarget; drawerTitle?: string }) {
   // The message the drawer was opened for is captured here: a page refresh that changes this thread's latest message never
   // changes the open drawer's message, and the drawer lives in this component, above the refreshed list data.
   const [openFor, setOpenFor] = useState<string | null>(null);
@@ -118,6 +118,7 @@ function ReplyTrigger({ target }: { target: ReplyTarget }) {
           laneId={target.laneId}
           messageId={openFor}
           restored={restored}
+          {...(drawerTitle ? { title: drawerTitle } : {})}
           onClose={() => {
             hide();
             // Focus goes back to the button that opened the drawer.
