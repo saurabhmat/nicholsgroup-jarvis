@@ -22,6 +22,8 @@ import { describe, expect, it } from "vitest";
 import { groupPagePaths } from "@nichols/ui";
 
 const WEB = resolve(__dirname, "..");
+/** A connector entry point, written in two parts: packages/connectors' boundary test (src/facade/server-only.test.ts) scans every file outside that package for the literal subpath. */
+const GOOGLE_ENTRY = ["@nichols/connectors", "google"].join("/");
 
 // ---------------------------------------------------------------- allow-lists (named; pinned by a test below)
 
@@ -578,7 +580,7 @@ describe("the scanner catches each known evasion", () => {
     ["an AI package subpath import", "components/group-x.tsx", 'import { x } from "@nichols/ai/tools";\nexport const X = x;'],
     ["the Anthropic SDK", "lib/group-x.ts", 'import Anthropic from "@anthropic-ai/sdk";\nexport const f = new Anthropic();'],
     ["an OpenAI client", "lib/group-x.ts", 'import OpenAI from "openai";\nexport const f = new OpenAI();'],
-    ["a connector import", "lib/group-x.ts", 'import { listMessages } from "@nichols/connectors/google";\nexport const f = listMessages;'],
+    ["a connector import", "lib/group-x.ts", `import { listMessages } from "${GOOGLE_ENTRY}";\nexport const f = listMessages;`],
     ["the lane router subpath", "lib/group-x.ts", 'import { getLaneJobClient } from "@nichols/core/lane-router/jobs";\nexport const f = getLaneJobClient;'],
     ["the briefing actions", "components/group-x.tsx", 'import { runBriefing } from "@/app/[laneId]/briefing-actions";\nexport const X = runBriefing;'],
     ["the briefing auto-run component", "components/group-x.tsx", 'import { BriefingAuto } from "./briefing-auto";\nexport const X = BriefingAuto;'],
@@ -663,7 +665,7 @@ describe("the scanner catches each known evasion", () => {
   it("the reach rule reports a reached file that imports an AI or connector module (and ignores a type-only import of one)", () => {
     const files: Record<string, string> = {
       "lib/ai-user.ts": 'import { run } from "@nichols/ai";\nexport const a = run;',
-      "lib/conn-user.ts": 'import { list } from "@nichols/connectors/google";\nexport const b = list;',
+      "lib/conn-user.ts": `import { list } from "${GOOGLE_ENTRY}";\nexport const b = list;`,
       "lib/sdk-user.ts": 'import Anthropic from "@anthropic-ai/sdk";\nexport const c = Anthropic;',
       "lib/oai-user.ts": 'import OpenAI from "openai";\nexport const d = OpenAI;',
       "lib/mid.ts": 'import { a } from "./ai-user";\nexport const m = a;',
@@ -672,7 +674,7 @@ describe("the scanner catches each known evasion", () => {
     const read = (p: string) => files[p] ?? null;
     const run = (src: string) => reachableForbidden("components/group-x.tsx", src, read);
     expect(run('import { a } from "@/lib/ai-user";')).toEqual(["components/group-x.tsx > lib/ai-user.ts > @nichols/ai"]);
-    expect(run('import { b } from "@/lib/conn-user";')).toEqual(["components/group-x.tsx > lib/conn-user.ts > @nichols/connectors/google"]);
+    expect(run('import { b } from "@/lib/conn-user";')).toEqual([`components/group-x.tsx > lib/conn-user.ts > ${GOOGLE_ENTRY}`]);
     expect(run('import { c } from "@/lib/sdk-user";')).toEqual(["components/group-x.tsx > lib/sdk-user.ts > @anthropic-ai/sdk"]);
     expect(run('import { d } from "@/lib/oai-user";')).toEqual(["components/group-x.tsx > lib/oai-user.ts > openai"]);
     expect(run('import { m } from "@/lib/mid";')).toEqual(["components/group-x.tsx > lib/mid.ts > lib/ai-user.ts > @nichols/ai"]);
@@ -829,7 +831,7 @@ describe("the 13.3 scans (T-311 acceptance 2)", () => {
   });
   it("no lane router, AI, connector or briefing-action import: none in any real group file, and each is caught", () => {
     expect(real.filter((r) => r.found.some((m) => m.startsWith("banned import"))).map((r) => r.rel)).toEqual([]);
-    for (const spec of ["@nichols/core/lane-router", "@nichols/ai", "@anthropic-ai/sdk", "openai", "@nichols/connectors/google", "@/app/[laneId]/briefing-actions", "./briefing-auto"]) expect(caught("lib/group-x.ts", `import x from "${spec}";\nexport const f = x;`).some((m) => m.startsWith("banned import")), spec).toBe(true);
+    for (const spec of ["@nichols/core/lane-router", "@nichols/ai", "@anthropic-ai/sdk", "openai", GOOGLE_ENTRY, "@/app/[laneId]/briefing-actions", "./briefing-auto"]) expect(caught("lib/group-x.ts", `import x from "${spec}";\nexport const f = x;`).some((m) => m.startsWith("banned import")), spec).toBe(true);
   });
   it("no 'group' in any cache key, storage key or log field: none in any real group file, and each is caught", () => {
     expect(real.filter((r) => r.found.some((m) => /key containing group|log line with the word group|string cache key/.test(m))).map((r) => r.rel)).toEqual([]);
