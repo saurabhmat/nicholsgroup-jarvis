@@ -276,11 +276,13 @@ export function reachableForbidden(start: string, source: string, read: (path: s
     for (const imp of factsOf(cur.path, cur.text).imports) {
       if (imp.typeOnly) continue;
       const f = resolveFile(cur.path, imp.spec, read);
-      if (!f || seen.has(f.path)) continue;
+      if (!f) continue;
+      // A write that lives in a reached file (the Teams read markers' `markRead`): importing it by name, as a namespace or as a re-export is reported. Checked on EVERY import
+      // of that file, before the "already walked" test: a second import statement, or a later file importing it, is the same write.
+      for (const n of WRITE_NAME_DENY[f.path] ?? []) if (imp.names.some((x) => x === n || x === "*" || x === "default")) out.push(`${[...cur.chain, f.path].join(" > ")} > ${n}`);
+      if (seen.has(f.path)) continue;
       seen.add(f.path);
       const chain = [...cur.chain, f.path];
-      // A write that lives in a reached file (the Teams read markers' `markRead`): importing it by name, as a namespace or as a re-export is reported.
-      for (const n of WRITE_NAME_DENY[f.path] ?? []) if (imp.names.some((x) => x === n || x === "*" || x === "default")) out.push(`${chain.join(" > ")} > ${n}`);
       // A reached file that imports an AI or connector module: a group page may never lead to a model call or an external API (rule 4, 9).
       for (const inner of factsOf(f.path, f.text).imports) {
         if (inner.typeOnly || !AI_OR_CONNECTOR_IMPORT.test(inner.spec)) continue;
@@ -771,6 +773,11 @@ describe("the scanner catches each known evasion", () => {
     expect(reach('import * as r from "@/lib/teams-reads";')).toEqual(["app/group/messages/page.tsx > lib/teams-reads.ts > markRead"]);
     expect(reach('export { markRead } from "@/lib/teams-reads";')).toEqual(["app/group/messages/page.tsx > lib/teams-reads.ts > markRead"]);
     expect(reach('import { readMarkersMany } from "@/lib/teams-reads";')).toEqual([]);
+    // the write is reported on every import of that file, not only the first one that reaches it: a second statement in the same file, and a later file
+    expect(reach('import { readMarkersMany } from "@/lib/teams-reads";\nimport { markRead } from "@/lib/teams-reads";')).toEqual(["app/group/messages/page.tsx > lib/teams-reads.ts > markRead"]);
+    const two = { ...reads, "lib/chats-a.ts": 'import { readMarkersMany } from "./teams-reads";\nexport const a = readMarkersMany;', "lib/chats-b.ts": 'import { markRead } from "./teams-reads";\nexport const b = markRead;' };
+    const later = reachableForbidden("app/group/messages/page.tsx", 'import { a } from "@/lib/chats-a";\nimport { b } from "@/lib/chats-b";', (q) => two[q as keyof typeof two] ?? null);
+    expect(later).toEqual(["app/group/messages/page.tsx > lib/chats-b.ts > lib/teams-reads.ts > markRead"]);
   });
 
   it("the allow-list of imports: a new value import in each kind of file fails until it is added to IMPORT_ALLOW; types are free; other group files are free", () => {
