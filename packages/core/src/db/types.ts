@@ -674,6 +674,12 @@ isOneToOne: false
 "briefing_claim_auto":
 { Args: { "p_lane": string }; Returns: Json
                            },
+"briefing_claim_combined":
+{ Args: { "p_lane": string,"p_regenerate"?: boolean }; Returns: Json
+                           },
+"briefing_claim_combined_release":
+{ Args: { "p_claim": string,"p_lane": string }; Returns: boolean
+                           },
 "briefing_claim_refresh":
 { Args: { "p_lane": string,"p_owner": string }; Returns: Json
                            },
@@ -744,6 +750,17 @@ isOneToOne: false
 { Args: { "p_from": string,"p_lane": string,"p_to": string }; Returns: {
               "all_day": boolean,"calendar_id": string,"connection_id": string,"connection_ids": (string)[],"end_at": string,"end_date": string,"event_id": string,"location": string,"online_meeting_url": string,"organizer_email": string,"organizer_name": string,"provider": string,"source_url": string,"start_at": string,"start_date": string,"status": string,"timezone": string,"title": string
             }[]
+                           },
+"combined_summaries_purge":
+{ Args: { "p_lane": string }; Returns: number
+                           },
+"combined_summary_latest":
+{ Args: { "p_lane": string }; Returns: {
+              "combo_id": string,"content": Json,"lanes": (string)[],"model": string,"prepared_at": string,"source_briefing_ids": (string)[],"status": string
+            }[]
+                           },
+"combined_summary_save_own":
+{ Args: { "p_combo": string,"p_content": Json,"p_lane": string,"p_lanes": (string)[],"p_model": string,"p_sources": (string)[],"p_status": string }; Returns: string
                            },
 "comms_mail_apply_page":
 { Args: { "p_complete"?: boolean,"p_connection_id": string,"p_cursor": string,"p_expected_cursor": string,"p_lane": string,"p_removals": Json,"p_revive"?: boolean,"p_upserts": Json }; Returns: Json
