@@ -490,7 +490,8 @@ export function choiceHolds(out: LaneOutcome<InboxLaneRead>): boolean {
   if (out.state === "unavailable") return true;
   if (out.state !== "ok") return false;
   const v = out.value;
-  if (v.kind === "ended") return true;
+  // An ended company (its older mail is used up) holds only by its own Coverage, like any company: a role without the mail view lists no mailbox and shows nothing.
+  if (v.kind === "ended") return (v.mailboxes?.length ?? 0) > 0;
   if (v.kind === "list") return v.view.unavailable === true || v.view.rows.length > 0 || (v.view.mailboxes?.length ?? 0) > 0;
   return false;
 }
@@ -510,11 +511,13 @@ export function inboxAddress(base: string, a: { filter?: string; company?: strin
 
 /** One company's mailboxes and the rows of its shown list, as the make-up line takes them. */
 export type MakeUpLane = Company & { mailboxes: readonly MailboxTag[] };
-export type MakeUp = { shown: number; mailboxes: number; parts: { connectionId: string; account: string; company: Company; count: number }[] };
+export type MakeUp = { shown: number; mailboxes: number; parts: { connectionId: string; account: string; company: Company; count: number }[]; /** Rows drawn from a connection that Coverage does not list (a disconnected mailbox) in a company that lists others. */ unlisted: number };
 
 /**
  * T-327: how the rows ON THE SCREEN split over the mailboxes (no read of its own): the rows drawn, the number of mailboxes, and per mailbox its rows (most first; ties in group order, then address).
- * Null when it cannot be said exactly: fewer than two mailboxes, or a drawn row whose mailbox is unknown (its Coverage did not answer), so the counts always add up to the rows drawn.
+ * A row of a company that lists mailboxes but not the row's own connection counts as `unlisted` ("from a mailbox that is no longer connected"), so the numbers still add up to the rows drawn.
+ * Null when it cannot be said exactly: fewer than two mailboxes, or a drawn row of a company with NO listed mailbox (its Coverage failed or lists none: nothing is known, rows stay unlabelled), or a row
+ * claiming another company's mailbox.
  */
 export function makeUpOf(rows: readonly MergedInboxRow[], lanes: readonly MakeUpLane[]): MakeUp | null {
   const known = new Map<string, { account: string; company: Company; place: number }>();
@@ -523,16 +526,21 @@ export function makeUpOf(rows: readonly MergedInboxRow[], lanes: readonly MakeUp
   });
   if (known.size < 2) return null;
   const counts = new Map<string, number>();
+  const withMailboxes = new Set(lanes.filter((l) => l.mailboxes.length > 0).map((l) => l.laneId));
+  let unlisted = 0;
   for (const { company, row } of rows) {
     const mb = row.connectionId ? known.get(row.connectionId) : undefined;
-    if (!row.connectionId || !mb || mb.company.laneId !== company.laneId) return null;
-    counts.set(row.connectionId, (counts.get(row.connectionId) ?? 0) + 1);
+    if (mb && row.connectionId) {
+      if (mb.company.laneId !== company.laneId) return null;
+      counts.set(row.connectionId, (counts.get(row.connectionId) ?? 0) + 1);
+    } else if (withMailboxes.has(company.laneId)) unlisted += 1;
+    else return null; // Coverage failure (or none listed) for this company: nothing is known, so no line
   }
   const parts = [...known.entries()]
     .map(([connectionId, m]) => ({ connectionId, account: m.account, company: m.company, count: counts.get(connectionId) ?? 0, place: m.place }))
     .sort((a, b) => b.count - a.count || a.place - b.place || a.account.localeCompare(b.account) || a.connectionId.localeCompare(b.connectionId))
     .map(({ connectionId, account, company, count }) => ({ connectionId, account, company, count }));
-  return { shown: rows.length, mailboxes: known.size, parts };
+  return { shown: rows.length, mailboxes: known.size, parts, unlisted };
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Combined paragraph (T-322)

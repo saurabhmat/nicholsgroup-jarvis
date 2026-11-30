@@ -8,7 +8,7 @@ import { Suspense } from "react";
 import { Badge, cn, EmptyState, GROUP_BASE, laneHref } from "@nichols/ui";
 import { settled, type InboxLaneRead, type InboxRead, type LaneResult } from "@/lib/group-home";
 import { choiceHolds, chipLabel, inboxAddress, makeUpOf, mergeInbox, type Company, type InboxLane, type MakeUpLane, type MergedInboxRow, type NextCursor } from "@/lib/group-merge";
-import type { MailboxTag } from "@/lib/inbox";
+import type { MailboxTag, RowSource } from "@/lib/inbox";
 import { freshWindowText } from "@/lib/fresh-window";
 import { InboxListRow, inboxWhen } from "./inbox-row";
 import { CardSkeleton } from "./page-skeleton";
@@ -71,15 +71,19 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
   const chosenView = chosenResult && company !== null && chosenResult.state === "ok" && chosenResult.value.kind === "list" ? chosenResult.value.view : undefined;
   const mailbox = chosenView?.chosen ?? null; // accepted by the loader: one of the caller's own mailboxes of that company
   /** What each drawn company offers the chips: its own mailboxes, and whether it shows mail at all (rows, mailboxes, or a notice of its own). */
-  const offers: { company: Company; mailboxes: readonly MailboxTag[]; mail: boolean; labelled: boolean; list: boolean }[] = [];
+  type Offer = { company: Company; mailboxes: readonly MailboxTag[]; mail: boolean; labelled: boolean; list: boolean };
+  const offers: Offer[] = [];
+  const offer = (c: Company, o: Partial<Omit<Offer, "company">>) => offers.push({ company: { laneId: c.laneId, laneName: c.laneName }, mailboxes: [], mail: false, labelled: false, list: false, ...o });
   const lanes: InboxLane[] = [];
   const notices: Company[] = [];
   // The "Still waiting" window: the smallest across the companies that show rows (one with none, e.g. a role without the mail view, does not set it); only when none has rows, across all that answered.
   const windows: { hours: number; rows: number }[] = [];
   const older = new Set<string>(); // companies whose read failed on a page that was already reading older mail: their notice says so
   for (const r of all) {
+    // A company other than the chosen one was never asked for its list: a failed read of it draws nothing (no notice, no chip, no cursor).
+    if (r.state === "unavailable" && company !== null && r.laneId !== company) continue;
     if (r.state === "unavailable") {
-      offers.push({ company: { laneId: r.laneId, laneName: r.laneName }, mailboxes: [], mail: true, labelled: false, list: false });
+      offer(r, { mail: true });
       notices.push(r); // could not be asked at all: a line of its own, in group order
       // H1: the company's read threw, but the cursor it was GIVEN (validated by the reader) survives, so the next link carries it unchanged and nothing it already showed comes back.
       const given = read.given[r.laneId] ?? null;
@@ -93,11 +97,12 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
     const v = r.value;
     if (v.kind === "other") {
       // Another company is chosen: this one's list was not read; only its mailboxes, for the chips.
-      offers.push({ company: { laneId: r.laneId, laneName: r.laneName }, mailboxes: v.mailboxes ?? [], mail: (v.mailboxes?.length ?? 0) > 0, labelled: false, list: false });
+      offer(r, { mailboxes: v.mailboxes ?? [], mail: (v.mailboxes?.length ?? 0) > 0 });
       continue;
     }
-    if (v.kind === "ended") offers.push({ company: { laneId: r.laneId, laneName: r.laneName }, mailboxes: [], mail: true, labelled: false, list: false });
-    else if (v.kind === "list") offers.push({ company: { laneId: r.laneId, laneName: r.laneName }, mailboxes: v.view.mailboxes ?? [], mail: v.view.unavailable === true || v.view.rows.length > 0 || (v.view.mailboxes?.length ?? 0) > 0, labelled: v.view.labelled === true, list: true });
+    // An ended company (older mail used up) is offered by its own Coverage like any other: it shows mail only if that lists a mailbox of the caller (none: no chip, not counted, not named).
+    if (v.kind === "ended") offer(r, { mailboxes: v.mailboxes ?? [], mail: (v.mailboxes?.length ?? 0) > 0, list: true });
+    else if (v.kind === "list") offer(r, { mailboxes: v.view.mailboxes ?? [], mail: v.view.unavailable === true || v.view.rows.length > 0 || (v.view.mailboxes?.length ?? 0) > 0, labelled: v.view.labelled === true, list: true });
     if (v.kind === "ended") lanes.push({ laneId: r.laneId, laneName: r.laneName, rows: [], since: null, next: null, ended: true });
     else if (v.kind === "waiting") {
       if (v.view.unavailable) notices.push(r);
@@ -131,7 +136,15 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
   // T-327: every row names its mailbox when the person has more than one across the companies they see mail in, or by a company's own rule (a non-Google mailbox); with one mailbox the rows are as they were.
   const mailboxCount = offers.reduce((n, o) => n + o.mailboxes.length, 0);
   const labelRows = mailboxCount > 1 || offers.some((o) => o.labelled);
-  const rows: MergedInboxRow[] = labelRows ? merged.rows : merged.rows.map(({ company: c, row }) => ({ company: c, row: { ...row, source: undefined } }));
+  // A row of a company that lists mailboxes but whose own mailbox Coverage does not list (disconnected, or a second connection of one address) is named as such. A company whose Coverage failed (or lists
+  // nothing) knows no mailbox at all: its rows stay unlabelled and the make-up line is not drawn (nothing can be said exactly).
+  const listed = new Set(offers.filter((o) => o.mailboxes.length > 0).map((o) => o.company.laneId));
+  const gone: RowSource = { provider: "none", label: "Mailbox no longer connected", openLabel: "", openUrl: null };
+  const rows: MergedInboxRow[] = !labelRows
+    ? merged.rows.map(({ company: c, row }) => ({ company: c, row: { ...row, source: undefined } }))
+    : read.waiting
+      ? merged.rows
+      : merged.rows.map(({ company: c, row }) => (row.source || row.connectionId || !listed.has(c.laneId) ? { company: c, row } : { company: c, row: { ...row, source: gone } }));
   const scoped = (o: { mailboxes: readonly MailboxTag[] }): readonly MailboxTag[] => (mailbox ? o.mailboxes.filter((m) => m.connectionId === mailbox) : o.mailboxes);
   const makeUp = read.waiting ? null : makeUpOf(rows, offers.filter((o) => o.list).map((o): MakeUpLane => ({ ...o.company, mailboxes: scoped(o) })));
   const firstScreen = lanes.every((l) => l.since === null);
@@ -170,8 +183,8 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
       ))}
       {makeUp ? (
         <p data-testid="group-inbox-makeup" className="text-body text-muted-foreground [overflow-wrap:anywhere]">
-          {firstScreen ? `The ${makeUp.shown} newest` : `These ${makeUp.shown}`} across {makeUp.mailboxes} mailboxes:{" "}
-          {makeUp.parts.map((p) => `${p.account} (${chipLabel(p.company, companies)}) ${p.count === 0 ? "none on this screen" : p.count}`).join(", ")}
+          {firstScreen ? `The ${makeUp.shown} newest${read.filter === "all" ? "" : ` ${read.filter}`}` : `These ${makeUp.shown}`} across {makeUp.mailboxes} mailboxes:{" "}
+          {[...makeUp.parts.map((p) => `${p.account} (${chipLabel(p.company, companies)}) ${p.count === 0 ? "none on this screen" : p.count}`), ...(makeUp.unlisted > 0 ? [`${makeUp.unlisted} from a mailbox that is no longer connected`] : [])].join(", ")}
         </p>
       ) : null}
       {read.waiting && freshHours !== null ? (

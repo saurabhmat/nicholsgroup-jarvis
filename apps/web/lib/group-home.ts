@@ -414,10 +414,10 @@ export function readMessages(group: LoadedGroup): Promise<LaneResult<MessagesRea
 type PageQuery = Readonly<Record<string, string | string[] | undefined>>;
 
 /**
- * What one company's Inbox read gave: its own page of the list (or of "Still waiting"), and the cursor it was read from. A company whose cursor said it has no older mail is not read: `ended`.
+ * What one company's Inbox read gave: its own page of the list (or of "Still waiting"), and the cursor it was read from. A company whose cursor said it has no older mail is not read: `ended` (its list is not asked for, but its own Coverage is, like a company that was not chosen: it shows mail only if that lists a mailbox of the caller).
  * `other` (T-327): another company was chosen on the page, so this one's list was NOT read; only its own mailboxes (Coverage) were asked, for the chips.
  */
-export type InboxLaneRead = { kind: "ended" } | { kind: "list"; view: InboxView; since: InboxCursor | null } | { kind: "waiting"; view: WaitingView } | { kind: "other"; mailboxes: MailboxTag[] | undefined };
+export type InboxLaneRead = { kind: "ended"; mailboxes: MailboxTag[] | undefined } | { kind: "list"; view: InboxView; since: InboxCursor | null } | { kind: "waiting"; view: WaitingView } | { kind: "other"; mailboxes: MailboxTag[] | undefined };
 
 /** The page's filter and view (validated by the company Inbox page's own parser) and one promise per company. */
 export type InboxRead = {
@@ -468,15 +468,24 @@ export function readInboxWith(group: { readonly members: readonly GroupMember[] 
   const readLane = async (laneId: string, box: string | undefined): Promise<LaneOutcome<InboxLaneRead>> => {
     const given = givenAll[laneId] ?? null;
     if (given === CURSOR_END) {
-      // The module gate comes first: an `end` cursor never makes a company that hides Mail count as drawn.
-      if (!(await shows(deps.laneGate(laneId), "comms"))) return hiddenLane;
-      return okLane<InboxLaneRead>({ kind: "ended" });
+      // The module gate comes first: an `end` cursor never makes a company that hides Mail count as drawn. The company's own Coverage runs beside it (through its own guards and client), so an ended
+      // company shows mail exactly when it lists a mailbox of the caller; a refusal is `no_access` (AuthError), any other failure is "no mailbox known" (fail closed, no notice).
+      const { gate, read } = beside(deps, laneId, async (): Promise<InboxLaneRead> => {
+        try {
+          return { kind: "ended", mailboxes: await deps.mailboxesFor(await deps.guards(), laneId) };
+        } catch (e) {
+          if (e instanceof AuthError) throw e;
+          return { kind: "ended", mailboxes: undefined };
+        }
+      });
+      if (!(await shows(gate, "comms"))) return hiddenLane;
+      return okLane(await read);
     }
     const { gate, read } = beside(deps, laneId, async (): Promise<InboxLaneRead> => {
       const g = await deps.guards();
       if (waiting) return { kind: "waiting", view: await deps.waitingFor(g, laneId, now) };
       // The loader parses its own address; it is given only this company's validated cursor (and, for the chosen company, the shape-checked mailbox id, which it checks against Coverage). `allSources`: every row names its mailbox.
-      return { kind: "list", since: given, view: await deps.inboxFor(g, laneId, { filter, ...(given ? { before: given.before, bid: given.id } : {}), ...(box ? { mailbox: box } : {}) }, undefined, { allSources: true }) };
+      return { kind: "list", since: given, view: await deps.inboxFor(g, laneId, { filter, ...(given ? { before: given.before, bid: given.id } : {}), ...(box ? { mailbox: box } : {}) }, { allSources: true }) };
     });
     if (!(await shows(gate, "comms"))) return hiddenLane;
     return okLane(await read);

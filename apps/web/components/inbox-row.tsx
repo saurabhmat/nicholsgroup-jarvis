@@ -49,7 +49,7 @@ export function InboxListRow({ row, href, when: time, chip }: { row: InboxRow; h
           </span>
         </span>
       </Link>
-      {/* T-260: outside the row's link (a link cannot hold a link). Only for a viewer with a non-Google mailbox; a Google-only list has no such line. */}
+      {/* T-260: outside the row's link (a link cannot hold a link). Present when the list labels its rows (a non-Google mailbox, two or more mailboxes, or the group page); a one-Google-mailbox list has no such line. */}
       {row.source ? (
         <div data-testid="inbox-source" className="flex flex-wrap items-center gap-x-3 px-4 pb-3 pl-9 text-small text-muted-foreground sm:px-5 sm:pl-10">
           <span data-testid="inbox-source-label">{row.source.label}</span>

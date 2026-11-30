@@ -78,11 +78,11 @@ describe("T-328: a mailbox chosen in the address", () => {
     const seen: unknown[][] = [];
     const g = { requireLane: async () => ({ client: client(TWO_GOOGLE) as never }) };
     const load = (async (...a: unknown[]) => (seen.push(a), { filter: "all", rows: [], next: null })) as never;
-    await inboxFor(g as never, "AA", { mailbox: [C1, C2] }, load);
-    await inboxFor(g as never, "AA", { mailbox: "nope" }, load);
-    await inboxFor(g as never, "AA", {}, load);
+    await inboxFor(g as never, "AA", { mailbox: [C1, C2] }, {}, load);
+    await inboxFor(g as never, "AA", { mailbox: "nope" }, {}, load);
+    await inboxFor(g as never, "AA", {}, {}, load);
     expect(seen.map((a) => a.length)).toEqual([4, 4, 4]); // exactly the old call
-    await inboxFor(g as never, "AA", { mailbox: C1.toUpperCase() }, load);
+    await inboxFor(g as never, "AA", { mailbox: C1.toUpperCase() }, {}, load);
     expect(seen[3]?.[4]).toEqual({ mailbox: C1 });
   });
 

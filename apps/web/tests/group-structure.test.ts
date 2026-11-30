@@ -1298,6 +1298,9 @@ describe("a company code or a connection id from the address is only looked up, 
       if (/(?:company|laneId):\s*wanted\b|\[wanted\]|\$\{wanted\}/.test(text)) out.push("the raw company value is used");
       if (!/mailboxIdOf\(query\[MAILBOX_KEY\]\)/.test(text)) out.push("the mailbox value is not shape-checked");
       if (/console\.\w+\([^\n]*\b(?:wanted|mailbox|box)\b/.test(text)) out.push("a mailbox or company value reaches a log");
+      // the address object is not destructured, and the one name the company value is given is `wanted` (the name the lookup rule above follows)
+      if (/\{[^}]*\b(?:company|mailbox)\b[^}]*\}\s*=\s*query\b/.test(text)) out.push("the address is destructured");
+      for (const m of text.matchAll(/\b(?:const|let|var)\s+(\w+)\s*=\s*query\s*(?:\[\s*COMPANY_KEY\s*\]|\.company\b)/g)) if (m[1] !== "wanted") out.push("the company value is assigned to another name");
     }
     if (rel.startsWith("components/") && /\bread\.(?:mailbox|query|wanted)\b/.test(text)) out.push("a component reads the raw address");
     if (rel !== "lib/group-merge.ts" && /\.(?:set|get|has)\(\s*["'](?:company|mailbox)["']|\[\s*["'](?:company|mailbox)["']\s*\]/.test(text)) out.push("a key is written outside lib/group-merge.ts");
@@ -1326,6 +1329,9 @@ describe("a company code or a connection id from the address is only looked up, 
     expect(violations("components/group-x.tsx", "export const C = (query: any) => query[COMPANY_KEY];")).toContain("an address value is read outside the reader");
     expect(violations("lib/group-x.ts", "export const C = (q: any) => q['mailbox'];")).toContain("a key is written outside lib/group-merge.ts");
     expect(violations("components/group-x.tsx", "export const C = ({ read }: any) => read.mailbox;")).toContain("a component reads the raw address");
+    expect(violations("lib/group-home.ts", `${GOOD}\nconst { company: c } = query;`)).toContain("the address is destructured");
+    expect(violations("lib/group-home.ts", `${GOOD}\nconst c = query[COMPANY_KEY];\nconst x = { laneId: c };`)).toContain("the company value is assigned to another name");
+    expect(violations("lib/group-home.ts", `${GOOD}\nconst wanted = query[COMPANY_KEY];`)).toEqual([]);
   });
 });
 

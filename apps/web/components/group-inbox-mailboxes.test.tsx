@@ -23,7 +23,7 @@ type Box = { id: string; account: string; provider?: string };
 type Msg = { id: string; minute: number; conn: string };
 const at = (m: number) => new Date(Date.UTC(2026, 10, 12, 0, 0, 0) + m * 60_000).toISOString();
 
-type World = { boxes: Record<string, Box[]>; mail: Record<string, Msg[]>; hidden?: string[]; coverageFails?: string[] };
+type World = { boxes: Record<string, Box[]>; mail: Record<string, Msg[]>; hidden?: string[]; coverageFails?: string[]; requireFails?: string[] };
 function world(w: World) {
   const rpc: { lane: string; fn: string; args: Record<string, unknown> }[] = [];
   const clientOf = (lane: string) => ({
@@ -43,7 +43,7 @@ function world(w: World) {
       },
     }),
   });
-  const guards = { requireLane: async (lane: string) => ({ client: clientOf(lane) }) };
+  const guards = { requireLane: async (lane: string) => { if (w.requireFails?.includes(lane)) throw new Error("down"); return { client: clientOf(lane) }; } };
   const gate = (lane: string) => ({ limited: false, visible: (m: string) => !(m === "comms" && w.hidden?.includes(lane)), newsShown: true });
   const deps = {
     guards: async () => guards,
@@ -71,6 +71,11 @@ async function draw(w: ReturnType<typeof world>, query: Record<string, string | 
 const hrefs = () => [...document.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "");
 const rowIds = () => screen.queryAllByTestId("group-inbox-list").flatMap((l) => [...l.querySelectorAll("li a:first-child")].map((a) => (a.getAttribute("href") ?? "").split("/").pop() ?? ""));
 const makeup = () => screen.queryByTestId("group-inbox-makeup")?.textContent ?? null;
+/** The sum of the numbers the line states per mailbox ("... 3, ... none on this screen" counts 0; "N from a mailbox that is no longer connected" counts N). */
+const lineSum = () => {
+  const parts = (makeup() ?? "").split(/mailboxes: /)[1]?.split(", ") ?? [];
+  return parts.reduce((n, p) => n + (/none on this screen$/.test(p) ? 0 : Number(/(\d+)(?: from a mailbox that is no longer connected)?$/.exec(p)?.[1] ?? Number.NaN)), 0);
+};
 
 describe("T-327: every row names its mailbox; one line says how the screen is made up", () => {
   it("two Google mailboxes of one company and one of another: each row names its address, and the line counts the rows drawn", async () => {
@@ -79,8 +84,8 @@ describe("T-327: every row names its mailbox; one line says how the screen is ma
     expect(rowIds()).toEqual(["a-1", "b-1", "a-2", "a-3"]);
     expect(screen.getAllByTestId("inbox-source-label").map((e) => e.textContent)).toEqual(["Gmail · one@alpha.example.test", "Gmail · me@beta.example.test", "Gmail · one@alpha.example.test", "Gmail · one@alpha.example.test"]);
     expect(makeup()).toBe("The 4 newest across 3 mailboxes: one@alpha.example.test (Alpha Co) 3, me@beta.example.test (Beta Co) 1, two@alpha.example.test (Alpha Co) none on this screen");
-    // the numbers in the line are the rows drawn
-    expect(3 + 1 + 0).toBe(rowIds().length);
+    // the numbers in the line are the rows drawn: sum the counts the line itself states
+    expect(lineSum()).toBe(rowIds().length);
   });
 
   it("one mailbox in total: no label and no line (as before)", async () => {
@@ -257,5 +262,92 @@ describe("T-328: mailbox chips", () => {
     const groups = screen.getAllByTestId("group-inbox-mailbox-chips");
     expect(groups.map((g) => g.getAttribute("data-lane"))).toEqual(["AA"]);
     expect(within(groups[0] as HTMLElement).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([`/group/inbox?company=AA&mailbox=${A1}`, `/group/inbox?company=AA&mailbox=${A2}`]);
+  });
+});
+
+describe("T-327 review fixes", () => {
+  const BETA_NONE: World = { boxes: { AA: TWO_COMPANIES.boxes.AA as Box[], BB: [] }, mail: { AA: TWO_COMPANIES.mail.AA as Msg[], BB: [] } };
+
+  it("fix 1: a company with no mail view (nothing listed) whose cursor says end gets no chip, no name, no count and no line entry, on page 2", async () => {
+    const w = world(BETA_NONE);
+    await draw(w, { "c.BB": "end", "c.AA": `${at(80)}|a-2` });
+    expect(screen.queryByTestId("group-inbox-company-chips")).toBeNull();
+    expect(document.body.textContent).not.toContain("Beta");
+    expect(hrefs().filter((h) => /BB/.test(h))).toEqual([]);
+    expect(makeup()).toContain("across 2 mailboxes");
+    expect(makeup()).not.toContain("Beta");
+    expect(w.inboxReads("BB")).toHaveLength(0);
+  });
+
+  it("fix 1: ?company=<no mail view company>&c.<it>=end: the choice is dropped and all companies are read as usual", async () => {
+    const w = world(BETA_NONE);
+    const read = await draw(w, { company: "BB", "c.BB": "end" });
+    expect(read.company).toBe("BB"); // looked up as a member; the page then drops it
+    expect(w.inboxReads("AA")).toHaveLength(1);
+    expect(rowIds()).toEqual(["a-1", "a-2", "a-3"]);
+    expect(hrefs().filter((h) => /company=BB/.test(h))).toEqual([]);
+    expect(document.body.textContent).not.toContain("Beta");
+    expect(screen.queryAllByRole("link").filter((l) => l.getAttribute("aria-current") === "page" && /Beta/.test(l.textContent ?? ""))).toEqual([]);
+  });
+
+  it("fix 1: a company with mail whose older mail is used up still counts: page 2 keeps 'across 3 mailboxes', the labels, and names its mailbox 'none on this screen'", async () => {
+    const w = world(TWO_COMPANIES);
+    await draw(w, { "c.BB": "end", "c.AA": `${at(100)}|a-1` });
+    expect(makeup()).toBe("These 3 across 3 mailboxes: one@alpha.example.test (Alpha Co) 3, two@alpha.example.test (Alpha Co) none on this screen, me@beta.example.test (Beta Co) none on this screen");
+    expect(screen.getAllByTestId("inbox-source-label")).toHaveLength(3);
+    expect(w.inboxReads("BB")).toHaveLength(0);
+    expect(w.rpc.filter((c) => c.lane === "BB").map((c) => c.fn)).toEqual(["briefing_coverage"]);
+    expect(screen.getByTestId("group-inbox-company-chips")).toBeTruthy();
+  });
+
+  it("fix 1: an ended company whose Coverage fails: no chip, not counted, no notice", async () => {
+    const w = world({ ...TWO_COMPANIES, coverageFails: ["BB"] });
+    await draw(w, { "c.BB": "end" });
+    expect(screen.queryByTestId("group-inbox-company-chips")).toBeNull();
+    expect(screen.queryByTestId("group-lane-notice")).toBeNull();
+    expect(document.body.textContent).not.toContain("Beta");
+  });
+
+  it("fix 2: a row from a connection Coverage does not list keeps the line, adds '{n} from a mailbox that is no longer connected', and is labelled so (no address, no Open in link)", async () => {
+    const GONE = "00000000-0000-4000-8000-0000000a00ff";
+    const w = world({ ...TWO_COMPANIES, mail: { AA: [...(TWO_COMPANIES.mail.AA as Msg[]), { id: "a-old", minute: 70, conn: GONE }], BB: TWO_COMPANIES.mail.BB as Msg[] } });
+    await draw(w, {});
+    expect(makeup()).toBe("The 5 newest across 3 mailboxes: one@alpha.example.test (Alpha Co) 3, me@beta.example.test (Beta Co) 1, two@alpha.example.test (Alpha Co) none on this screen, 1 from a mailbox that is no longer connected");
+    expect(lineSum()).toBe(rowIds().length);
+    const labels = screen.getAllByTestId("inbox-source-label").map((e) => e.textContent);
+    expect(labels).toHaveLength(5);
+    expect(labels[4]).toBe("Mailbox no longer connected");
+    expect(screen.queryAllByTestId("inbox-open-in")).toHaveLength(0);
+  });
+
+  it("fix 2: a company whose Coverage FAILED (nothing known) keeps today's behaviour: its rows are unlabelled and there is no line", async () => {
+    const w = world({ boxes: { AA: TWO_COMPANIES.boxes.AA as Box[], BB: [{ id: B1, account: "me@beta.example.test" }, { id: "00000000-0000-4000-8000-0000000b0002", account: "two@beta.example.test" }] }, mail: TWO_COMPANIES.mail, coverageFails: ["AA"] });
+    await draw(w, {});
+    expect(makeup()).toBeNull();
+    expect(rowIds()).toHaveLength(4);
+    // the two companies' rows: AA's (Coverage failed) carry no label; BB's carry theirs
+    expect(screen.getAllByTestId("inbox-source-label").map((e) => e.textContent)).toEqual(["Gmail · me@beta.example.test"]);
+  });
+
+  it("fix 3: with a company chosen, another company's failed read draws nothing: no notice, no chip, no cursor in the Older link", async () => {
+    const many: Msg[] = Array.from({ length: 60 }, (_, i) => ({ id: `a-${String(i).padStart(2, "0")}`, minute: 500 - i, conn: A1 }));
+    const w = world({ ...TWO_COMPANIES, mail: { AA: many, BB: TWO_COMPANIES.mail.BB as Msg[] }, requireFails: ["BB"] });
+    await draw(w, { company: "AA", "c.BB": "2026-11-01T00:00:00.000Z|b-9" });
+    expect(screen.queryByTestId("group-lane-notice")).toBeNull();
+    expect(document.body.textContent).not.toContain("Beta");
+    const q = new URL(screen.getByTestId("group-inbox-older").getAttribute("href") ?? "", "http://x.test").searchParams;
+    expect([...q.keys()].sort()).toEqual(["c.AA", "company"]);
+  });
+
+  it("fix 4: the line says 'The N newest' for All, 'The N newest unread' / 'The N newest important' with a filter, and 'These N' on a later page", async () => {
+    const start = (m: string | null) => (m ? ` ${m}` : "");
+    for (const [filter, word] of [["all", null], ["unread", "unread"], ["important", "important"]] as const) {
+      cleanup();
+      await draw(world(TWO_COMPANIES), { filter });
+      expect(makeup(), filter).toMatch(new RegExp(`^The 4 newest${start(word)} across 3 mailboxes: `));
+    }
+    cleanup();
+    await draw(world(TWO_COMPANIES), { filter: "unread", "c.AA": `${at(100)}|a-1` });
+    expect(makeup()).toBe("These 4 across 3 mailboxes: one@alpha.example.test (Alpha Co) 3, me@beta.example.test (Beta Co) 1, two@alpha.example.test (Alpha Co) none on this screen");
   });
 });

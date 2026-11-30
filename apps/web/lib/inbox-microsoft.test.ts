@@ -53,11 +53,13 @@ describe("Inbox list for one person with a Google and a Microsoft mailbox", () =
     expect(v.rows.every((r) => r.source?.label.startsWith("Outlook"))).toBe(true);
   });
 
-  it("a connection Coverage does not list (not this person's, or unknown) gets no label and no link: another person's address never appears", async () => {
+  it("rows of a connection Coverage does not list get no label and no link and carry no address; the view's mailboxes are exactly what Coverage listed for the caller", async () => {
     const other = "00000000-0000-4000-8000-0000000c2699";
     const v = await view([cov("microsoft", other, "someone.else@pubkgroup.example.test")]);
     for (const r of v.rows) expect(r.source).toBeUndefined();
     expect(JSON.stringify(v.rows)).not.toContain("someone.else");
+    // the fixture's Coverage (the caller's own accounts, by definition of core.briefing_coverage) lists this one connection, so the view's mailbox list is exactly it and nothing of the rows' connections
+    expect(v.mailboxes).toEqual([{ connectionId: other, provider: "microsoft", account: "someone.else@pubkgroup.example.test" }]);
   });
 
   it("a Coverage outage leaves the rows (unlabelled) rather than failing the list", async () => {

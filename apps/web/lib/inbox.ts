@@ -27,8 +27,8 @@ export type InboxRow = {
   /** T-327: the connection (mailbox) this row came from, when Coverage listed it for the caller; the group Inbox counts rows per mailbox from it. Never from message content. */
   connectionId?: string;
   /**
-   * T-260: the row's provider and account and its own "Open in Gmail" / "Open in Outlook" link. Present only when the viewer has a connection that is
-   * not Google's (a Google-only viewer's rows carry no such key); `openUrl` is the row's `source_url` when it is an https link, else null.
+   * T-260, T-327: the row's provider and account and its own "Open in Gmail" / "Open in Outlook" link. Present when the company page labels its rows (the viewer has a mailbox that is
+   * not Google's, or two or more mailboxes; D-86) or the group page asked for every label (`allSources`); a single-Google-mailbox company list carries no such key. `openUrl` is the row's `source_url` when it is an https link, else null.
    */
   source?: RowSource;
 };
@@ -200,7 +200,7 @@ export async function loadInbox(client: Db, laneId: string, filter: InboxFilter,
   };
 }
 
-export async function inboxFor(g: Pick<Guards, "requireLane">, laneId: string, params: SearchParams, load = loadInbox, options: Pick<InboxOptions, "allSources"> = {}): Promise<InboxView> {
+export async function inboxFor(g: Pick<Guards, "requireLane">, laneId: string, params: SearchParams, options: Pick<InboxOptions, "allSources"> = {}, load = loadInbox): Promise<InboxView> {
   const { client } = await g.requireLane(laneId as Parameters<Guards["requireLane"]>[0]);
   const { filter, cursor } = parseInboxQuery(params);
   const mailbox = mailboxIdOf(one(params.mailbox));

@@ -61,21 +61,46 @@ test("T-328: a mailbox chip shows only that mailbox; the choice survives the fil
   await expect(page).toHaveURL(new RegExp(`company=PKG&mailbox=${PKG2}$`));
   await expect(page.getByTestId("group-inbox-list").locator("li")).toHaveCount(1);
   await expect(page.getByTestId("inbox-source-label")).toHaveText("Gmail · second@example.test");
+  // control: no row of the company's OTHER mailbox is drawn, and every drawn row names the chosen mailbox
+  expect((await page.getByTestId("inbox-source-label").allInnerTexts()).every((t) => t === "Gmail · second@example.test")).toBe(true);
+  expect(await page.getByTestId("group-inbox-list").innerText()).not.toContain("ops@example.test");
+  await expect(page.getByTestId("group-inbox-list").locator("a[href*='g327-second1']")).toHaveCount(1);
   await page.getByRole("navigation", { name: "Filter mail" }).getByRole("link", { name: "Unread" }).click();
   await expect(page).toHaveURL(new RegExp(`filter=unread&company=PKG&mailbox=${PKG2}$`));
 });
 
 test("T-328: a connection id that is not the caller's own mailbox of that company changes nothing and is not echoed", async ({ page }) => {
-  await page.goto("/group/inbox?company=PKG");
-  await expect(page.getByTestId("group-inbox-list")).toBeVisible({ timeout: 60_000 });
-  const before = await page.getByTestId("group-inbox-list").innerText();
-  for (const q of [`company=PKG&mailbox=${FOREIGN}`, `company=NC&mailbox=${PKG2}`, "company=PKG&mailbox=not-a-uuid"]) {
-    await page.goto(`/group/inbox?${q}`);
+  // Next's own page data (in `page.content()`) repeats the address's query string, so the page is not searched as text: what counts is that no link and no data- attribute carries the value,
+  // that the visible text does not, and that no mailbox chip is current.
+  const state = async () => ({
+    list: await page.getByTestId("group-inbox-list").innerText(),
+    rows: await page.getByTestId("group-inbox-list").locator("li").count(),
+  });
+  const echoes = (value: string) =>
+    page.evaluate((v) => {
+      const hits: string[] = [];
+      for (const el of document.querySelectorAll("body *:not(script)")) for (const a of el.attributes) if ((a.name === "href" || a.name.startsWith("data-")) && a.value.includes(v)) hits.push(`${el.tagName}[${a.name}]`);
+      return hits;
+    }, value);
+  const baseline: Record<string, { list: string; rows: number }> = {};
+  for (const company of ["PKG", "NC"]) {
+    await page.goto(`/group/inbox?company=${company}`);
     await expect(page.getByTestId("group-inbox-list")).toBeVisible({ timeout: 60_000 });
-    const html = await page.content();
-    expect(html).not.toContain(FOREIGN);
-    expect(html).not.toContain("not-a-uuid");
+    baseline[company] = await state();
   }
-  await page.goto(`/group/inbox?company=PKG&mailbox=${FOREIGN}`);
-  expect(await page.getByTestId("group-inbox-list").innerText()).toBe(before);
+  const cases: { company: string; q: string; value: string }[] = [
+    { company: "PKG", q: `company=PKG&mailbox=${FOREIGN}`, value: FOREIGN },
+    { company: "NC", q: `company=NC&mailbox=${PKG2}`, value: `company=NC&mailbox=${PKG2}` }, // a mailbox of another company (its own chips legitimately carry the id, with company=PKG)
+    { company: "PKG", q: "company=PKG&mailbox=not-a-uuid", value: "not-a-uuid" },
+  ];
+  for (const c of cases) {
+    await page.goto(`/group/inbox?${c.q}`);
+    await expect(page.getByTestId("group-inbox-list")).toBeVisible({ timeout: 60_000 });
+    expect(await echoes(c.value), c.q).toEqual([]);
+    for (const v of [FOREIGN, "not-a-uuid"]) expect(await page.locator("main").innerText(), c.q).not.toContain(v);
+    for (const chip of await page.getByTestId("group-inbox-mailbox-chip").all()) await expect(chip, c.q).not.toHaveAttribute("aria-current", "page");
+    const now = await state();
+    expect(now.rows, c.q).toBe((baseline[c.company] as { rows: number }).rows);
+    expect(now.list, c.q).toBe((baseline[c.company] as { list: string }).list);
+  }
 });
