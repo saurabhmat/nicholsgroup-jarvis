@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReplyContext } from "@/lib/reply-client";
 import { aiDrafts, clearAllDrafts, debounced, draftNamespace, replyDrafts } from "@/lib/reply-draft-store";
+import { HomeScope } from "./home-scope";
 import { ReplyAction, type ReplyTarget } from "./reply-action";
 import { STALE_NOTE } from "@/lib/client-constants";
 
@@ -295,7 +296,11 @@ describe("Send", () => {
     const calls = fakeServer({
       reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: { id: PID, hash: HASH, expiresAt: "2026-11-14T12:00:00Z", to: ["dana@sender.example.test"], cc: [], bcc: [], bodyText: "Typed before the code", origin: "owner", derivedFromRetrieved: true, rationale: null } }) }),
     });
-    render(<ReplyAction target={target} canReply />);
+    render(
+      <HomeScope laneId="PKG" userId="u1">
+        <ReplyAction target={target} canReply />
+      </HomeScope>,
+    ); // company Home always draws the control inside its scope, and only there does the address reopen a drawer
     await ready();
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(field("reply-body").value).toBe("Typed before the code");
@@ -307,8 +312,35 @@ describe("Send", () => {
   it("does not reopen for another message's ?reply=", async () => {
     window.history.replaceState(null, "", "/PKG?reply=other");
     sendable();
-    render(<ReplyAction target={target} canReply />);
+    render(
+      <HomeScope laneId="PKG" userId="u1">
+        <ReplyAction target={target} canReply />
+      </HomeScope>,
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("?reply= opens a drawer only on the Home of the row's own company: not outside a Home scope (the group Home), and not on another company's Home; nothing is requested", async () => {
+    const calls = sendable();
+    window.history.replaceState(null, "", "/group?reply=m1");
+    render(<ReplyAction target={target} canReply drawerTitle="Reply from exec@alpha.example.test in Alpha Co" />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(window.location.search).toBe("?reply=m1"); // not consumed: this page does not read it
+    cleanup();
+    window.history.replaceState(null, "", "/BB?reply=m1");
+    render(
+      <HomeScope laneId="BB" userId="u1">
+        <ReplyAction target={target} canReply />
+      </HomeScope>,
+    );
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls).toEqual([]);
+    // the person's own click still opens it
+    fireEvent.click(screen.getByTestId("attention-reply"));
+    await ready();
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
   it("an edit is autosaved per lane + user + message, 500 ms after the last keystroke", async () => {

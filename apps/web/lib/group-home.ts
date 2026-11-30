@@ -23,8 +23,7 @@ import { CURSOR_END, cursorKeyOf } from "./group-merge";
 import { isLoadedGroup, type LoadedGroup } from "./group-page";
 import { HOME_TZ } from "./home-tz";
 import { emailWriteAllowed, laneGate, type LaneGate } from "./lane-modules";
-import { replyableMicrosoftConnections } from "./reply-microsoft-rows";
-import { approvalsDeps } from "@nichols/approvals/wire";
+import { microsoftReplyableFor } from "./reply-microsoft-live";
 import { loadChatLists, type ChatRowView, type ChatSource } from "./teams-chats";
 import { teamsSectionFor } from "./teams-connection";
 import { messagesStateOf, type MessagesState } from "./teams-messages";
@@ -47,7 +46,7 @@ export type GroupDeps = {
   homeFinanceDetailFor: typeof homeFinanceDetailFor;
   financePnlFor: typeof financePnlFor;
   financeOverviewFor: typeof financeOverviewFor;
-  /** T-316: company Home's two Reply answers (lib/lane-modules `emailWriteAllowed`; the Microsoft reply check `replyableMicrosoftConnections` with the approvals module's own fact reader). Reads only. */
+  /** T-316: company Home's two Reply answers (lib/lane-modules `emailWriteAllowed`; the Microsoft reply check, lib/reply-microsoft-live `microsoftReplyableFor`). Reads only. */
   emailWriteAllowed: (client: unknown, laneId: string) => Promise<boolean>;
   microsoftReplyable: (laneId: string, sourceOf: Readonly<Record<string, { provider: string }>> | undefined) => Promise<ReadonlySet<string>>;
   /** T-312: the company Calendar page's own loader. */
@@ -61,9 +60,8 @@ export type GroupDeps = {
 };
 // Repeats exactly the two calls of the company Messages page's private `messagesState` (components/messages-page.tsx): `teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true })`, then `messagesStateOf`.
 const teamsChatState = async (g: Guards, laneId: string): Promise<MessagesState> => messagesStateOf(await teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true }));
-// T-316: `approvalsDeps` is used ONLY as the argument of the Microsoft reply check, which calls its `readFacts` (a read); nothing is proposed, approved or executed from here.
-const microsoftReplyable: GroupDeps["microsoftReplyable"] = (laneId, sourceOf) => replyableMicrosoftConnections(approvalsDeps, laneId, sourceOf);
-const realDeps: GroupDeps = { emailWriteAllowed, microsoftReplyable, guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists };
+// T-316: this file never holds the approvals module's own dependencies: the Microsoft reply check comes ready-made (a read) from lib/reply-microsoft-live.
+const realDeps: GroupDeps = { emailWriteAllowed, microsoftReplyable: microsoftReplyableFor, guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists };
 
 /** A member company as the group sections carry it: its code and display name from the lane record (never from row content). */
 export type GroupMember = Pick<LaneSummary, "laneId" | "name">;

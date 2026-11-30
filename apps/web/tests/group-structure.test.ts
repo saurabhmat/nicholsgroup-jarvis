@@ -84,6 +84,12 @@ export const REPLY_REACH_ALLOW: Readonly<Record<string, Readonly<Record<string, 
   "components/reply-drawer.tsx": { "lib/reply-client.ts": ["callApprovals", "errorText", "invalidAddresses", "splitAddresses", "stepUpHref"] },
 };
 
+/**
+ * T-316: the group files whose import graph may contain a reply module at all: the group Home page and its attention list. The edges above say HOW a reply module may be imported; this says FROM WHERE
+ * the walk may start. Any other group file that reaches one, even along the allowed edges (by importing the attention list, or a name the attention list re-binds), is reported.
+ */
+export const REPLY_REACH_ROOTS: readonly string[] = ["app/group/page.tsx", "components/group-home-attention.tsx"];
+
 type Allow = Readonly<Record<string, readonly string[] | "*">>;
 /** Free for every group file: React, links and the shared UI package. */
 const COMMON: Allow = { react: "*", "next/link": "*", "@nichols/ui": "*" };
@@ -162,8 +168,8 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
 /** Imports granted to ONE file on top of its kind's list (by path relative to apps/web). Only the access check opens the guards (to read the person's own lane list and session). */
 export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = {
   "lib/group-page.ts": { "lib/guards": ["guards"] },
-  // T-316: company Home's two Reply answers, read once per member company in the fan-out file (reads only; `approvalsDeps` is only the argument of the Microsoft reply check, which calls its `readFacts`).
-  "lib/group-home.ts": { "lib/lane-modules": ["emailWriteAllowed"], "lib/reply-microsoft-rows": ["replyableMicrosoftConnections"], "@nichols/approvals/wire": ["approvalsDeps"] },
+  // T-316: company Home's two Reply answers, read once per member company in the fan-out file (reads only). The Microsoft check comes ready-made: no group file imports the approvals module.
+  "lib/group-home.ts": { "lib/lane-modules": ["emailWriteAllowed"], "lib/reply-microsoft-live": ["microsoftReplyableFor"] },
   // T-316: the attention list is the one group component that draws company Home's Reply control (see REPLY_REACH_ALLOW).
   "components/group-home-attention.tsx": { "components/reply-action": ["ReplyAction"] },
 };
@@ -320,7 +326,7 @@ export function reachableForbidden(start: string, source: string, read: (path: s
       const pinned = WRITE_MODULE_DENY.test(f.path) && REPLY_TARGETS.has(f.path);
       if (pinned) {
         const allowed = REPLY_REACH_ALLOW[cur.path]?.[f.path];
-        if (allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
+        if (!REPLY_REACH_ROOTS.includes(start) || allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
           out.push([...cur.chain, f.path].join(" > "));
           continue;
         }
@@ -821,6 +827,12 @@ describe("the scanner catches each known evasion", () => {
     expect(run("components/group-home-attention.tsx", 'import { callApprovals } from "@/lib/reply-client";')).toEqual(["components/group-home-attention.tsx > lib/reply-client.ts"]);
     // BAD: a second importer of an already-walked reply module is still reported (the walk does not hide it)
     expect(run("components/group-home-attention.tsx", 'import { ReplyAction } from "./reply-action";\nimport { ReplyDrawer } from "./reply-drawer";')).toEqual(["components/group-home-attention.tsx > components/reply-drawer.tsx"]);
+    // BAD: another group page reaching the Reply control THROUGH the attention list (importing the list itself, or a name it re-binds): the edges are the allowed ones, the start is not
+    for (const rel of ["components/group-calendar-page.tsx", "components/group-inbox-page.tsx", "components/group-finance-page.tsx", "components/group-messages-page.tsx", "app/group/contacts/page.tsx", "components/group-new.tsx"]) {
+      expect(run(rel, 'import { A } from "@/components/group-home-attention";'), rel).toEqual([`${rel} > components/group-home-attention.tsx > components/reply-action.tsx`]);
+    }
+    // the group Home page is the one page that may (it draws the attention list)
+    expect(run("app/group/page.tsx", 'import { A } from "@/components/group-home-attention";')).toEqual([]);
     // BAD: every other write module stays denied, from the attention list too
     for (const [spec, mod] of [["./news-refresh", "components/news-refresh.tsx"], ["./messages-send", "components/messages-send.tsx"], ["@/lib/x-actions", "lib/x-actions.ts"], ["@/lib/reply", "lib/reply.ts"]] as const) {
       expect(run("components/group-home-attention.tsx", `import { z } from "${spec}";`), spec).toEqual([`components/group-home-attention.tsx > ${mod}`]);
@@ -833,7 +845,9 @@ describe("the scanner catches each known evasion", () => {
     expect(bad("components/group-home-attention.tsx", 'import { ReplyAction } from "@/components/reply-action";')).toEqual([]);
     expect(bad("components/group-home-attention.tsx", 'import { ReplyDrawer } from "@/components/reply-drawer";')).toHaveLength(1);
     expect(bad("components/group-home-attention.tsx", 'import { ReplyTrigger } from "@/components/reply-action";')).toHaveLength(1);
-    expect(bad("lib/group-home.ts", 'import { approvalsDeps } from "@nichols/approvals/wire";')).toEqual([]);
+    expect(bad("lib/group-home.ts", 'import { microsoftReplyableFor } from "./reply-microsoft-live";')).toEqual([]);
+    expect(bad("lib/group-home.ts", 'import { approvalsDeps } from "@nichols/approvals/wire";')).toHaveLength(1); // the approvals module's own dependencies (service-role rpc, the email write preparer) stay out of every group file
+    expect(bad("lib/group-home.ts", 'import { replyableMicrosoftConnections } from "./reply-microsoft-rows";')).toHaveLength(1);
     expect(bad("lib/group-home.ts", 'import { approveAndExecuteEmail } from "@nichols/approvals/wire";')).toHaveLength(1);
     expect(bad("lib/group-home.ts", 'import { handleApprovals } from "@/lib/approvals";')).toHaveLength(1);
     expect(bad("lib/group-merge.ts", 'import { approvalsDeps } from "@nichols/approvals/wire";')).toHaveLength(1);
@@ -1000,9 +1014,10 @@ describe("the scanner catches each known evasion", () => {
   it("T-316: the one-file import grants and the reply edges are pinned (a new import, a new edge or another name is a visible edit here)", () => {
     expect(IMPORT_ALLOW_FILE).toEqual({
       "lib/group-page.ts": { "lib/guards": ["guards"] },
-      "lib/group-home.ts": { "lib/lane-modules": ["emailWriteAllowed"], "lib/reply-microsoft-rows": ["replyableMicrosoftConnections"], "@nichols/approvals/wire": ["approvalsDeps"] },
+      "lib/group-home.ts": { "lib/lane-modules": ["emailWriteAllowed"], "lib/reply-microsoft-live": ["microsoftReplyableFor"] },
       "components/group-home-attention.tsx": { "components/reply-action": ["ReplyAction"] },
     });
+    expect(REPLY_REACH_ROOTS).toEqual(["app/group/page.tsx", "components/group-home-attention.tsx"]);
     expect(REPLY_REACH_ALLOW).toEqual({
       "components/group-home-attention.tsx": { "components/reply-action.tsx": ["ReplyAction"] },
       "components/reply-action.tsx": { "components/reply-drawer.tsx": ["ReplyDrawer"] },
@@ -1164,6 +1179,12 @@ describe("a group page writes nothing but a reply proposal through the row's own
     expect(text).toMatch(/own\?\.canReply \? \{ reply:/);
     // nothing about the address, another row, the group or storage takes part
     for (const token of ["useParams", "usePathname", "searchParams", "params", "sessionStorage", "localStorage", "location", "group.lanes", "merged.rows["]) expect(text, token).not.toContain(token);
+  });
+  it("no group file names the approvals module or its dependencies; the one file that hands the group a reply check passes on the fact reader only", () => {
+    for (const rel of groupFiles) expect(readFileSync(join(WEB, rel), "utf8"), rel).not.toMatch(/@nichols\/approvals|\b(?:approvalsDeps|jobRpc|prepareEmailWrite|mailboxAllowed|laneMailboxes)\b/);
+    const live = readFileSync(join(WEB, "lib/reply-microsoft-live.ts"), "utf8").replace(/^\s*\/\/.*$/gm, "");
+    expect([...live.matchAll(/approvalsDeps(\.\w+)?/g)].map((m) => m[0])).toEqual(["approvalsDeps", "approvalsDeps.readFacts"]); // the import, and the one member handed on
+    expect(live).not.toMatch(/\bimport\s*\(|require\s*\(/);
   });
   it("the Reply control is drawn only after the person's own click: no group file starts a proposal, a draft or a send by itself", () => {
     for (const rel of groupFiles) expect(readFileSync(join(WEB, rel), "utf8"), rel).not.toMatch(/propose_reply|draft_reply|reply_context|approve_and_execute|\bapprove\b\s*:/);

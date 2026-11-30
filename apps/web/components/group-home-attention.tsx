@@ -1,8 +1,12 @@
 // Group Home: "Needs your attention" across the companies (T-308, docs/specs/group-view.md 9.4, 9.8). Server component. It receives each company's ALREADY-STARTED read (one promise per
 // member, from `readBriefings` in lib/group-home.ts; none rejects), waits for all of them (a merged list needs every answer, and one company failing never hides another), merges them
-// with the pure `mergeAttention`, and draws rows that each carry their own company. It reads nothing itself, writes nothing and starts no AI run. Every link goes into `/{laneId}/...`
+// with the pure `mergeAttention`, and draws rows that each carry their own company. It reads nothing itself and starts no AI run. Every link goes into `/{laneId}/...`
 // of the row's own company. Nothing is added across companies: the counts shown are each company's own. Mail text (subjects, senders) is untrusted and drawn as text only.
+// T-316: a row may carry company Home's own Reply control, in the row's own company and only where that company's Home would show it to this person. That is the one thing on a group
+// page that can lead to a write, and only by the person's own click and submit in the drawer (a reply PROPOSAL through that company's existing route). The rows are drawn first, without
+// Reply; the control is added when each company's own answer has arrived (the way company Home adds Microsoft Reply, T-276).
 import Link from "next/link";
+import { Suspense } from "react";
 import { EmptyState, laneHref, PageSection } from "@nichols/ui";
 import { settled, type BriefingRead, type LaneResult, type ReplyRights } from "@/lib/group-home";
 import { HOME_TZ } from "@/lib/home-tz";
@@ -32,8 +36,30 @@ function SettingsLink({ laneId, isAdmin, children }: { laneId: string; isAdmin: 
   );
 }
 
+type Rights = ReadonlyMap<string, ReplyRights>;
+const NO_ANSWERS: Rights = new Map<string, ReplyRights>();
+
 export async function GroupAttention({ results, now }: { results: readonly Promise<LaneResult<BriefingRead>>[]; now: Date }) {
   const all = await settled(results);
+  // T-316: Reply on a row is company Home's control, in the row's OWN company. Whether it shows is that company's own answer for this person (`BriefingRead.reply`: owner or admin_technical, the
+  // lane policy allows an email write, the Microsoft reply check; it never rejects). The answers are NOT awaited here: the rows are drawn at once without Reply (the fail-closed state) and drawn
+  // again with it when every company that contributes rows has answered. No answer, or "no": the row has Open only, and says nothing about why.
+  const pending: Promise<Rights> = Promise.all(
+    all.flatMap((r) => (r.state === "ok" && r.value.mailShown && r.value.mail.access ? [Promise.resolve(r.value.reply).then((own): [string, ReplyRights] => [r.laneId, own ?? NO_RIGHTS], (): [string, ReplyRights] => [r.laneId, NO_RIGHTS])] : [])),
+  ).then((entries) => new Map(entries));
+  return (
+    <Suspense fallback={<AttentionBody all={all} now={now} rights={NO_ANSWERS} />}>
+      <AttentionWithReply all={all} now={now} pending={pending} />
+    </Suspense>
+  );
+}
+
+/** The same section once every company's Reply answer has arrived. */
+async function AttentionWithReply({ pending, all, now }: { pending: Promise<Rights>; all: readonly LaneResult<BriefingRead>[]; now: Date }) {
+  return <AttentionBody all={all} now={now} rights={await pending} />;
+}
+
+function AttentionBody({ all, now, rights }: { all: readonly LaneResult<BriefingRead>[]; now: Date; rights: Rights }) {
   const companies: Company[] = all.map(({ laneId, laneName }) => ({ laneId, laneName }));
   const label = (c: Company) => chipLabel(c, companies);
   const lanes: AttentionLane[] = [];
@@ -47,9 +73,6 @@ export async function GroupAttention({ results, now }: { results: readonly Promi
   // A company is "failed" for this section when its whole read failed (and it shows mail, or nothing is known) or only its mail part did. Its line is drawn; an empty-state sentence is not.
   const unavailable = all.filter(mailFailed);
   const readable = all.flatMap((r) => (r.state === "ok" && r.value.mailShown && r.value.mail.access ? [{ r, read: r.value }] : []));
-  // T-316: Reply on a row is company Home's control, in the row's OWN company. Whether it shows is that company's own answer for this person (`BriefingRead.reply`: owner or admin_technical, the
-  // lane policy allows an email write, the Microsoft reply check), awaited here for the companies that contribute rows (it never rejects). No answer, or "no": the row has Open only, and says nothing about why.
-  const rights = new Map<string, ReplyRights>(await Promise.all(readable.map(async ({ r, read }): Promise<[string, ReplyRights]> => [r.laneId, (await read.reply) ?? NO_RIGHTS])));
   const n = merged.contributing.length;
   const note = n === 0 ? undefined : `Top 5 across ${String(n)} ${n === 1 ? "company" : "companies"} ${merged.commonFreshHours !== null ? `from the last ${freshWindowText(merged.commonFreshHours)}` : "from each company's attention window"}`;
   return (

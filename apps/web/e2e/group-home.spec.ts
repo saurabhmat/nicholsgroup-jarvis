@@ -156,35 +156,59 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
       }
     });
 
-    test("22: Reply opens the drawer titled with the mailbox and the company; submitting makes ONE proposal in PKG (none in NC) and sends nothing; only that company's route is called, and only after the click", async ({ page }) => {
+    // What the LOCAL stack can show: the fixture's mailbox is a synthetic connection with no Google account behind it, so the server refuses to prepare a proposal for it
+    // ("An email can only be sent from the connected mailbox", 400). The test therefore proves the path, not a created proposal: the drawer opens for the row's own company, every
+    // request goes to that company's route with the message id and nothing else, the server decides, and no proposal appears in ANY company. A created proposal is covered with a fake
+    // server in components/reply-drawer.test.tsx and lib/reply-route-lanes.test.ts; a real one needs a real connected mailbox (the PR note says how to check it by hand).
+    test("22: Reply opens the drawer titled with the mailbox and the company; only that company's route is called, only after the click; the server decides, and nothing is created in the other company or sent", async ({ page }) => {
       const seen: { method: string; url: string; body: string | null }[] = [];
+      const answers: { url: string; status: number; action: string | undefined }[] = [];
       page.on("request", (r) => seen.push({ method: r.method(), url: r.url(), body: r.postData() }));
+      page.on("response", (r) => {
+        if (r.request().method() === "POST") answers.push({ url: r.url(), status: r.status(), action: (JSON.parse(r.request().postData() ?? "{}") as { action?: string }).action });
+      });
       await openGroup(page);
       await page.waitForTimeout(3_000);
       expect(seen.filter((r) => r.method !== "GET" && r.method !== "HEAD"), "no POST before the click").toEqual([]);
-      sqlCheck("select count(*) from act.proposed_actions where lane_id = 'PKG' and id <> '00000000-0000-4000-8000-0000003110d1'", 0);
+      sqlCheck("select count(*) from act.proposed_actions where id <> '00000000-0000-4000-8000-0000003110d1'", 0);
       const row = page.getByTestId("attention-item").filter({ hasText: "Fixture PKG 1" });
       await row.getByTestId("attention-reply").click();
       const dialog = page.getByRole("dialog");
       await expect(dialog.getByRole("heading", { level: 2 })).toHaveText("Reply from ops@example.test in Pub K Group");
-      await expect(page.getByTestId("sends-as")).toBeVisible();
+      await expect(page.getByTestId("sends-as")).toContainText("ops@example.test");
+      await expect(dialog.getByRole("link", { name: "Full thread" })).toHaveAttribute("href", "/PKG/inbox/g311-pkg1");
       await page.getByTestId("reply-body").fill("Synthetic reply text.");
       await page.getByTestId("reply-save").click();
-      await expect(page.getByTestId("reply-saved")).toBeVisible();
-      await expect(page.getByTestId("reply-saved").locator("a")).toHaveAttribute("href", /^\/PKG\/approvals#action-/);
+      await expect.poll(() => answers.filter((a) => a.action === "propose_reply").length).toBe(1);
       const writes = seen.filter((r) => r.method !== "GET" && r.method !== "HEAD");
-      expect(writes.length).toBeGreaterThan(0);
       for (const w of writes) {
         expect(w.method).toBe("POST");
         expect(new URL(w.url).pathname, w.url).toBe("/api/lanes/PKG/approvals"); // the row's own company, never NC
         expect(["reply_context", "draft_reply", "propose_reply"], String(w.body)).toContain((JSON.parse(w.body ?? "{}") as { action?: string }).action);
       }
       expect(writes.filter((w) => (JSON.parse(w.body ?? "{}") as { action?: string }).action === "propose_reply")).toHaveLength(1);
-      expect(JSON.stringify(writes.map((w) => w.body))).not.toMatch(/approve|connectionId|laneId/);
-      // one NEW proposal, in PKG; none in NC; nothing executed (the fixture's own proposal is the other row)
-      sqlCheck("select count(*) from act.proposed_actions where lane_id = 'PKG' and id <> '00000000-0000-4000-8000-0000003110d1'", 1);
+      expect(JSON.parse(writes.find((w) => (JSON.parse(w.body ?? "{}") as { action?: string }).action === "propose_reply")?.body ?? "{}")).toMatchObject({ action: "propose_reply", messageId: "g311-pkg1", bodyText: "Synthetic reply text." });
+      expect(JSON.stringify(writes.map((w) => w.body))).not.toMatch(/approve|connectionId|laneId|g311-nc/);
+      // the server's answer for the synthetic mailbox: refused, with the fixed sentence (never a silent success)
+      expect(answers.find((a) => a.action === "propose_reply")?.status).toBe(400);
+      await expect(dialog.getByRole("alert")).toHaveText("An email can only be sent from the connected mailbox.");
+      // nothing was created anywhere (the fixture's own proposal is the only row), and nothing is approved, executing or executed
+      sqlCheck("select count(*) from act.proposed_actions where id <> '00000000-0000-4000-8000-0000003110d1'", 0);
       sqlCheck("select count(*) from act.proposed_actions where lane_id = 'NC'", 0);
       sqlCheck("select count(*) from act.proposed_actions where status::text in ('executing','executed','verified','approved')", 0);
+    });
+
+    test("22: an address with ?reply={message id} opens no drawer on the group page and requests nothing (a link cannot start a message read)", async ({ page }) => {
+      const posts: string[] = [];
+      page.on("request", (r) => {
+        if (r.method() !== "GET" && r.method() !== "HEAD") posts.push(`${r.method()} ${r.url()}`);
+      });
+      await page.goto("/group?reply=g311-pkg1");
+      await expect(page.getByTestId("attention-item").first()).toBeVisible();
+      await expect(page.getByTestId("attention-item").filter({ hasText: "Fixture PKG 1" }).getByTestId("attention-reply")).toBeVisible(); // the control is there; it waits for a click
+      await page.waitForTimeout(3_000);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(posts).toEqual([]);
     });
   });
 

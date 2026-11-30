@@ -11,18 +11,18 @@ vi.mock("@/lib/calendar-page", () => ({ calendarFor: () => Promise.resolve({ sta
 
 describe("company Calendar: the clock is read only at request time", () => {
   it("nothing reads the clock while connection() is pending; it is read after it answers", async () => {
-    const clock = vi.spyOn(Date.prototype, "getTime");
     const { startCalendar } = await import("@/components/calendar-page");
-    clock.mockClear();
     const now = vi.spyOn(globalThis, "Date");
-    startCalendar(Promise.resolve({ laneId: "AA" }), Promise.resolve({}));
-    await new Promise((r) => setTimeout(r, 30));
-    expect(now).not.toHaveBeenCalled();
-    release();
-    await new Promise((r) => setTimeout(r, 30));
-    expect(now).toHaveBeenCalled();
-    now.mockRestore();
-    clock.mockRestore();
+    try {
+      startCalendar(Promise.resolve({ laneId: "AA" }), Promise.resolve({}));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(now).not.toHaveBeenCalled();
+      release();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(now).toHaveBeenCalled();
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("source: calendarData awaits connection() before the first clock read", async () => {

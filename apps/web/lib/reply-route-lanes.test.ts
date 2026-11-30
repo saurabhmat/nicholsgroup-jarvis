@@ -61,6 +61,8 @@ describe("a reply request is decided by the lane in its path (T-316)", () => {
     const input = JSON.stringify(mod.propose.mock.calls[0]);
     expect(input).toContain("conn-a");
     expect(input).not.toContain(CONN_B);
+    expect(mod.propose.mock.calls[0]?.[1]).toBe("AA"); // the lane the proposal is made in is the path's lane
+    expect(input).not.toContain('"BB"');
   });
 
   it("company A's path with company B's message id: not found, nothing proposed, nothing of B read", async () => {

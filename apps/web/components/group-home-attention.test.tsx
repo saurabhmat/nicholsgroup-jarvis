@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // T-308 (spec 9.4, 9.8, 13.2, 16 tests 7 to 10, 16): the group "Needs your attention" section as it renders. It gets already-started per-company reads; here they are fakes (the loaders'
 // own calls are proved in lib/group-home.test.ts). Synthetic names only.
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { AttentionThread, CoverageItem, ThreadRow } from "@nichols/briefing/domain";
@@ -40,7 +41,15 @@ const brief = (fresh: AttentionThread[], over: Partial<BriefingView> = {}, mailO
 const read = (b: BriefingView, saved: SavedBriefingView | null = null, over: Partial<BriefingRead> = {}): BriefingRead => ({ brief: b, saved, mail: withSummaryApplied(b.mail, saved), calendar: b.calendar, mailShown: true, calendarShown: true, isAdmin: true, ...over });
 const ok = (c: { laneId: string; laneName: string }, r: BriefingRead): Promise<LaneResult<BriefingRead>> => Promise.resolve({ ...c, state: "ok", value: r });
 const bad = (c: { laneId: string; laneName: string }, state: "unavailable" | "no_access" | "hidden"): Promise<LaneResult<BriefingRead>> => Promise.resolve({ ...c, state });
-const draw = async (results: Promise<LaneResult<BriefingRead>>[]) => render(await GroupAttention({ results, now: NOW }));
+// The section is `<Suspense fallback={rows without Reply}>{rows once every company's Reply answer has arrived}</Suspense>` (T-316 review): a client render cannot run the async inner
+// component, so it is resolved here. `draw` renders the final rows; `drawFirst` renders what is on the page before the answers arrive.
+type Boundary = ReactElement<{ fallback: ReactNode; children: ReactElement<Record<string, unknown>, (p: Record<string, unknown>) => Promise<ReactNode>> }>;
+const section = async (results: Promise<LaneResult<BriefingRead>>[]) => (await GroupAttention({ results, now: NOW })) as Boundary;
+const draw = async (results: Promise<LaneResult<BriefingRead>>[]) => {
+  const inner = (await section(results)).props.children;
+  return render(<>{await inner.type(inner.props)}</>);
+};
+const drawFirst = async (results: Promise<LaneResult<BriefingRead>>[]) => render(<>{(await section(results)).props.fallback}</>);
 
 describe("rows from both companies, each with its company", () => {
   it("at most 5 rows, band first, then newest, then company order; each row has its company chip as text and links into its OWN company", async () => {
@@ -234,6 +243,18 @@ describe("spec 13.2 test 2 and review item 12: only a company and a stream the p
 
 // T-316: Reply on a group row is company Home's control, acting in the row's own company.
 describe("Reply on a row, in the row's own company (T-316)", () => {
+  it("the rows are on the page before any company's Reply answer has arrived: Open only, no Reply, no note (the section does not wait for the check)", async () => {
+    const never = new Promise<ReplyRights>(() => undefined);
+    const a = item("priority", { subject: "Alpha one", messageId: "ma1", threadKey: "ta1" });
+    const b = item("priority", { subject: "Beta one", messageId: "mb1", threadKey: "tb1" });
+    const results = [ok(AA, read(brief([a]), null, { reply: never })), ok(BB, read(brief([b]), null, { reply: Promise.resolve({ canReply: true, microsoft: new Set<string>() }) }))];
+    await drawFirst(results); // returns although AA's answer never arrives
+    expect(screen.getAllByTestId("attention-item")).toHaveLength(2);
+    expect(screen.queryByTestId("attention-reply")).toBeNull(); // not even BB's: the first drawing is the fail-closed one
+    expect(screen.queryByTestId("attention-reply-unavailable")).toBeNull();
+    expect(screen.getAllByTestId("attention-open")).toHaveLength(2);
+  });
+
   const yes = (microsoft: string[] = []): Promise<ReplyRights> => Promise.resolve({ canReply: true, microsoft: new Set(microsoft) });
   const no = (): Promise<ReplyRights> => Promise.resolve({ canReply: false, microsoft: new Set<string>() });
   const withReply = (b: BriefingView, reply: Promise<ReplyRights> | undefined, over: Partial<BriefingRead> = {}) => read(b, null, { ...(reply ? { reply } : {}), ...over });

@@ -95,7 +95,10 @@ function ReplyTrigger({ target, drawerTitle }: { target: ReplyTarget; drawerTitl
   }, [laneId, userId, target.messageId]);
 
   // Back from the step-up: /<lane>?reply=<message id> reopens this message's drawer (its fields come back from sessionStorage).
+  // Only on that company's own Home (the step-up always returns there, lib/reply-client `stepUpHref`): on any other page that draws this control (the group Home, T-316) an address
+  // never opens a drawer, so a link cannot start a message read or an AI draft without the person's click.
   useEffect(() => {
+    if (laneId !== target.laneId) return;
     try {
       const url = new URL(window.location.href);
       if (url.searchParams.get("reply") === target.messageId) {
@@ -106,7 +109,7 @@ function ReplyTrigger({ target, drawerTitle }: { target: ReplyTarget; drawerTitl
     } catch {
       // no window or an odd URL: the owner just clicks Reply again
     }
-  }, [target.messageId]);
+  }, [laneId, target.laneId, target.messageId]);
 
   return (
     <>
