@@ -204,8 +204,15 @@ test.describe("group Calendar and Messages for the owner (member of NC and PKG)"
         const menu = document.querySelector('nav[aria-label="Main"]');
         const tabs = document.querySelector('nav[aria-label="Tabs"]');
         if (!menu || !tabs) return;
+        // A streamed Suspense boundary leaves a <template> marker as a child until it settles: it is not an entry. A sample taken before the page's styles apply (nothing laid out yet) is skipped.
+        const rows = [...menu.children].filter((c) => c.tagName !== "TEMPLATE");
+        const slots = [...tabs.children].filter((c) => c.tagName !== "TEMPLATE");
+        const menuBox = menu.getBoundingClientRect();
+        const tabBox = tabs.getBoundingClientRect();
+        if (menuBox.width === 0 && tabBox.width === 0) return;
+        if ([...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => !(l as HTMLLinkElement).sheet)) return; // the styles have not applied yet
         const contacts = menu.querySelector('a[href="/group/contacts"]');
-        samples.push({ contactsTop: contacts ? Math.round(contacts.getBoundingClientRect().top) : null, menuRows: menu.children.length, tabWidths: [...tabs.children].map((c) => Math.round(c.getBoundingClientRect().width)) });
+        samples.push({ contactsTop: contacts && menuBox.width > 0 ? Math.round(contacts.getBoundingClientRect().top) : null, menuRows: rows.length, tabWidths: slots.map((c) => Math.round(c.getBoundingClientRect().width)) });
       };
       new MutationObserver(take).observe(document, { childList: true, subtree: true });
       const loop = () => { take(); requestAnimationFrame(loop); };
@@ -217,12 +224,15 @@ test.describe("group Calendar and Messages for the owner (member of NC and PKG)"
     await page.waitForTimeout(1_500);
     const samples = await page.evaluate(() => (window as unknown as { __navSamples: { contactsTop: number | null; menuRows: number; tabWidths: number[] }[] }).__navSamples);
     expect(samples.length).toBeGreaterThan(1);
+    // The distinct consecutive samples, kept in every failure message so a jump can be read off.
+    const trail = JSON.stringify(samples.filter((x, i) => i === 0 || JSON.stringify(x) !== JSON.stringify(samples[i - 1])));
+    test.info().annotations.push({ type: "nav-samples", description: trail });
     if (isDesktop()) {
       const tops = new Set(samples.map((x) => x.contactsTop).filter((t) => t !== null));
-      expect([...tops], "Contacts stays at one top").toHaveLength(1);
+      expect([...tops], `Contacts stays at one top ${trail}`).toHaveLength(1);
       expect(new Set(samples.map((x) => x.menuRows)).size, "the menu has one row count from the first sample").toBe(1);
     } else {
-      expect(new Set(samples.map((x) => x.tabWidths.length)).size, "the tab bar has one slot count from the first sample").toBe(1);
+      expect(new Set(samples.map((x) => x.tabWidths.length)).size, `the tab bar has one slot count from the first sample ${trail}`).toBe(1);
       for (let i = 0; i < (samples[0]?.tabWidths.length ?? 0); i++) expect(new Set(samples.map((x) => x.tabWidths[i])).size, `tab ${i} keeps its width`).toBe(1);
     }
   });
