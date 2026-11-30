@@ -44,4 +44,9 @@ test("capture the group Home and company Home for comparison", async ({ browser 
     await take(`group-375x812-${scheme}`, "/group", 375, 812, scheme);
   }
   await take("company-PKG-1440x900-light", "/PKG", 1440, 900, "light");
+  // T-312, T-315: the group Calendar (week) and the group Messages page, light only.
+  await take("group-calendar-1440x900-light", "/group/calendar?view=week", 1440, 900, "light");
+  await take("group-calendar-375x812-light", "/group/calendar?view=week", 375, 812, "light");
+  await take("group-messages-1440x900-light", "/group/messages", 1440, 900, "light");
+  await take("group-messages-375x812-light", "/group/messages", 375, 812, "light");
 });

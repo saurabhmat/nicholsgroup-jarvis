@@ -123,7 +123,7 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
     await expect(card.getByTestId("group-summary-part")).toHaveCount(2);
     for (const name of ["Nichols Capital", "Pub K Group"]) {
       await expect(card.getByRole("heading", { level: 3, name })).toBeVisible();
-      await expect(card.getByRole("link", { name: `Full summary on ${name} Home →` })).toBeVisible();
+      await expect(card.getByRole("link", { name: `Full summary on ${name} Home` })).toBeVisible();
     }
     await expect(card.getByRole("link", { name: /Full summary on Nichols Capital Home/ })).toHaveAttribute("href", "/NC");
     await expect(card.getByRole("link", { name: /Full summary on Pub K Group Home/ })).toHaveAttribute("href", "/PKG");

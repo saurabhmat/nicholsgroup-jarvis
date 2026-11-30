@@ -72,18 +72,18 @@ test.describe("group Calendar and Messages for the owner (member of NC and PKG)"
     await expect(page.locator("body")).not.toContainText("Nichols Law");
   });
 
-  test("26: /group/messages renders; with no Teams connection each company shows its own connect state linking to its own Messages page, no row from nowhere, no POST", async ({ page }) => {
+  test("26: /group/messages renders; NC hides Messages (fixture modules) and PKG has no Teams set up in the seed, so the page shows its plain empty state: no row, no line, no company named, no POST", async ({ page }) => {
     test.skip(!isDesktop(), "content checks run once, on the desktop project");
     const seen = watch(page);
     await page.goto("/group/messages");
     await expect(page.getByRole("heading", { level: 1, name: "Messages" })).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByTestId("group-messages")).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText("No messages to show")).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId("group-chat-row")).toHaveCount(0);
-    // NC hides Messages in the fixture (modules comms and calendar only): it is absent and unnamed. PKG has no Teams connection in the seed: the page shows its state.
-    await expect(page.locator("body")).not.toContainText("Nichols Capital");
-    const notices = page.getByTestId("group-lane-notice");
-    const links = await notices.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
-    for (const l of links) expect(l, l ?? "").toMatch(/^\/PKG\/messages/);
+    await expect(page.getByTestId("group-lane-notice")).toHaveCount(0);
+    // nothing on the page names NC (hidden) and nothing names PKG either (no Teams: no line)
+    await expect(page.getByTestId("group-messages")).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText("Nichols Capital");
+    await expect(page.locator("main")).not.toContainText("Pub K Group");
     await page.waitForTimeout(3_000);
     expectReadOnly(seen);
   });
