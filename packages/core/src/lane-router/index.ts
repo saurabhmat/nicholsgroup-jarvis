@@ -27,6 +27,14 @@ export type LaneClient = SupabaseClient<Database>;
  * token (T-017's cookie reader uses the getClaims result); the database checks the token itself either way, and
  * core.may_resolve() refuses a userId that is not the token's subject.
  */
+/**
+ * A lane row as a LaneSummary. The data plane is taken FROM THE ROW, never assumed: "core" stays "core", "nl" stays "nl", and any other value fails closed as "nl"
+ * (the plane that consumers such as the group view never include), so a consumer's own plane check does not depend on the filter in `listLanes`.
+ */
+export function toLaneSummary(r: { code: string; name: string; data_plane: string }): LaneSummary {
+  return { laneId: r.code, name: r.name, dataPlane: r.data_plane === "core" ? "core" : "nl" };
+}
+
 export type LaneSession = { userId: string; accessToken: string };
 
 export type DataPlane = "core" | "nl";
@@ -136,7 +144,7 @@ export function createLaneRouter(factory: ClientFactory = defaultClientFactory):
       const served = factory.enabledLanes();
       return data
         .filter((r) => r.data_plane === "core" && served.includes(r.code))
-        .map((r) => ({ laneId: r.code, name: r.name }));
+        .map(toLaneSummary);
     },
     async getLaneJobClient(laneId) {
       served(laneId);

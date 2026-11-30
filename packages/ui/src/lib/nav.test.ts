@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeKey, greetingFor, homeHeading, laneHref, menuKeyFor, pageHeading, MOBILE_TABS, MORE_ITEMS, NAV_ITEMS, navItem, SETTINGS_PAGES, SIDE_MENU } from "./nav";
+import { activeKey, groupPagePaths, groupPathAllowed, greetingFor, homeHeading, laneHref, menuKeyFor, pageHeading, MOBILE_TABS, MORE_ITEMS, NAV_ITEMS, navItem, SETTINGS_PAGES, SIDE_MENU } from "./nav";
 
 describe("navigation data", () => {
   it("T-271: the side menu order is Home, Inbox, Calendar, Claude, ChatGPT, Finance, Tasks, Contacts, Messages, Settings, with no hidden modules", () => {
@@ -124,5 +124,16 @@ describe("headings and the More tab", () => {
 
   it("gives every tab an icon", () => {
     expect(MOBILE_TABS.map((t) => t.icon)).toEqual(["home", "mail", "calendar", "chat", "more"]);
+  });
+});
+
+describe("groupPathAllowed (the proxy's list for /group, from GROUP_PAGES plus More)", () => {
+  it("allows the group's own paths only", () => {
+    for (const p of ["/group", "/group/", "/group/more", "/group/more/", "/group/contacts"]) expect(groupPathAllowed(p), p).toBe(true);
+    for (const p of ["/group/finance", "/group/inbox/x", "/group/settings", "/group/onboarding", "/group/contacts/x", "/group/more/x", "/group//", "/groupx", "/PKG", "/group/%63ontacts"]) expect(groupPathAllowed(p), p).toBe(false);
+  });
+  it("follows the pages list: a later page becomes allowed by being added there", () => {
+    expect(groupPathAllowed("/group/finance", ["home", "contacts", "finance"])).toBe(true);
+    expect(groupPagePaths()).toEqual(["/group", "/group/more", "/group/contacts"]);
   });
 });

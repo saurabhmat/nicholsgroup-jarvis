@@ -207,8 +207,11 @@ export function createGuards(
 
 // ---------------------------------------------------------------- lane in the URL (T-023)
 
-/** Top-level paths that are not lanes. Every other first path segment is a lane id from the URL. */
-const NON_LANE_SEGMENTS = new Set(["sign-in", "auth", "mfa", "api"]);
+/**
+ * Top-level paths that are not lanes. Every other first path segment is a lane id from the URL. `group` (T-306) is the combined view: a reserved
+ * lower-case word, never a lane code (LANE_ID is upper case); its pages run their own check (apps/web/lib/group-page.ts), as lane pages do.
+ */
+const NON_LANE_SEGMENTS = new Set(["sign-in", "auth", "mfa", "api", "group"]);
 
 /**
  * The lane segment of a page path (`/PKG/finance` → "PKG"), or null when the first segment is not lane-shaped: `/`,

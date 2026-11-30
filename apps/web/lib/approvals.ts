@@ -9,7 +9,6 @@ import {
   capabilityOf,
   editEmailProposal,
   listApprovals,
-  pendingApprovalCount,
   rejectAction,
   type ActionRow,
   type ApprovalsPublicDeps,
@@ -27,7 +26,10 @@ import {
 import { AuthError, authErrorResponse, type Guards } from "@nichols/core/auth";
 import { domainOf } from "@nichols/briefing/domain";
 import { z } from "zod";
+import { coreRpc } from "./approvals-count";
 import { isOutcomeUnknown } from "./outcome";
+
+export { coreRpc, waitingCount } from "./approvals-count";
 import { ownAccounts } from "./teams-messages";
 import { loadTeamsRows } from "./teams-connection";
 import { draftReply, replyContext, ReplyError, saveReply, type ReplyDeps } from "./reply";
@@ -45,13 +47,6 @@ export type ApprovalsApiDeps = {
 };
 type ApprovalsCtx = Parameters<typeof listApprovals>[1];
 
-type Client = Awaited<ReturnType<Guards["requireLane"]>>["client"];
-
-/** The user's own (RLS) `core` rpc of a lane client. */
-export function coreRpc(client: Client): Rpc {
-  const core = (client as unknown as { schema(s: "core"): { rpc: unknown } }).schema("core");
-  return (core.rpc as Rpc).bind(core);
-}
 
 const json = (status: number, body: Record<string, unknown>) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
@@ -411,15 +406,5 @@ export async function loadApprovals(
     return { isOwner, canActDisconnect, pending, disconnects, history };
   } catch {
     return { isOwner, canActDisconnect, pending: [], disconnects: [], history: [], unavailable: true };
-  }
-}
-
-/** Waiting count for Home; 0 when the user may see none or approvals are not available (never throws). */
-export async function waitingCount(g: Pick<Guards, "requireLane">, laneId: string): Promise<number> {
-  try {
-    const lane = await g.requireLane(laneId);
-    return await pendingApprovalCount({ laneId, userId: lane.session.userId, rpc: coreRpc(lane.client) });
-  } catch {
-    return 0;
   }
 }

@@ -3,90 +3,12 @@
 // Home shows every time in America/New_York (the page passes it); an event's own zone is added when its clock differs. Declined and cancelled events
 // never show; clashes, back-to-backs and unanswered invitations are flagged.
 import Link from "next/link";
-import { Badge, buttonVariants, EmptyState, laneHref, PageSection } from "@nichols/ui";
-import { fieldText, subjectLine } from "@/lib/home-text";
+import { EmptyState, laneHref, PageSection } from "@nichols/ui";
 import { DisclosureFooter } from "./collapsible-section";
 import { ReplyAction } from "./reply-action";
-import { inboxHref } from "@/lib/inbox-links";
-import { REPLY_NOT_AVAILABLE_YET } from "@/lib/reply-messages";
-import {
-  ageShort,
-  aheadSummaryText,
-  attendeeSummary,
-  attentionChips,
-  noteSaysNoAction,
-  senderParts,
-  eventChips,
-  formatDayIn,
-  formatTimeIn,
-  maskFigures,
-  openInText,
-  otherZoneTime,
-  sourceLabel,
-  type SourceTag,
-  type AttentionNote,
-  type DayEvent,
-  type NotableEvent,
-} from "@nichols/briefing/domain";
+import { AttentionRow, LookAheadRow, TodayEventRow } from "./attention-rows";
+import { aheadSummaryText, type AttentionNote, type NotableEvent, type SourceTag } from "@nichols/briefing/domain";
 import type { BriefingView, CalendarSection, MailSection } from "@/lib/briefing";
-
-const CHIP_VARIANT = { clash: "alert", rsvp: "gold", back_to_back: "outline", external: "outline" } as const;
-
-/** At most two chips, by priority (Clash, RSVP pending, Back-to-back, External); the detail is a tooltip and screen-reader text. */
-function Chips({ e }: { e: DayEvent }) {
-  const chips = eventChips(e);
-  if (chips.length === 0) return null;
-  return (
-    <span data-testid="event-chips" className="flex flex-wrap gap-2">
-      {chips.map((c) => (
-        <Badge key={c.key} variant={CHIP_VARIANT[c.key]} title={c.detail}>
-          {c.label}
-          <span className="sr-only"> ({c.detail})</span>
-        </Badge>
-      ))}
-    </span>
-  );
-}
-
-/** The host of an already-validated https URL, so the Join button says where it goes. */
-const hostOf = (u: string) => {
-  try {
-    return new URL(u).hostname.replace(/^www\./, "");
-  } catch {
-    return "the meeting host";
-  }
-};
-
-/** The title, a link to the event in the calendar (https only, new tab) when there is one; no separate "Open in Calendar". */
-function EventTitle({ title, url }: { title: string; url: string | null }) {
-  return url ? (
-    <a href={url} target="_blank" rel="noopener noreferrer" className="line-clamp-2 font-medium text-foreground underline-offset-2 hover:underline">
-      {title}
-    </a>
-  ) : (
-    <span className="line-clamp-2 font-medium text-foreground">{title}</span>
-  );
-}
-
-/**
- * T-261: the provider and account of an event's own calendar connection and "Open in Google Calendar" / "Open in Outlook" (from the event's link, https only,
- * checked by the connector and again here). Rendered only when the viewer has a non-Google connection (`sources` is then given); a Google-only viewer sees nothing here.
- */
-function EventSource({ tag, url }: { tag: SourceTag | undefined; url: string | null }) {
-  const label = tag ? sourceLabel(tag, "calendar") : null;
-  if (!tag || !label) return null;
-  const open = openInText(tag.provider, "calendar");
-  return (
-    <span data-testid="event-source" className="flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
-      <span data-testid="event-source-label">{label}</span>
-      {url && open ? (
-        <a href={url} target="_blank" rel="noopener noreferrer" data-testid="event-open-in" className="font-medium text-primary underline-offset-2 hover:underline">
-          {open}
-        </a>
-      ) : null}
-    </span>
-  );
-}
 
 export function TodayCalendar({ calendar, tz, now }: { calendar: CalendarSection; tz: string; now: Date }) {
   if (!calendar.access) {
@@ -101,45 +23,9 @@ export function TodayCalendar({ calendar, tz, now }: { calendar: CalendarSection
   const known = new Map(Object.entries(calendar.knownNames ?? {}));
   return (
     <ul data-testid="today-calendar" className="flex flex-col divide-y divide-border">
-      {calendar.today.map((e) => {
-        const past = !e.allDay && Date.parse(e.endAt) <= now.getTime();
-        const who = attendeeSummary(e, owners, 3, known);
-        const own = e.allDay ? null : otherZoneTime(e.startAt, tz, e.timezone);
-        return (
-          <li key={e.key} data-testid="calendar-event" className={`flex gap-3 py-3 text-body ${past ? "opacity-60" : ""}`}>
-            <span data-testid="event-time" className="flex w-24 shrink-0 flex-col tabular-nums">
-              {e.allDay ? (
-                <span className="font-medium text-foreground">All day</span>
-              ) : (
-                <>
-                  <time dateTime={e.startAt} className="font-medium text-foreground">
-                    {formatTimeIn(e.startAt, tz)}
-                  </time>
-                  {own ? <span data-testid="event-zone" className="text-small text-muted-foreground">{own}</span> : null}
-                  <span className="text-small text-muted-foreground">
-                    to{" "}
-                    <time dateTime={e.endAt}>{formatTimeIn(e.endAt, tz)}</time>
-                  </span>
-                </>
-              )}
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-1">
-              <span className="flex min-w-0 items-start justify-between gap-2">
-                <EventTitle title={e.title} url={e.calendarUrl} />
-                {e.meetingUrl && !past ? (
-                  <a href={e.meetingUrl} target="_blank" rel="noopener noreferrer" aria-label={`Join ${e.title} on ${hostOf(e.meetingUrl)}`} title={`Join on ${hostOf(e.meetingUrl)}`} className={`${buttonVariants({ variant: "outline", size: "sm" })} shrink-0`}>
-                    Join
-                  </a>
-                ) : null}
-              </span>
-              {e.location ? <span className="truncate text-small text-muted-foreground">{e.location}</span> : null}
-              {who ? <span title={who} className="truncate text-small text-muted-foreground">With {who}</span> : null}
-              <Chips e={e} />
-              {e.connectionId ? <EventSource tag={calendar.sourceOf?.[e.connectionId]} url={e.calendarUrl} /> : null}
-            </span>
-          </li>
-        );
-      })}
+      {calendar.today.map((e) => (
+        <TodayEventRow key={e.key} e={e} owners={owners} known={known} sourceOf={calendar.sourceOf} tz={tz} now={now} />
+      ))}
     </ul>
   );
 }
@@ -148,31 +34,9 @@ export function LookAhead({ events, tz, sources }: { events: NotableEvent[]; tz:
   if (events.length === 0) return <p className="text-body text-muted-foreground">Nothing notable in the next 7 days (no holidays, external meetings or open invitations).</p>;
   return (
     <ul data-testid="look-ahead" className="flex flex-col divide-y divide-border">
-      {events.map((e) => {
-        const own = e.allDay ? null : otherZoneTime(e.startAt, tz, e.timezone);
-        return (
-          <li key={e.key} className="flex gap-3 py-3 text-body">
-            <span className="flex w-24 shrink-0 flex-col tabular-nums">
-              <time dateTime={e.allDay && e.startDate ? e.startDate : e.startAt} className="font-medium text-foreground">
-                {formatDayIn(e.allDay && e.startDate ? `${e.startDate}T12:00:00Z` : e.startAt, tz)}
-              </time>
-              {e.allDay ? null : (
-                <>
-                  <time dateTime={e.startAt} className="text-small text-muted-foreground">
-                    {formatTimeIn(e.startAt, tz)}
-                  </time>
-                  {own ? <span className="text-small text-muted-foreground">{own}</span> : null}
-                </>
-              )}
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-1">
-              <EventTitle title={e.title} url={e.calendarUrl} />
-              <span className="text-small text-muted-foreground">{e.why.join(" · ")}</span>
-              {e.connectionId ? <EventSource tag={sources?.[e.connectionId]} url={e.calendarUrl} /> : null}
-            </span>
-          </li>
-        );
-      })}
+      {events.map((e) => (
+        <LookAheadRow key={e.key} e={e} tz={tz} sources={sources} />
+      ))}
     </ul>
   );
 }
@@ -203,29 +67,6 @@ export function StillWaiting({ laneId, count }: { laneId: string; count: number 
     </Link>
   );
 }
-
-/** T-260: "Outlook · name@example.test" and "Open in Outlook" (the row's own link, https only) for one mail row; above the row's stretched Open link. */
-function SourceLine({ tag, url }: { tag: SourceTag; url: string | null }) {
-  const label = sourceLabel(tag, "mail");
-  if (!label) return null;
-  const open = openInText(tag.provider, "mail");
-  return (
-    <span data-testid="attention-source" className="relative z-[1] flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
-      <span data-testid="attention-source-label">{label}</span>
-      {url && open ? (
-        <a href={url} target="_blank" rel="noopener noreferrer" data-testid="attention-open-in" className="font-medium text-primary underline-offset-2 hover:underline">
-          {open}
-        </a>
-      ) : null}
-    </span>
-  );
-}
-
-/** Avatar colours: text and ground are token pairs checked for 4.5:1 in light and dark (tokens.test.ts). */
-const AVATAR = ["bg-primary-tint text-primary", "bg-alert-surface text-alert-foreground", "bg-success-surface text-success", "bg-muted text-foreground"] as const;
-/** The phone shows the first three attention rows (the iPhone design); desktop shows up to five. */
-const PHONE_ROWS = 3;
-const CHIP_TONE = { alert: "alert", gold: "gold", outline: "outline" } as const;
 
 /**
  * "Needs your attention" rows (T-234 part 2, T-235 part 2: scannable). Line 1: initials avatar (decorative), sender name (semibold),
@@ -274,99 +115,9 @@ export function AttentionSection({ laneId, mail, now, notes, replies, canReply =
   return (
     <div className="flex flex-col gap-3">
       <ol role="list" data-testid="attention-list" className="flex flex-col divide-y divide-border">
-        {mail.attention.map((a, index) => {
-          const t = a.thread;
-          const note = notes?.get(`${t.connectionId}:${t.messageId}`);
-          const mailbox = mail.mailboxOf[t.connectionId];
-          const sourceTag = mail.sourceOf?.[t.connectionId];
-          const who = senderParts(t.fromName, t.fromAddress, AVATAR.length);
-          // T-243: the subject is always shown ("(no subject)" when there is none). Figures stay masked; a mask token reads as an ellipsis.
-          const subject = a.kind === "repeated_failures" ? (fieldText(a.reason, tz) ?? subjectLine(null, maskFigures, tz)) : subjectLine(t.subject, maskFigures, tz);
-          const why = fieldText(note?.why, tz);
-          const next = fieldText(note?.next, tz);
-          const chips = attentionChips({ kind: a.kind, unread: t.unreadCount > 0, vip: a.flags.vip, money: a.flags.money !== null, deadline: a.flags.deadline, waitingOnYou: a.flags.waitingOnYou && !noteSaysNoAction(note) });
-          const age = ageShort(t.receivedAt, now);
-          return (
-            <li key={a.key} data-testid="attention-item" data-kind={a.kind} className={`group relative py-1 ${index >= PHONE_ROWS ? "max-md:hidden" : ""}`}>
-              <div className="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span aria-hidden data-testid="attention-avatar" className={`flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium ${AVATAR[who.slot] ?? AVATAR[0]}`}>
-                    {who.initials}
-                  </span>
-                  <span className="min-w-0 truncate text-body" {...(who.nameIsAddress ? { title: who.name } : {})}>
-                    <span data-testid="attention-sender" className="font-medium text-foreground">{who.name}</span>
-                    {who.company && !who.nameIsAddress ? <span data-testid="attention-company" className="text-muted-foreground">{` \u00b7 ${who.company}`}</span> : null}
-                    {t.fromAddress ? <span className="sr-only">{`, from ${t.fromAddress}`}</span> : null}
-                  </span>
-                  <time data-testid="attention-age" dateTime={t.receivedAt} className="ml-auto shrink-0 text-small text-muted-foreground">
-                    {age}
-                    <span className="sr-only">{age === "now" ? "" : " ago"}</span>
-                  </time>
-                </div>
-                <p data-testid="attention-subject" className="break-words text-body text-foreground">
-                  {subject}
-                </p>
-                {why || next ? (
-                  <p data-testid="attention-note" className="line-clamp-2 text-small text-muted-foreground">
-                    {why ? (
-                      <>
-                        <span className="sr-only">Why it matters: </span>
-                        {why}
-                      </>
-                    ) : null}
-                    {why && next ? (
-                      <>
-                        <span aria-hidden>{" \u2192 "}</span>
-                        <span className="sr-only"> </span>
-                      </>
-                    ) : null}
-                    {next ? (
-                      <>
-                        <span className="sr-only">Next step: </span>
-                        {next}
-                      </>
-                    ) : null}
-                  </p>
-                ) : null}
-                {chips.length > 0 || (labelled ? sourceTag : showMailbox && mailbox) ? (
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    {chips.map((c) => (
-                      <Badge key={c.key} variant={CHIP_TONE[c.tone]} data-testid="attention-chip">
-                        {c.label}
-                      </Badge>
-                    ))}
-                    {labelled ? (
-                      sourceTag ? <SourceLine tag={sourceTag} url={t.sourceUrl} /> : null
-                    ) : showMailbox && mailbox ? (
-                      <span data-testid="attention-mailbox" className="text-small text-muted-foreground">to {mailbox}</span>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-              <div data-testid="attention-actions" className="flex shrink-0 items-center gap-3 max-md:[&_a]:min-h-11 max-md:[&_button]:min-h-11">
-                {/* T-249: no Reply for automated / no-reply senders, security alerts and repeated failures (attention.ts `replyable`). */}
-                {a.kind === "repeated_failures" || a.replyable !== true ? null : labelled && sourceTag?.provider !== "google" && !(sourceTag?.provider === "microsoft" && microsoftReply?.has(t.connectionId) === true) ? (
-                  // T-260, T-262: in a labelled view a row gets Reply only when its own connection is known to be Google's, or is a Microsoft connection that holds the write grant in a lane that allows an email write (`microsoftReply`); anything else (including a row whose connection is missing from Coverage) gets the fixed note, never an error. Fail closed.
-                  <span data-testid="attention-reply-unavailable" className="relative z-[1] text-small text-muted-foreground">{REPLY_NOT_AVAILABLE_YET}</span>
-                ) : (
-                  <span className="relative z-[1] inline-flex">
-                    <ReplyAction canReply={canReply} target={{ laneId, connectionId: t.connectionId, messageId: t.messageId, threadKey: t.threadKey, proposalId: replies?.get(`${t.connectionId}:${t.messageId}`) ?? null }} />
-                  </span>
-                )}
-                <Link
-                  href={inboxHref(laneId, t.messageId)}
-                  data-testid="attention-open"
-                  aria-label={`Open: ${subject}`}
-                  className="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring"
-                >
-                  Open
-                </Link>
-              </div>
-              </div>
-            </li>
-          );
-        })}
+        {mail.attention.map((a, index) => (
+          <AttentionRow key={a.key} laneId={laneId} a={a} index={index} mailbox={mail.mailboxOf[a.thread.connectionId]} sourceTag={mail.sourceOf?.[a.thread.connectionId]} showMailbox={showMailbox} labelled={labelled} now={now} {...(notes ? { notes } : {})} {...(replies ? { replies } : {})} reply={(target) => <ReplyAction canReply={canReply} target={target} />} {...(microsoftReply ? { microsoftReply } : {})} tz={tz} />
+        ))}
       </ol>
       <Link href={laneHref(laneId, "inbox")} data-testid="attention-view-all" className="self-start py-1 text-small font-medium text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">
         <span className="max-md:hidden">View all in Inbox {"\u00b7"} {total} need attention</span>

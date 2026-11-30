@@ -1,0 +1,163 @@
+// @vitest-environment jsdom
+// T-307 (spec 10.4, 11.5, 16 tests 2, 4, 21): the group pages as they render. Each page awaits loadGroup (mocked here: the access check itself is tests/group-page.test.ts).
+// Synthetic names only.
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+
+const loadGroup = vi.fn();
+// `isLoadedGroup` is the real check's stand-in here (the real one is proved in lib/group-home.test.ts): these tests pass their own GROUP object, which stands for what loadGroup returned.
+vi.mock("@/lib/group-page", () => ({ loadGroup: () => loadGroup(), isLoadedGroup: () => true }));
+const firstNameFor = vi.fn();
+vi.mock("@/lib/first-name", () => ({ firstNameFor: (...a: unknown[]) => firstNameFor(...a) }));
+vi.mock("@/lib/guards", () => ({ guards: async () => ({ marker: "guards" }) }));
+// The page starts one read per member through readBriefings (proved in lib/group-home.test.ts); here it answers "nothing readable" for every member.
+const readBriefings = vi.fn();
+const readApprovals = vi.fn();
+const readFinance = vi.fn();
+vi.mock("@/lib/group-home", async (importActual) => ({ ...(await importActual<typeof import("@/lib/group-home")>()), readBriefings: (...a: unknown[]) => readBriefings(...a), readApprovals: (...a: unknown[]) => readApprovals(...a), readFinance: (...a: unknown[]) => readFinance(...a) }));
+// The sections are async server components; here a stub records what each was given (each is tested on its own: group-home-*.test.tsx).
+const attentionProps = vi.fn();
+vi.mock("@/components/group-home-attention", () => ({ GroupAttention: (p: { results: unknown[] }) => (attentionProps(p), <section data-testid="stub-attention" aria-label="Needs your attention" />) }));
+const stubSections = { calendar: vi.fn(), approvals: vi.fn() };
+vi.mock("@/components/group-home-money", () => ({ GroupMoney: () => <section data-testid="stub-money" aria-label="Money by company" /> }));
+vi.mock("@/components/group-home-summary", () => ({ GroupSummary: () => <section data-testid="stub-summary" aria-label="Summary" /> }));
+vi.mock("@/components/group-home-calendar", () => ({ GroupToday: () => <section data-testid="stub-today" aria-label="Today" />, GroupAhead: () => <section data-testid="stub-ahead" aria-label="Next 7 days" /> }));
+vi.mock("@/components/group-home-approvals", () => ({ GroupApprovalLine: (p: { result: unknown }) => (stubSections.approvals(p), <span data-testid="stub-approval-line" />) }));
+const greetingProps = vi.fn();
+vi.mock("@/components/group-greeting", async (importActual) => {
+  const actual = await importActual<typeof import("@/components/group-greeting")>();
+  // The page renders the greeting behind Suspense (an async server component); here a stub records what it was given. The real one is tested below.
+  return { ...actual, GroupGreeting: (p: { group?: { members: { laneId: string }[] } }) => (greetingProps(p), <span data-testid="greeting">Good morning, Sam</span>) };
+});
+vi.mock("@/components/home-auto-refresh", () => ({ HomeAutoRefresh: () => <span data-testid="auto-refresh" /> }));
+vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => <span data-testid="theme" /> }));
+vi.mock("@/components/sign-out-form", () => ({ SignOutForm: ({ children }: { children: ReactNode }) => <form data-testid="sign-out">{children}</form> }));
+vi.mock("../app/sign-in/actions", () => ({ signOut: async () => undefined }));
+vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => <a href={href} {...rest}>{children}</a> }));
+
+const AA = { laneId: "AA", name: "Alpha Co", dataPlane: "core" as const };
+const BB = { laneId: "BB", name: "Beta Co", dataPlane: "core" as const };
+const GROUP = { name: "Sample Group", members: [AA, BB], lanes: [AA, BB], userId: "u1" };
+
+afterEach(cleanup);
+beforeEach(() => {
+  loadGroup.mockReset().mockResolvedValue(GROUP);
+  firstNameFor.mockReset().mockResolvedValue("Sam");
+  readApprovals.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "ok", value: 1 })));
+  readFinance.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "hidden" })));
+  greetingProps.mockClear();
+  attentionProps.mockClear();
+  readBriefings.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "hidden" })));
+});
+
+// The first import of the page pulls in the whole Home graph: about 5 s on a cold transform cache on a one-core machine, which is the default limit of a test. It is paid here, with its own limit.
+beforeAll(async () => {
+  await import("../app/group/page");
+}, 60_000);
+
+describe("group Home", () => {
+  it("shows the date and the group's name, one h1 with the greeting, and the refresh, then the merged sections", async () => {
+    const { default: Page } = await import("../app/group/page");
+    const { container } = render(await Page());
+    expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toMatch(/^[A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2} · Sample Group$/);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Good morning, Sam");
+    expect(screen.getByTestId("auto-refresh")).toBeTruthy();
+    expect(screen.getByTestId("stub-attention")).toBeTruthy();
+    expect(screen.getByTestId("stub-today")).toBeTruthy();
+    expect(screen.getByTestId("stub-ahead")).toBeTruthy();
+    expect(screen.getAllByTestId("stub-approval-line")).toHaveLength(2); // one boundary per company
+    expect(attentionProps.mock.calls[0]?.[0].results).toHaveLength(2); // one read per member
+    expect(readBriefings).toHaveBeenCalledTimes(1);
+    expect(readBriefings.mock.calls[0]?.[0]).toBe(GROUP); // the members come from loadGroup, nothing else
+    expect(readApprovals.mock.calls[0]?.[0]).toBe(GROUP);
+    expect(readFinance.mock.calls[0]?.[0]).toBe(GROUP);
+    expect(screen.getByTestId("stub-money")).toBeTruthy();
+    expect(screen.getAllByTestId("stub-summary")).toHaveLength(2); // one card (own boundary) per company
+    expect(loadGroup).toHaveBeenCalled(); // the page re-checks access itself
+  });
+
+  it("phone order (one DOM, CSS order): approvals, attention, Today and Next 7 days, money, summaries; the section ids and test ids carry no company", async () => {
+    const { default: Page } = await import("../app/group/page");
+    const { container } = render(await Page());
+    const orderOf = (id: string) => /(?:^|\s)order-(\d)(?:\s|$)/.exec(container.querySelector(`[data-testid="${id}"]`)?.className ?? "")?.[1];
+    expect(["group-attention-slot", "group-calendar-slot", "group-money-slot", "group-summaries-slot"].map(orderOf)).toEqual(["1", "2", "3", "4"]);
+    const dom = [...container.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
+    expect(dom.indexOf("group-approvals")).toBeLessThan(dom.indexOf("group-home-grid"));
+    expect(container.innerHTML).not.toMatch(/data-testid="[^"]*group-[a-z]*-[A-Z]{1,8}"/);
+  });
+
+  it("gives the greeting the object loadGroup returned (it reads through the first member only)", async () => {
+    const { default: Page } = await import("../app/group/page");
+    render(await Page());
+    expect(greetingProps.mock.calls[0]?.[0].group).toBe(GROUP);
+  });
+
+  it("a refused group (loadGroup redirects) renders nothing", async () => {
+    loadGroup.mockRejectedValue(new Error("REDIRECT /"));
+    const { default: Page } = await import("../app/group/page");
+    await expect(Page()).rejects.toThrow("REDIRECT /");
+  });
+});
+
+describe("GroupGreeting", () => {
+  const NOW = new Date("2026-11-30T15:00:00Z");
+  it("draws the first name in the italic accent element, as company Home does, read through the first member's lane", async () => {
+    const { GroupGreeting } = await vi.importActual<typeof import("@/components/group-greeting")>("@/components/group-greeting");
+    const { container } = render(await GroupGreeting({ group: GROUP, now: NOW }));
+    const em = container.querySelector('em[data-slot="accent"]');
+    expect(em?.textContent).toBe("Sam");
+    expect(em?.className).toContain("italic");
+    expect(container.textContent).toBe("Good morning, Sam");
+    expect(firstNameFor).toHaveBeenCalledTimes(1);
+    expect(firstNameFor).toHaveBeenCalledWith({ marker: "guards" }, "AA");
+  });
+  it("no name readable, or no member: just the greeting, no accent element", async () => {
+    const { GroupGreeting } = await vi.importActual<typeof import("@/components/group-greeting")>("@/components/group-greeting");
+    firstNameFor.mockResolvedValue(undefined);
+    const a = render(await GroupGreeting({ group: GROUP, now: NOW }));
+    expect(a.container.textContent).toBe("Good morning");
+    expect(a.container.querySelector("em")).toBeNull();
+    a.unmount();
+    const b = render(await GroupGreeting({ group: { ...GROUP, members: [] }, now: NOW }));
+    expect(b.container.textContent).toBe("Good morning");
+  });
+});
+
+describe("group Contacts", () => {
+  it("is the same placeholder a company shows, under the group's name", async () => {
+    const { default: Page } = await import("../app/group/contacts/page");
+    const { container } = render(await Page());
+    expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Contacts");
+    expect(container.textContent).toContain("Contacts are not set up yet");
+    expect(loadGroup).toHaveBeenCalled();
+  });
+});
+
+describe("group More (iPhone)", () => {
+  it("lists Contacts, then 'Open a company' with one link per member, then theme and sign-out", async () => {
+    const { default: Page } = await import("../app/group/more/page");
+    const { container } = render(await Page());
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("More");
+    const links = screen.getAllByRole("link");
+    expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+      ["Contacts", "/group/contacts"],
+      ["Alpha Co", "/AA"],
+      ["Beta Co", "/BB"],
+    ]);
+    expect(within(container).getByRole("heading", { level: 2 }).textContent).toBe("Open a company");
+    expect(screen.getByRole("list", { name: "Group pages" })).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Open a company" })).toBeTruthy();
+    expect(screen.getByTestId("theme")).toBeTruthy();
+    expect(screen.getByTestId("sign-out")).toBeTruthy();
+  });
+
+  it("links only to companies the group check returned (a person with a third company outside the group sees no link to it)", async () => {
+    loadGroup.mockResolvedValue({ ...GROUP, members: [AA, BB], lanes: [AA, BB, { laneId: "CC", name: "Gamma Co", dataPlane: "core" }] });
+    const { default: Page } = await import("../app/group/more/page");
+    render(await Page());
+    expect(screen.queryByText("Gamma Co")).toBeNull();
+  });
+});

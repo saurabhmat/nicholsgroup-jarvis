@@ -81,7 +81,7 @@ describe("AppShell iPhone header and tabs", () => {
   const lanes = [{ laneId: "PKG", name: "Pub K Group" }];
   const shell = (pathname: string, firstName?: string) =>
     render(
-      <AppShell brand={{ wordmark: "Jarvis", product: "Executive Portal" }} lanes={lanes} currentLaneId="PKG" pathname={pathname} signOut={noop} firstName={firstName} now={NOW}>
+      <AppShell brand={{ wordmark: "Jarvis", product: "Executive Portal" }} lanes={lanes} scope={{ kind: "lane", laneId: "PKG" }} pathname={pathname} signOut={noop} firstName={firstName} now={NOW}>
         x
       </AppShell>,
     );
@@ -129,7 +129,7 @@ describe("AppShell never reads the clock (T-243)", () => {
     vi.stubGlobal("Date", Spy);
     try {
       const { container } = render(
-        <AppShell brand={{ wordmark: "Jarvis", product: "Executive Portal" }} lanes={[{ laneId: "PKG", name: "Pub K Group" }]} currentLaneId="PKG" pathname="/PKG" signOut={noop} firstName="Robert">
+        <AppShell brand={{ wordmark: "Jarvis", product: "Executive Portal" }} lanes={[{ laneId: "PKG", name: "Pub K Group" }]} scope={{ kind: "lane", laneId: "PKG" }} pathname="/PKG" signOut={noop} firstName="Robert">
           x
         </AppShell>,
       );

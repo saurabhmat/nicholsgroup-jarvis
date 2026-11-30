@@ -10,7 +10,7 @@ const noop = () => undefined;
 
 function shell(over: Partial<Parameters<typeof AppShell>[0]> = {}) {
   return render(
-    <AppShell brand={BRAND} lanes={ONE} currentLaneId="PKG" pathname="/PKG" signOut={noop} {...over}>
+    <AppShell brand={BRAND} lanes={ONE} scope={{ kind: "lane", laneId: "PKG" }} pathname="/PKG" signOut={noop} {...over}>
       <h1>Content</h1>
     </AppShell>,
   );
@@ -184,6 +184,15 @@ describe("LaneSwitcher", () => {
     expect(links.map((l) => l.getAttribute("href"))).toEqual(["/PKG/finance", "/APK/finance"]);
     expect(screen.queryByText("Nichols Law")).toBeNull();
     expect(links[0]?.getAttribute("aria-current")).toBe("true");
+  });
+
+  it("marks the company list as a floating menu, so the app closes it (T-304); the one-company label is not a menu", () => {
+    const many = render(<LaneSwitcher lanes={TWO} currentLaneId="PKG" />);
+    const list = many.container.querySelector('details[data-slot="lane-switcher"]');
+    expect(list?.hasAttribute("data-menu")).toBe(true);
+    many.unmount();
+    const one = render(<LaneSwitcher lanes={ONE} currentLaneId="PKG" />);
+    expect(one.container.querySelector("[data-menu]")).toBeNull();
   });
 
   it("never lists an All companies option", () => {

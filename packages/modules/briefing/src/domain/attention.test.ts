@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { laneConfigSchema } from "@nichols/core/lane-config";
-import { classify, maskFigures, moneyThreads, rankAttention, senderHas, subjectHas, waitingOnYou, type AttentionRules, type ThreadRow } from "./attention";
+import { attentionBand, classify, maskFigures, moneyThreads, rankAttention, senderHas, subjectHas, waitingOnYou, type AttentionRules, type ThreadRow } from "./attention";
 
 const b = laneConfigSchema.shape.briefing.parse({});
 const rules: AttentionRules = { prioritySenders: ["boss@pubk.test", "@bigclient.test"], freshHours: b.attention.fresh_hours, deadlineSubjects: b.deadline_subjects, ownDomains: [], securitySubjects: b.security_subjects, securitySenders: b.security_senders, exclusions: b.exclusions, money: b.money };
@@ -463,5 +463,54 @@ describe("T-270: automated mail and \"Waiting on you\" (Microsoft rows: isAuthPa
   it("a sender the LANE lists as automated (lane_config exclusions.automated_senders) is not on the list at all: the fix for this case is configuration, not code", () => {
     const custom: AttentionRules = { ...rules, exclusions: { ...rules.exclusions, automated_senders: [...rules.exclusions.automated_senders, "dmarc"] } };
     expect(rankAttention([t(report)], custom, now).top).toEqual([]); // automated and read: not a person's mail, so not on the list (and never "Waiting on you")
+  });
+});
+
+// T-308: `attentionBand` is the ONE definition of the importance bands; the group Home merges several companies' lists with it.
+describe("attentionBand agrees with rankAttention on every fixture", () => {
+  // A deterministic spread of rows covering every band: priority, money/deadline, waiting, unread, security, repeated failures, read/answered, and ages inside and outside the window.
+  const subjects = ["Hello", "Invoice 1234 is due", "Contract due Friday", "Security alert: new sign-in on Mac", "Run failed", "Run failed", "Run failed", "Lunch?", "Re: plan", "Renewal notice"];
+  const senders = ["person@acme.test", "boss@pubk.test", "anyone@bigclient.test", "no-reply@accounts.google.com", "notifications@github.com", "friend@home.test"];
+  const hours = [1, 3, 5, 13, 26, 40, 47, 60];
+  const rows: ThreadRow[] = [];
+  let seed = 7;
+  const next = (m: number) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return Math.floor(seed / 65536) % m;
+  };
+  for (let i = 0; i < 160; i++) {
+    const h = hours[next(hours.length)] ?? 1;
+    rows.push(
+      t({
+        fromAddress: senders[next(senders.length)] ?? "person@acme.test",
+        subject: subjects[next(subjects.length)] ?? "Hello",
+        receivedAt: new Date(now.getTime() - h * 3_600_000 - next(50) * 60_000).toISOString(),
+        unreadCount: next(2),
+        ownerReplied: next(3) === 0,
+        lastToOwner: next(2) === 0,
+        isAuthPass: next(2) === 0,
+        lastIsOwner: next(9) === 0,
+      }),
+    );
+  }
+  it("sorting the fresh list by attentionBand, then newest, then key gives back exactly the order rankAttention returns, and every band 0 to 5 is exercised", () => {
+    const ranked = rankAttention(rows, rules, now);
+    expect(ranked.fresh.length).toBeGreaterThan(20);
+    const resorted = [...ranked.fresh].sort((a, b) => attentionBand(a) - attentionBand(b) || Date.parse(b.thread.receivedAt) - Date.parse(a.thread.receivedAt) || a.key.localeCompare(b.key));
+    expect(resorted.map((x) => x.key)).toEqual(ranked.fresh.map((x) => x.key));
+    expect(ranked.top.map((x) => x.key)).toEqual(ranked.fresh.slice(0, 5).map((x) => x.key));
+    expect(new Set(ranked.fresh.map(attentionBand))).toEqual(new Set([0, 1, 2, 3, 4, 5]));
+    const bands = ranked.fresh.map(attentionBand);
+    expect(bands).toEqual([...bands].sort((a, b) => a - b));
+  });
+  it("the band of each kind and flag, as the header comment says", () => {
+    const flags = (over: object) => ({ vip: false, money: null, deadline: false, waitingOnYou: false, ...over });
+    expect(attentionBand({ kind: "priority", flags: flags({ vip: true, money: "invoice" }) })).toBe(0);
+    expect(attentionBand({ kind: "waiting", flags: flags({ money: "bill" }) })).toBe(1);
+    expect(attentionBand({ kind: "unread", flags: flags({ deadline: true }) })).toBe(1);
+    expect(attentionBand({ kind: "waiting", flags: flags({}) })).toBe(2);
+    expect(attentionBand({ kind: "unread", flags: flags({}) })).toBe(3);
+    expect(attentionBand({ kind: "security", flags: flags({ money: "invoice" }) })).toBe(4);
+    expect(attentionBand({ kind: "repeated_failures", flags: flags({}) })).toBe(5);
   });
 });

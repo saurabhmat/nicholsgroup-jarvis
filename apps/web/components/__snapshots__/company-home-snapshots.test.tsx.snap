@@ -1,0 +1,1056 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`company Home: Today, Next 7 days (before any helper is exported or split) > Today and the look-ahead with sources, then without 1`] = `
+"<ul data-testid="today-calendar" class="flex flex-col divide-y divide-border">
+<li data-testid="calendar-event" class="flex gap-3 py-3 text-body ">
+<span data-testid="event-time" class="flex w-24 shrink-0 flex-col tabular-nums">
+<time datetime="2026-11-12T14:00:00.000Z" class="font-medium text-foreground">9:00 AM</time>
+<span data-testid="event-zone" class="text-small text-muted-foreground">6:00 AM PST</span>
+<span class="text-small text-muted-foreground">to <time datetime="2026-11-12T15:00:00.000Z">10:00 AM</time>
+</span>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="flex min-w-0 items-start justify-between gap-2">
+<a href="https://calendar.example.test/a" target="_blank" rel="noopener noreferrer" class="line-clamp-2 font-medium text-foreground underline-offset-2 hover:underline">Board prep</a>
+<a href="https://meet.example.test/a" target="_blank" rel="noopener noreferrer" aria-label="Join Board prep on meet.example.test" title="Join on meet.example.test" class="inline-flex shrink-0 max-md:min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-control text-body font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 border border-border bg-card text-foreground hover:bg-primary-tint h-8 px-3 shrink-0">Join</a>
+</span>
+<span title="Dana Whitfield" class="truncate text-small text-muted-foreground">With Dana Whitfield</span>
+<span data-testid="event-chips" class="flex flex-wrap gap-2">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" title="Clashes with Overlap">Clash<span class="sr-only"> (Clashes with Overlap)</span>
+</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-gold bg-card text-gold-foreground" title="You have not answered this invitation">RSVP pending<span class="sr-only"> (You have not answered this invitation)</span>
+</span>
+</span>
+</span>
+</li>
+<li data-testid="calendar-event" class="flex gap-3 py-3 text-body ">
+<span data-testid="event-time" class="flex w-24 shrink-0 flex-col tabular-nums">
+<time datetime="2026-11-12T14:30:00.000Z" class="font-medium text-foreground">9:30 AM</time>
+<span class="text-small text-muted-foreground">to <time datetime="2026-11-12T15:30:00.000Z">10:30 AM</time>
+</span>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="flex min-w-0 items-start justify-between gap-2">
+<span class="line-clamp-2 font-medium text-foreground">Overlap</span>
+</span>
+<span data-testid="event-chips" class="flex flex-wrap gap-2">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" title="Clashes with Board prep">Clash<span class="sr-only"> (Clashes with Board prep)</span>
+</span>
+</span>
+<span data-testid="event-source" class="flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
+<span data-testid="event-source-label">Outlook · owner@second.example.test</span>
+</span>
+</span>
+</li>
+<li data-testid="calendar-event" class="flex gap-3 py-3 text-body ">
+<span data-testid="event-time" class="flex w-24 shrink-0 flex-col tabular-nums">
+<span class="font-medium text-foreground">All day</span>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="flex min-w-0 items-start justify-between gap-2">
+<span class="line-clamp-2 font-medium text-foreground">Company holiday</span>
+</span>
+</span>
+</li>
+</ul>"
+`;
+
+exports[`company Home: Today, Next 7 days (before any helper is exported or split) > Today and the look-ahead with sources, then without 2`] = `
+"<ul data-testid="today-calendar" class="flex flex-col divide-y divide-border">
+<li data-testid="calendar-event" class="flex gap-3 py-3 text-body ">
+<span data-testid="event-time" class="flex w-24 shrink-0 flex-col tabular-nums">
+<time datetime="2026-11-12T14:00:00.000Z" class="font-medium text-foreground">9:00 AM</time>
+<span data-testid="event-zone" class="text-small text-muted-foreground">6:00 AM PST</span>
+<span class="text-small text-muted-foreground">to <time datetime="2026-11-12T15:00:00.000Z">10:00 AM</time>
+</span>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="flex min-w-0 items-start justify-between gap-2">
+<a href="https://calendar.example.test/a" target="_blank" rel="noopener noreferrer" class="line-clamp-2 font-medium text-foreground underline-offset-2 hover:underline">Board prep</a>
+<a href="https://meet.example.test/a" target="_blank" rel="noopener noreferrer" aria-label="Join Board prep on meet.example.test" title="Join on meet.example.test" class="inline-flex shrink-0 max-md:min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-control text-body font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 border border-border bg-card text-foreground hover:bg-primary-tint h-8 px-3 shrink-0">Join</a>
+</span>
+<span title="Dana Whitfield" class="truncate text-small text-muted-foreground">With Dana Whitfield</span>
+<span data-testid="event-chips" class="flex flex-wrap gap-2">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" title="Clashes with Overlap">Clash<span class="sr-only"> (Clashes with Overlap)</span>
+</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-gold bg-card text-gold-foreground" title="You have not answered this invitation">RSVP pending<span class="sr-only"> (You have not answered this invitation)</span>
+</span>
+</span>
+</span>
+</li>
+<li data-testid="calendar-event" class="flex gap-3 py-3 text-body ">
+<span data-testid="event-time" class="flex w-24 shrink-0 flex-col tabular-nums">
+<time datetime="2026-11-12T14:30:00.000Z" class="font-medium text-foreground">9:30 AM</time>
+<span class="text-small text-muted-foreground">to <time datetime="2026-11-12T15:30:00.000Z">10:30 AM</time>
+</span>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="flex min-w-0 items-start justify-between gap-2">
+<span class="line-clamp-2 font-medium text-foreground">Overlap</span>
+</span>
+<span data-testid="event-chips" class="flex flex-wrap gap-2">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" title="Clashes with Board prep">Clash<span class="sr-only"> (Clashes with Board prep)</span>
+</span>
+</span>
+</span>
+</li>
+<li data-testid="calendar-event" class="flex gap-3 py-3 text-body ">
+<span data-testid="event-time" class="flex w-24 shrink-0 flex-col tabular-nums">
+<span class="font-medium text-foreground">All day</span>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="flex min-w-0 items-start justify-between gap-2">
+<span class="line-clamp-2 font-medium text-foreground">Company holiday</span>
+</span>
+</span>
+</li>
+</ul>"
+`;
+
+exports[`company Home: Today, Next 7 days (before any helper is exported or split) > Today and the look-ahead with sources, then without 3`] = `
+"<ul data-testid="look-ahead" class="flex flex-col divide-y divide-border">
+<li class="flex gap-3 py-3 text-body">
+<span class="flex w-24 shrink-0 flex-col tabular-nums">
+<time datetime="2026-11-16T15:00:00.000Z" class="font-medium text-foreground">Mon, Nov 16</time>
+<time datetime="2026-11-16T15:00:00.000Z" class="text-small text-muted-foreground">10:00 AM</time>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="line-clamp-2 font-medium text-foreground">Vendor call</span>
+<span class="text-small text-muted-foreground">External: v@vendor.example.test · RSVP pending</span>
+</span>
+</li>
+<li class="flex gap-3 py-3 text-body">
+<span class="flex w-24 shrink-0 flex-col tabular-nums">
+<time datetime="2026-11-19" class="font-medium text-foreground">Thu, Nov 19</time>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="line-clamp-2 font-medium text-foreground">Holiday</span>
+<span class="text-small text-muted-foreground">All day</span>
+</span>
+</li>
+</ul>"
+`;
+
+exports[`company Home: Today, Next 7 days (before any helper is exported or split) > Today and the look-ahead with sources, then without 4`] = `"<p class="text-body text-muted-foreground">Nothing notable in the next 7 days (no holidays, external meetings or open invitations).</p>"`;
+
+exports[`company Home: Today, Next 7 days (before any helper is exported or split) > the whole Today card, and its empty, no-access and outage states 1`] = `
+"<section data-slot="page-section" aria-label="Today's calendar" class="flex min-w-0 flex-col gap-4 rounded-card border border-border bg-card p-6 text-body text-card-foreground shadow-card">
+<div class="flex flex-wrap items-baseline justify-between gap-2">
+<h2 class="font-heading text-card-title font-semibold text-foreground">Today</h2>
+<p class="text-small text-muted-foreground">Eastern time</p>
+</div>
+<ul data-testid="today-calendar" class="flex flex-col divide-y divide-border">
+<li data-testid="calendar-event" class="flex gap-3 py-3 text-body ">
+<span data-testid="event-time" class="flex w-24 shrink-0 flex-col tabular-nums">
+<time datetime="2026-11-12T14:00:00.000Z" class="font-medium text-foreground">9:00 AM</time>
+<span data-testid="event-zone" class="text-small text-muted-foreground">6:00 AM PST</span>
+<span class="text-small text-muted-foreground">to <time datetime="2026-11-12T15:00:00.000Z">10:00 AM</time>
+</span>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="flex min-w-0 items-start justify-between gap-2">
+<a href="https://calendar.example.test/a" target="_blank" rel="noopener noreferrer" class="line-clamp-2 font-medium text-foreground underline-offset-2 hover:underline">Board prep</a>
+<a href="https://meet.example.test/a" target="_blank" rel="noopener noreferrer" aria-label="Join Board prep on meet.example.test" title="Join on meet.example.test" class="inline-flex shrink-0 max-md:min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-control text-body font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 border border-border bg-card text-foreground hover:bg-primary-tint h-8 px-3 shrink-0">Join</a>
+</span>
+<span title="Dana Whitfield" class="truncate text-small text-muted-foreground">With Dana Whitfield</span>
+<span data-testid="event-chips" class="flex flex-wrap gap-2">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" title="Clashes with Overlap">Clash<span class="sr-only"> (Clashes with Overlap)</span>
+</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-gold bg-card text-gold-foreground" title="You have not answered this invitation">RSVP pending<span class="sr-only"> (You have not answered this invitation)</span>
+</span>
+</span>
+</span>
+</li>
+<li data-testid="calendar-event" class="flex gap-3 py-3 text-body ">
+<span data-testid="event-time" class="flex w-24 shrink-0 flex-col tabular-nums">
+<time datetime="2026-11-12T14:30:00.000Z" class="font-medium text-foreground">9:30 AM</time>
+<span class="text-small text-muted-foreground">to <time datetime="2026-11-12T15:30:00.000Z">10:30 AM</time>
+</span>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="flex min-w-0 items-start justify-between gap-2">
+<span class="line-clamp-2 font-medium text-foreground">Overlap</span>
+</span>
+<span data-testid="event-chips" class="flex flex-wrap gap-2">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" title="Clashes with Board prep">Clash<span class="sr-only"> (Clashes with Board prep)</span>
+</span>
+</span>
+</span>
+</li>
+<li data-testid="calendar-event" class="flex gap-3 py-3 text-body ">
+<span data-testid="event-time" class="flex w-24 shrink-0 flex-col tabular-nums">
+<span class="font-medium text-foreground">All day</span>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="flex min-w-0 items-start justify-between gap-2">
+<span class="line-clamp-2 font-medium text-foreground">Company holiday</span>
+</span>
+</span>
+</li>
+</ul>
+<div role="region" aria-labelledby="_r_1_" data-testid="next-7-days" data-open="false" class="min-w-0 border-t border-border pt-3">
+<h3 class="text-body font-semibold text-foreground">
+<button type="button" aria-expanded="false" aria-controls="_r_0_" class="flex min-h-11 w-full items-center justify-between gap-2 text-left sm:min-h-0">
+<span id="_r_1_">Next 7 days</span>
+<span class="flex items-center gap-1 text-small font-normal text-muted-foreground">
+<span>1 meeting</span>
+<span aria-hidden="true" class="inline-block transition-transform ">›</span>
+</span>
+</button>
+</h3>
+<div id="_r_0_" hidden="" class="mt-3">
+<ul data-testid="look-ahead" class="flex flex-col divide-y divide-border">
+<li class="flex gap-3 py-3 text-body">
+<span class="flex w-24 shrink-0 flex-col tabular-nums">
+<time datetime="2026-11-16T15:00:00.000Z" class="font-medium text-foreground">Mon, Nov 16</time>
+<time datetime="2026-11-16T15:00:00.000Z" class="text-small text-muted-foreground">10:00 AM</time>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="line-clamp-2 font-medium text-foreground">Vendor call</span>
+<span class="text-small text-muted-foreground">External: v@vendor.example.test · RSVP pending</span>
+</span>
+</li>
+<li class="flex gap-3 py-3 text-body">
+<span class="flex w-24 shrink-0 flex-col tabular-nums">
+<time datetime="2026-11-19" class="font-medium text-foreground">Thu, Nov 19</time>
+</span>
+<span class="flex min-w-0 flex-1 flex-col gap-1">
+<span class="line-clamp-2 font-medium text-foreground">Holiday</span>
+<span class="text-small text-muted-foreground">All day</span>
+</span>
+</li>
+</ul>
+</div>
+</div>
+</section>"
+`;
+
+exports[`company Home: Today, Next 7 days (before any helper is exported or split) > the whole Today card, and its empty, no-access and outage states 2`] = `
+"<section data-slot="page-section" aria-label="Today's calendar" class="flex min-w-0 flex-col gap-4 rounded-card border border-border bg-card p-6 text-body text-card-foreground shadow-card">
+<div class="flex flex-wrap items-baseline justify-between gap-2">
+<h2 class="font-heading text-card-title font-semibold text-foreground">Today</h2>
+<p class="text-small text-muted-foreground">Eastern time</p>
+</div>
+<p class="text-body text-muted-foreground">Nothing scheduled today.</p>
+<div role="region" aria-labelledby="_r_3_" data-testid="next-7-days" data-open="false" class="min-w-0 border-t border-border pt-3">
+<h3 class="text-body font-semibold text-foreground">
+<button type="button" aria-expanded="false" aria-controls="_r_2_" class="flex min-h-11 w-full items-center justify-between gap-2 text-left sm:min-h-0">
+<span id="_r_3_">Next 7 days</span>
+<span class="flex items-center gap-1 text-small font-normal text-muted-foreground">
+<span aria-hidden="true" class="inline-block transition-transform ">›</span>
+</span>
+</button>
+</h3>
+<div id="_r_2_" hidden="" class="mt-3">
+<p class="text-body text-muted-foreground">Nothing notable in the next 7 days (no holidays, external meetings or open invitations).</p>
+</div>
+</div>
+</section>"
+`;
+
+exports[`company Home: Today, Next 7 days (before any helper is exported or split) > the whole Today card, and its empty, no-access and outage states 3`] = `
+"<section data-slot="page-section" aria-label="Today's calendar" class="flex min-w-0 flex-col gap-4 rounded-card border border-border bg-card p-6 text-body text-card-foreground shadow-card">
+<div class="flex flex-wrap items-baseline justify-between gap-2">
+<h2 class="font-heading text-card-title font-semibold text-foreground">Today</h2>
+<p class="text-small text-muted-foreground">Eastern time</p>
+</div>
+<div data-slot="empty-state" role="status" class="flex flex-col items-center gap-2 rounded-card border-dashed border-border text-center border-0 bg-transparent px-0 py-6">
+<p class="font-heading text-card-title font-semibold text-foreground">No calendar to show</p>
+<p class="max-w-prose text-body text-muted-foreground">Your role in this company does not include the calendar.</p>
+</div>
+<div role="region" aria-labelledby="_r_5_" data-testid="next-7-days" data-open="false" class="min-w-0 border-t border-border pt-3">
+<h3 class="text-body font-semibold text-foreground">
+<button type="button" aria-expanded="false" aria-controls="_r_4_" class="flex min-h-11 w-full items-center justify-between gap-2 text-left sm:min-h-0">
+<span id="_r_5_">Next 7 days</span>
+<span class="flex items-center gap-1 text-small font-normal text-muted-foreground">
+<span aria-hidden="true" class="inline-block transition-transform ">›</span>
+</span>
+</button>
+</h3>
+<div id="_r_4_" hidden="" class="mt-3">
+<p class="text-body text-muted-foreground">No calendar to look ahead in. See Settings → Connections.</p>
+</div>
+</div>
+</section>"
+`;
+
+exports[`company Home: Today, Next 7 days (before any helper is exported or split) > the whole Today card, and its empty, no-access and outage states 4`] = `
+"<section data-slot="page-section" aria-label="Today's calendar" class="flex min-w-0 flex-col gap-4 rounded-card border border-border bg-card p-6 text-body text-card-foreground shadow-card">
+<div class="flex flex-wrap items-baseline justify-between gap-2">
+<h2 class="font-heading text-card-title font-semibold text-foreground">Today</h2>
+<p class="text-small text-muted-foreground">Eastern time</p>
+</div>
+<div data-slot="empty-state" role="status" class="flex flex-col items-center gap-2 rounded-card border-dashed border-border text-center border-0 bg-transparent px-0 py-6">
+<p class="font-heading text-card-title font-semibold text-foreground">Calendar could not be read</p>
+<p class="max-w-prose text-body text-muted-foreground">Reload in a minute. Settings → Connections shows the last sync.</p>
+</div>
+<div role="region" aria-labelledby="_r_7_" data-testid="next-7-days" data-open="false" class="min-w-0 border-t border-border pt-3">
+<h3 class="text-body font-semibold text-foreground">
+<button type="button" aria-expanded="false" aria-controls="_r_6_" class="flex min-h-11 w-full items-center justify-between gap-2 text-left sm:min-h-0">
+<span id="_r_7_">Next 7 days</span>
+<span class="flex items-center gap-1 text-small font-normal text-muted-foreground">
+<span aria-hidden="true" class="inline-block transition-transform ">›</span>
+</span>
+</button>
+</h3>
+<div id="_r_6_" hidden="" class="mt-3">
+<p class="text-body text-muted-foreground">No calendar to look ahead in. See Settings → Connections.</p>
+</div>
+</div>
+</section>"
+`;
+
+exports[`company Home: attention rows (before the row is made reusable) > StillWaiting 1`] = `
+"<a data-testid="attention-still-waiting" class="self-start py-1 text-small text-muted-foreground underline-offset-2 hover:text-foreground hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center" href="/AA/inbox?view=waiting">Still waiting: 2 older threads <span aria-hidden="true">→</span>
+</a>"
+`;
+
+exports[`company Home: attention rows (before the row is made reusable) > a Google-only list, with notes, a Reply proposal and the owner's controls 1`] = `
+"<div class="flex flex-col gap-3">
+<ol role="list" data-testid="attention-list" class="flex flex-col divide-y divide-border">
+<li data-testid="attention-item" data-kind="priority" class="group relative py-1 ">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-primary-tint text-primary">DW</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">Dana Whitfield</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · acme.example.test</span>
+<span class="sr-only">, from dana@acme.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T10:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">3h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">Board deck …</p>
+<p data-testid="attention-note" class="line-clamp-2 text-small text-muted-foreground">
+<span class="sr-only">Why it matters: </span>Board meets Friday<span aria-hidden="true"> → </span>
+<span class="sr-only"> </span>
+<span class="sr-only">Next step: </span>Send comments</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">VIP</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-testid="attention-mailbox" class="text-small text-muted-foreground">to owner@first.example.test</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<span class="relative z-[1] inline-flex">
+<button data-slot="button" type="button" class="inline-flex shrink-0 max-md:min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-control text-body font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 border border-border bg-card text-foreground hover:bg-primary-tint h-8 px-3" data-testid="attention-reply" data-has-draft="true" aria-haspopup="dialog">Reply</button>
+</span>
+<a data-testid="attention-open" aria-label="Open: Board deck …" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m1">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="waiting" class="group relative py-1 ">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-alert-surface text-alert-foreground">O</span>
+<span class="min-w-0 truncate text-body" title="ops@vendor.example.test">
+<span data-testid="attention-sender" class="font-medium text-foreground">ops@vendor.example.test</span>
+<span class="sr-only">, from ops@vendor.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T08:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">5h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">(no subject)</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-gold bg-card text-gold-foreground" data-testid="attention-chip">Waiting on you</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-gold bg-card text-gold-foreground" data-testid="attention-chip">Money</span>
+<span data-testid="attention-mailbox" class="text-small text-muted-foreground">to owner@second.example.test</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<span class="relative z-[1] inline-flex">
+<button data-slot="button" type="button" class="inline-flex shrink-0 max-md:min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-control text-body font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 border border-border bg-card text-foreground hover:bg-primary-tint h-8 px-3" data-testid="attention-reply" data-has-draft="false" aria-haspopup="dialog">Reply</button>
+</span>
+<a data-testid="attention-open" aria-label="Open: (no subject)" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m2">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="unread" class="group relative py-1 ">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-primary-tint text-primary">SL</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">Sam Lee</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · x.example.test</span>
+<span class="sr-only">, from sam@x.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T12:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">1h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">Contract due Friday</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">Deadline</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-testid="attention-mailbox" class="text-small text-muted-foreground">to owner@first.example.test</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<a data-testid="attention-open" aria-label="Open: Contract due Friday" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m3">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="security" class="group relative py-1 max-md:hidden">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-success-surface text-success">A</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">Auth</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · auth.example.test</span>
+<span class="sr-only">, from noreply@auth.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T11:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">2h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">New sign-in</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">Security alert</span>
+<span data-testid="attention-mailbox" class="text-small text-muted-foreground">to owner@first.example.test</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<a data-testid="attention-open" aria-label="Open: New sign-in" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m4">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="repeated_failures" class="group relative py-1 max-md:hidden">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-muted text-foreground">C</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">CI</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · ci.example.test</span>
+<span class="sr-only">, from ci@ci.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T09:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">4h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">4 failure alerts from ci.example.test</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">Repeated failures</span>
+<span data-testid="attention-mailbox" class="text-small text-muted-foreground">to owner@first.example.test</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<a data-testid="attention-open" aria-label="Open: 4 failure alerts from ci.example.test" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m5">Open</a>
+</div>
+</div>
+</li>
+</ol>
+<a data-testid="attention-view-all" class="self-start py-1 text-small font-medium text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center" href="/AA/inbox">
+<span class="max-md:hidden">View all in Inbox · 8 need attention</span>
+<span class="md:hidden">View all · 8 in Inbox</span> <span aria-hidden="true">→</span>
+</a>
+</div>"
+`;
+
+exports[`company Home: attention rows (before the row is made reusable) > a labelled list with a Microsoft row, the Microsoft reply check answered and not 1`] = `
+"<div class="flex flex-col gap-3">
+<ol role="list" data-testid="attention-list" class="flex flex-col divide-y divide-border">
+<li data-testid="attention-item" data-kind="priority" class="group relative py-1 ">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-primary-tint text-primary">DW</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">Dana Whitfield</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · acme.example.test</span>
+<span class="sr-only">, from dana@acme.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T10:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">3h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">Board deck …</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">VIP</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-testid="attention-source" class="relative z-[1] flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
+<span data-testid="attention-source-label">Gmail · owner@first.example.test</span>
+<a href="https://mail.google.com/mail/u/0/#all/t1" target="_blank" rel="noopener noreferrer" data-testid="attention-open-in" class="font-medium text-primary underline-offset-2 hover:underline">Open in Gmail</a>
+</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<span class="relative z-[1] inline-flex">
+<button data-slot="button" type="button" class="inline-flex shrink-0 max-md:min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-control text-body font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 border border-border bg-card text-foreground hover:bg-primary-tint h-8 px-3" data-testid="attention-reply" data-has-draft="false" aria-haspopup="dialog">Reply</button>
+</span>
+<a data-testid="attention-open" aria-label="Open: Board deck …" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m1">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="waiting" class="group relative py-1 ">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-alert-surface text-alert-foreground">O</span>
+<span class="min-w-0 truncate text-body" title="ops@vendor.example.test">
+<span data-testid="attention-sender" class="font-medium text-foreground">ops@vendor.example.test</span>
+<span class="sr-only">, from ops@vendor.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T08:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">5h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">(no subject)</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-gold bg-card text-gold-foreground" data-testid="attention-chip">Waiting on you</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-gold bg-card text-gold-foreground" data-testid="attention-chip">Money</span>
+<span data-testid="attention-source" class="relative z-[1] flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
+<span data-testid="attention-source-label">Outlook · owner@second.example.test</span>
+<a href="https://outlook.office365.com/owa/?ItemID=ms-2&amp;exvsurl=1&amp;viewmodel=ReadMessageItem" target="_blank" rel="noopener noreferrer" data-testid="attention-open-in" class="font-medium text-primary underline-offset-2 hover:underline">Open in Outlook</a>
+</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<span class="relative z-[1] inline-flex">
+<button data-slot="button" type="button" class="inline-flex shrink-0 max-md:min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-control text-body font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 border border-border bg-card text-foreground hover:bg-primary-tint h-8 px-3" data-testid="attention-reply" data-has-draft="false" aria-haspopup="dialog">Reply</button>
+</span>
+<a data-testid="attention-open" aria-label="Open: (no subject)" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m2">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="unread" class="group relative py-1 ">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-primary-tint text-primary">SL</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">Sam Lee</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · x.example.test</span>
+<span class="sr-only">, from sam@x.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T12:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">1h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">Contract due Friday</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">Deadline</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-testid="attention-source" class="relative z-[1] flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
+<span data-testid="attention-source-label">Gmail · owner@first.example.test</span>
+<a href="https://mail.google.com/mail/u/0/#all/t1" target="_blank" rel="noopener noreferrer" data-testid="attention-open-in" class="font-medium text-primary underline-offset-2 hover:underline">Open in Gmail</a>
+</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<a data-testid="attention-open" aria-label="Open: Contract due Friday" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m3">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="security" class="group relative py-1 max-md:hidden">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-success-surface text-success">A</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">Auth</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · auth.example.test</span>
+<span class="sr-only">, from noreply@auth.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T11:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">2h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">New sign-in</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">Security alert</span>
+<span data-testid="attention-source" class="relative z-[1] flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
+<span data-testid="attention-source-label">Gmail · owner@first.example.test</span>
+<a href="https://mail.google.com/mail/u/0/#all/t1" target="_blank" rel="noopener noreferrer" data-testid="attention-open-in" class="font-medium text-primary underline-offset-2 hover:underline">Open in Gmail</a>
+</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<a data-testid="attention-open" aria-label="Open: New sign-in" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m4">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="repeated_failures" class="group relative py-1 max-md:hidden">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-muted text-foreground">C</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">CI</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · ci.example.test</span>
+<span class="sr-only">, from ci@ci.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T09:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">4h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">4 failure alerts from ci.example.test</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">Repeated failures</span>
+<span data-testid="attention-source" class="relative z-[1] flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
+<span data-testid="attention-source-label">Gmail · owner@first.example.test</span>
+<a href="https://mail.google.com/mail/u/0/#all/t1" target="_blank" rel="noopener noreferrer" data-testid="attention-open-in" class="font-medium text-primary underline-offset-2 hover:underline">Open in Gmail</a>
+</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<a data-testid="attention-open" aria-label="Open: 4 failure alerts from ci.example.test" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m5">Open</a>
+</div>
+</div>
+</li>
+</ol>
+<a data-testid="attention-view-all" class="self-start py-1 text-small font-medium text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center" href="/AA/inbox">
+<span class="max-md:hidden">View all in Inbox · 8 need attention</span>
+<span class="md:hidden">View all · 8 in Inbox</span> <span aria-hidden="true">→</span>
+</a>
+</div>"
+`;
+
+exports[`company Home: attention rows (before the row is made reusable) > a labelled list with a Microsoft row, the Microsoft reply check answered and not 2`] = `
+"<div class="flex flex-col gap-3">
+<ol role="list" data-testid="attention-list" class="flex flex-col divide-y divide-border">
+<li data-testid="attention-item" data-kind="priority" class="group relative py-1 ">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-primary-tint text-primary">DW</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">Dana Whitfield</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · acme.example.test</span>
+<span class="sr-only">, from dana@acme.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T10:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">3h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">Board deck …</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">VIP</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-testid="attention-source" class="relative z-[1] flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
+<span data-testid="attention-source-label">Gmail · owner@first.example.test</span>
+<a href="https://mail.google.com/mail/u/0/#all/t1" target="_blank" rel="noopener noreferrer" data-testid="attention-open-in" class="font-medium text-primary underline-offset-2 hover:underline">Open in Gmail</a>
+</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<span class="relative z-[1] inline-flex">
+<button data-slot="button" type="button" class="inline-flex shrink-0 max-md:min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-control text-body font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 border border-border bg-card text-foreground hover:bg-primary-tint h-8 px-3" data-testid="attention-reply" data-has-draft="false" aria-haspopup="dialog">Reply</button>
+</span>
+<a data-testid="attention-open" aria-label="Open: Board deck …" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m1">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="waiting" class="group relative py-1 ">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-alert-surface text-alert-foreground">O</span>
+<span class="min-w-0 truncate text-body" title="ops@vendor.example.test">
+<span data-testid="attention-sender" class="font-medium text-foreground">ops@vendor.example.test</span>
+<span class="sr-only">, from ops@vendor.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T08:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">5h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">(no subject)</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-gold bg-card text-gold-foreground" data-testid="attention-chip">Waiting on you</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-gold bg-card text-gold-foreground" data-testid="attention-chip">Money</span>
+<span data-testid="attention-source" class="relative z-[1] flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
+<span data-testid="attention-source-label">Outlook · owner@second.example.test</span>
+<a href="https://outlook.office365.com/owa/?ItemID=ms-2&amp;exvsurl=1&amp;viewmodel=ReadMessageItem" target="_blank" rel="noopener noreferrer" data-testid="attention-open-in" class="font-medium text-primary underline-offset-2 hover:underline">Open in Outlook</a>
+</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<span data-testid="attention-reply-unavailable" class="relative z-[1] text-small text-muted-foreground">Reply is not available for this mailbox yet.</span>
+<a data-testid="attention-open" aria-label="Open: (no subject)" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m2">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="unread" class="group relative py-1 ">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-primary-tint text-primary">SL</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">Sam Lee</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · x.example.test</span>
+<span class="sr-only">, from sam@x.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T12:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">1h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">Contract due Friday</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">Deadline</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-testid="attention-source" class="relative z-[1] flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
+<span data-testid="attention-source-label">Gmail · owner@first.example.test</span>
+<a href="https://mail.google.com/mail/u/0/#all/t1" target="_blank" rel="noopener noreferrer" data-testid="attention-open-in" class="font-medium text-primary underline-offset-2 hover:underline">Open in Gmail</a>
+</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<a data-testid="attention-open" aria-label="Open: Contract due Friday" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m3">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="security" class="group relative py-1 max-md:hidden">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-success-surface text-success">A</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">Auth</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · auth.example.test</span>
+<span class="sr-only">, from noreply@auth.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T11:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">2h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">New sign-in</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">Security alert</span>
+<span data-testid="attention-source" class="relative z-[1] flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
+<span data-testid="attention-source-label">Gmail · owner@first.example.test</span>
+<a href="https://mail.google.com/mail/u/0/#all/t1" target="_blank" rel="noopener noreferrer" data-testid="attention-open-in" class="font-medium text-primary underline-offset-2 hover:underline">Open in Gmail</a>
+</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<a data-testid="attention-open" aria-label="Open: New sign-in" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m4">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="repeated_failures" class="group relative py-1 max-md:hidden">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-muted text-foreground">C</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">CI</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · ci.example.test</span>
+<span class="sr-only">, from ci@ci.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T09:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">4h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">4 failure alerts from ci.example.test</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">Repeated failures</span>
+<span data-testid="attention-source" class="relative z-[1] flex flex-wrap items-center gap-x-3 text-small text-muted-foreground">
+<span data-testid="attention-source-label">Gmail · owner@first.example.test</span>
+<a href="https://mail.google.com/mail/u/0/#all/t1" target="_blank" rel="noopener noreferrer" data-testid="attention-open-in" class="font-medium text-primary underline-offset-2 hover:underline">Open in Gmail</a>
+</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<a data-testid="attention-open" aria-label="Open: 4 failure alerts from ci.example.test" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/AA/inbox/m5">Open</a>
+</div>
+</div>
+</li>
+</ol>
+<a data-testid="attention-view-all" class="self-start py-1 text-small font-medium text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center" href="/AA/inbox">
+<span class="max-md:hidden">View all in Inbox · 8 need attention</span>
+<span class="md:hidden">View all · 8 in Inbox</span> <span aria-hidden="true">→</span>
+</a>
+</div>"
+`;
+
+exports[`company Home: attention rows (before the row is made reusable) > empty list, no access, unavailable 1`] = `
+"<div class="flex flex-col gap-3">
+<p class="text-body text-muted-foreground">Nothing new needs you in the mail that was read (newsletters, calendar invitations, auto-replies, codes and automated alerts are left out). Settings → Connections shows what was read.</p>
+<a data-testid="attention-still-waiting" class="self-start py-1 text-small text-muted-foreground underline-offset-2 hover:text-foreground hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center" href="/AA/inbox?view=waiting">Still waiting: 1 older thread <span aria-hidden="true">→</span>
+</a>
+</div>"
+`;
+
+exports[`company Home: attention rows (before the row is made reusable) > empty list, no access, unavailable 2`] = `
+"<div data-slot="empty-state" role="status" class="flex flex-col items-center gap-2 rounded-card border-dashed border-border text-center border-0 bg-transparent px-0 py-6">
+<p class="font-heading text-card-title font-semibold text-foreground">No mail to show</p>
+<p class="max-w-prose text-body text-muted-foreground">Your role in this company does not include mail.</p>
+</div>"
+`;
+
+exports[`company Home: attention rows (before the row is made reusable) > empty list, no access, unavailable 3`] = `
+"<div data-slot="empty-state" role="status" class="flex flex-col items-center gap-2 rounded-card border-dashed border-border text-center border-0 bg-transparent px-0 py-6">
+<p class="font-heading text-card-title font-semibold text-foreground">Mail could not be read</p>
+<p class="max-w-prose text-body text-muted-foreground">Reload in a minute. Settings → Connections shows the last sync.</p>
+</div>"
+`;
+
+exports[`company Home: attention rows (before the row is made reusable) > read-only viewer, several mailboxes, still waiting, no more 1`] = `
+"<div class="flex flex-col gap-3">
+<ol role="list" data-testid="attention-list" class="flex flex-col divide-y divide-border">
+<li data-testid="attention-item" data-kind="priority" class="group relative py-1 ">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-primary-tint text-primary">DW</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">Dana Whitfield</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · acme.example.test</span>
+<span class="sr-only">, from dana@acme.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T10:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">3h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">Board deck …</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">VIP</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-testid="attention-mailbox" class="text-small text-muted-foreground">to owner@first.example.test</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<span class="relative z-[1] inline-flex">
+<a data-testid="attention-reply" data-has-draft="false" class="inline-flex shrink-0 max-md:min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-control text-body font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 border border-border bg-card text-foreground hover:bg-primary-tint h-8 px-3" href="/BB/inbox/m1">Reply</a>
+</span>
+<a data-testid="attention-open" aria-label="Open: Board deck …" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/BB/inbox/m1">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="waiting" class="group relative py-1 ">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-alert-surface text-alert-foreground">O</span>
+<span class="min-w-0 truncate text-body" title="ops@vendor.example.test">
+<span data-testid="attention-sender" class="font-medium text-foreground">ops@vendor.example.test</span>
+<span class="sr-only">, from ops@vendor.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T08:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">5h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">(no subject)</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-gold bg-card text-gold-foreground" data-testid="attention-chip">Waiting on you</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-gold bg-card text-gold-foreground" data-testid="attention-chip">Money</span>
+<span data-testid="attention-mailbox" class="text-small text-muted-foreground">to owner@second.example.test</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<span class="relative z-[1] inline-flex">
+<a data-testid="attention-reply" data-has-draft="false" class="inline-flex shrink-0 max-md:min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-control text-body font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 border border-border bg-card text-foreground hover:bg-primary-tint h-8 px-3" href="/BB/inbox/m2">Reply</a>
+</span>
+<a data-testid="attention-open" aria-label="Open: (no subject)" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/BB/inbox/m2">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="unread" class="group relative py-1 ">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-primary-tint text-primary">SL</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">Sam Lee</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · x.example.test</span>
+<span class="sr-only">, from sam@x.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T12:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">1h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">Contract due Friday</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">Deadline</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-testid="attention-mailbox" class="text-small text-muted-foreground">to owner@first.example.test</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<a data-testid="attention-open" aria-label="Open: Contract due Friday" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/BB/inbox/m3">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="security" class="group relative py-1 max-md:hidden">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-success-surface text-success">A</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">Auth</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · auth.example.test</span>
+<span class="sr-only">, from noreply@auth.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T11:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">2h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">New sign-in</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">Security alert</span>
+<span data-testid="attention-mailbox" class="text-small text-muted-foreground">to owner@first.example.test</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<a data-testid="attention-open" aria-label="Open: New sign-in" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/BB/inbox/m4">Open</a>
+</div>
+</div>
+</li>
+<li data-testid="attention-item" data-kind="repeated_failures" class="group relative py-1 max-md:hidden">
+<div class="-mx-2 flex flex-col gap-3 rounded-control px-2 py-3 md:flex-row md:items-center md:gap-4 md:group-hover:bg-muted/60">
+<div class="flex min-w-0 flex-1 flex-col gap-2">
+<div class="flex min-w-0 items-center gap-2">
+<span aria-hidden="true" data-testid="attention-avatar" class="flex size-8 shrink-0 items-center justify-center rounded-full text-small font-medium bg-muted text-foreground">C</span>
+<span class="min-w-0 truncate text-body">
+<span data-testid="attention-sender" class="font-medium text-foreground">CI</span>
+<span data-testid="attention-company" class="text-muted-foreground"> · ci.example.test</span>
+<span class="sr-only">, from ci@ci.example.test</span>
+</span>
+<time data-testid="attention-age" datetime="2026-11-12T09:00:00Z" class="ml-auto shrink-0 text-small text-muted-foreground">4h<span class="sr-only"> ago</span>
+</time>
+</div>
+<p data-testid="attention-subject" class="break-words text-body text-foreground">4 failure alerts from ci.example.test</p>
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground" data-testid="attention-chip">Unread</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-transparent bg-alert-surface text-alert-foreground" data-testid="attention-chip">Repeated failures</span>
+<span data-testid="attention-mailbox" class="text-small text-muted-foreground">to owner@first.example.test</span>
+</div>
+</div>
+<div data-testid="attention-actions" class="flex shrink-0 items-center gap-3 max-md:[&amp;_a]:min-h-11 max-md:[&amp;_button]:min-h-11">
+<a data-testid="attention-open" aria-label="Open: 4 failure alerts from ci.example.test" class="inline-flex items-center px-2 text-small font-medium text-primary underline-offset-2 after:absolute after:inset-y-0 after:-inset-x-2 after:rounded-control after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-transparent focus-visible:after:ring-2 focus-visible:after:ring-ring" href="/BB/inbox/m5">Open</a>
+</div>
+</div>
+</li>
+</ol>
+<a data-testid="attention-view-all" class="self-start py-1 text-small font-medium text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center" href="/BB/inbox">
+<span class="max-md:hidden">View all in Inbox · 5 need attention</span>
+<span class="md:hidden">View all · 5 in Inbox</span> <span aria-hidden="true">→</span>
+</a>
+<a data-testid="attention-still-waiting" class="self-start py-1 text-small text-muted-foreground underline-offset-2 hover:text-foreground hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center" href="/BB/inbox?view=waiting">Still waiting: 2 older threads <span aria-hidden="true">→</span>
+</a>
+</div>"
+`;
+
+exports[`company Home: the summary card (before it takes a title) > ready with controls, partial with a stale line, failed, none, none with a failure code > failed 1`] = `
+"<section data-testid="ai-briefing" aria-labelledby="glance-title" class="mb-1 flex flex-col gap-3 rounded-control rounded-l-none border-l-[3px] border-l-gold bg-background px-4 py-3">
+<h3 id="glance-title" class="font-sans text-small font-semibold text-foreground">Today at a glance</h3>
+<p data-testid="briefing" class="max-w-4xl text-body text-foreground">Rule-based: 2 unread.</p>
+<p>
+<span data-testid="briefing-failure" class="text-small text-muted-foreground">AI summary unavailable: Timed out</span>
+</p>
+<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+<span data-testid="briefing-prepared" class="text-small text-muted-foreground" title="Times in EST">Last attempt Thu, Nov 12, 7:00 AM</span>
+</div>
+</section>"
+`;
+
+exports[`company Home: the summary card (before it takes a title) > ready with controls, partial with a stale line, failed, none, none with a failure code > last failed 1`] = `
+"<section data-testid="ai-briefing" aria-labelledby="glance-title" class="mb-1 flex flex-col gap-3 rounded-control rounded-l-none border-l-[3px] border-l-gold bg-background px-4 py-3">
+<h3 id="glance-title" class="font-sans text-small font-semibold text-foreground">Today at a glance</h3>
+<div class="max-w-4xl">
+<p data-testid="briefing" class="text-body text-foreground">First sentence. Second sentence. Third line.</p>
+<details data-testid="briefing-more" class="mt-1 text-small">
+<summary class="cursor-pointer text-primary">More from the briefing</summary>
+<ul class="mt-2 flex list-disc flex-col gap-1 pl-5 text-body text-foreground">
+<li>Fourth line.</li>
+</ul>
+</details>
+</div>
+<p data-testid="briefing-last-failed" class="text-small text-muted-foreground">A newer attempt at Thu, Nov 12, 7:30 AM could not be prepared; this is the last good briefing.</p>
+<div data-testid="priorities-row" class="flex flex-col gap-2">
+<h4 class="font-sans text-small font-semibold text-foreground">Top priorities</h4>
+<ol data-testid="priorities" class="flex list-decimal flex-col gap-2 pl-5 text-body marker:text-muted-foreground">
+<li class="min-w-0 break-words">
+<span class="font-semibold text-foreground">Confirm renewal</span>
+<span class="text-muted-foreground"> – Due Friday</span>
+</li>
+<li class="min-w-0 break-words">
+<span class="font-semibold text-foreground">Review plan</span>
+<span class="text-muted-foreground"> – x</span>
+</li>
+</ol>
+</div>
+<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+<span data-testid="briefing-prepared" class="text-small text-muted-foreground" title="Mail reviewed Wed, Nov 11, 7:00 AM – Thu, Nov 12, 7:00 AM · Times in EST">Summary at 7:00 AM</span>
+</div>
+</section>"
+`;
+
+exports[`company Home: the summary card (before it takes a title) > ready with controls, partial with a stale line, failed, none, none with a failure code > none 1`] = `
+"<section data-testid="ai-briefing" aria-labelledby="glance-title" class="mb-1 flex flex-col gap-3 rounded-control rounded-l-none border-l-[3px] border-l-gold bg-background px-4 py-3">
+<h3 id="glance-title" class="font-sans text-small font-semibold text-foreground">Today at a glance</h3>
+<p class="text-body text-muted-foreground">Your briefing appears here once this company's sources are connected.</p>
+<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+<span class="text-small text-muted-foreground">From your connected sources</span>
+</div>
+</section>"
+`;
+
+exports[`company Home: the summary card (before it takes a title) > ready with controls, partial with a stale line, failed, none, none with a failure code > none with fallback 1`] = `
+"<section data-testid="ai-briefing" aria-labelledby="glance-title" class="mb-1 flex flex-col gap-3 rounded-control rounded-l-none border-l-[3px] border-l-gold bg-background px-4 py-3">
+<h3 id="glance-title" class="font-sans text-small font-semibold text-foreground">Today at a glance</h3>
+<p data-testid="briefing" class="max-w-4xl text-body text-foreground">Rule-based: 2 unread.</p>
+<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+<span class="text-small text-muted-foreground">From your connected sources</span>
+</div>
+</section>"
+`;
+
+exports[`company Home: the summary card (before it takes a title) > ready with controls, partial with a stale line, failed, none, none with a failure code > partial stale 1`] = `
+"<section data-testid="ai-briefing" aria-labelledby="glance-title" class="mb-1 flex flex-col gap-3 rounded-control rounded-l-none border-l-[3px] border-l-gold bg-background px-4 py-3">
+<h3 id="glance-title" class="font-sans text-small font-semibold text-foreground">Today at a glance</h3>
+<p data-testid="stale-data-line" class="text-small font-medium text-foreground">Mail was last synced 26 hours ago, so this summary may miss newer email.</p>
+<div class="max-w-4xl">
+<p data-testid="briefing" class="text-body text-foreground">First sentence. Second sentence. Third line.</p>
+<details data-testid="briefing-more" class="mt-1 text-small">
+<summary class="cursor-pointer text-primary">More from the briefing</summary>
+<ul class="mt-2 flex list-disc flex-col gap-1 pl-5 text-body text-foreground">
+<li>Fourth line.</li>
+</ul>
+</details>
+</div>
+<div data-testid="priorities-row" class="flex flex-col gap-2">
+<h4 class="font-sans text-small font-semibold text-foreground">Top priorities</h4>
+<ol data-testid="priorities" class="flex list-decimal flex-col gap-2 pl-5 text-body marker:text-muted-foreground">
+<li class="min-w-0 break-words">
+<span class="font-semibold text-foreground">Confirm renewal</span>
+<span class="text-muted-foreground"> – Due Friday</span>
+</li>
+<li class="min-w-0 break-words">
+<span class="font-semibold text-foreground">Review plan</span>
+<span class="text-muted-foreground"> – x</span>
+</li>
+</ol>
+</div>
+<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+<span data-testid="briefing-prepared" class="text-small text-muted-foreground" title="Mail reviewed Wed, Nov 11, 7:00 AM – Thu, Nov 12, 7:00 AM · Times in EST">Summary at 7:00 AM</span>
+<span data-slot="badge" class="inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-control border px-2 py-0.5 text-small font-medium border-border bg-card text-foreground">Partial: see Settings → Connections</span>
+</div>
+</section>"
+`;
+
+exports[`company Home: the summary card (before it takes a title) > ready with controls, partial with a stale line, failed, none, none with a failure code > ready 1`] = `
+"<section data-testid="ai-briefing" aria-labelledby="glance-title" class="mb-1 flex flex-col gap-3 rounded-control rounded-l-none border-l-[3px] border-l-gold bg-background px-4 py-3">
+<h3 id="glance-title" class="font-sans text-small font-semibold text-foreground">Today at a glance</h3>
+<div class="max-w-4xl">
+<p data-testid="briefing" class="text-body text-foreground">First sentence. Second sentence. Third line.</p>
+<details data-testid="briefing-more" class="mt-1 text-small">
+<summary class="cursor-pointer text-primary">More from the briefing</summary>
+<ul class="mt-2 flex list-disc flex-col gap-1 pl-5 text-body text-foreground">
+<li>Fourth line.</li>
+</ul>
+</details>
+</div>
+<div data-testid="priorities-row" class="flex flex-col gap-2">
+<h4 class="font-sans text-small font-semibold text-foreground">Top priorities</h4>
+<ol data-testid="priorities" class="flex list-decimal flex-col gap-2 pl-5 text-body marker:text-muted-foreground">
+<li class="min-w-0 break-words">
+<span class="font-semibold text-foreground">Confirm renewal</span>
+<span class="text-muted-foreground"> – Due Friday</span>
+</li>
+<li class="min-w-0 break-words">
+<span class="font-semibold text-foreground">Review plan</span>
+<span class="text-muted-foreground"> – x</span>
+</li>
+</ol>
+</div>
+<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+<span data-testid="briefing-prepared" class="text-small text-muted-foreground" title="Mail reviewed Wed, Nov 11, 7:00 AM – Thu, Nov 12, 7:00 AM · Times in EST">Summary at 7:00 AM</span>
+<span data-testid="controls">controls</span>
+</div>
+</section>"
+`;

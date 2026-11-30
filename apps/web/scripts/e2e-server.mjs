@@ -57,7 +57,8 @@ const env = {
   ),
   APP_ENV: "local",
   ...(process.env.SERVER_TIMING === "1" ? { SERVER_TIMING: "1" } : {}), // T-230 A: server timing for the measurement spec only
-  ENABLED_LANES: "PKG",
+  // T-306/T-307: the combined group view is switched on for the test server only when the run asks for it (E2E_GROUP_VIEW=1); otherwise the option does not exist.
+  ...(process.env.E2E_GROUP_VIEW === "1" ? { ENABLED_LANES: "NC,PKG", GROUP_VIEW_NAME: "Sample Group" } : { ENABLED_LANES: "PKG" }),
   NEXT_PUBLIC_APP_URL: `http://localhost:${E2E_PORT}`,
   NEXT_PUBLIC_SUPABASE_URL: local.API_URL,
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: local.PUBLISHABLE_KEY,

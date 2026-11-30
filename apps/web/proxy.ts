@@ -3,6 +3,7 @@
 // guards answer 401/403 (T-017), and RLS refuses AAL1 anyway.
 import { NextResponse, type NextRequest } from "next/server";
 import { createGuards, laneSegment, laneVerdict, refreshSession, safeNextPath, type CookieStore } from "@nichols/core/auth";
+import { groupPathAllowed } from "@nichols/ui/lib/nav";
 import { isOnboardingPath, onboardingVerdict } from "@/lib/onboarding-gate";
 import { createTimings, timingEnabled } from "@/lib/server-timing";
 
@@ -60,10 +61,14 @@ export async function proxy(request: NextRequest) {
     // H-042: the onboarding page is only for an owner with the brain view. Its own notFound() runs inside a Suspense
     // boundary after the shell has streamed (status 200), so the status is decided here, before streaming. Its check
     // (requireRole) includes the lane check, so onboarding paths skip the separate lane verdict (one set of round trips).
+    // T-306: `group` is not a lane (laneSegment is null), so under /group only the group's own pages exist (nav.ts groupPathAllowed); anything else
+    // (/group/finance, /group/inbox/x, /group/settings, /group/onboarding) would fall through to app/[laneId] with laneId "group", so it gets the same real 404.
+    const groupMiss = under(pathname, "/group") && !groupPathAllowed(pathname);
     const denied =
-      guards !== null &&
-      segment !== null &&
-      (await timings.time("proxy.lane", () => (isOnboardingPath(pathname) ? onboardingVerdict(guards, segment) : laneVerdict(guards, segment)))) === "denied";
+      groupMiss ||
+      (guards !== null &&
+        segment !== null &&
+        (await timings.time("proxy.lane", () => (isOnboardingPath(pathname) ? onboardingVerdict(guards, segment) : laneVerdict(guards, segment)))) === "denied");
     if (denied) {
       const hidden = new NextResponse(NOT_FOUND_HTML, { status: 404, headers: { "content-type": "text/html; charset=utf-8" } });
       for (const c of response.cookies.getAll()) hidden.cookies.set(c);

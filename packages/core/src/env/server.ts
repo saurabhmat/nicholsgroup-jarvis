@@ -7,6 +7,7 @@ import {
   EnvValidationError,
   isProduction,
   parseConnectorEnv,
+  parseGroupViewSetting,
   parseServerEnv,
   runtimeFlags,
   resolveAnthropicEnv,
@@ -15,9 +16,11 @@ import {
   type ConnectorName,
   graphNotificationUrl,
   type EnvRecord,
+  type GroupViewSetting,
   type ServerEnv,
 } from "./schema";
 
+export type { GroupViewSetting } from "./schema";
 export type { ConnectorEnv, ConnectorName, GroupResult, ServerEnv } from "./schema";
 export { EnvValidationError, describeEnvError, requireSupabasePublicEnv } from "./schema";
 
@@ -43,6 +46,14 @@ function load(): Loaded {
  */
 export function getServerEnv(): ServerEnv {
   return load().env;
+}
+
+/**
+ * The group view's setting (T-306, spec 6.2): `GROUP_VIEW_NAME` and `GROUP_VIEW_LANES`, read straight from the process env on each call (they are not part of
+ * the boot schema, so a bad value can never stop the app). Never throws. Contains no secret. `invalid` lists variable NAMES that were set but ignored.
+ */
+export function getGroupViewSetting(env: EnvRecord = process.env): GroupViewSetting {
+  return parseGroupViewSetting(env);
 }
 
 /**

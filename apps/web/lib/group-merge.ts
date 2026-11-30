@@ -1,0 +1,219 @@
+// Group Home merges (T-308 to T-310, docs/specs/group-view.md 9.4, 9.5). PURE functions: they receive results that were already read, company by company, and do no I/O, read
+// no clock (the instant is passed in), and call no database. Every output row carries its company ({ laneId, laneName }); nothing here adds a number across companies
+// (spec P-7, rule 7): counts stay per company. The order of the input list is the group order (by code) and is the tie-break everywhere below.
+import { attentionBand, sameInvitation, type AttentionThread, type DayEvent, type NotableEvent, type SourceTag } from "@nichols/briefing/domain";
+import type { CalendarSection, MailSection } from "./briefing";
+
+/** The company a row belongs to: its code and its display name from the lane record (never from row content). */
+export type Company = { laneId: string; laneName: string };
+
+/** The name drawn on a company chip: the lane's name; with the code in parentheses only when another company in the group has the same name (spec 15 item 1). */
+export function chipLabel(company: Company, all: readonly Company[]): string {
+  return all.some((o) => o.laneId !== company.laneId && o.laneName === company.laneName) ? `${company.laneName} (${company.laneId})` : company.laneName;
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Needs your attention
+
+/** One company's mail after its own saved summary was applied, plus its own freshness window (hours). */
+export type AttentionLane = Company & { mail: MailSection; freshHours: number };
+
+export type AttentionRowData = Company & {
+  /** The company's own ranked item (its key is unique only inside the company). */
+  item: AttentionThread;
+  /** The mailbox address of the row's connection (shown as "to ..." only when the company reads several mailboxes). */
+  mailbox: string | undefined;
+  source: SourceTag | undefined;
+  showMailbox: boolean;
+  /** The company labels its sources by provider (a non-Google mailbox is connected). */
+  labelled: boolean;
+};
+
+export type AttentionMerged = {
+  /** At most `limit` rows, in merged order. */
+  rows: AttentionRowData[];
+  /** Per company with fresh items that are not shown: how many. */
+  moreIn: (Company & { count: number })[];
+  /** Per company with "still waiting" (older) items: how many. */
+  waitingIn: (Company & { count: number })[];
+  /** The companies whose mail was readable (the "across n companies" note). */
+  contributing: Company[];
+  /** The freshness window when every contributing company has the same one, else null ("each company's attention window"). */
+  commonFreshHours: number | null;
+};
+
+const receivedMs = (a: AttentionThread): number => {
+  const ms = Date.parse(a.thread.receivedAt);
+  return Number.isNaN(ms) ? 0 : ms;
+};
+
+/**
+ * Merges the companies' attention lists: band (the SAME bands `rankAttention` uses: `attentionBand`), then the latest inbound message newest first, then the company's place in the
+ * group, then the company's own rank, then the key (so the order is total and stable). Shows the first `limit` (company Home's own cap, 5). Companies whose mail is not readable
+ * contribute nothing. What the cap leaves out is counted in `moreIn`, per company.
+ */
+export function mergeAttention(lanes: readonly AttentionLane[], limit = 5): AttentionMerged {
+  type Candidate = { lane: AttentionLane; place: number; rank: number; item: AttentionThread; band: number };
+  const candidates: Candidate[] = [];
+  const contributing: AttentionLane[] = [];
+  const waiting: (Company & { count: number })[] = [];
+  lanes.forEach((lane, place) => {
+    const mail = lane.mail;
+    if (!mail.access) return;
+    contributing.push(lane);
+    (mail.fresh ?? mail.attention).forEach((item, rank) => candidates.push({ lane, place, rank, item, band: attentionBand(item) }));
+    if (mail.stillWaiting.length > 0) waiting.push({ laneId: lane.laneId, laneName: lane.laneName, count: mail.stillWaiting.length });
+  });
+  candidates.sort((a, b) => a.band - b.band || receivedMs(b.item) - receivedMs(a.item) || a.place - b.place || a.rank - b.rank || a.item.key.localeCompare(b.item.key));
+  const shown = candidates.slice(0, Math.max(0, limit));
+  const rows = shown.map(({ lane, item }): AttentionRowData => {
+    const mail = lane.mail;
+    const connectionId = item.thread.connectionId;
+    const mailboxOf = mail.access ? mail.mailboxOf : {};
+    return {
+      laneId: lane.laneId,
+      laneName: lane.laneName,
+      item,
+      mailbox: mailboxOf[connectionId],
+      source: mail.access ? mail.sourceOf?.[connectionId] : undefined,
+      showMailbox: new Set(Object.values(mailboxOf)).size > 1,
+      labelled: mail.access && mail.sourceOf !== undefined,
+    };
+  });
+  const moreIn = lanes.flatMap((lane) => {
+    const total = lane.mail.access ? (lane.mail.fresh ?? lane.mail.attention).length : 0;
+    const count = total - shown.filter((s) => s.lane.laneId === lane.laneId).length;
+    return count > 0 ? [{ laneId: lane.laneId, laneName: lane.laneName, count }] : [];
+  });
+  const hours = new Set(contributing.map((l) => l.freshHours));
+  return {
+    rows,
+    moreIn,
+    waitingIn: waiting,
+    contributing: contributing.map(({ laneId, laneName }) => ({ laneId, laneName })),
+    commonFreshHours: hours.size === 1 ? ([...hours][0] ?? null) : null,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Today and the next 7 days
+
+/** One company's calendar section (its own accounts only). Only readable sections (`access: true`) contribute. */
+export type CalendarLane = Company & { calendar: CalendarSection };
+
+/**
+ * The group's calendar day, `YYYY-MM-DD`, of an event in the given zone: where a company's Calendar page for that day is (`?view=day&date=`). All-day events use their own date.
+ * Pure: the zone is an argument.
+ */
+export function dayKeyIn(e: { startAt: string; allDay: boolean; startDate: string | null }, tz: string): string {
+  if (e.allDay && e.startDate) return e.startDate;
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(e.startAt));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+type Placed<E> = { event: E; companies: Company[]; place: number };
+
+/**
+ * Draws the same invitation seen in several companies' calendars ONCE, with every company that has it (spec P-6; the rule is the one `analyzeDay` uses inside a company, `sameInvitation`:
+ * same title and times, and not two different meeting links). The first company in the group is the row's primary (its event, links and context are shown). Two events of the SAME company
+ * are never merged here (that company already de-duplicated its own day).
+ *
+ * The result does not depend on the order of the companies (only which company is primary does). Events WITH a meeting link are grouped first: the same title, times and link is one row.
+ * An event WITHOUT a link is compatible with every group of the same title and times: it joins the one such group when there is exactly one; when there are two or more (different links) it is
+ * ambiguous and stays a row of its own (it is not guessed into one of them); when there is none, such events of different companies form a row among themselves. (Three companies: A has link X,
+ * B none, C link Y gives A, B and C as three rows; whatever the order.)
+ */
+function collapseInvitations<E extends DayEvent | NotableEvent>(lanes: readonly (Company & { events: readonly E[] })[]): Placed<E>[] {
+  type Entry = { event: E; company: Company; place: number };
+  const clusters: { entries: Entry[]; linked: boolean }[] = [];
+  const holds = (c: { entries: Entry[] }, laneId: string) => c.entries.some((x) => x.company.laneId === laneId);
+  const entries: Entry[] = lanes.flatMap((lane, place) => lane.events.map((event): Entry => ({ event, company: { laneId: lane.laneId, laneName: lane.laneName }, place })));
+  // 1. Events with a meeting link: the same invitation (title, times, link) of different companies is one cluster.
+  for (const e of entries.filter((x) => Boolean(x.event.meetingUrl))) {
+    const twin = clusters.find((c) => c.linked && !holds(c, e.company.laneId) && sameInvitation((c.entries[0] as Entry).event, e.event));
+    if (twin) twin.entries.push(e);
+    else clusters.push({ entries: [e], linked: true });
+  }
+  const linked = clusters.slice();
+  // 2. Events without a link: one compatible linked cluster = join it; two or more = ambiguous, alone; none = join a cluster of link-less events of other companies, or start one.
+  for (const e of entries.filter((x) => !x.event.meetingUrl)) {
+    const compatible = linked.filter((c) => sameInvitation((c.entries[0] as Entry).event, e.event));
+    if (compatible.length === 1 && !holds(compatible[0] as { entries: Entry[] }, e.company.laneId)) (compatible[0] as { entries: Entry[] }).entries.push(e);
+    else if (compatible.length > 0) clusters.push({ entries: [e], linked: true }); // ambiguous (or the company already holds the one group): a row of its own, never joined by later link-less events
+    else {
+      const twin = clusters.find((c) => !c.linked && !holds(c, e.company.laneId) && sameInvitation((c.entries[0] as Entry).event, e.event));
+      if (twin) twin.entries.push(e);
+      else clusters.push({ entries: [e], linked: false });
+    }
+  }
+  return clusters
+    .map((c): Placed<E> => {
+      const sorted = [...c.entries].sort((a, b) => a.place - b.place);
+      return { event: (sorted[0] as Entry).event, companies: sorted.map((x) => x.company), place: (sorted[0] as Entry).place };
+    })
+    .sort((a, b) => a.place - b.place);
+}
+
+/**
+ * An unparsable time sorts as 0 (the way `receivedMs` treats an unparsable received time), so one bad row cannot make a comparison return NaN and leave the order undefined. Defensive only: the
+ * events come from `parseEvents` (packages/modules/briefing, called by `briefingFor`), which DROPS any row whose start or end does not parse and rewrites the rest as ISO strings, so an
+ * unparsable `startAt` never reaches `dayKeyIn` or `formatTimeIn` (whose `new Date(...)` would throw a RangeError). Company Home has the same upstream validation.
+ */
+const finiteMs = (iso: string): number => {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+};
+const startMs = (e: { startAt: string }) => finiteMs(e.startAt);
+const endMs = (e: { endAt: string }) => finiteMs(e.endAt);
+
+export type TodayRowData = {
+  event: DayEvent;
+  /** Every company that has this event, in group order; the first is the primary. */
+  companies: Company[];
+  /** Companies with a DIFFERENT timed meeting that overlaps this one and share no company with it ("Overlaps a {Company} meeting"). */
+  overlapsWith: Company[];
+};
+
+/**
+ * Today across the companies: all of each company's `today` events (already without declined events and de-duplicated inside the company); the same invitation in several companies is one
+ * row with each company's chip; sorted all-day first, then start, then end, then the primary company's place in the group, then the event key. A timed event that overlaps a timed event of
+ * another company (not the same invitation, no company in common) is flagged with that company. The overlap test is `analyzeDay`'s: start before the other's end and end after its start; all-day
+ * events are not compared. Clashes inside one company keep that company's own flag.
+ */
+export function mergeToday(lanes: readonly CalendarLane[]): TodayRowData[] {
+  const placed = collapseInvitations(lanes.map((l) => ({ laneId: l.laneId, laneName: l.laneName, events: l.calendar.access ? l.calendar.today : [] })));
+  placed.sort((a, b) => Number(b.event.allDay) - Number(a.event.allDay) || startMs(a.event) - startMs(b.event) || endMs(a.event) - endMs(b.event) || a.place - b.place || a.event.key.localeCompare(b.event.key));
+  return placed.map((r): TodayRowData => {
+    const overlapsWith: Company[] = [];
+    if (!r.event.allDay) {
+      for (const o of placed) {
+        if (o === r || o.event.allDay) continue;
+        if (o.companies.some((c) => r.companies.some((x) => x.laneId === c.laneId))) continue;
+        if (startMs(o.event) < endMs(r.event) && endMs(o.event) > startMs(r.event)) for (const c of o.companies) if (!overlapsWith.some((x) => x.laneId === c.laneId)) overlapsWith.push(c);
+      }
+    }
+    overlapsWith.sort((a, b) => lanes.findIndex((l) => l.laneId === a.laneId) - lanes.findIndex((l) => l.laneId === b.laneId));
+    return { event: r.event, companies: r.companies, overlapsWith };
+  });
+}
+
+export type AheadMerged = {
+  /** At most `limit` events, by start. */
+  rows: { event: NotableEvent; companies: Company[] }[];
+  /** Per company: its own notable events that are not shown. */
+  moreIn: (Company & { count: number })[];
+  /** Per company, its own meeting count for the header line. Never added up (spec P-7). */
+  perCompany: (Company & { meetings: number; clashes: number })[];
+};
+
+/** The next 7 days across the companies: each company's own notable events, the same invitation drawn once with its companies, sorted by start (then all-day, then the primary's place), the first `limit` (8) shown. */
+export function mergeAhead(lanes: readonly CalendarLane[], limit = 8): AheadMerged {
+  const placed = collapseInvitations(lanes.map((l) => ({ laneId: l.laneId, laneName: l.laneName, events: l.calendar.access ? l.calendar.ahead : [] })));
+  placed.sort((a, b) => startMs(a.event) - startMs(b.event) || Number(b.event.allDay) - Number(a.event.allDay) || a.place - b.place || a.event.key.localeCompare(b.event.key));
+  const shown = placed.slice(0, Math.max(0, limit));
+  const moreIn = lanes.flatMap((l) => {
+    const count = placed.filter((p) => p.companies.some((c) => c.laneId === l.laneId)).length - shown.filter((p) => p.companies.some((c) => c.laneId === l.laneId)).length;
+    return count > 0 ? [{ laneId: l.laneId, laneName: l.laneName, count }] : [];
+  });
+  const perCompany = lanes.flatMap((l) => (l.calendar.access && l.calendar.aheadSummary ? [{ laneId: l.laneId, laneName: l.laneName, ...l.calendar.aheadSummary }] : []));
+  return { rows: shown.map((p) => ({ event: p.event, companies: p.companies })), moreIn, perCompany };
+}
