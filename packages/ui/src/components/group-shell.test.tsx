@@ -29,9 +29,9 @@ describe("nav helpers", () => {
     expect(activeKeyFor(GROUP_SCOPE, "/group/contacts")).toBe("contacts");
     expect(activeKeyFor({ kind: "lane", laneId: "AA" }, "/AA/finance")).toBe("finance");
   });
-  it("the group has Home and Contacts in version 1", () => {
-    expect(GROUP_PAGES).toEqual(["home", "contacts"]);
-    expect(groupSegments()).toEqual(["", "contacts"]);
+  it("the group has Home and Contacts in version 1, and Calendar (T-312) and Messages (T-315) after it", () => {
+    expect(GROUP_PAGES).toEqual(["home", "calendar", "contacts", "messages"]);
+    expect(groupSegments()).toEqual(["", "calendar", "contacts", "messages"]);
   });
 });
 
@@ -97,15 +97,15 @@ describe("AppShell, group scope", () => {
       </AppShell>,
     );
 
-  it("side menu: only Home and Contacts, linked under /group, plus the note about the company-only pages (test 21)", () => {
+  it("side menu: only the group's pages (Home, Calendar, Contacts, Messages), linked under /group, plus the note about the company-only pages (test 21)", () => {
     const { container } = groupShell();
     const nav = screen.getByRole("navigation", { name: "Main" });
     const links = within(nav).getAllByRole("link");
-    expect(links.map((l) => l.textContent)).toEqual(["Home", "Contacts"]);
-    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/contacts"]);
+    expect(links.map((l) => l.textContent)).toEqual(["Home", "Calendar", "Contacts", "Messages"]);
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/calendar", "/group/contacts", "/group/messages"]);
     expect(links[0]?.getAttribute("aria-current")).toBe("page");
     expect(container.querySelector('[data-slot="group-menu-note"]')?.textContent).toBe("Settings, approvals and the assistant are in each company.");
-    for (const absent of ["Inbox", "Calendar", "Claude", "ChatGPT", "Finance", "Tasks", "Messages", "Settings"]) expect(within(nav).queryByRole("link", { name: absent })).toBeNull();
+    for (const absent of ["Inbox", "Claude", "ChatGPT", "Finance", "Tasks", "Settings"]) expect(within(nav).queryByRole("link", { name: absent })).toBeNull();
   });
 
   it("selects Contacts on /group/contacts", () => {
@@ -114,12 +114,12 @@ describe("AppShell, group scope", () => {
     expect(within(nav).getAllByRole("link").filter((l) => l.hasAttribute("aria-current")).map((l) => l.textContent)).toEqual(["Contacts"]);
   });
 
-  it("iPhone tabs: Home and More only; More is selected on /group/more and /group/contacts", () => {
-    for (const [path, selected] of [["/group", "Home"], ["/group/more", "More"], ["/group/contacts", "More"]] as const) {
+  it("iPhone tabs: Home, Calendar and More; More is selected on /group/more, /group/contacts and /group/messages", () => {
+    for (const [path, selected] of [["/group", "Home"], ["/group/calendar", "Calendar"], ["/group/more", "More"], ["/group/contacts", "More"], ["/group/messages", "More"]] as const) {
       const { unmount } = groupShell({ pathname: path });
       const tabs = screen.getByRole("navigation", { name: "Tabs" });
-      expect(within(tabs).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "More"]);
-      expect(within(tabs).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/more"]);
+      expect(within(tabs).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Calendar", "More"]);
+      expect(within(tabs).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/calendar", "/group/more"]);
       expect(within(tabs).getAllByRole("link").filter((l) => l.hasAttribute("aria-current")).map((l) => l.textContent)).toEqual([selected]);
       unmount();
     }
@@ -141,10 +141,10 @@ describe("AppShell, group scope", () => {
     expect(container.querySelectorAll('[data-slot="lane-switcher"] a[aria-current="true"][href="/group"]')).toHaveLength(2);
   });
 
-  it("no navAccessory is asked for in the group scope when the app passes none (no Messages dot)", () => {
-    const asked: string[] = [];
-    groupShell({ navAccessory: (k) => (asked.push(k), null) });
-    expect(asked).not.toContain("messages"); // not a group page, so never drawn
+  it("Messages is a group page (T-315) with no mark of its own: the app passes no navAccessory in the group scope (no Messages dot)", () => {
+    groupShell();
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("link", { name: "Messages" }).textContent).toBe("Messages");
   });
 });
 

@@ -1,9 +1,10 @@
 // Group Home merges (T-308 to T-310, docs/specs/group-view.md 9.4, 9.5). PURE functions: they receive results that were already read, company by company, and do no I/O, read
 // no clock (the instant is passed in), and call no database. Every output row carries its company ({ laneId, laneName }); nothing here adds a number across companies
 // (spec P-7, rule 7): counts stay per company. The order of the input list is the group order (by code) and is the tie-break everywhere below.
-import { attentionBand, formatDateTimeIn, sameInvitation, staleDataLine, type AttentionThread, type CoverageItem, type DayEvent, type NotableEvent, type SourceTag } from "@nichols/briefing/domain";
+import { attentionBand, formatDateTimeIn, sameInvitation, staleDataLine, type AttentionThread, type BriefEvent, type CoverageItem, type DayEvent, type NotableEvent, type SourceTag } from "@nichols/briefing/domain";
 import type { CalendarSection, MailSection, SavedBriefingView } from "./briefing";
-import type { BriefingRead, LaneResult } from "./group-home";
+import type { CalendarAccount, CalendarData, CalendarEvent } from "./calendar-page";
+import type { BriefingRead, GroupChatRow, LaneResult } from "./group-home";
 import { hasMailView, mailFailed } from "./group-sections";
 import { fieldText, sentencesText } from "./home-text";
 import { newsTime } from "./news-time";
@@ -126,25 +127,28 @@ type Placed<E> = { event: E; companies: Company[]; place: number };
  * ambiguous and stays a row of its own (it is not guessed into one of them); when there is none, such events of different companies form a row among themselves. (Three companies: A has link X,
  * B none, C link Y gives A, B and C as three rows; whatever the order.)
  */
-function collapseInvitations<E extends DayEvent | NotableEvent>(lanes: readonly (Company & { events: readonly E[] })[]): Placed<E>[] {
+/** What the invitation rule reads of an event (`sameInvitation` compares the title, the two times and the meeting link only). */
+type InvitationFields = Pick<BriefEvent, "title" | "startAt" | "endAt" | "meetingUrl">;
+const same = (a: InvitationFields, b: InvitationFields): boolean => sameInvitation(a as unknown as BriefEvent, b as unknown as BriefEvent);
+function collapseInvitations<E extends InvitationFields>(lanes: readonly (Company & { events: readonly E[] })[]): Placed<E>[] {
   type Entry = { event: E; company: Company; place: number };
   const clusters: { entries: Entry[]; linked: boolean }[] = [];
   const holds = (c: { entries: Entry[] }, laneId: string) => c.entries.some((x) => x.company.laneId === laneId);
   const entries: Entry[] = lanes.flatMap((lane, place) => lane.events.map((event): Entry => ({ event, company: { laneId: lane.laneId, laneName: lane.laneName }, place })));
   // 1. Events with a meeting link: the same invitation (title, times, link) of different companies is one cluster.
   for (const e of entries.filter((x) => Boolean(x.event.meetingUrl))) {
-    const twin = clusters.find((c) => c.linked && !holds(c, e.company.laneId) && sameInvitation((c.entries[0] as Entry).event, e.event));
+    const twin = clusters.find((c) => c.linked && !holds(c, e.company.laneId) && same((c.entries[0] as Entry).event, e.event));
     if (twin) twin.entries.push(e);
     else clusters.push({ entries: [e], linked: true });
   }
   const linked = clusters.slice();
   // 2. Events without a link: one compatible linked cluster = join it; two or more = ambiguous, alone; none = join a cluster of link-less events of other companies, or start one.
   for (const e of entries.filter((x) => !x.event.meetingUrl)) {
-    const compatible = linked.filter((c) => sameInvitation((c.entries[0] as Entry).event, e.event));
+    const compatible = linked.filter((c) => same((c.entries[0] as Entry).event, e.event));
     if (compatible.length === 1 && !holds(compatible[0] as { entries: Entry[] }, e.company.laneId)) (compatible[0] as { entries: Entry[] }).entries.push(e);
     else if (compatible.length > 0) clusters.push({ entries: [e], linked: true }); // ambiguous (or the company already holds the one group): a row of its own, never joined by later link-less events
     else {
-      const twin = clusters.find((c) => !c.linked && !holds(c, e.company.laneId) && sameInvitation((c.entries[0] as Entry).event, e.event));
+      const twin = clusters.find((c) => !c.linked && !holds(c, e.company.laneId) && same((c.entries[0] as Entry).event, e.event));
       if (twin) twin.entries.push(e);
       else clusters.push({ entries: [e], linked: false });
     }
@@ -327,4 +331,67 @@ export function mergeSummaries(lanes: readonly SummaryLane[], now: Date, tz: str
     });
   });
   return { priorities, parts, without, across: parts.map((p) => p.company) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Group Calendar (T-312, docs/specs/group-view.md 11.1)
+
+/** One company's Calendar answer for the period (the existing `calendarFor` value), with the company it belongs to. Only companies that were read (not hidden, not refused) are given. */
+export type CalendarDataLane = Company & { data: CalendarData };
+
+/** An event as the group draws it: the first company's own event (its links, time, account), with every company that has the same invitation. */
+export type MergedCalendarEvent = CalendarEvent & { companies: Company[] };
+
+export type CalendarNotice = Company & { kind: "not_connected" | "no_access" | "unavailable" };
+
+export type CalendarMerged = {
+  /** Every company's events, the same invitation once; keys carry the company code (unique across the group). */
+  events: MergedCalendarEvent[];
+  /** The legend: each connected company with its own accounts (never another company's). */
+  legend: (Company & { accounts: CalendarAccount[] })[];
+  /** Every account of the legend in one list, each with its own colour (an index into the page's palette) across the whole group. */
+  accounts: CalendarAccount[];
+  /** Companies with no calendar to draw, and why. */
+  notices: CalendarNotice[];
+  /** Companies whose events were cut at `EVENT_CAP` ("more than shown"), per company. */
+  truncated: Company[];
+};
+
+/**
+ * The companies' calendars as one: events of every connected company (each already capped at EVENT_CAP and de-duplicated inside its company by `calendarFor`), the same invitation seen in two
+ * companies drawn once with both companies (`collapseInvitations`, the rule of Home's Today), sorted by start, then the company's place in the group, then the key. The legend is grouped by
+ * company and every account gets its own colour across the group. A company that is not connected, has no access or could not be read is a notice. Pure: no I/O, no clock, no sum.
+ */
+export function mergeCalendars(lanes: readonly CalendarDataLane[]): CalendarMerged {
+  const connected = lanes.flatMap((l) => (l.data.state === "connected" ? [{ laneId: l.laneId, laneName: l.laneName, events: l.data.events.map((e) => ({ ...e, key: `${l.laneId}:${e.key}` })), accounts: l.data.accounts, truncated: l.data.truncated }] : []));
+  const placed = collapseInvitations(connected);
+  placed.sort((a, b) => startMs(a.event) - startMs(b.event) || a.place - b.place || a.event.key.localeCompare(b.event.key));
+  let colour = 0;
+  const legend = connected.flatMap((l) => (l.accounts.length > 0 ? [{ laneId: l.laneId, laneName: l.laneName, accounts: l.accounts.map((a): CalendarAccount => ({ ...a, colour: colour++ })) }] : []));
+  const notices = lanes.flatMap((l): CalendarNotice[] => (l.data.state === "not_connected" || l.data.state === "no_access" || l.data.state === "unavailable" ? [{ laneId: l.laneId, laneName: l.laneName, kind: l.data.state }] : []));
+  return {
+    events: placed.map((p) => ({ ...p.event, companies: p.companies })),
+    legend,
+    accounts: legend.flatMap((l) => l.accounts),
+    notices,
+    truncated: connected.filter((l) => l.truncated).map(({ laneId, laneName }) => ({ laneId, laneName })),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Group Messages (T-315, docs/specs/group-view.md 11.4)
+
+export type ChatLane = Company & { rows: readonly GroupChatRow[] };
+export type MergedChat = { company: Company; row: GroupChatRow };
+
+/**
+ * The companies' chat lists as one, newest first by Microsoft's time of the newest message; a chat with no preview time sorts last. Ties: the company's place in the group, then the account's
+ * order, then the chat key (a total order). A row is an (account, chat) pair of ONE company and keeps that company; two companies' chats are never joined. Pure: nothing is read, counted or stored.
+ */
+export function mergeChats(lanes: readonly ChatLane[]): MergedChat[] {
+  const at = (r: GroupChatRow): number => {
+    const ms = r.at === null ? Number.NaN : Date.parse(r.at);
+    return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+  };
+  const all = lanes.flatMap((l, place) => l.rows.map((row) => ({ company: { laneId: l.laneId, laneName: l.laneName }, row, place, ms: at(row) })));
+  all.sort((a, b) => (a.ms === b.ms ? 0 : b.ms > a.ms ? 1 : -1) || a.place - b.place || a.row.ord - b.row.ord || a.row.key.localeCompare(b.row.key));
+  return all.map(({ company, row }) => ({ company, row }));
 }

@@ -33,9 +33,27 @@ describe("Shell, group scope", () => {
       </Shell>,
     );
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Contacts"]);
+    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Calendar", "Contacts", "Messages"]);
     expect(refreshDot).not.toHaveBeenCalled();
     expect(screen.getAllByText("Settings, approvals and the assistant are in each company.")).toHaveLength(1);
+  });
+
+  it("T-312 / T-315: with no member showing Calendar or Messages the menu and the tabs have neither; with Calendar the phone gets its tab", () => {
+    pathname = "/group";
+    const { unmount } = render(
+      <Shell brand={BRAND} lanes={LANES} scope={groupScope("Sample Group", ["home", "contacts"])} signOut={async () => undefined}>
+        <h1>Content</h1>
+      </Shell>,
+    );
+    expect(within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Contacts"]);
+    expect(within(screen.getByRole("navigation", { name: "Tabs" })).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "More"]);
+    unmount();
+    render(
+      <Shell brand={BRAND} lanes={LANES} scope={groupScope("Sample Group", ["home", "calendar", "contacts"])} signOut={async () => undefined}>
+        <h1>Content</h1>
+      </Shell>,
+    );
+    expect(within(screen.getByRole("navigation", { name: "Tabs" })).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Calendar", "More"]);
   });
 });
 
@@ -75,7 +93,8 @@ describe("layout wiring (source)", () => {
   it("the group layout runs the group's own access check and passes the group scope, with every allowed company in the list", () => {
     const src = read("app/group/layout.tsx");
     expect(src).toMatch(/await loadGroup\(\)/);
-    expect(src).toMatch(/scope=\{groupScope\(group\.name\)\}/);
+    expect(src).toMatch(/readGroupModules\(group\)/); // Calendar and Messages only when a member shows the module
+    expect(src).toMatch(/scope=\{groupScope\(group\.name, pages\)\}/);
     expect(src).toMatch(/group\.lanes\.map/);
     expect(src).not.toMatch(/MessagesDot/);
   });

@@ -129,11 +129,11 @@ describe("headings and the More tab", () => {
 
 describe("groupPathAllowed (the proxy's list for /group, from GROUP_PAGES plus More)", () => {
   it("allows the group's own paths only", () => {
-    for (const p of ["/group", "/group/", "/group/more", "/group/more/", "/group/contacts"]) expect(groupPathAllowed(p), p).toBe(true);
-    for (const p of ["/group/finance", "/group/inbox/x", "/group/settings", "/group/onboarding", "/group/contacts/x", "/group/more/x", "/group//", "/groupx", "/PKG", "/group/%63ontacts"]) expect(groupPathAllowed(p), p).toBe(false);
+    for (const p of ["/group", "/group/", "/group/more", "/group/more/", "/group/contacts", "/group/calendar", "/group/messages", "/group/calendar/"]) expect(groupPathAllowed(p), p).toBe(true);
+    for (const p of ["/group/finance", "/group/inbox/x", "/group/settings", "/group/onboarding", "/group/contacts/x", "/group/more/x", "/group//", "/groupx", "/PKG", "/group/%63ontacts", "/group/calendar/x", "/group/messages/x", "/group/inbox"]) expect(groupPathAllowed(p), p).toBe(false);
   });
   it("follows the pages list: a later page becomes allowed by being added there", () => {
     expect(groupPathAllowed("/group/finance", ["home", "contacts", "finance"])).toBe(true);
-    expect(groupPagePaths()).toEqual(["/group", "/group/more", "/group/contacts"]);
+    expect(groupPagePaths()).toEqual(["/group", "/group/more", "/group/calendar", "/group/contacts", "/group/messages"]);
   });
 });

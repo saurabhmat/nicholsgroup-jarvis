@@ -16,11 +16,14 @@ vi.mock("./first-name", () => ({ firstNameFor: (...a: unknown[]) => live.deps.fi
 vi.mock("./approvals-count", () => ({ waitingCount: (...a: unknown[]) => live.deps.waitingCount?.(...a) }));
 vi.mock("./home-finance", async (importActual) => ({ ...(await importActual<typeof import("./home-finance")>()), homeFinanceFor: (...a: unknown[]) => live.deps.homeFinanceFor?.(...a), hasFinanceView: (...a: unknown[]) => live.deps.hasFinanceView?.(...a) }));
 vi.mock("./briefing", async (importActual) => ({ ...(await importActual<typeof import("./briefing")>()), briefingFor: (...a: unknown[]) => live.deps.briefingFor?.(...a), latestBriefing: (...a: unknown[]) => live.deps.latestBriefing?.(...a) }));
+vi.mock("./calendar-page", async (importActual) => ({ ...(await importActual<typeof import("./calendar-page")>()), calendarFor: (...a: unknown[]) => live.deps.calendarFor?.(...a) }));
+vi.mock("./teams-chats", async (importActual) => ({ ...(await importActual<typeof import("./teams-chats")>()), loadChatLists: (...a: unknown[]) => live.deps.loadChatLists?.(...a) }));
+vi.mock("./teams-connection", async (importActual) => ({ ...(await importActual<typeof import("./teams-connection")>()), teamsSectionFor: (...a: unknown[]) => live.deps.teamsSectionFor?.(...a) }));
 import { dayWindow } from "@nichols/briefing/domain";
 import { eventsWindow } from "./briefing";
 import { AuthError } from "@nichols/core/auth";
 import type { LaneGate } from "./lane-modules";
-import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readFinance, readFinanceWith, settled, type GroupDeps, type GroupMember } from "./group-home";
+import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readFinance, readFinanceWith, readGroupModules, readGroupModulesWith, readMessages, readMessagesWith, settled, type GroupDeps, type GroupMember } from "./group-home";
 import { HOME_TZ } from "./home-tz";
 import { isLoadedGroup, loadGroup } from "./group-page";
 
@@ -516,5 +519,242 @@ describe("readFinance (public): homeFinanceFor once per member with that member'
     expect(out.map((r) => r.laneId)).toEqual(["AA", "BB"]);
     expect(lanesOf(calls.homeFinanceFor, 1)).toEqual(["AA", "BB"]);
     expect(lanesOf(calls.homeFinanceFor, 1)).not.toContain("CC");
+  });
+});
+
+
+// ---------------------------------------------------------------------------------------------------------------- T-312 Calendar, T-315 Messages, the menu
+// Their loaders are faked here with their own recorders (the table above stays the Home loaders). A fake returns the company it was asked for in its answer, so a read that crossed lanes shows.
+
+const connected = (laneId: string, over: Record<string, unknown> = {}) => ({ state: "connected" as const, accounts: [], events: [], truncated: false, from: laneId, ...over });
+
+function calendarDeps(answer: (laneId: string) => unknown = (id) => connected(id), over: Partial<GroupDeps> = {}) {
+  const calendarCalls: unknown[][] = [];
+  const base = fakeDeps({ calendarFor: (async (...a: unknown[]) => (calendarCalls.push(a), answer(a[1] as string))) as never, ...over });
+  return { ...base, calendarCalls };
+}
+
+describe("readCalendarsWith: calendarFor once per member with that member's lane id", () => {
+  it("called once per member with the guards, exactly that member's lane id and ONE shared period; never a lane outside the members, 'group', an array or undefined", async () => {
+    const { deps, calendarCalls } = calendarDeps();
+    const read = readCalendarsWith(group, { view: "week", date: "2026-11-12" }, deps, NOW);
+    const out = await settled(read.results);
+    expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "ok"], ["BB", "ok"]]);
+    expect(lanesOf(calendarCalls, 1)).toEqual(["AA", "BB"]);
+    for (const l of lanesOf(calendarCalls, 1)) {
+      expect(typeof l).toBe("string");
+      expect(l).not.toBe("group");
+      expect(l).not.toBe("CC");
+      expect(l).not.toBeUndefined();
+    }
+    expect(calendarCalls.every((c) => c.length === 3 && c[2] === read.period)).toBe(true);
+    expect(read.period.view).toBe("week");
+    expect(read.period.date).toBe("2026-11-12");
+    expect(read.today).toBe("2026-11-12");
+  });
+
+  it("from the address ONLY view and date are used, validated by the company page's parser; a lane, a connection or an account in the address changes nothing", async () => {
+    const { deps, calendarCalls } = calendarDeps();
+    const query = { view: "month", date: "2026-11-12", lane: "CC", conn: "00000000-0000-0000-0000-000000000000", account: "x@example.test", laneId: "CC" };
+    const read = readCalendarsWith(group, query, deps, NOW);
+    await settled(read.results);
+    expect(lanesOf(calendarCalls, 1)).toEqual(["AA", "BB"]);
+    expect(read.period.view).toBe("month");
+    // garbage falls back as on the company page: week, today; a far date is clamped
+    const bad = readCalendarsWith(group, { view: "year", date: "not-a-date" }, deps, NOW);
+    expect([bad.period.view, bad.period.date]).toEqual(["week", "2026-11-12"]);
+    const far = readCalendarsWith(group, { view: ["day", "week"], date: "2099-01-01" }, deps, NOW);
+    expect(far.period.date < "2029-01-01").toBe(true);
+  });
+
+  it("a company that hides Calendar is hidden and not read; the other is complete", async () => {
+    const { deps, calendarCalls } = calendarDeps(undefined, { laneGate: async (id: string) => (id === "AA" ? { ...allVisible, visible: (m: string) => m !== "calendar" } : allVisible) as LaneGate });
+    const out = await settled(readCalendarsWith(group, {}, deps, NOW).results);
+    expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
+    expect(lanesOf(calendarCalls, 1)).toEqual(["BB"]);
+  });
+
+  it("refused mid-request: requireLane rejects for one company; that company is no_access, the other is complete (13.2 test 3)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = calendarDeps((id) => {
+      if (id === "BB") throw new AuthError("forbidden");
+      return connected(id);
+    });
+    const out = await settled(readCalendarsWith(group, {}, deps, NOW).results);
+    expect(out.map((r) => r.state)).toEqual(["ok", "no_access"]);
+  });
+
+  it("a loader that throws is that company's unavailable, logged by lane id and section only; the other is complete", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = calendarDeps((id) => {
+      if (id === "AA") throw new Error("a secret event title");
+      return connected(id);
+    });
+    const out = await settled(readCalendarsWith(group, {}, deps, NOW).results);
+    expect(out.map((r) => r.state)).toEqual(["unavailable", "ok"]);
+    expect(warn.mock.calls).toEqual([["[group] section unavailable", { laneId: "AA", section: "calendar", error: "Error" }]]);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/secret/);
+  });
+
+  it("a role without a calendar (the loader's own no_access state) is an ok value that says so, the company's own state", async () => {
+    const { deps } = calendarDeps((id) => (id === "AA" ? { state: "no_access" } : connected(id)));
+    const out = await settled(readCalendarsWith(group, {}, deps, NOW).results);
+    expect(out.map((r) => [r.laneId, r.state, r.state === "ok" ? r.value.state : null])).toEqual([["AA", "ok", "no_access"], ["BB", "ok", "connected"]]);
+  });
+});
+
+describe("readCalendars (public): once per member, for the object loadGroup returned", () => {
+  it("one calendarFor per member, never CC; a hand-built group is refused with an error that names no company", async () => {
+    const { deps, calendarCalls } = calendarDeps();
+    const g = await loadedGroup(deps);
+    const read = readCalendars(g, { view: "day" });
+    expect((await settled(read.results)).map((r) => r.laneId)).toEqual(["AA", "BB"]);
+    expect(lanesOf(calendarCalls, 1)).toEqual(["AA", "BB"]);
+    expect(() => readCalendars({ ...g } as never, {})).toThrow("group readers take the object loadGroup() returned");
+    expect(() => readCalendars({ members: g.members } as never, {})).toThrow(/loadGroup/);
+  });
+});
+
+const teamsView = (over: Record<string, unknown> = {}, conns: Record<string, unknown>[] = [{ id: "11111111-1111-4111-8111-111111111111", account: "pat@alpha.example.test", state: "connected", mine: true, has: ["chat_read"] }]) => ({ connections: conns, laneFeatures: ["chat_read"], maxAccounts: 1, needsAdminConsent: false, ...over });
+const chatRow = (over: Record<string, unknown> = {}) => ({ key: "k1", conn: "11111111-1111-4111-8111-111111111111", account: "alpha.example.test", accountName: "pat@alpha.example.test", at: "2026-11-12T14:00:00.000Z", ord: 0, title: "Planning", preview: "see you", time: "9:00 AM", unread: true, external: false, ...over });
+
+function messagesDeps(opts: { section?: (laneId: string) => unknown; lists?: (laneId: string, sources: unknown[]) => unknown } = {}, over: Partial<GroupDeps> = {}) {
+  const sectionCalls: unknown[][] = [];
+  const listCalls: unknown[][] = [];
+  const base = fakeDeps({
+    teamsChatState: (async (g: unknown, laneId: string) => {
+      sectionCalls.push([g, laneId]);
+      const { messagesStateOf } = await import("./teams-messages");
+      return messagesStateOf((opts.section ?? (() => teamsView()))(laneId) as never);
+    }) as never,
+    loadChatLists: (async (...a: unknown[]) => (listCalls.push(a), (opts.lists ?? (() => ({ kind: "ok", rows: [chatRow()], moreCursor: null })))((a[0] as { laneId: string }).laneId, a[1] as unknown[]))) as never,
+    ...over,
+  });
+  return { ...base, sectionCalls, listCalls };
+}
+
+describe("readMessagesWith: the company's own chat-list read once per member with that member's lane id", () => {
+  it("the connect state and the chat list are read once per member with exactly that member's lane id and its own client and person; never a lane outside the members, 'group', an array or undefined", async () => {
+    const { deps, sectionCalls, listCalls } = messagesDeps();
+    const out = await settled(readMessagesWith(group, deps));
+    expect(out.map((r) => [r.laneId, r.state, r.state === "ok" ? r.value.kind : null])).toEqual([["AA", "ok", "chats"], ["BB", "ok", "chats"]]);
+    expect(lanesOf(sectionCalls, 1)).toEqual(["AA", "BB"]);
+    expect(listCalls.map((c) => (c[0] as { laneId: string }).laneId)).toEqual(["AA", "BB"]);
+    for (const c of listCalls) {
+      const p = c[0] as { laneId: string; userId: string; client: unknown };
+      expect(p.client).toEqual({ marker: `client:${p.laneId}` });
+      expect(p.userId).toBe("u1");
+      expect(Object.keys(p).sort()).toEqual(["client", "laneId", "userId"]);
+      expect(p.laneId).not.toBe("group");
+      expect(p.laneId).not.toBe("CC");
+      expect(c[2]).toEqual({ selectedKey: null, selectedConn: null }); // no cursor: the first page only, nothing marked as open
+      expect(c).toHaveLength(3);
+    }
+  });
+
+  it("each usable account that reads chats is a source with its label (always, whatever the number of accounts); an account that cannot read chats or needs reconnecting is not read", async () => {
+    const conns = [
+      { id: "11111111-1111-4111-8111-111111111111", account: "pat@alpha.example.test", state: "connected", mine: true, has: ["chat_read"] },
+      { id: "22222222-2222-4222-8222-222222222222", account: "pat@other.example.test", state: "reconnect_required", mine: true, has: ["chat_read"] },
+      { id: "33333333-3333-4333-8333-333333333333", account: "pat@third.example.test", state: "connected", mine: true, has: [] },
+      { id: "44444444-4444-4444-8444-444444444444", account: "someone@alpha.example.test", state: "connected", mine: false, has: ["chat_read"] },
+    ];
+    const { deps, listCalls } = messagesDeps({ section: () => teamsView({}, conns) });
+    await settled(readMessagesWith({ members: group.members.slice(0, 1) }, deps));
+    const sources = listCalls[0]?.[1] as { connectionId: string; label: string | null; ord: number }[];
+    expect(sources.map((s) => [s.connectionId, s.label])).toEqual([["11111111-1111-4111-8111-111111111111", "alpha.example.test"]]);
+  });
+
+  it("keeps only what the list draws (no unread mark), and says whether the company has more chats", async () => {
+    const { deps } = messagesDeps({ lists: () => ({ kind: "ok", rows: [chatRow()], moreCursor: "next", notes: [{ conn: "c", label: "alpha.example.test", kind: "busy", seconds: 5 }] }) });
+    const [r] = await settled(readMessagesWith({ members: group.members.slice(0, 1) }, deps));
+    const v = r?.state === "ok" ? r.value : null;
+    expect(v?.kind === "chats" && v.more).toBe(true);
+    expect(v?.kind === "chats" && v.notes).toEqual([{ label: "alpha.example.test", kind: "busy" }]);
+    expect(v?.kind === "chats" && Object.keys(v.rows[0] ?? {}).sort()).toEqual(["account", "accountName", "at", "conn", "external", "key", "ord", "preview", "time", "title"]);
+  });
+
+  it("states: not connected, reconnect, paused, no chats, unavailable; no access and not enabled give no line", async () => {
+    const kinds = async (section: () => unknown, lists?: () => unknown) => {
+      const { deps } = messagesDeps({ section, ...(lists ? { lists } : {}) });
+      const [r] = await settled(readMessagesWith({ members: group.members.slice(0, 1) }, deps));
+      return r?.state === "ok" ? r.value.kind : (r?.state ?? null);
+    };
+    expect(await kinds(() => teamsView({}, []))).toBe("not_connected");
+    expect(await kinds(() => teamsView({}, [{ id: "11111111-1111-4111-8111-111111111111", account: "a@alpha.example.test", state: "reconnect_required", mine: true, has: [] }]))).toBe("reconnect");
+    expect(await kinds(() => teamsView({ paused: true }))).toBe("paused");
+    expect(await kinds(() => teamsView({ laneFeatures: [] }))).toBe("no_chats");
+    expect(await kinds(() => teamsView({ unavailable: true }))).toBe("unavailable");
+    expect(await kinds(() => null)).toBe("no_access");
+    expect(await kinds(() => teamsView({ paused: true }, []))).toBe("no_access"); // paused with no row: "not enabled": nothing drawn
+    expect(await kinds(() => teamsView(), () => ({ kind: "reconnect" }))).toBe("reconnect");
+    expect(await kinds(() => teamsView(), () => ({ kind: "busy", seconds: 5 }))).toBe("unavailable");
+  });
+
+  it("a company that hides Messages is hidden and nothing else of it is read; the other is complete", async () => {
+    const { deps, sectionCalls, listCalls } = messagesDeps(undefined, { laneGate: async (id: string) => (id === "BB" ? { ...allVisible, visible: (m: string) => m !== "messages" } : allVisible) as LaneGate });
+    const out = await settled(readMessagesWith(group, deps));
+    expect(out.map((r) => r.state)).toEqual(["ok", "hidden"]);
+    expect(lanesOf(sectionCalls, 1)).toEqual(["AA"]);
+    expect(listCalls).toHaveLength(1);
+  });
+
+  it("refused mid-request: requireLane rejects for one company; that company is no_access and its list is never read; the other is complete (13.2 test 3)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps, listCalls } = messagesDeps();
+    const refusing = { ...deps, guards: async () => ({ requireLane: async (id: string) => { if (id === "BB") throw new AuthError("forbidden"); return { client: { marker: `client:${id}` }, session: { userId: "u1" } }; } }) } as unknown as GroupDeps;
+    const out = await settled(readMessagesWith(group, refusing));
+    expect(out.map((r) => r.state)).toEqual(["ok", "no_access"]);
+    expect(listCalls.map((c) => (c[0] as { laneId: string }).laneId)).toEqual(["AA"]);
+  });
+
+  it("one company failing (its state read throws) is that company's unavailable, logged by lane id and section only; the other is complete", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = messagesDeps({ section: (id) => { if (id === "AA") throw new Error("a secret chat title"); return teamsView(); } });
+    const out = await settled(readMessagesWith(group, deps));
+    expect(out.map((r) => r.state)).toEqual(["unavailable", "ok"]);
+    expect(warn.mock.calls).toEqual([["[group] section unavailable", { laneId: "AA", section: "messages", error: "Error" }]]);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/secret/);
+  });
+});
+
+describe("readMessages (public): once per member, for the object loadGroup returned", () => {
+  it("one chat list per member through the real state read (faked connection view and list), never CC; a hand-built group is refused", async () => {
+    const m = messagesDeps();
+    const g = await loadedGroup({ ...m.deps, teamsSectionFor: async (_g: unknown, laneId: string) => (m.sectionCalls.push([_g, laneId]), teamsView()) } as unknown as GroupDeps);
+    const out = await settled(readMessages(g));
+    expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "ok"], ["BB", "ok"]]);
+    expect(lanesOf(m.sectionCalls, 1)).toEqual(["AA", "BB"]);
+    expect(m.listCalls.map((c) => (c[0] as { laneId: string }).laneId)).toEqual(["AA", "BB"]);
+    expect(() => readMessages({ members: g.members } as never)).toThrow(/loadGroup/);
+  });
+});
+
+describe("readGroupModulesWith: laneGate once per member with that member's lane id", () => {
+  it("Calendar and Messages are offered when at least one member shows the module", async () => {
+    const { deps, calls } = fakeDeps({ laneGate: async (id: string) => (calls.laneGate.push([id]), id === "AA" ? ({ ...allVisible, visible: (m: string) => m !== "calendar" && m !== "messages" } as LaneGate) : ({ ...allVisible, visible: (m: string) => m === "calendar" } as LaneGate)) });
+    expect(await readGroupModulesWith(group, deps)).toEqual({ calendar: true, messages: false });
+    expect(lanesOf(calls.laneGate)).toEqual(["AA", "BB"]);
+    const none = fakeDeps({ laneGate: async () => ({ ...allVisible, visible: () => false }) as LaneGate });
+    expect(await readGroupModulesWith(group, none.deps)).toEqual({ calendar: false, messages: false });
+    const all = fakeDeps();
+    expect(await readGroupModulesWith(group, all.deps)).toEqual({ calendar: true, messages: true });
+  });
+
+  it("a member whose module list cannot be read (a throw) shows nothing, and does not stop the other", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = fakeDeps({ laneGate: async (id: string) => { if (id === "AA") throw new Error("x"); return allVisible; } });
+    expect(await readGroupModulesWith(group, deps)).toEqual({ calendar: true, messages: true });
+  });
+
+});
+
+describe("readGroupModules (public): laneGate once per member, for the object loadGroup returned", () => {
+  it("the public form takes the object loadGroup returned", async () => {
+    const { deps, calls } = fakeDeps();
+    const g = await loadedGroup(deps);
+    expect(await readGroupModules(g)).toEqual({ calendar: true, messages: true });
+    expect(lanesOf(calls.laneGate)).toEqual(["AA", "BB"]);
+    expect(() => readGroupModules({ members: g.members } as never)).toThrow(/loadGroup/);
   });
 });

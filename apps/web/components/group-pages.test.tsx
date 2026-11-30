@@ -15,7 +15,23 @@ vi.mock("@/lib/guards", () => ({ guards: async () => ({ marker: "guards" }) }));
 const readBriefings = vi.fn();
 const readApprovals = vi.fn();
 const readFinance = vi.fn();
-vi.mock("@/lib/group-home", async (importActual) => ({ ...(await importActual<typeof import("@/lib/group-home")>()), readBriefings: (...a: unknown[]) => readBriefings(...a), readApprovals: (...a: unknown[]) => readApprovals(...a), readFinance: (...a: unknown[]) => readFinance(...a) }));
+const readCalendars = vi.fn();
+const readMessages = vi.fn();
+const readGroupModules = vi.fn();
+vi.mock("@/lib/group-home", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/group-home")>()),
+  readBriefings: (...a: unknown[]) => readBriefings(...a),
+  readApprovals: (...a: unknown[]) => readApprovals(...a),
+  readFinance: (...a: unknown[]) => readFinance(...a),
+  readCalendars: (...a: unknown[]) => readCalendars(...a),
+  readMessages: (...a: unknown[]) => readMessages(...a),
+  readGroupModules: (...a: unknown[]) => readGroupModules(...a),
+}));
+// T-312 / T-315: the two new sections are async server components, tested on their own (group-calendar-page.test.tsx, group-messages-page.test.tsx); here a stub records what each was given.
+const calendarProps = vi.fn();
+const messagesProps = vi.fn();
+vi.mock("@/components/group-calendar-page", () => ({ GroupCalendar: (p: { read: unknown }) => (calendarProps(p), <section data-testid="stub-calendar" aria-label="Calendar" />) }));
+vi.mock("@/components/group-messages-page", () => ({ GroupMessages: (p: { results: unknown }) => (messagesProps(p), <section data-testid="stub-messages" aria-label="Messages" />) }));
 // The sections are async server components; here a stub records what each was given (each is tested on its own: group-home-*.test.tsx).
 const attentionProps = vi.fn();
 vi.mock("@/components/group-home-attention", () => ({ GroupAttention: (p: { results: unknown[] }) => (attentionProps(p), <section data-testid="stub-attention" aria-label="Needs your attention" />) }));
@@ -48,6 +64,11 @@ beforeEach(() => {
   readFinance.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "hidden" })));
   greetingProps.mockClear();
   attentionProps.mockClear();
+  calendarProps.mockClear();
+  messagesProps.mockClear();
+  readGroupModules.mockReset().mockResolvedValue({ calendar: true, messages: true });
+  readCalendars.mockReset().mockReturnValue({ today: "2026-11-12", period: { view: "week", date: "2026-11-12", days: [] }, results: [] });
+  readMessages.mockReset().mockReturnValue([]);
   readBriefings.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "hidden" })));
 });
 
@@ -140,13 +161,14 @@ describe("group Contacts", () => {
 });
 
 describe("group More (iPhone)", () => {
-  it("lists Contacts, then 'Open a company' with one link per member, then theme and sign-out", async () => {
+  it("lists Contacts and Messages (Calendar has a tab), then 'Open a company' with one link per member, then theme and sign-out", async () => {
     const { default: Page } = await import("../app/group/more/page");
     const { container } = render(await Page());
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("More");
     const links = screen.getAllByRole("link");
     expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
       ["Contacts", "/group/contacts"],
+      ["Messages", "/group/messages"],
       ["Alpha Co", "/AA"],
       ["Beta Co", "/BB"],
     ]);
@@ -157,10 +179,44 @@ describe("group More (iPhone)", () => {
     expect(screen.getByTestId("sign-out")).toBeTruthy();
   });
 
+  it("Messages is listed only when a member shows it (T-315)", async () => {
+    readGroupModules.mockResolvedValue({ calendar: true, messages: false });
+    const { default: Page } = await import("../app/group/more/page");
+    render(await Page());
+    expect(screen.getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/group/contacts", "/AA", "/BB"]);
+  });
+
   it("links only to companies the group check returned (a person with a third company outside the group sees no link to it)", async () => {
     loadGroup.mockResolvedValue({ ...GROUP, members: [AA, BB], lanes: [AA, BB, { laneId: "CC", name: "Gamma Co", dataPlane: "core" }] });
     const { default: Page } = await import("../app/group/more/page");
     render(await Page());
     expect(screen.queryByText("Gamma Co")).toBeNull();
+  });
+});
+
+describe("group Calendar page (T-312)", () => {
+  it("passes the address's view and date to the reader, nothing else of the request, with the verified group; draws the header and the calendar", async () => {
+    const { default: Page } = await import("../app/group/calendar/page");
+    const { container } = render(await Page({ searchParams: Promise.resolve({ view: "month", date: "2026-11-12", lane: "CC" }) }));
+    expect(loadGroup).toHaveBeenCalled();
+    expect(readCalendars).toHaveBeenCalledTimes(1);
+    expect(readCalendars.mock.calls[0]?.[0]).toBe(GROUP);
+    expect(readCalendars.mock.calls[0]).toHaveLength(2);
+    expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Calendar");
+    expect(calendarProps).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("group Messages page (T-315)", () => {
+  it("starts one read per verified group, takes no address, and draws the header and the list", async () => {
+    const { default: Page } = await import("../app/group/messages/page");
+    expect(Page.length).toBe(0); // no props: no address, no lane
+    const { container } = render(await Page());
+    expect(readMessages).toHaveBeenCalledTimes(1);
+    expect(readMessages.mock.calls[0]).toEqual([GROUP]);
+    expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Messages");
+    expect(messagesProps).toHaveBeenCalledTimes(1);
   });
 });
