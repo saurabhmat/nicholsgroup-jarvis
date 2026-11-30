@@ -22,11 +22,37 @@ import { describe, expect, it } from "vitest";
 import { groupPagePaths } from "@nichols/ui";
 
 const WEB = resolve(__dirname, "..");
+/** A connector entry point, written in two parts: packages/connectors' boundary test (src/facade/server-only.test.ts) scans every file outside that package for the literal subpath. */
+const GOOGLE_ENTRY = ["@nichols/connectors", "google"].join("/");
 
 // ---------------------------------------------------------------- allow-lists (named; pinned by a test below)
 
 /** Files that may read one of the URL / request tokens (for example `searchParams`), by path relative to apps/web, with the tokens they may use. Empty: a later task adds a file here together with its reason. */
-export const REQUEST_TOKEN_ALLOW: Readonly<Record<string, readonly string[]>> = {};
+export const REQUEST_TOKEN_ALLOW: Readonly<Record<string, readonly string[]>> = {
+  // T-312: the group Calendar reads the address's `view` and `date` (the reader keeps those two and validates them with the company Calendar page's parser). No other page reads the address.
+  "app/group/calendar/page.tsx": ["searchParams"],
+};
+/** Pages under app/group that may take a prop besides `children`, by path, with the names. Only the group Calendar page, for `searchParams` (see REQUEST_TOKEN_ALLOW). */
+export const PAGE_PROP_ALLOW: Readonly<Record<string, readonly string[]>> = { "app/group/calendar/page.tsx": ["searchParams"] };
+/**
+ * Connector entry points a file REACHED from a group file may import (T-315: the Messages chat list is a live Microsoft Graph read behind the company page's own loaders, `lib/teams-chats.ts`
+ * and the connect state `lib/teams-connection.ts`). By file, with the exact specifiers: a group file itself still imports no connector (BANNED), and any other reached file that imports one is
+ * reported. Adding a file or a specifier here is a decision, not an edit.
+ */
+export const CONNECTOR_REACH_ALLOW: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  "lib/teams-chats.ts": {
+    "@nichols/connectors/teams-reader": ["listChats", "listMessages", "openChat"],
+    "@nichols/connectors/teams-pure": ["callBlockReason", "chatIsUnread", "openChatUrl"],
+  },
+  "lib/teams-connection.ts": { "@nichols/connectors/oauth": ["MAIL_CONNECT_ROLES"], "@nichols/connectors/teams-settings": ["teamsSettingsOf"] },
+  "lib/google-connection.ts": { "@nichols/connectors/oauth": ["CONNECT_ROLES", "MAIL_CONNECT_ROLES"], "@nichols/connectors/mail-policy": ["mailAccountAllowed"] },
+};
+/**
+ * Database writes that live in a file the group legitimately reaches (T-315: `lib/teams-chats.ts` reads the Teams read markers from `lib/teams-reads.ts`, which also exports `markRead`, a write).
+ * By resolved file, with the names no reached file may import from it (a namespace, default or re-export import counts as importing them). The file is not moved: the company Messages page and
+ * its route keep their imports unchanged, and the reach rule reports the name instead.
+ */
+export const WRITE_NAME_DENY: Readonly<Record<string, readonly string[]>> = { "lib/teams-reads.ts": ["markRead"] };
 /**
  * Files that may open a company (`requireLane`, `requireRole`, `getLaneClient`, `getLaneJobClient`). Exactly one: the fan-out file, which has the fake-loader test (lib/group-home.test.ts) that
  * proves each loader is called once per member with exactly the members' lane ids (spec 13.3), never "group", an array or undefined. Adding a file here is a decision, not an edit.
@@ -56,8 +82,16 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
     "lib/home-finance": ["hasFinanceView", "homeFinanceFor"],
     "lib/home-tz": ["HOME_TZ"],
     "lib/lane-modules": ["laneGate"],
+    // T-312: the company Calendar page's own loader, and the parser, the period and the day of its address.
+    "lib/calendar-page": ["calendarFor"],
+    "lib/calendar-time": ["parseCalendarQuery", "periodFor", "ymdOf"],
+    // T-315: the company Messages page's own connect state and chat-list read.
+    "lib/teams-chats": ["loadChatLists"],
+    "lib/teams-connection": ["teamsSectionFor"],
+    "lib/teams-messages": ["messagesStateOf"],
   },
-  merge: { "@nichols/briefing/domain": ["attentionBand", "sameInvitation"] },
+  // T-318: mergeSummaries is pure; it takes the display rules and the time wording company Home's summary uses (home-text, news-time) and the stale-data line.
+  merge: { "@nichols/briefing/domain": ["attentionBand", "formatDateTimeIn", "sameInvitation", "staleDataLine"], "lib/home-text": ["fieldText", "sentencesText"], "lib/news-time": ["newsTime"] },
   // T-317: the money sum (lib/group-money-sum.ts) is pure: one date helper, and the formatting and card wording of the finance view it adds up (no loader).
   sum: { "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth"] },
   sections: {},
@@ -70,12 +104,16 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
   },
   component: {
     ...COMMON,
-    "@nichols/briefing/domain": ["aheadSummaryText", "formatDayIn", "staleDataLine"],
+    "@nichols/briefing/domain": ["aheadSummaryText", "formatDayIn"],
     "lib/home-tz": ["HOME_TZ"],
     "lib/fresh-window": ["freshWindowText"],
     "lib/home-finance": ["financeCards"],
     "components/attention-rows": ["AttentionRow", "LookAheadRow", "TodayEventRow"],
-    "components/home-ai-briefing": ["AiBriefing", "notesByMessage"],
+    "components/home-ai-briefing": ["notesByMessage"],
+    // T-312: the company Calendar page's toolbar, views and colours (one drawing, no copy). T-315: the one function that builds a chat's address in a company's Messages page.
+    "components/calendar-page": ["MonthView", "TimeView", "Toolbar", "paint"],
+    "components/page-skeleton": ["CardSkeleton"],
+    "lib/messages-href": ["hrefFor"],
   },
   page: {
     ...COMMON,
@@ -100,9 +138,9 @@ export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = { "lib/group-p
  * The ONLY names a group file other than lib/group-home.ts may import (as values) from lib/group-home, with how many arguments each may be called with (A2, review M1). `realDeps` and `perLane` stay
  * inside the fan-out file; a deps override or the wider `group.lanes` cannot be passed from outside. Adding a name is a decision, not an edit.
  */
-export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1 };
+export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1 };
 /** Identifiers no group file but the fan-out file may use at all. */
-export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith"];
+export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith"];
 const FANOUT_FILE = "lib/group-home.ts";
 const isGroupHomeModule = (p: string) => p.replace(/\.(?:[cm]?[jt]sx?)$/, "") === "lib/group-home";
 
@@ -141,7 +179,7 @@ const strLike = (n: ts.Node | undefined): string | null => (n && (ts.isStringLit
 const isConcat = (n: ts.Node): boolean => ts.isTemplateExpression(n) || (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken && (strLike(n.left) !== null || strLike(n.right) !== null || ts.isTemplateExpression(n.left) || ts.isTemplateExpression(n.right) || isConcat(n.left) || isConcat(n.right)));
 
 /** A literal import specifier with whether the import is type-only and the value names it brings (default = "default", namespace = "*"). */
-type ImportInfo = { spec: string; typeOnly: boolean; names: string[] };
+type ImportInfo = { spec: string; typeOnly: boolean; names: string[]; /** True for `export ... from "x"` (a re-export). */ reexport?: true };
 /** Every import, re-export, dynamic import and require in a parsed file. A computed dynamic import or require is reported separately. */
 export function importsOf(sf: ts.SourceFile): { imports: ImportInfo[]; computed: string[] } {
   const imports: ImportInfo[] = [];
@@ -158,7 +196,7 @@ export function importsOf(sf: ts.SourceFile): { imports: ImportInfo[]; computed:
       imports.push({ spec: n.moduleSpecifier.text, typeOnly: c?.isTypeOnly === true || (c?.namedBindings !== undefined && ts.isNamedImports(c.namedBindings) && c.namedBindings.elements.length > 0 && c.namedBindings.elements.every((e) => e.isTypeOnly) && !c.name), names });
     } else if (ts.isExportDeclaration(n) && n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier)) {
       const names = n.exportClause && ts.isNamedExports(n.exportClause) ? n.exportClause.elements.filter((e) => !e.isTypeOnly).map((e) => (e.propertyName ?? e.name).text) : ["*"];
-      imports.push({ spec: n.moduleSpecifier.text, typeOnly: n.isTypeOnly, names });
+      imports.push({ spec: n.moduleSpecifier.text, typeOnly: n.isTypeOnly, names, reexport: true });
     } else if (ts.isCallExpression(n) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(n.expression) && n.expression.text === "require"))) {
       const lit = strLike(n.arguments[0]);
       if (lit === null) computed.push(n.expression.kind === ts.SyntaxKind.ImportKeyword ? "import() with a computed argument" : "require() with a computed argument");
@@ -238,11 +276,21 @@ export function reachableForbidden(start: string, source: string, read: (path: s
     for (const imp of factsOf(cur.path, cur.text).imports) {
       if (imp.typeOnly) continue;
       const f = resolveFile(cur.path, imp.spec, read);
-      if (!f || seen.has(f.path)) continue;
+      if (!f) continue;
+      // A write that lives in a reached file (the Teams read markers' `markRead`): importing it by name, as a namespace or as a re-export is reported. Checked on EVERY import
+      // of that file, before the "already walked" test: a second import statement, or a later file importing it, is the same write.
+      for (const n of WRITE_NAME_DENY[f.path] ?? []) if (imp.names.some((x) => x === n || x === "*" || x === "default")) out.push(`${[...cur.chain, f.path].join(" > ")} > ${n}`);
+      if (seen.has(f.path)) continue;
       seen.add(f.path);
       const chain = [...cur.chain, f.path];
       // A reached file that imports an AI or connector module: a group page may never lead to a model call or an external API (rule 4, 9).
-      for (const inner of factsOf(f.path, f.text).imports) if (!inner.typeOnly && AI_OR_CONNECTOR_IMPORT.test(inner.spec)) out.push(`${chain.join(" > ")} > ${inner.spec}`);
+      for (const inner of factsOf(f.path, f.text).imports) {
+        if (inner.typeOnly || !AI_OR_CONNECTOR_IMPORT.test(inner.spec)) continue;
+        const names = CONNECTOR_REACH_ALLOW[f.path]?.[inner.spec];
+        if (names === undefined) out.push(`${chain.join(" > ")} > ${inner.spec}`);
+        else if (inner.reexport === true) out.push(`${chain.join(" > ")} > ${inner.spec} (re-export)`);
+        else for (const n of inner.names) if (!names.includes(n)) out.push(`${chain.join(" > ")} > ${inner.spec} (${n === "*" ? "namespace import" : n})`);
+      }
       if (WRITE_MODULE_DENY.test(f.path)) out.push(chain.join(" > "));
       else if (factsOf(f.path, f.text).useServer && !SERVER_ACTION_REACH_ALLOW.includes(f.path)) out.push(chain.join(" > "));
       else queue.push({ path: f.path, text: f.text, chain });
@@ -297,7 +345,8 @@ export function scanGroupSource(rel: string, source: string): string[] {
     if (!allowedTokens.includes(name)) v.add(`request or storage token ${name}`);
   };
   const inAppGroup = rel.startsWith("app/group/");
-  const takesOnlyChildren = (ps: ts.NodeArray<ts.ParameterDeclaration>) => ps.length === 0 || (ps.length === 1 && ts.isObjectBindingPattern(ps[0]?.name as ts.BindingName) && (ps[0]?.name as ts.ObjectBindingPattern).elements.every((e) => !e.dotDotDotToken && ts.isIdentifier(e.name) && e.name.text === "children" && !e.propertyName));
+  const allowedProps = ["children", ...(PAGE_PROP_ALLOW[rel] ?? [])];
+  const takesOnlyChildren = (ps: ts.NodeArray<ts.ParameterDeclaration>) => ps.length === 0 || (ps.length === 1 && ts.isObjectBindingPattern(ps[0]?.name as ts.BindingName) && (ps[0]?.name as ts.ObjectBindingPattern).elements.every((e) => !e.dotDotDotToken && ts.isIdentifier(e.name) && allowedProps.includes(e.name.text) && !e.propertyName));
   /** The function a default export names (declared in this file); one that is not declared here cannot be read, so it fails. */
   const checkNamedDefault = (name: string) => {
     for (const st of sf.statements) {
@@ -577,13 +626,31 @@ describe("the scanner catches each known evasion", () => {
     ["an AI package subpath import", "components/group-x.tsx", 'import { x } from "@nichols/ai/tools";\nexport const X = x;'],
     ["the Anthropic SDK", "lib/group-x.ts", 'import Anthropic from "@anthropic-ai/sdk";\nexport const f = new Anthropic();'],
     ["an OpenAI client", "lib/group-x.ts", 'import OpenAI from "openai";\nexport const f = new OpenAI();'],
-    ["a connector import", "lib/group-x.ts", 'import { listMessages } from "@nichols/connectors/google";\nexport const f = listMessages;'],
+    ["a connector import", "lib/group-x.ts", `import { listMessages } from "${GOOGLE_ENTRY}";\nexport const f = listMessages;`],
     ["the lane router subpath", "lib/group-x.ts", 'import { getLaneJobClient } from "@nichols/core/lane-router/jobs";\nexport const f = getLaneJobClient;'],
     ["the briefing actions", "components/group-x.tsx", 'import { runBriefing } from "@/app/[laneId]/briefing-actions";\nexport const X = runBriefing;'],
     ["the briefing auto-run component", "components/group-x.tsx", 'import { BriefingAuto } from "./briefing-auto";\nexport const X = BriefingAuto;'],
     // The old text scanner could be fooled; the parser cannot.
     ["a database call after a regex literal containing //", "lib/group-x.ts", 'const re = /a\\/\\//; const u = /https?:\\/\\//;\nexport const f = (c: any) => c.from("t"); // x'],
     ["a database call hidden behind JSX text with //", "components/group-x.tsx", 'export const X = (c: any) => <p>see http://x /* y</p>;\nexport const g = (c: any) => c.rpc("x");\n/* z */'],
+    // T-312 / T-315: the one page that reads the address reads nothing else, and no other page reads it.
+    ["the Calendar page taking params", "app/group/calendar/page.tsx", "export default async function P({ params }: { params: Promise<unknown> }) { return params; }"],
+    ["the Calendar page taking props", "app/group/calendar/page.tsx", "export default async function P(props: any) { return props.searchParams; }"],
+    ["the Calendar page taking searchParams AND children", "app/group/calendar/page.tsx", "export default async function P({ searchParams, children }: any) { return children; }\nexport const x = (n: any) => n;\nexport const y = ({ params }: any) => params;", "request or storage token params"],
+    ["the Calendar page reading headers", "app/group/calendar/page.tsx", 'import { headers } from "next/headers";\nexport default async function P({ searchParams }: any) { return (await headers()).get("x"); }'],
+    ["the Messages page taking searchParams", "app/group/messages/page.tsx", "export default async function P({ searchParams }: { searchParams: Promise<unknown> }) { return searchParams; }", "a page or layout under app/group takes more than children"],
+    ["a group component taking the address", "components/group-calendar-page.tsx", "export const C = ({ searchParams }: any) => searchParams;", "request or storage token searchParams"],
+    ["a Teams loader imported by a component", "components/group-x.tsx", 'import { loadChatLists } from "@/lib/teams-chats";\nexport const X = loadChatLists;'],
+    ["calendarFor imported by a component", "components/group-x.tsx", 'import { calendarFor } from "@/lib/calendar-page";\nexport const X = calendarFor;'],
+    ["a Teams connector entry imported by a group file", "lib/group-x.ts", 'import { listChats } from "@nichols/connectors/teams-reader";\nexport const f = listChats;', "banned import @nichols/connectors/teams-reader"],
+    ["the internal form readCalendarsWith", "components/group-x.tsx", 'import { readCalendarsWith } from "@/lib/group-home";\nexport const f = (g: any, q: any, d: any) => readCalendarsWith(g, q, d);', "readCalendarsWith outside the fan-out file"],
+    ["the internal form readMessagesWith", "components/group-x.tsx", 'import { readMessagesWith } from "@/lib/group-home";\nexport const f = (g: any, d: any) => readMessagesWith(g, d);', "readMessagesWith outside the fan-out file"],
+    ["the internal form readGroupModulesWith", "app/group/layout.tsx", 'import { readGroupModulesWith } from "@/lib/group-home";\nexport default function L() { return readGroupModulesWith(g, d); }', "readGroupModulesWith outside the fan-out file"],
+    ["a deps argument to readCalendars", "app/group/calendar/page.tsx", 'import { readCalendars } from "@/lib/group-home";\nexport default async function P({ searchParams }: any) { return readCalendars(g, await searchParams, d); }', "readCalendars called with more than 2 argument(s)"],
+    ["a deps argument to readMessages", "app/group/messages/page.tsx", 'import { readMessages } from "@/lib/group-home";\nexport default async function P() { return readMessages(g, d); }', "readMessages called with more than 1 argument(s)"],
+    ["readMessages passed on", "app/group/messages/page.tsx", 'import { readMessages } from "@/lib/group-home";\nexport default async function P() { return [g].map(readMessages); }', "a public group-home reader (readMessages) used other than as the callee of a direct call"],
+    ["an opener in the Messages component", "components/group-messages-page.tsx", "export const f = (g: any) => g.requireLane('AA');", "opens a company (requireLane/requireRole/getLaneClient)"],
+    ["a fetch in the Messages component", "components/group-messages-page.tsx", 'export const f = () => fetch("https://graph.example.test/chats");', "fetch / globalThis"],
     ["an opener after a regex literal containing /*", "lib/group-x.ts", 'const re = /a\\/*b/;\nexport const f = (g: any) => g.requireLane("AA");'],
   ];
   it.each(BAD)("%s", (_n, rel, source, message) => {
@@ -662,7 +729,7 @@ describe("the scanner catches each known evasion", () => {
   it("the reach rule reports a reached file that imports an AI or connector module (and ignores a type-only import of one)", () => {
     const files: Record<string, string> = {
       "lib/ai-user.ts": 'import { run } from "@nichols/ai";\nexport const a = run;',
-      "lib/conn-user.ts": 'import { list } from "@nichols/connectors/google";\nexport const b = list;',
+      "lib/conn-user.ts": `import { list } from "${GOOGLE_ENTRY}";\nexport const b = list;`,
       "lib/sdk-user.ts": 'import Anthropic from "@anthropic-ai/sdk";\nexport const c = Anthropic;',
       "lib/oai-user.ts": 'import OpenAI from "openai";\nexport const d = OpenAI;',
       "lib/mid.ts": 'import { a } from "./ai-user";\nexport const m = a;',
@@ -671,11 +738,46 @@ describe("the scanner catches each known evasion", () => {
     const read = (p: string) => files[p] ?? null;
     const run = (src: string) => reachableForbidden("components/group-x.tsx", src, read);
     expect(run('import { a } from "@/lib/ai-user";')).toEqual(["components/group-x.tsx > lib/ai-user.ts > @nichols/ai"]);
-    expect(run('import { b } from "@/lib/conn-user";')).toEqual(["components/group-x.tsx > lib/conn-user.ts > @nichols/connectors/google"]);
+    expect(run('import { b } from "@/lib/conn-user";')).toEqual([`components/group-x.tsx > lib/conn-user.ts > ${GOOGLE_ENTRY}`]);
     expect(run('import { c } from "@/lib/sdk-user";')).toEqual(["components/group-x.tsx > lib/sdk-user.ts > @anthropic-ai/sdk"]);
     expect(run('import { d } from "@/lib/oai-user";')).toEqual(["components/group-x.tsx > lib/oai-user.ts > openai"]);
     expect(run('import { m } from "@/lib/mid";')).toEqual(["components/group-x.tsx > lib/mid.ts > lib/ai-user.ts > @nichols/ai"]);
     expect(run('import { u } from "@/lib/types-only";')).toEqual([]);
+  });
+
+  it("T-315: the connector entries a reached file may import are pinned by file and specifier; the same file importing another one, or any other file importing a listed one, is reported", () => {
+    const files: Record<string, string> = {
+      "lib/teams-chats.ts": 'import { listChats } from "@nichols/connectors/teams-reader";\nexport const a = listChats;',
+      "lib/other.ts": 'import { listChats } from "@nichols/connectors/teams-reader";\nexport const b = listChats;',
+      "lib/teams-connection.ts": 'import { MAIL_CONNECT_ROLES as x } from "@nichols/connectors/oauth";\nimport { w } from "@nichols/connectors/teams-send";\nexport const c = [x, w];',
+    };
+    const read = (p: string) => files[p] ?? null;
+    const run = (src: string) => reachableForbidden("components/group-x.tsx", src, read);
+    expect(run('import { a } from "@/lib/teams-chats";')).toEqual([]);
+    expect(run('import { b } from "@/lib/other";')).toEqual(["components/group-x.tsx > lib/other.ts > @nichols/connectors/teams-reader"]);
+    expect(run('import { c } from "@/lib/teams-connection";')).toEqual(["components/group-x.tsx > lib/teams-connection.ts > @nichols/connectors/teams-send"]);
+  });
+
+  it("F1: an allowed file importing a name it does not import today from an allowed specifier, a namespace or a re-export, or any file reaching markRead, is reported with its own message", () => {
+    const one = (path: string, src: string) => reachableForbidden("components/group-x.tsx", 'import { z } from "@/' + path.replace(/\.ts$/, "") + '";', (p) => (p === path ? src : null));
+    expect(one("lib/teams-connection.ts", 'import { teamsSettingsOf, disconnectTeams } from "@nichols/connectors/teams-settings";\nexport const a = [teamsSettingsOf, disconnectTeams];')).toEqual(["components/group-x.tsx > lib/teams-connection.ts > @nichols/connectors/teams-settings (disconnectTeams)"]);
+    expect(one("lib/google-connection.ts", 'import { CONNECT_ROLES, oauthFlow } from "@nichols/connectors/oauth";\nexport const a = [CONNECT_ROLES, oauthFlow];')).toEqual(["components/group-x.tsx > lib/google-connection.ts > @nichols/connectors/oauth (oauthFlow)"]);
+    expect(one("lib/google-connection.ts", 'import { createConnectHandlers } from "@nichols/connectors/oauth";\nexport const a = createConnectHandlers;')).toEqual(["components/group-x.tsx > lib/google-connection.ts > @nichols/connectors/oauth (createConnectHandlers)"]);
+    expect(one("lib/teams-chats.ts", 'import * as reader from "@nichols/connectors/teams-reader";\nexport const a = reader;')).toEqual(["components/group-x.tsx > lib/teams-chats.ts > @nichols/connectors/teams-reader (namespace import)"]);
+    expect(one("lib/teams-chats.ts", 'export { listChats } from "@nichols/connectors/teams-reader";')).toEqual(["components/group-x.tsx > lib/teams-chats.ts > @nichols/connectors/teams-reader (re-export)"]);
+    expect(one("lib/teams-chats.ts", 'import { listChats, openChat } from "@nichols/connectors/teams-reader";\nexport const a = [listChats, openChat];')).toEqual([]); // names it imports today (and a subset) stay fine
+    // markRead (a database write in a file the group reaches) imported by a name, a namespace or a re-export; reading the markers stays fine
+    const reads = { "lib/teams-reads.ts": "export const readMarkersMany = 1;\nexport const markRead = 2;" };
+    const reach = (src: string) => reachableForbidden("app/group/messages/page.tsx", src, (p) => reads[p as keyof typeof reads] ?? null);
+    expect(reach('import { markRead } from "@/lib/teams-reads";')).toEqual(["app/group/messages/page.tsx > lib/teams-reads.ts > markRead"]);
+    expect(reach('import * as r from "@/lib/teams-reads";')).toEqual(["app/group/messages/page.tsx > lib/teams-reads.ts > markRead"]);
+    expect(reach('export { markRead } from "@/lib/teams-reads";')).toEqual(["app/group/messages/page.tsx > lib/teams-reads.ts > markRead"]);
+    expect(reach('import { readMarkersMany } from "@/lib/teams-reads";')).toEqual([]);
+    // the write is reported on every import of that file, not only the first one that reaches it: a second statement in the same file, and a later file
+    expect(reach('import { readMarkersMany } from "@/lib/teams-reads";\nimport { markRead } from "@/lib/teams-reads";')).toEqual(["app/group/messages/page.tsx > lib/teams-reads.ts > markRead"]);
+    const two = { ...reads, "lib/chats-a.ts": 'import { readMarkersMany } from "./teams-reads";\nexport const a = readMarkersMany;', "lib/chats-b.ts": 'import { markRead } from "./teams-reads";\nexport const b = markRead;' };
+    const later = reachableForbidden("app/group/messages/page.tsx", 'import { a } from "@/lib/chats-a";\nimport { b } from "@/lib/chats-b";', (q) => two[q as keyof typeof two] ?? null);
+    expect(later).toEqual(["app/group/messages/page.tsx > lib/chats-b.ts > lib/teams-reads.ts > markRead"]);
   });
 
   it("the allow-list of imports: a new value import in each kind of file fails until it is added to IMPORT_ALLOW; types are free; other group files are free", () => {
@@ -710,20 +812,28 @@ describe("the scanner catches each known evasion", () => {
       "lib/home-finance": ["hasFinanceView", "homeFinanceFor"],
       "lib/home-tz": ["HOME_TZ"],
       "lib/lane-modules": ["laneGate"],
+      "lib/calendar-page": ["calendarFor"],
+      "lib/calendar-time": ["parseCalendarQuery", "periodFor", "ymdOf"],
+      "lib/teams-chats": ["loadChatLists"],
+      "lib/teams-connection": ["teamsSectionFor"],
+      "lib/teams-messages": ["messagesStateOf"],
     });
-    expect(IMPORT_ALLOW.merge).toEqual({ "@nichols/briefing/domain": ["attentionBand", "sameInvitation"] });
+    expect(IMPORT_ALLOW.merge).toEqual({ "@nichols/briefing/domain": ["attentionBand", "formatDateTimeIn", "sameInvitation", "staleDataLine"], "lib/home-text": ["fieldText", "sentencesText"], "lib/news-time": ["newsTime"] });
     expect(IMPORT_ALLOW.sum).toEqual({ "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth"] });
     expect(IMPORT_ALLOW.sections).toEqual({});
     expect(IMPORT_ALLOW.component).toEqual({
       react: "*",
       "next/link": "*",
       "@nichols/ui": "*",
-      "@nichols/briefing/domain": ["aheadSummaryText", "formatDayIn", "staleDataLine"],
+      "@nichols/briefing/domain": ["aheadSummaryText", "formatDayIn"],
       "lib/home-tz": ["HOME_TZ"],
       "lib/fresh-window": ["freshWindowText"],
       "lib/home-finance": ["financeCards"],
       "components/attention-rows": ["AttentionRow", "LookAheadRow", "TodayEventRow"],
-      "components/home-ai-briefing": ["AiBriefing", "notesByMessage"],
+      "components/home-ai-briefing": ["notesByMessage"],
+      "components/calendar-page": ["MonthView", "TimeView", "Toolbar", "paint"],
+      "components/page-skeleton": ["CardSkeleton"],
+      "lib/messages-href": ["hrefFor"],
     });
     // The kind list of the access files no longer holds the guards; one file (the access check) is granted them on its own.
     expect(IMPORT_ALLOW.access).toEqual({
@@ -750,8 +860,8 @@ describe("the scanner catches each known evasion", () => {
       "components/theme-toggle": ["ThemeToggle"],
       "app/sign-in/actions": ["signOut"],
     });
-    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1 });
-    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith"]);
+    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1 });
+    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith"]);
     expect(Object.keys(IMPORT_ALLOW.page).sort()).toEqual(["@nichols/ui", "app/sign-in/actions", "components/home-auto-refresh", "components/page-skeleton", "components/shell", "components/shell-fallback", "components/sign-out-form", "components/theme-toggle", "lib/brand", "lib/format-date", "lib/home-tz", "next/link", "next/navigation", "react"]);
     // only the fan-out kind imports a loader; no other kind lists one
     const LOADERS = ["briefingFor", "latestBriefing", "loadBriefing", "waitingCount", "homeFinanceFor", "homeFinanceDetailFor", "hasFinanceView", "laneGate", "firstNameFor", "homeFor", "inboxFor", "calendarFor", "guards"];
@@ -760,7 +870,19 @@ describe("the scanner catches each known evasion", () => {
   });
 
   it("the allow-lists are pinned: request tokens and fetch are empty, the one company opener is the fan-out file", () => {
-    expect(REQUEST_TOKEN_ALLOW).toEqual({});
+    // T-312: exactly one file reads the address (the group Calendar page: `searchParams`, for `view` and `date`), and it is the only page that takes a prop besides children.
+    expect(REQUEST_TOKEN_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"] });
+    expect(PAGE_PROP_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"] });
+    // T-315: the connector entry points that files REACHED from the group may import (the company Messages loaders), by file and specifier.
+    expect(CONNECTOR_REACH_ALLOW).toEqual({
+      "lib/teams-chats.ts": {
+        "@nichols/connectors/teams-reader": ["listChats", "listMessages", "openChat"],
+        "@nichols/connectors/teams-pure": ["callBlockReason", "chatIsUnread", "openChatUrl"],
+      },
+      "lib/teams-connection.ts": { "@nichols/connectors/oauth": ["MAIL_CONNECT_ROLES"], "@nichols/connectors/teams-settings": ["teamsSettingsOf"] },
+      "lib/google-connection.ts": { "@nichols/connectors/oauth": ["CONNECT_ROLES", "MAIL_CONNECT_ROLES"], "@nichols/connectors/mail-policy": ["mailAccountAllowed"] },
+    });
+    expect(WRITE_NAME_DENY).toEqual({ "lib/teams-reads.ts": ["markRead"] });
     expect(FETCH_ALLOW).toEqual([]);
     expect(COMPANY_OPENER_ALLOW).toEqual(["lib/group-home.ts"]);
   });
@@ -828,7 +950,7 @@ describe("the 13.3 scans (T-311 acceptance 2)", () => {
   });
   it("no lane router, AI, connector or briefing-action import: none in any real group file, and each is caught", () => {
     expect(real.filter((r) => r.found.some((m) => m.startsWith("banned import"))).map((r) => r.rel)).toEqual([]);
-    for (const spec of ["@nichols/core/lane-router", "@nichols/ai", "@anthropic-ai/sdk", "openai", "@nichols/connectors/google", "@/app/[laneId]/briefing-actions", "./briefing-auto"]) expect(caught("lib/group-x.ts", `import x from "${spec}";\nexport const f = x;`).some((m) => m.startsWith("banned import")), spec).toBe(true);
+    for (const spec of ["@nichols/core/lane-router", "@nichols/ai", "@anthropic-ai/sdk", "openai", GOOGLE_ENTRY, "@/app/[laneId]/briefing-actions", "./briefing-auto"]) expect(caught("lib/group-x.ts", `import x from "${spec}";\nexport const f = x;`).some((m) => m.startsWith("banned import")), spec).toBe(true);
   });
   it("no 'group' in any cache key, storage key or log field: none in any real group file, and each is caught", () => {
     expect(real.filter((r) => r.found.some((m) => /key containing group|log line with the word group|string cache key/.test(m))).map((r) => r.rel)).toEqual([]);

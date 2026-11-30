@@ -4,7 +4,7 @@
 // meeting links are the row's primary company's own (https only, checked upstream and again by the row); the other companies' chips link to that company's Calendar for the day.
 // Nothing is added across companies: the "Next 7 days" header gives each company's own meeting count. Event titles and names are untrusted text, drawn as text.
 import Link from "next/link";
-import { Badge, EmptyState, laneHref, PageSection } from "@nichols/ui";
+import { Badge, EmptyState, GROUP_BASE, laneHref, PageSection } from "@nichols/ui";
 import { aheadSummaryText, formatDayIn } from "@nichols/briefing/domain";
 import { settled, type BriefingRead, type LaneResult } from "@/lib/group-home";
 import { HOME_TZ } from "@/lib/home-tz";
@@ -152,7 +152,7 @@ export async function GroupAhead({ results }: { results: Results }) {
           <EmptyState title="No calendar to show" description="No company shows a calendar to you here." className="border-0 bg-transparent px-0 py-6" />
         ) : null}
         {merged.moreIn.map((m) => (
-          <Link key={m.laneId} href={laneHref(m.laneId, "calendar")} data-testid="group-ahead-more" className="inline-flex items-center py-1 text-small text-muted-foreground underline-offset-2 hover:text-foreground hover:underline max-md:min-h-11">
+          <Link key={m.laneId} href={`${GROUP_BASE}/calendar`} data-testid="group-ahead-more" className="inline-flex items-center py-1 text-small text-muted-foreground underline-offset-2 hover:text-foreground hover:underline max-md:min-h-11">
             +{String(m.count)} more in {chipLabel(m, companies)} <span aria-hidden>{"→"}</span>
           </Link>
         ))}

@@ -81,10 +81,10 @@ insert into brief.briefings (id, lane_id, owner_user_id, trigger, status, prepar
 select v.id::uuid, v.lane, current_setting('g311.owner')::uuid, 'manual', 'ready', now() - interval '20 minutes', now() - interval '1 day', now() - interval '20 minutes', v.content::jsonb, '[]'::jsonb, v.refs::jsonb, 'synthetic-fixture'
 from (values
   ('00000000-0000-4000-8000-0000003110c1', 'PKG',
-   '{"lines":["Fixture summary for Pub K Group: four threads wait on you, one of them needs no reply."],"attention":[{"ref":"r1","what":"Meeting notes were shared","why":"Information only","next":"Nothing to do","needsReply":false}],"deadlines":[],"priorities":[],"replies":[],"moreReplies":[],"notes":[]}',
+   '{"lines":["Fixture summary for Pub K Group: four threads wait on you, one of them needs no reply.","Fixture second line for Pub K Group.","Fixture third line for Pub K Group."],"attention":[{"ref":"r1","what":"Meeting notes were shared","why":"Information only","next":"Nothing to do","needsReply":false}],"deadlines":[],"priorities":[{"text":"Fixture priority for Pub K Group","reason":"Fixture reason","refs":[]},{"text":"Fixture shared priority","reason":"Fixture reason","refs":[]}],"replies":[],"moreReplies":[],"notes":[]}',
    '[{"ref":"r1","connectionId":"00000000-0000-4000-8000-0000003110a1","messageId":"g311-pkg-noreply","threadKey":"g311t-pkg-noreply","mailbox":"ops@example.test","fromAddress":"marcus.lee@harborline.example.test","fromName":"Marcus Lee","subject":"Fixture PKG noreply: meeting notes shared","receivedAt":"2026-01-01T00:00:00Z","sourceUrl":null,"reason":"unread","kind":"unread"}]'),
   ('00000000-0000-4000-8000-0000003110c2', 'NC',
-   '{"lines":["Fixture summary for Nichols Capital: four threads wait on you."],"attention":[],"deadlines":[],"priorities":[],"replies":[],"moreReplies":[],"notes":[]}',
+   '{"lines":["Fixture summary for Nichols Capital: four threads wait on you."],"attention":[],"deadlines":[],"priorities":[{"text":"Fixture priority for Nichols Capital","reason":"Fixture reason","refs":[]},{"text":"fixture shared priority","reason":"Fixture reason","refs":[]}],"replies":[],"moreReplies":[],"notes":[]}',
    '[]')
 ) as v(id, lane, content, refs);
 reset role;

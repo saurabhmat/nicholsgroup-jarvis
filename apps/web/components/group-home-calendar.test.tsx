@@ -103,7 +103,7 @@ describe("Next 7 days (spec 16 test 12, P-7)", () => {
     const b = read([], [day("Holiday", 19), ...[13, 14, 15, 16, 17].map((d) => day(`B day ${String(d)}`, d)), day("B last", 20)]);
     render(await GroupAhead({ results: [ok(AA, a), ok(BB, b)] }));
     expect(screen.getAllByRole("listitem")).toHaveLength(8);
-    expect(screen.getAllByTestId("group-ahead-more").map((l) => [l.textContent?.replace(/\s+/g, " ").trim(), l.getAttribute("href")])).toEqual([["+2 more in Alpha Co →", "/AA/calendar"], ["+3 more in Beta Co →", "/BB/calendar"]]);
+    expect(screen.getAllByTestId("group-ahead-more").map((l) => [l.textContent?.replace(/\s+/g, " ").trim(), l.getAttribute("href")])).toEqual([["+2 more in Alpha Co →", "/group/calendar"], ["+3 more in Beta Co →", "/group/calendar"]]);
     cleanup();
     render(await GroupAhead({ results: [ok(AA, read([], [day("Holiday", 19)])), ok(BB, read([], [day("Holiday", 19)]))] }));
     const rows = screen.getAllByRole("listitem");

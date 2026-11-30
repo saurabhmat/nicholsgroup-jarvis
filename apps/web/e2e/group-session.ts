@@ -29,7 +29,7 @@ export function makeSignIn(key: string): (context: BrowserContext, email: string
   };
 }
 
-/** Opens /group and waits until every section has left its skeleton (the summaries are the last to stream in). */
+/** Opens /group and waits until every section has left its skeleton (the combined summary card and the merged lists wait for every company). */
 export async function openGroup(page: Page): Promise<void> {
   await page.goto("/group");
   await page.getByRole("heading", { level: 1 }).first().waitFor({ state: "attached", timeout: 60_000 });

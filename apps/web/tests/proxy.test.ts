@@ -67,13 +67,13 @@ describe("proxy lane check", () => {
 });
 
 describe("proxy group view (T-306: `group` is a reserved segment, not a lane)", () => {
-  it.each(["/group", "/group/", "/group/more", "/group/contacts", "/group?x=1"])("passes %s through (200) and never asks for a lane verdict", async (path) => {
+  it.each(["/group", "/group/", "/group/more", "/group/contacts", "/group/calendar", "/group/calendar?view=month&date=2026-11-12", "/group/messages", "/group?x=1"])("passes %s through (200) and never asks for a lane verdict", async (path) => {
     const res = await get(path);
     expect(res.status).toBe(200);
     expect(laneVerdict).not.toHaveBeenCalled();
   });
 
-  it.each(["/group/finance", "/group/inbox/x", "/group/settings", "/group/onboarding", "/group/contacts/x", "/group/more/x", "/group//", "/group/%63ontacts", "/group/calendar"])(
+  it.each(["/group/finance", "/group/inbox/x", "/group/settings", "/group/onboarding", "/group/contacts/x", "/group/more/x", "/group//", "/group/%63ontacts", "/group/calendar/x", "/group/messages/x", "/group/inbox"])(
     "answers a real 404 for %s (only the group's own pages exist under /group), never asking for a lane verdict",
     async (path) => {
       const res = await get(path);

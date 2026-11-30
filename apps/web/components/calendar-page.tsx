@@ -37,7 +37,7 @@ const PALETTE = [
   { dot: "bg-gold", chip: "border-l-gold bg-gold/15" },
   { dot: "bg-success", chip: "border-l-success bg-success/15" },
 ] as const;
-const paint = (i: number) => PALETTE[((i % PALETTE.length) + PALETTE.length) % PALETTE.length] ?? PALETTE[0];
+export const paint = (i: number) => PALETTE[((i % PALETTE.length) + PALETTE.length) % PALETTE.length] ?? PALETTE[0];
 
 const VIEW_LABEL: Record<CalendarView, string> = { day: "Day", week: "Week", month: "Month" };
 const HOUR_PX = 48;
@@ -83,13 +83,15 @@ export async function CalendarBody({ laneId, searchParams }: { laneId: string; s
   return <CalendarScreen laneId={laneId} today={today} period={period} data={data} />;
 }
 
-const href = (laneId: string, view: CalendarView, date: Ymd) => `${laneHref(laneId, "calendar")}?view=${view}&date=${date}`;
+/** `base` is the page's own address: a company's Calendar (`/PKG/calendar`), or the group's (T-312). The links keep the view and the date and nothing else. */
+const href = (base: string, view: CalendarView, date: Ymd) => `${base}?view=${view}&date=${date}`;
+const companyBase = (laneId: string) => laneHref(laneId, "calendar");
 
 /** The whole page below the header, for given data (the tests render this directly). */
 export function CalendarScreen({ laneId, today, period, data }: { laneId: string; today: Ymd; period: Period; data: CalendarData }) {
   return (
     <div data-testid="calendar" className="flex flex-col gap-4">
-      <Toolbar laneId={laneId} today={today} period={period} />
+      <Toolbar base={companyBase(laneId)} today={today} period={period} />
       {data.state === "unavailable" ? (
         <Alert variant="alert">
           <AlertTitle>Could not load the calendar</AlertTitle>
@@ -114,18 +116,19 @@ export function CalendarScreen({ laneId, today, period, data }: { laneId: string
   );
 }
 
-function Toolbar({ laneId, today, period }: { laneId: string; today: Ymd; period: Period }) {
+/** The date and view controls (T-312: shared by the group Calendar, which passes its own address). */
+export function Toolbar({ base, today, period }: { base: string; today: Ymd; period: Period }) {
   const { view, date } = period;
   const btn = "rounded-control border border-border bg-card px-3 py-1.5 text-body font-medium text-foreground transition-colors hover:bg-muted";
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Link href={href(laneId, view, today)} className={btn}>
+          <Link href={href(base, view, today)} className={btn}>
             Today
           </Link>
-          <StepControl laneId={laneId} view={view} to={stepTarget(view, date, -1, today)} label={`Previous ${view}`} glyph={"\u2039"} className={btn} />
-          <StepControl laneId={laneId} view={view} to={stepTarget(view, date, 1, today)} label={`Next ${view}`} glyph={"\u203A"} className={btn} />
+          <StepControl base={base} view={view} to={stepTarget(view, date, -1, today)} label={`Previous ${view}`} glyph={"\u2039"} className={btn} />
+          <StepControl base={base} view={view} to={stepTarget(view, date, 1, today)} label={`Next ${view}`} glyph={"\u203A"} className={btn} />
           <h2 data-testid="calendar-title" className="ml-1 font-heading text-card-title font-semibold text-foreground">
             {periodTitle(view, date, period.days)}
           </h2>
@@ -134,7 +137,7 @@ function Toolbar({ laneId, today, period }: { laneId: string; today: Ymd; period
           {CALENDAR_VIEWS.map((v) => (
             <Link
               key={v}
-              href={href(laneId, v, date)}
+              href={href(base, v, date)}
               aria-current={v === view ? "page" : undefined}
               className={cn("rounded-control px-3 py-1 text-body font-medium transition-colors", v === view ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-muted")}
             >
@@ -149,7 +152,7 @@ function Toolbar({ laneId, today, period }: { laneId: string; today: Ymd; period
 }
 
 /** Previous / next: a link, or a disabled control at the two-year limit (where the target is the same period). */
-function StepControl({ laneId, view, to, label, glyph, className }: { laneId: string; view: CalendarView; to: Ymd | null; label: string; glyph: string; className: string }) {
+function StepControl({ base, view, to, label, glyph, className }: { base: string; view: CalendarView; to: Ymd | null; label: string; glyph: string; className: string }) {
   if (to === null) {
     return (
       <span role="link" aria-disabled="true" aria-label={label} className={cn(className, "cursor-not-allowed opacity-40 hover:bg-card")}>
@@ -158,16 +161,17 @@ function StepControl({ laneId, view, to, label, glyph, className }: { laneId: st
     );
   }
   return (
-    <Link href={href(laneId, view, to)} aria-label={label} className={className}>
+    <Link href={href(base, view, to)} aria-label={label} className={className}>
       <span aria-hidden>{glyph}</span>
     </Link>
   );
 }
 
-type Ctx = { laneId: string; accounts: Map<string, CalendarAccount> };
+/** What the views need: the page's own address, the accounts (by connection) for colours and names, and, for the group, one more line for an event's panel (its companies). */
+export type Ctx = { base: string; accounts: Map<string, CalendarAccount>; panelExtra?: (e: CalendarEvent) => React.ReactNode };
 
 function Connected({ laneId, today, period, data }: { laneId: string; today: Ymd; period: Period; data: Extract<CalendarData, { state: "connected" }> }) {
-  const ctx: Ctx = { laneId, accounts: new Map(data.accounts.map((a) => [a.id, a])) };
+  const ctx: Ctx = { base: companyBase(laneId), accounts: new Map(data.accounts.map((a) => [a.id, a])) };
   return (
     <>
       <Legend laneId={laneId} accounts={data.accounts} />
@@ -223,6 +227,7 @@ function EventPanel({ ctx, e, className }: { ctx: Ctx; e: CalendarEvent; classNa
       {e.location ? <p>{`Place: ${e.location}`}</p> : null}
       {e.organizer ? <p>{`Organizer: ${e.organizer}`}</p> : null}
       {accounts.length > 0 ? <p>{`${accounts.length > 1 ? "Accounts" : "Account"}: ${accounts.join(", ")}`}</p> : null}
+      {ctx.panelExtra ? ctx.panelExtra(e) : null}
       {e.calendarUrl || e.meetingUrl ? (
         <p className="flex flex-wrap gap-x-4 gap-y-1">
           {e.calendarUrl ? (
@@ -285,11 +290,11 @@ const timeLabel = (e: CalendarEvent) => (e.allDay ? "" : `${formatClock(e.startA
 
 // ---------------------------------------------------------------------------------------------------------- Day and Week
 
-function dayHeading(laneId: string, day: Ymd, today: Ymd) {
+function dayHeading(base: string, day: Ymd, today: Ymd) {
   const isToday = day === today;
   return (
     <Link
-      href={href(laneId, "day", day)}
+      href={href(base, "day", day)}
       aria-current={isToday ? "date" : undefined}
       className={cn("flex flex-col items-center rounded-control px-1 py-1 text-small hover:bg-muted", isToday && "bg-primary text-primary-foreground hover:bg-primary-hover")}
     >
@@ -299,7 +304,7 @@ function dayHeading(laneId: string, day: Ymd, today: Ymd) {
   );
 }
 
-function TimeView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd; period: Period; events: CalendarEvent[] }) {
+export function TimeView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd; period: Period; events: CalendarEvent[] }) {
   const perDay = period.days.map((day) => {
     const x = eventsOnDay(events, day);
     return { day, allDay: x.allDay, placed: layoutOverlaps(x.timed) };
@@ -317,7 +322,7 @@ function TimeView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd; period
           <div />
           {perDay.map((d) => (
             <div key={d.day} className="border-l border-divider p-1">
-              {dayHeading(ctx.laneId, d.day, today)}
+              {dayHeading(ctx.base, d.day, today)}
             </div>
           ))}
         </div>
@@ -390,7 +395,7 @@ function WeekList({ ctx, today, perDay }: { ctx: Ctx; today: Ymd; perDay: { day:
       {perDay.map((d) => (
         <li key={d.day} className="rounded-card border border-border bg-card p-3">
           <h3 className="mb-2 text-body font-semibold">
-            <Link href={href(ctx.laneId, "day", d.day)} aria-current={d.day === today ? "date" : undefined} className={cn("hover:underline", d.day === today && "text-accent-italic")}>
+            <Link href={href(ctx.base, "day", d.day)} aria-current={d.day === today ? "date" : undefined} className={cn("hover:underline", d.day === today && "text-accent-italic")}>
               {formatYmdShort(d.day)}
               {d.day === today ? " (today)" : ""}
             </Link>
@@ -416,7 +421,7 @@ function WeekList({ ctx, today, perDay }: { ctx: Ctx; today: Ymd; perDay: { day:
 
 const MONTH_MAX = 3;
 
-function MonthView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd; period: Period; events: CalendarEvent[] }) {
+export function MonthView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd; period: Period; events: CalendarEvent[] }) {
   const month = period.date.slice(0, 7);
   return (
     <div data-testid="calendar-month" className="rounded-card border border-border bg-card">
@@ -440,7 +445,7 @@ function MonthView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd; perio
           return (
             <div key={day} data-testid="calendar-cell" data-day={day} className={cn("relative min-h-14 border-b border-l border-divider p-1 md:min-h-28", day.slice(0, 7) !== month && "bg-muted/50 text-muted-foreground", i === last - 6 && "rounded-bl-card", i === last && "rounded-br-card")}>
               <Link
-                href={href(ctx.laneId, "day", day)}
+                href={href(ctx.base, "day", day)}
                 aria-current={isToday ? "date" : undefined}
                 className={cn("inline-flex size-7 items-center justify-center rounded-full text-small font-medium hover:bg-muted", isToday && "bg-primary text-primary-foreground hover:bg-primary-hover")}
               >
@@ -458,7 +463,7 @@ function MonthView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd; perio
                   <EventDetails key={e.key} ctx={ctx} e={e} floating up={lastRows} right={col >= 4} className="relative" summary={<span className="block truncate px-1.5 py-0.5">{`${timeLabel(e)}${e.title}`}</span>} />
                 ))}
                 {more > 0 ? (
-                  <Link href={href(ctx.laneId, "day", day)} className="px-1.5 text-small font-medium text-accent-italic hover:underline">
+                  <Link href={href(ctx.base, "day", day)} className="px-1.5 text-small font-medium text-accent-italic hover:underline">
                     {`+${String(more)} more`}
                   </Link>
                 ) : null}

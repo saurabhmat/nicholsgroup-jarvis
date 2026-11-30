@@ -76,9 +76,9 @@ test.describe("group on (E2E_GROUP_VIEW=1: GROUP_VIEW_NAME and ENABLED_LANES=NC,
     expect(html).toContain("Sample Group");
     expect(html).toContain('href="/group/contacts"');
     for (const hidden of ["Nichols Law", "/NL", "Ask Pub K", "/APK"]) expect(html, hidden).not.toContain(hidden);
-    for (const path of ["/group/contacts", "/group/more"]) expect((await c.get(path)).status(), path).toBe(200);
+    for (const path of ["/group/contacts", "/group/more", "/group/calendar", "/group/calendar?view=month", "/group/messages"]) expect((await c.get(path)).status(), path).toBe(200);
     // Only the group's own pages exist under /group: anything else is a real 404 from the proxy.
-    for (const path of ["/group/finance", "/group/inbox/x", "/group/settings", "/group/onboarding", "/group/contacts/x"]) expect((await c.get(path)).status(), path).toBe(404);
+    for (const path of ["/group/finance", "/group/inbox/x", "/group/settings", "/group/onboarding", "/group/contacts/x", "/group/calendar/x", "/group/messages/x"]) expect((await c.get(path)).status(), path).toBe(404);
     await c.dispose();
   });
 
