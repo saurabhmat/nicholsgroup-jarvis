@@ -152,6 +152,7 @@ describe("every place retrieved content can reach a model", () => {
     "apps/web/lib/reply.ts": { role: "caller", controls: "reply draft: thread text is read live and sent as untrusted data; output is a PROPOSAL the person edits and approves (exact payload, hash, step-up)" },
     "apps/web/lib/news-run.ts": { role: "caller", controls: "news: web search results (untrusted) summarised; output is digest rows, no tools, no write" },
     "apps/web/lib/briefing-run.ts": { role: "caller", controls: "briefing: mail and calendar metadata; output is a structured briefing row for the owner; no tools" },
+    "apps/web/lib/combined-summary-run.ts": { role: "caller", controls: "T-322 combined summary: the owner's own saved company summaries (lines and priorities only, wrapped as untrusted data, checked on the way out); no tools and no server tools; output is a plain-text paragraph stored per company, never written to a financial table or given to another model" },
     "apps/web/lib/brain-import-model.ts": { role: "caller", controls: "brain import: an uploaded document is read; output is candidate rows the owner decides on; no tools" },
     "apps/web/lib/assistant.ts": { role: "caller", controls: "assistant: tool loop through the policy gate (two read tools only; proposals disabled); offered tools enumerated by assistant-registry.test.ts" },
     "apps/web/lib/news-domain.ts": { role: "types", controls: "cost and evidence helpers over a model result" },
@@ -184,9 +185,9 @@ describe("every place retrieved content can reach a model", () => {
   it("the files that import the AI package are exactly the classified list (found from imports, not from call shapes)", () => {
     expect(importers).toEqual(Object.keys(CLASS).sort());
   });
-  it("only the five `caller` files send content to a model, and none of the callers can reach an approval, a write client or the service client", () => {
+  it("only the six `caller` files send content to a model, and none of the callers can reach an approval, a write client or the service client", () => {
     expect(Object.entries(CLASS).filter(([, c]) => c.role === "caller").map(([f]) => f).sort()).toEqual(
-      ["apps/web/lib/assistant.ts", "apps/web/lib/brain-import-model.ts", "apps/web/lib/briefing-run.ts", "apps/web/lib/news-run.ts", "apps/web/lib/reply.ts"],
+      ["apps/web/lib/assistant.ts", "apps/web/lib/brain-import-model.ts", "apps/web/lib/briefing-run.ts", "apps/web/lib/combined-summary-run.ts", "apps/web/lib/news-run.ts", "apps/web/lib/reply.ts"],
     );
     for (const f of Object.entries(CLASS).filter(([, c]) => c.role === "caller").map(([k]) => k)) {
       const text = readFileSync(join(root, f), "utf8");

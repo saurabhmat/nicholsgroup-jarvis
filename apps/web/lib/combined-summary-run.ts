@@ -151,7 +151,7 @@ export async function runCombinedSummary(g: Pick<Guards, "requireRole">, members
   let comboId = "";
   /** Every still-open claim gets a `failed` copy (closes it); a refused failed save releases the claim instead. Never throws. */
   const closeAllFailed = async (code: string, model: string | null): Promise<void> => {
-    const all = [...open.values()];
+    const all = [...open.values()].sort((a, b) => byCode(a.laneId, b.laneId));
     open.clear();
     await Promise.all(
       all.map(async (o) => {

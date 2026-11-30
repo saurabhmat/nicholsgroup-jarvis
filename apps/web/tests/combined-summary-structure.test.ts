@@ -70,7 +70,7 @@ const FORBIDDEN_SPEC: [RegExp, string][] = [
 const FORBIDDEN_NAMES = ["readBody", "readMailBody"];
 /** A write verb on the `fin` schema, anywhere in a reached file. */
 const FIN_WRITE = /schema\(\s*["'`]fin["'`]\s*\)[\s\S]{0,300}?\.(?:insert|update|upsert|delete)\(|\.rpc\(\s*["'`]fin_[a-z_]*(?:post|write|insert|update|delete|sync)/i;
-const useServer = (text: string): boolean => {
+const hasUseServer = (text: string): boolean => {
   const sf = ts.createSourceFile("x.ts", text, ts.ScriptTarget.Latest, true);
   for (const st of sf.statements) {
     if (ts.isExpressionStatement(st) && ts.isStringLiteral(st.expression)) {
@@ -92,7 +92,7 @@ export function reachViolations(start: string, read: (path: string) => string | 
     const text = read(path);
     if (text === null) continue;
     if (FIN_WRITE.test(text)) out.push(`${chain.join(" > ")} > a finance write`);
-    if (path !== start && useServer(text)) out.push(`${chain.join(" > ")} > "use server"`);
+    if (path !== start && hasUseServer(text)) out.push(`${chain.join(" > ")} > "use server"`);
     for (const imp of importsIn(path, text)) {
       if (imp.typeOnly) continue;
       for (const [re, why] of FORBIDDEN_SPEC) if (re.test(imp.spec)) out.push(`${chain.join(" > ")} > ${imp.spec} (${why})`);
