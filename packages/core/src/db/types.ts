@@ -899,7 +899,7 @@ isOneToOne: false
             }[]
                            },
 "inbox_messages":
-{ Args: { "p_before"?: string,"p_before_id"?: string,"p_filter": string,"p_lane": string,"p_limit"?: number }; Returns: {
+{ Args: { "p_before"?: string,"p_before_id"?: string,"p_connection"?: string,"p_filter": string,"p_lane": string,"p_limit"?: number }; Returns: {
               "connection_id": string,"from_address": string,"from_name": string,"has_attachments": boolean,"is_important": boolean,"is_read": boolean,"is_starred": boolean,"message_id": string,"received_at": string,"source_url": string,"subject": string,"thread_id": string
             }[]
                            },

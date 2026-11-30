@@ -26,13 +26,13 @@ insert into comms.message_index (lane_id, connection_id, provider, message_id, f
   ('APK', '00000000-0000-4000-8000-000000002402', 'google', 'x1', 'z@example.test', 'Z', 'other company', '2026-11-06 15:30Z', false, true, 'INBOX', '{}', false, now());
 
 -- ---------------------------------------------------------------- privileges
-select ok(has_function_privilege('authenticated', 'core.inbox_messages(text, text, timestamptz, text, integer)', 'execute')
+select ok(has_function_privilege('authenticated', 'core.inbox_messages(text, text, timestamptz, text, integer, uuid)', 'execute')
           and has_function_privilege('authenticated', 'core.inbox_message_ref(text, text)', 'execute'), 'authenticated executes both');
-select ok(not has_function_privilege('anon', 'core.inbox_messages(text, text, timestamptz, text, integer)', 'execute')
+select ok(not has_function_privilege('anon', 'core.inbox_messages(text, text, timestamptz, text, integer, uuid)', 'execute')
           and not has_function_privilege('anon', 'core.inbox_message_ref(text, text)', 'execute'), 'anon executes neither');
 select ok(not has_function_privilege('service_role', 'core.inbox_message_ref(text, text)', 'execute'), 'service_role is not granted (no RLS-bypassing path)');
 select ok((select bool_and(not prosecdef and proconfig = array['search_path=""']) from pg_proc
-           where oid in ('core.inbox_messages(text, text, timestamptz, text, integer)'::regprocedure, 'core.inbox_message_ref(text, text)'::regprocedure)),
+           where oid in ('core.inbox_messages(text, text, timestamptz, text, integer, uuid)'::regprocedure, 'core.inbox_message_ref(text, text)'::regprocedure)),
           'both are security invoker with an empty search_path');
 
 -- ---------------------------------------------------------------- owner, aal2, own lane
