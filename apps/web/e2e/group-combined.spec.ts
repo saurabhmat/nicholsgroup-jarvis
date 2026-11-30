@@ -14,7 +14,7 @@
 // database and group-home.spec.ts (which counts proposals and reads policies) sees the seed state: NC policy `none` with no AI categories, PKG `summary`, the owner `owner` in both.
 import { expect, request, test, type BrowserContext, type Page } from "@playwright/test";
 import { sql } from "../scripts/e2e-sql.mjs";
-import { ADMIN, OWNER, VIEWER, makeSignIn, openGroup } from "./group-session";
+import { ADMIN, attentionSettled, makeSignIn, openGroup, OWNER, VIEWER } from "./group-session";
 import { CLEAN_SQL, COMBO_A, COMBO_B, ENABLE_SQL, INSERT_NEWER_NC_SQL, INSERT_OLDER_PKG_SQL, LINES, NC_SUMMARY, NEWER_NC_SUMMARY, OLDER_PKG_SUMMARY, RESET_SQL, insertCopies, matching, type Copy } from "./group-combined-rows";
 
 const GROUP_ON = process.env.E2E_GROUP_VIEW === "1";
@@ -111,6 +111,7 @@ test.describe("combined paragraph: the owner of Nichols Capital and Pub K Group"
     expectNoActionOrModel(seen);
     const loaded = seen.length;
     await page.reload();
+    await attentionSettled(page);
     await page.getByTestId("group-attention").waitFor({ state: "visible", timeout: 60_000 });
     await expect(page.getByTestId("group-combined-paragraph")).toBeVisible();
     await page.waitForTimeout(5_000);

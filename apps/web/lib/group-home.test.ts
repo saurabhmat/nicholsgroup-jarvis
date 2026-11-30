@@ -902,7 +902,7 @@ describe("readInboxWith: inboxFor once per member with that member's lane id and
     ]);
     // one company's cursor never reaches another company's read, and nothing of CC / group / NL appears in any call
     expect(JSON.stringify(inboxCalls)).not.toMatch(/m-cc-1|CC|group|NL/);
-    for (const c of inboxCalls) expect(c).toHaveLength(3);
+    for (const c of inboxCalls) expect(c.slice(3)).toEqual([{ allSources: true }]); // T-327: the group asks the loader for every row's mailbox name (default of the loader unchanged)
   });
 
   it("a key counts only for a member: with the third company NOT in the group nothing about it is read, and a company that IS a member is matched to its own key even when keys are given in another order", async () => {

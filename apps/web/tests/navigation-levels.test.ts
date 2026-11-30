@@ -245,6 +245,18 @@ describe("round trips and sequential levels per menu page (T-276)", () => {
     expect(t.calls.filter((c) => c.name.startsWith("rpc:")).map((c) => c.level)).toEqual([2, 2]);
   });
 
+  // T-328: a page WITH a mailbox choice is a separate case (the case above, without one, stays as pinned): ONE more level, because the list call waits for the company's own Coverage answer that proves the id.
+  it("Inbox with a mailbox chosen: 3 levels (the lane check, Coverage with the gate, then the list), the list call after Coverage", async () => {
+    const BOX = "00000000-0000-4000-8000-0000000a0001";
+    t.answers["rpc:inbox_messages"] = { data: [{ message_id: "m1", received_at: "2026-11-20T12:00:00Z", connection_id: BOX }], error: null };
+    t.answers["rpc:briefing_coverage"] = { data: [{ stream: "mail", account: "one@alpha.example.test", connection_id: BOX, provider: "google", status: "active", configured: true, last_sync_at: null, error_kind: null }], error: null };
+    const { default: Page } = await import("@/app/[laneId]/inbox/page");
+    await resolve(Page({ params: params(), searchParams: sp({ mailbox: BOX }) } as never) as ReactNode);
+    expect(t.calls.map((c) => c.name).sort()).toEqual(["from:lane_config_current", "lane.check", "lane.list", "rpc:briefing_coverage", "rpc:inbox_messages"]);
+    expect(maxLevel()).toBe(3);
+    expect(t.calls.filter((c) => c.name.startsWith("rpc:")).map((c) => [c.name, c.level])).toEqual([["rpc:briefing_coverage", 2], ["rpc:inbox_messages", 3]]);
+  });
+
   it("Calendar: status, accounts and events start together with the gate (audit: 6 reads in 5 levels; now 6 in 2)", async () => {
     t.answers["rpc:home_calendar_status"] = { data: "connected", error: null };
     t.answers["rpc:calendar_events"] = { data: [], error: null };
