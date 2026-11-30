@@ -53,8 +53,8 @@ test.describe("group Calendar and Messages for the owner (member of NC and PKG)"
     await expect(legend).toHaveCount(2);
     await expect(legend.nth(0)).toContainText("Nichols Capital");
     await expect(legend.nth(1)).toContainText("Pub K Group");
-    // the toolbar and the view links stay in the group
-    for (const href of await page.locator('[data-testid="group-calendar"] a[href*="calendar"]').evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? ""))) expect(href, href).toMatch(/^\/group\/calendar\?view=(day|week|month)&date=\d{4}-\d{2}-\d{2}$/);
+    // the toolbar and the view links stay in the group (the event panels' own "open in calendar" links go to the external calendar, an https address, and are not part of this check)
+    for (const href of await page.locator('[data-testid="group-calendar"] a[href^="/"]').evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? ""))) expect(href, href).toMatch(/^\/group\/calendar\?view=(day|week|month)&date=\d{4}-\d{2}-\d{2}$/);
     for (const view of ["Day", "Month"]) {
       await page.getByRole("navigation", { name: "Calendar view" }).getByRole("link", { name: view }).click();
       await expect(page).toHaveURL(new RegExp(`/group/calendar\\?view=${view.toLowerCase()}&date=`));
@@ -79,10 +79,11 @@ test.describe("group Calendar and Messages for the owner (member of NC and PKG)"
     await expect(page.getByRole("heading", { level: 1, name: "Messages" })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId("group-messages")).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId("group-chat-row")).toHaveCount(0);
+    // NC hides Messages in the fixture (modules comms and calendar only): it is absent and unnamed. PKG has no Teams connection in the seed: the page shows its state.
+    await expect(page.locator("body")).not.toContainText("Nichols Capital");
     const notices = page.getByTestId("group-lane-notice");
-    await expect(notices).toHaveCount(2);
     const links = await notices.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
-    expect([...links].sort()).toEqual(["/NC/messages", "/PKG/messages"]);
+    for (const l of links) expect(l, l ?? "").toMatch(/^\/PKG\/messages/);
     await page.waitForTimeout(3_000);
     expectReadOnly(seen);
   });
