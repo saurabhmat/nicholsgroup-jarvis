@@ -272,7 +272,7 @@ describe("group layout: the shell does not wait for the optional menu entries (T
     expect(performance.now() - started).toBeLessThan(100); // it did not wait the 120 ms the module list takes
     expect(t.finished).not.toContain("from:lane_config_current");
     expect(shell.props.scope.pages).toEqual(["home", "contacts"]); // the fixed entries, at once
-    expect(await shell.props.latePages).toEqual(["inbox", "finance"]); // then the companies' own lists decide the rest, in menu order
+    expect(await shell.props.latePages).toEqual(["home", "inbox", "finance", "contacts"]); // then the companies' own lists decide the rest (the one helper offeredGroupPages: the pages offered, in menu order)
   });
 
   it("the layout reads the module list ONCE per company, shared with the page's own read in the same request", async () => {

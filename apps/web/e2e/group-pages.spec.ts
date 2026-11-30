@@ -193,4 +193,37 @@ test.describe("group Calendar and Messages for the owner (member of NC and PKG)"
     await expect(more.getByRole("link", { name: "Finance" })).toHaveAttribute("href", "/group/finance");
     await expect(more.getByRole("link", { name: "Messages" })).toHaveAttribute("href", "/group/messages");
   });
+  test("T-325 M1: nothing in the menu or the tab bar moves or changes width when the optional entries arrive (sampled from the first paint to the settled state)", async ({ page }) => {
+    // Samples the geometry on every animation frame and every DOM change, from before the page's own script runs. Contacts' top (menu) and every tab's width (tab bar) must be the same in every sample taken
+    // once the slot exists, and the slot count must not change; a jump would show as two different values.
+    await page.addInitScript(() => {
+      type Sample = { contactsTop: number | null; menuRows: number; tabWidths: number[] };
+      const samples: Sample[] = [];
+      (window as unknown as { __navSamples: Sample[] }).__navSamples = samples;
+      const take = () => {
+        const menu = document.querySelector('nav[aria-label="Main"]');
+        const tabs = document.querySelector('nav[aria-label="Tabs"]');
+        if (!menu || !tabs) return;
+        const contacts = menu.querySelector('a[href="/group/contacts"]');
+        samples.push({ contactsTop: contacts ? Math.round(contacts.getBoundingClientRect().top) : null, menuRows: menu.children.length, tabWidths: [...tabs.children].map((c) => Math.round(c.getBoundingClientRect().width)) });
+      };
+      new MutationObserver(take).observe(document, { childList: true, subtree: true });
+      const loop = () => { take(); requestAnimationFrame(loop); };
+      requestAnimationFrame(loop);
+    });
+    await page.goto("/group", { waitUntil: "commit" });
+    const nav = page.getByRole("navigation", { name: isDesktop() ? "Main" : "Tabs" });
+    await expect(nav.getByRole("link", { name: "Inbox" })).toBeVisible({ timeout: 60_000 });
+    await page.waitForTimeout(1_500);
+    const samples = await page.evaluate(() => (window as unknown as { __navSamples: { contactsTop: number | null; menuRows: number; tabWidths: number[] }[] }).__navSamples);
+    expect(samples.length).toBeGreaterThan(1);
+    if (isDesktop()) {
+      const tops = new Set(samples.map((x) => x.contactsTop).filter((t) => t !== null));
+      expect([...tops], "Contacts stays at one top").toHaveLength(1);
+      expect(new Set(samples.map((x) => x.menuRows)).size, "the menu has one row count from the first sample").toBe(1);
+    } else {
+      expect(new Set(samples.map((x) => x.tabWidths.length)).size, "the tab bar has one slot count from the first sample").toBe(1);
+      for (let i = 0; i < (samples[0]?.tabWidths.length ?? 0); i++) expect(new Set(samples.map((x) => x.tabWidths[i])).size, `tab ${i} keeps its width`).toBe(1);
+    }
+  });
 });

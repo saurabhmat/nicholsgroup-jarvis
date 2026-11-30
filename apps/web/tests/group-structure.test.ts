@@ -154,7 +154,7 @@ export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = { "lib/group-p
  * The ONLY names a group file other than lib/group-home.ts may import (as values) from lib/group-home, with how many arguments each may be called with (A2, review M1). `realDeps` and `perLane` stay
  * inside the fan-out file; a deps override or the wider `group.lanes` cannot be passed from outside. Adding a name is a decision, not an edit.
  */
-export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2 };
+export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2 };
 /** Identifiers no group file but the fan-out file may use at all. */
 export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith"];
 const FANOUT_FILE = "lib/group-home.ts";
@@ -905,7 +905,7 @@ describe("the scanner catches each known evasion", () => {
       "components/theme-toggle": ["ThemeToggle"],
       "app/sign-in/actions": ["signOut"],
     });
-    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2 });
+    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2 });
     expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith"]);
     expect(Object.keys(IMPORT_ALLOW.page).sort()).toEqual(["@nichols/ui", "app/sign-in/actions", "components/home-auto-refresh", "components/page-skeleton", "components/shell", "components/shell-fallback", "components/sign-out-form", "components/theme-toggle", "lib/brand", "lib/format-date", "lib/home-tz", "next/link", "next/navigation", "react"]);
     // only the fan-out kind imports a loader; no other kind lists one
