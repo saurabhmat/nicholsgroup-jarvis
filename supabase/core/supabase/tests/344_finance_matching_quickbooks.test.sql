@@ -8,7 +8,7 @@
 -- Clock: window logic uses FIXED dates (2020 and 2021); the today-based parts use distinct as_of values and expectations computed independently of the
 -- functions, so the file passes on any day.
 begin;
-select plan(163);
+select plan(164);
 \ir helpers/lane_rls.psql
 
 update core.lanes set enabled = true where code in ('APK');
@@ -378,7 +378,7 @@ select pg_temp.put('PKG', '00000000-0000-4000-8000-000000004401', date '2021-04-
     pg_temp.r('Data', 2, 'Income', 'Sub C', '905', '10.00'),
     pg_temp.r('Summary', 1, null, 'Total Zero Parent', null, '10.00'),
     pg_temp.r('Summary', 0, 'Income', 'Total Income', null, '50.00'))), timestamptz '2021-04-15 02:00+00');
--- F5: the header's account id is also on a Data row: the rule's condition (a) fails: refused (see the report: spec 16.3 contradicts itself here).
+-- F5: the header's account id is also on a Data row (ruling of Dec 1, 2026): the header figure is not added, the Data rows count (100 + 40), the report is NOT refused.
 select pg_temp.put('PKG', '00000000-0000-4000-8000-000000004401', date '2021-05-01', date '2021-05-14', 'accrual',
   pg_temp.rep(jsonb_build_array(
     pg_temp.r('Header', 0, 'Income', 'Income', null, ''),
@@ -432,6 +432,16 @@ select pg_temp.put('PKG', '00000000-0000-4000-8000-000000004401', date '2021-10-
     pg_temp.r('Header', 1, null, 'Parent', '901', '100.00'), pg_temp.r('Data', 2, 'Income', 'Sub A', '902', '40.00'), pg_temp.r('Summary', 1, null, 'Total Parent', null, '140.00'),
     pg_temp.r('Header', 1, null, 'Parent B', '903', '10.00'), pg_temp.r('Data', 2, 'Income', 'Sub B', '904', '1.00'), pg_temp.r('Summary', 1, null, 'Total Parent B', null, '99.00'),
     pg_temp.r('Summary', 0, 'Income', 'Total Income', null, '250.00'))), timestamptz '2021-10-15 02:00+00');
+-- F11: an enclosing parent (30) whose inner header (id 913, 20) is also a Data row: the inner header is ignored, and the outer Summary (30 + 20) still ties.
+select pg_temp.put('PKG', '00000000-0000-4000-8000-000000004401', date '2022-01-01', date '2022-01-14', 'accrual',
+  pg_temp.rep(jsonb_build_array(
+    pg_temp.r('Header', 0, 'Income', 'Income', null, ''),
+    pg_temp.r('Header', 1, null, 'P1', '911', '30.00'),
+    pg_temp.r('Header', 2, null, 'P2', '913', '20.00'),
+    pg_temp.r('Data', 3, 'Income', 'P2 own', '913', '20.00'),
+    pg_temp.r('Summary', 2, null, 'Total P2', null, '40.00'),
+    pg_temp.r('Summary', 1, null, 'Total P1', null, '50.00'),
+    pg_temp.r('Summary', 0, 'Income', 'Total Income', null, '50.00'))), timestamptz '2022-01-15 02:00+00');
 select pg_temp.claims('owner@example.test', 'aal2');
 set local role authenticated;
 select is(pg_temp.w(date '2021-01-01', date '2021-01-31', 'accrual'), 'ok|150.00|0.00|150.00|accrual|accrual', 'B parent F1: a parent figure with a Summary that ties is added once (150.00, not 250.00)');
@@ -439,7 +449,8 @@ select is(pg_temp.sums(date '2021-01-01', date '2021-01-31', 'accrual'), '150.00
 select is(pg_temp.w(date '2021-02-01', date '2021-02-28', 'accrual'), 'parent_figure_unverified|-|-|-|-|-', 'B parent F2: a Summary that does not tie: parent_figure_unverified and no figure');
 select is(pg_temp.w(date '2021-03-01', date '2021-03-31', 'accrual'), 'parent_figure_unverified|-|-|-|-|-', 'B parent F3: a header figure equal to the whole section total: refused');
 select is(pg_temp.w(date '2021-04-01', date '2021-04-30', 'accrual'), 'ok|50.00|0.00|50.00|accrual|accrual', 'B parent F4: an empty or zero header figure changes nothing (Data rows only)');
-select is(pg_temp.w(date '2021-05-01', date '2021-05-31', 'accrual'), 'parent_figure_unverified|-|-|-|-|-', 'B parent F5: the header id is also on a Data row: refused, fail closed (never added twice)');
+select is(pg_temp.w(date '2021-05-01', date '2021-05-31', 'accrual'), 'ok|140.00|0.00|140.00|accrual|accrual', 'B parent F5: the header id is also on a Data row: the header is not added, the Data rows count, the report is not refused');
+select is(pg_temp.w(date '2022-01-01', date '2022-01-31', 'accrual'), 'ok|50.00|0.00|50.00|accrual|accrual', 'B parent F11: an ignored inner header does not break the enclosing parent check (30 + the Data row 20)');
 select is(pg_temp.w(date '2021-06-01', date '2021-06-30', 'accrual'), 'parent_figure_unverified|-|-|-|-|-', 'B parent F6: a withheld closing Summary: refused');
 select is(pg_temp.w(date '2021-07-01', date '2021-07-31', 'accrual'), 'ok|65.00|0.00|65.00|accrual|accrual', 'B parent F7: two levels of nesting, every Summary ties: 30 + 20 + 10 + 5 = 65.00, each figure once');
 select is(pg_temp.sums(date '2021-08-01', date '2021-08-31', 'accrual'), '1.00/10.00/0.00/100.00/0.00', 'B parent F8: each parent goes to its own group (Expenses 70 + 30, OtherIncome 8 + 2)');
