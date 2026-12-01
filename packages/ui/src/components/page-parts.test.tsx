@@ -53,7 +53,7 @@ describe("PeriodToggle", () => {
     render(<PeriodToggle onChange={onChange} />);
     const group = screen.getByRole("group", { name: "Period" });
     const buttons = within(group).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual(["This week (Sat–Fri)", "Month to date", "Year to date"]);
+    expect(buttons.map((b) => b.textContent)).toEqual(["This week (Sat–Fri)", "Month to date", "Last month", "Year to date"]);
     expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true", "false"]);
     const first = buttons[0];
     if (!first) throw new Error("no period buttons");

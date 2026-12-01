@@ -44,7 +44,7 @@ export async function GroupFinanceBody({ read, now }: { read: FinancePageRead; n
               {note ? <p data-testid="finance-connection-note" className="text-small text-muted-foreground">{note}</p> : null}
               <div className="flex flex-col gap-4">
                 {KPI_CARDS.map(({ key, Card }) => (
-                  <Card key={key} laneId={r.laneId} period={read.period} data={r.value} now={now} level="h3" />
+                  <Card key={key} laneId={r.laneId} laneName={r.laneName} period={read.period} data={r.value} now={now} level="h3" />
                 ))}
               </div>
               <nav aria-label={`${name} finance reports`} className="flex flex-wrap gap-x-4 gap-y-1 text-small">

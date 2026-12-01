@@ -18,12 +18,15 @@ describe("Finance page, live figures", () => {
     expect(card("Cash").textContent).toMatch(/book balance/i);
     expect(card("Cash").textContent).toContain("Excludes 1 unmapped account");
     expect(card("Accounts receivable").textContent).toContain("$750.00");
-    expect(card("Accounts receivable").textContent).toContain("equals the receivables aging total");
+    // T-336 b: whose invoices the figure is; the old sentence moved to the receivables aging total row
+    expect(card("Accounts receivable").textContent).toContain("Pub K Group invoices only");
+    expect(card("Accounts receivable").textContent).not.toContain("equals the receivables aging total");
+    expect(screen.getByTestId("finance-aging").textContent).toContain("All open invoices; equals the receivables aging total");
     expect(card("Accounts receivable").textContent).toContain("Excludes 2 invoices with no company");
     expect(card("Bills due in 14 days").textContent).toContain("$410.50");
     expect(card("Bills due in 14 days").textContent).toContain("2 bills");
     expect(card("Net income").textContent).toContain("$600.00");
-    expect(card("Net income").textContent).toContain("Income $1,000.00 · Expenses $400.00");
+    expect(card("Net income").textContent).toContain("Income incl. other income $1,000.00 · Expenses incl. cost of goods sold and other expenses $400.00");
     expect(card("Net income").textContent).not.toContain("Payroll accounts are not included");
     expect(card("Net income").textContent).toContain("Month to date");
     expect(card("Net income").textContent).toContain("Nov 1, 2026 – Nov 14, 2026");
@@ -42,8 +45,8 @@ describe("Finance page, live figures", () => {
     draw(data({}, "ytd"), "ytd");
     const nav = screen.getByTestId("finance-period");
     const links = within(nav).getAllByRole("link");
-    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/PKG/finance?period=week", "/PKG/finance", "/PKG/finance?period=ytd"]);
-    expect(links.map((l) => l.getAttribute("aria-current"))).toEqual([null, null, "page"]);
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/PKG/finance?period=week", "/PKG/finance", "/PKG/finance?period=last_month", "/PKG/finance?period=ytd"]);
+    expect(links.map((l) => l.getAttribute("aria-current"))).toEqual([null, null, null, "page"]);
     expect(card("Net income").textContent).toContain("Year to date");
   });
 
@@ -65,7 +68,7 @@ describe("Finance page, live figures", () => {
   it("a P&L that is not synced yet says so; no number", () => {
     draw(data({ pnl: { pnl_reason: "report_not_cached", pnl_net: null, pnl_income: null, pnl_expenses: null, pnl_start: null, pnl_end: null } }));
     const c = card("Net income");
-    expect(c.textContent).toContain("not synced yet");
+    expect(c.textContent).toContain("The Accrual basis report is fetched nightly; it has not been read yet.");
     expect(c.textContent).not.toMatch(/\$\d/);
   });
 
@@ -86,7 +89,7 @@ describe("Finance page, live figures", () => {
     expect(screen.getByRole("region", { name: "Cash by account" }).textContent).not.toContain("Last sync");
     expect(rows[0]?.textContent).not.toContain("Shared account");
     expect(rows[1]?.textContent).toContain("Shared account");
-    expect(screen.getByRole("region", { name: "Cash by account" }).textContent).toContain("1 bank account is not mapped to a company");
+    expect(screen.getByRole("region", { name: "Cash by account" }).textContent).toContain("1 bank account not mapped to a company");
     expect(screen.getByRole("region", { name: "Cash by account" }).textContent).toMatch(/Book balance/i);
   });
 

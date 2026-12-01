@@ -3,6 +3,7 @@
 export const PERIODS = [
   { key: "week", label: "This week (Sat–Fri)" },
   { key: "mtd", label: "Month to date" },
+  { key: "last_month", label: "Last month" },
   { key: "ytd", label: "Year to date" },
 ] as const;
 

@@ -4,16 +4,44 @@
 // words for empty states. It never adds, subtracts or estimates a figure, and never shows a sample number.
 import type { Guards } from "@nichols/core/auth";
 import type { LaneClient } from "@nichols/core/lane-router";
-import { behindLine, count, formatAsOf, instant, notReadLine, num, text, type FinanceState } from "./home-finance";
+import { behindLine, count, formatAsOf, formatMoney, instant, nameList, notReadLine, num, text, type FinanceState } from "./home-finance";
 
-export const PERIOD_KEYS = ["week", "mtd", "ytd"] as const;
+export const PERIOD_KEYS = ["week", "mtd", "last_month", "ytd"] as const;
 export type FinancePeriod = (typeof PERIOD_KEYS)[number];
 export const DEFAULT_PERIOD: FinancePeriod = "mtd";
-export const PERIOD_LABEL: Record<FinancePeriod, string> = { week: "This week (Sat–Fri)", mtd: "Month to date", ytd: "Year to date" };
+export const PERIOD_LABEL: Record<FinancePeriod, string> = { week: "This week (Sat–Fri)", mtd: "Month to date", last_month: "Last month", ytd: "Year to date" };
 
-/** The `?period=` search param: anything but one of the three keys (unknown, repeated, missing) is the default. */
+/** The `?period=` search param: anything but one of the four keys (unknown, repeated, missing) is the default. */
 export function parsePeriod(value: unknown): FinancePeriod {
   return typeof value === "string" && (PERIOD_KEYS as readonly string[]).includes(value) ? (value as FinancePeriod) : DEFAULT_PERIOD;
+}
+
+// ---------------------------------------------------------------------------------------------------------- accounting basis (T-333)
+
+export const BASES = ["accrual", "cash"] as const;
+export type FinanceBasis = (typeof BASES)[number];
+export const BASIS_LABEL: Record<FinanceBasis, string> = { accrual: "Accrual", cash: "Cash" };
+
+/**
+ * The `?basis=` search param: exactly the string `cash` or `accrual`; a repeated key (an array), another type or any other text is NONE (null), meaning the default
+ * basis that SQL returns. The value is never echoed: links are built from the two literals above, never from the request.
+ */
+export function parseBasis(value: unknown): FinanceBasis | null {
+  return value === "accrual" || value === "cash" ? value : null;
+}
+
+/** A basis word from SQL, only when it is one of the two (anything else is unknown). */
+const basisOf = (v: unknown): FinanceBasis | null => parseBasis(v);
+
+/**
+ * A link to the company Finance page. Only whitelisted values are written: the period key when it is not the default period, the basis when it is given (the caller passes a basis only when
+ * it is not the company's default, so the default basis has no key). Period links keep the basis; basis links keep the period.
+ */
+export function financeHref(base: string, opts: { period?: FinancePeriod | null; basis?: FinanceBasis | null }): string {
+  const q: string[] = [];
+  if (opts.period && opts.period !== DEFAULT_PERIOD && PERIOD_KEYS.includes(opts.period)) q.push(`period=${opts.period}`);
+  if (opts.basis && BASES.includes(opts.basis)) q.push(`basis=${opts.basis}`);
+  return q.length === 0 ? base : `${base}?${q.join("&")}`;
 }
 
 const STATES: readonly string[] = ["not_connected", "no_data", "mapping_missing", "ok", "no_access"];
@@ -38,7 +66,12 @@ export type FinancePnl =
       net: number | null;
       start: string | null;
       end: string | null;
+      /** The basis the report's own header states (`pnl_method`), or null when it states none. */
       method: string | null;
+      /** The basis asked for after the default (`basis`), the company's default (`default_basis`) and what the cached row was requested with (`pnl_basis_requested`): the words accrual or cash, else null. */
+      basis: FinanceBasis | null;
+      defaultBasis: FinanceBasis | null;
+      basisRequested: FinanceBasis | null;
       partial: boolean;
       reportAsOf: string | null;
     };
@@ -59,6 +92,9 @@ export function toFinancePnl(data: unknown, period: FinancePeriod): FinancePnl {
     start: ymd(row.pnl_start),
     end: ymd(row.pnl_end),
     method: text(row.pnl_method),
+    basis: basisOf(row.basis),
+    defaultBasis: basisOf(row.default_basis),
+    basisRequested: basisOf(row.pnl_basis_requested),
     partial: row.pnl_partial === true,
     reportAsOf: instant(row.pnl_as_of),
   };
@@ -66,16 +102,17 @@ export function toFinancePnl(data: unknown, period: FinancePeriod): FinancePnl {
 
 type Db = Pick<LaneClient, "schema">;
 
-export async function loadFinancePnl(client: Db, laneId: string, period: FinancePeriod): Promise<FinancePnl> {
-  const { data, error } = await client.schema("core").rpc("finance_pnl", { p_lane: laneId, p_period: period });
+/** `basis` null = the company's default (the argument is not sent). A database error (for example the older functions that lack `last_month` or `p_basis`) throws: the page shows its error state, never a figure. */
+export async function loadFinancePnl(client: Db, laneId: string, period: FinancePeriod, basis: FinanceBasis | null = null): Promise<FinancePnl> {
+  const { data, error } = await client.schema("core").rpc("finance_pnl", { p_lane: laneId, p_period: period, ...(basis ? { p_basis: basis } : {}) });
   if (error) throw new Error("finance net income unavailable");
   return toFinancePnl(data, period);
 }
 
-export async function financePnlFor(g: Pick<Guards, "requireLane">, laneId: string, period: FinancePeriod, load = loadFinancePnl): Promise<FinancePnl> {
+export async function financePnlFor(g: Pick<Guards, "requireLane">, laneId: string, period: FinancePeriod, load = loadFinancePnl, basis: FinanceBasis | null = null): Promise<FinancePnl> {
   try {
     const { client } = await g.requireLane(laneId as Parameters<Guards["requireLane"]>[0]);
-    return await load(client, laneId, period);
+    return await load(client, laneId, period, basis);
   } catch (e) {
     console.error("[finance] net income unavailable", { laneId, reason: e instanceof Error ? e.name : typeof e });
     return { state: "unavailable" };
@@ -84,12 +121,27 @@ export async function financePnlFor(g: Pick<Guards, "requireLane">, laneId: stri
 
 const PNL_REASONS: Record<string, string> = {
   report_not_cached: "The report for this period is not synced yet. QuickBooks reports are fetched nightly",
+  basis_mismatch: "The report is in another accounting basis than the one asked for, so it is not shown",
+  parent_figure_unverified: "The report has a parent account figure that could not be checked against QuickBooks' total",
   report_not_split_by_class: "The report is not split by class yet",
   report_has_columns: "The report could not be read",
   figure_unreadable: "The report could not be read",
   report_empty: "No income or expense lines in this period",
 };
-export const pnlReasonText = (reason: string): string => PNL_REASONS[reason] ?? "Not available yet";
+/** With the basis known, a report that is not cached says which basis is waiting: "The Cash basis report is fetched nightly; it has not been read yet." */
+export const pnlReasonText = (reason: string, basis: FinanceBasis | null = null): string =>
+  reason === "report_not_cached" && basis ? `The ${BASIS_LABEL[basis]} basis report is fetched nightly; it has not been read yet.` : (PNL_REASONS[reason] ?? "Not available yet");
+
+/**
+ * The card's basis line, from what QuickBooks stated in the report header (`pnl_method`), never from the configuration: "Cash basis, as stated by QuickBooks";
+ * when the header states none: "Basis not stated by QuickBooks; Cash was asked for".
+ */
+export function basisLine(p: { method: string | null; basisRequested: FinanceBasis | null; basis: FinanceBasis | null }): string {
+  const stated = parseBasis(p.method);
+  if (stated) return `${BASIS_LABEL[stated]} basis, as stated by QuickBooks`;
+  const asked = p.basisRequested ?? p.basis;
+  return asked ? `Basis not stated by QuickBooks; ${BASIS_LABEL[asked]} was asked for` : "Basis not stated by QuickBooks";
+}
 
 // ---------------------------------------------------------------------------------------------------------- overview
 
@@ -108,8 +160,18 @@ export type FinanceOverview =
       arTotal: number | null;
       arInvoices: number;
       unmappedBillsOpen: number;
+      /** QuickBooks' own A/R account beside the invoice total (T-336 b); null when the database function does not return the columns. */
+      arAccount: ArAccountLine | null;
       reports: CachedReport[];
     };
+
+/** The A/R account columns of `core.finance_overview`: the three figures are meaningful only with `reason` null; with a reason they are never shown. */
+export type ArAccountLine = { reason: string | null; balance: number | null; difference: number | null; asOf: string | null };
+
+function toArAccount(row: Record<string, unknown>): ArAccountLine | null {
+  if (row.ar_account_reason === undefined && row.ar_account_balance === undefined) return null; // the older function: no such columns
+  return { reason: text(row.ar_account_reason), balance: num(row.ar_account_balance), difference: num(row.ar_account_difference), asOf: instant(row.ar_account_as_of) };
+}
 
 function toReports(v: unknown): CachedReport[] {
   if (!Array.isArray(v)) return [];
@@ -135,6 +197,7 @@ export function toFinanceOverview(data: unknown): FinanceOverview {
     arTotal: num(row.ar_total),
     arInvoices: count(row.ar_invoices),
     unmappedBillsOpen: count(row.unmapped_bills_open),
+    arAccount: toArAccount(row),
     reports: toReports(row.reports),
   };
 }
@@ -180,6 +243,28 @@ export function reportLine(r: CachedReport): { title: string; covers: string; ca
   return { title: reportLabel(r.report), covers: basis ? `${covers} · ${basis}` : covers, cached: `Cached ${formatAsOf(r.asOf)}` };
 }
 
+/** "{Company} invoices only": the receivables card says whose invoices the figure is (the company name comes from the lane record, never a literal). */
+export const invoicesOnlyLine = (companyName: string): string => `${companyName} invoices only`;
+
+const AR_ACCOUNT_REASONS: Record<string, string> = {
+  withheld: "withheld because some invoices are not stored for privacy reasons",
+  not_one_company: "not comparable: the company file has several companies",
+  several_connections: "not comparable: there are several QuickBooks connections",
+  no_ar_account: "not available",
+  unreadable: "not available",
+};
+
+/**
+ * The line under the receivables card (T-336 b), or null when the database function did not return the A/R account columns. With a reason the figures are not shown (withheld exactly when SQL says so);
+ * a missing figure without a reason is shown as "not available" (fail closed). The difference is SQL's own field: nothing is subtracted here.
+ */
+export function arAccountLine(a: ArAccountLine | null): string | null {
+  if (a === null) return null;
+  if (a.reason !== null) return `QuickBooks A/R account balance: ${AR_ACCOUNT_REASONS[a.reason] ?? "not available"}`;
+  if (a.balance === null || a.difference === null) return "QuickBooks A/R account balance: not available";
+  return `QuickBooks A/R account balance ${formatMoney(a.balance)} · Difference ${formatMoney(a.difference)}`;
+}
+
 export type ControlStatus = "ok" | "warn";
 export type ControlRow = { key: string; label: string; status: ControlStatus; text: string };
 
@@ -195,6 +280,10 @@ export function controlRows(input: {
   lastSyncAt: string | null;
   lastNormalizedAt: string | null;
   unmappedBankAccounts: number;
+  /** T-331: names of the unmapped accounts (at most 20 from SQL) and the accounts left out on purpose (count and names). Optional: the older SQL returns none. */
+  unmappedNames?: string[];
+  leftOutBankAccounts?: number;
+  leftOutNames?: string[];
   /** The lane has no bank account mapping at all (cash reason bank_mapping_missing): "none unmapped" would be wrong. */
   bankMappingMissing?: boolean;
   unmappedInvoices: number | null;
@@ -225,11 +314,16 @@ export function controlRows(input: {
       key: "unmapped_bank_accounts",
       label: "Bank accounts not mapped to a company",
       status: input.bankMappingMissing || input.unmappedBankAccounts > 0 ? "warn" : "ok",
-      text: input.bankMappingMissing ? "Mapping missing" : input.unmappedBankAccounts === 0 ? "None" : plural(input.unmappedBankAccounts, "account", "accounts"),
+      text: input.bankMappingMissing ? "Mapping missing" : input.unmappedBankAccounts === 0 ? "None" : `${plural(input.unmappedBankAccounts, "account", "accounts")}${input.unmappedNames && input.unmappedNames.length > 0 ? `: ${nameList(input.unmappedNames, input.unmappedBankAccounts)}` : ""}`,
     },
   ];
   if (input.cashAccountNames && input.cashAccountNames.length > 0) {
     rows.push({ key: "cash_accounts_counted", label: "Cash accounts counted", status: "ok", text: input.cashAccountNames.join(", ") });
+  }
+  // T-331: accounts left out of cash on purpose (config): an "ok" row, never a fault. Shown after the counted accounts.
+  if (input.leftOutBankAccounts !== undefined) {
+    const names = input.leftOutNames ?? [];
+    rows.push({ key: "left_out_bank_accounts", label: "Left out of cash on purpose", status: "ok", text: input.leftOutBankAccounts === 0 && names.length === 0 ? "None" : names.length > 0 ? nameList(names, input.leftOutBankAccounts) : plural(input.leftOutBankAccounts, "account", "accounts") });
   }
   if (input.unmappedInvoices !== null) {
     rows.push({ key: "unmapped_invoices", label: "Open invoices with no company", status: input.unmappedInvoices === 0 ? "ok" : "warn", text: input.unmappedInvoices === 0 ? "None" : plural(input.unmappedInvoices, "invoice", "invoices") });
