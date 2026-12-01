@@ -1104,7 +1104,7 @@ begin
 end;
 $$;
 comment on function core.finance_overview(text) is
-  'Finance page (T-244): own-entity open AR total (equals the aging bucket sum of home_finance_detail), open unmapped bills, last normalizer run and cached report METADATA (no payload) of the current QuickBooks connections; T-336: QuickBooks'' own A/R account balance, the difference to the invoices total and the processing time of the balance, or the reason they are withheld (not_verified_yet, several_connections, not_one_company, withheld, no_ar_account, unreadable). Invoker: RLS applies. T-332: data_read_at is the time of every figure it returns that is processed from QuickBooks (core.home_finance_context: when the data was read; null when not recorded), last_read_at the start of the newest succeeded whole-connection sync.';
+  'Finance page (T-244): own-entity open AR total (equals the aging bucket sum of home_finance_detail), open unmapped bills, last normalizer run and cached report METADATA (no payload) of the current QuickBooks connections; T-336: QuickBooks'' own A/R account balance, the difference to the invoices total and the read time of the balance, or the reason they are withheld (not_verified_yet, several_connections, not_one_company, withheld, no_ar_account, unreadable). Invoker: RLS applies. T-332: data_read_at is the time of every figure it returns that is processed from QuickBooks (core.home_finance_context: when the data was read; null when not recorded), last_read_at the start of the newest succeeded whole-connection sync.';
 revoke all on function core.finance_overview(text) from public, anon;
 grant execute on function core.finance_overview(text) to authenticated, service_role;
 
