@@ -628,9 +628,9 @@ $$;
 -- ---------------------------------------------------------------- the comparison
 -- Returns an object {same: boolean, differences: [...], old_counts, new_counts}. The returned counts are compared key by key; the keys the
 -- T-336 (a) change moves on purpose (dead_deleted, dead_payroll, dead_entity, dead_employee, dead_invoices_sensitive) are compared against
--- the marked tombstones of the connection: with none, the old keys are equal and only dead_employee is new; with some, the old key plus
+-- the marked tombstones of the connection (a third argument names the function to compare against the old one, default the real one; the mutation test passes a changed copy): with none, the old keys are equal and only dead_employee is new; with some, the old key plus
 -- the marked ones of that reason equals the new key (dead_deleted: minus), and the four reasons together keep their total.
-create function pg_temp.nz_compare(p_lane text, p_conn uuid) returns jsonb
+create function pg_temp.nz_compare(p_lane text, p_conn uuid, p_new text default 'core.fin_qbo_normalize') returns jsonb
 language plpgsql as $$
 declare
   v_old jsonb; v_new jsonb; v_old_d jsonb; v_new_d jsonb;
@@ -655,7 +655,7 @@ begin
   exception when sqlstate 'P0099' then null;
   end;
   begin
-    v_new := core.fin_qbo_normalize(p_lane, p_conn);
+    execute format('select %s($1, $2)', p_new) into v_new using p_lane, p_conn;
     v_new_d := pg_temp.nz_digest(p_conn);
     select r.counts into v_stored from fin.normalize_runs r where r.connection_id = p_conn order by r.finished_at desc, r.created_at desc limit 1;
     if v_stored is distinct from (v_new - 'class_tracking' - 'class_fallback') then v_diff := v_diff || to_jsonb('stored counts differ from the returned counts'::text); end if;
@@ -678,6 +678,14 @@ begin
   if (v_old ->> 'dead_entity')::int + v_m_entity is distinct from (v_new ->> 'dead_entity')::int then v_diff := v_diff || to_jsonb('dead_entity'::text); end if;
   if (v_old ->> 'dead_invoices_sensitive')::int + v_m_inv is distinct from (v_new ->> 'dead_invoices_sensitive')::int then v_diff := v_diff || to_jsonb('dead_invoices_sensitive'::text); end if;
   if (v_new ->> 'dead_employee')::int < v_m_employee then v_diff := v_diff || to_jsonb('dead_employee'::text); end if;
+  -- The identity of the dropped-record counts (checked for every compared state). Literal form "old deleted + payroll + entity = new deleted + payroll + entity +
+  -- employee" is false whenever a LIVE record names an employee (the old function counted none of those under any key), so the identity is: the new four-key total
+  -- equals the old three-key total plus the live employee records (new dead_employee minus the marked employee tombstones); and that number is never negative.
+  if ((v_new ->> 'dead_deleted')::int + (v_new ->> 'dead_payroll')::int + (v_new ->> 'dead_entity')::int + (v_new ->> 'dead_employee')::int)
+     is distinct from ((v_old ->> 'dead_deleted')::int + (v_old ->> 'dead_payroll')::int + (v_old ->> 'dead_entity')::int + (v_new ->> 'dead_employee')::int - v_m_employee)
+     or (v_new ->> 'dead_employee')::int - v_m_employee < 0 then
+    v_diff := v_diff || to_jsonb('dead_* total identity'::text);
+  end if;
   -- the stored run counts must be the returned counts (minus the two class flags the function adds to its return value)
   return jsonb_build_object('same', jsonb_array_length(v_diff) = 0, 'differences', v_diff, 'old_digest', v_old_d, 'new_digest', v_new_d, 'old_counts', v_old, 'new_counts', v_new);
 end;

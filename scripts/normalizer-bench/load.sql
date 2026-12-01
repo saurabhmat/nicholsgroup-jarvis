@@ -8,6 +8,16 @@
 -- Plus (not in production's list, for the removal paths): marked tombstones (Excluded) and records tied to payroll accounts, an
 -- excluded customer, an employee entity and invalid records.
 \set ON_ERROR_STOP on
+-- GUARD (fails closed): only the LOCAL stack. The local seed has exactly the synthetic users of @example.test; a database that holds no seed user, or any user
+-- with another address, is not the local stack (production has real users) and this script stops before changing anything.
+do $guard$
+begin
+  if not exists (select 1 from auth.users where email = 'owner@example.test')
+     or exists (select 1 from auth.users where email is distinct from null and email not like '%@example.test') then
+    raise exception 'normalizer-bench: this is not the local seeded stack (expects the synthetic @example.test users only): refusing to run';
+  end if;
+end
+$guard$;
 \i scripts/normalizer-bench/cleanup.sql
 
 begin;

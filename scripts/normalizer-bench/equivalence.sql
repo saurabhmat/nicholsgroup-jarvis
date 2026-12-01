@@ -6,6 +6,16 @@
 -- digests and the returned counts. The state then advances by running the NEW function for real, so the next state starts from its output.
 -- "same" must be true on every row; "differences" lists the tables or count keys that differ.
 \set ON_ERROR_STOP on
+-- GUARD (fails closed): only the LOCAL stack. The local seed has exactly the synthetic users of @example.test; a database that holds no seed user, or any user
+-- with another address, is not the local stack (production has real users) and this script stops before changing anything.
+do $guard$
+begin
+  if not exists (select 1 from auth.users where email = 'owner@example.test')
+     or exists (select 1 from auth.users where email is distinct from null and email not like '%@example.test') then
+    raise exception 'normalizer-bench: this is not the local seeded stack (expects the synthetic @example.test users only): refusing to run';
+  end if;
+end
+$guard$;
 \set c '00000000-0000-4000-8000-0000000b0001'
 \ir ../../supabase/core/supabase/tests/helpers/normalizer_equivalence.psql
 

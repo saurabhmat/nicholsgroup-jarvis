@@ -1,15 +1,14 @@
 -- T-330 item 1 and T-336 (a), database part: core.fin_qbo_normalize is fast and counts what the connector marked.
--- 1. Equivalence: on a reduced but shape-complete fixture, the OLD function (the git text of commit 66b96f5, in helpers/normalizer_equivalence.psql) and the
---    NEW one leave identical rows in every table they write (fin.accounts, invoices, bills, payments, transactions, normalize_runs) and return identical counts,
---    from the same starting state, over eight states (first run, nothing to change, records edited and added, removed and marked, a payroll account reclassified
---    through config, a full-reload cutoff, mapping mode file_class with class tracking on and off). The three reference helpers are compared with their old bodies.
---    The full-scale proof (production-sized synthetic file) is a script: scripts/normalizer-bench/equivalence.sh (about 12 minutes); this file runs in seconds.
--- 2. T-336 (a): a record the connector dropped for a payroll, employee or excluded-person reason is counted under that reason (and in dead_invoices_sensitive
---    when it is an Invoice); an unmarked deletion is not. exclusion_marks is NOT written (see docs: the condition cannot be decided from the data).
--- 3. The gate core.finance_exclusion_marks_ready compares the VALUE (JSON true), core.finance_overview reads a null answer as not ready.
--- 4. The run as the API runs it (service_role, security definer), lane isolation, refusals. The static check for UPDATE/DELETE without WHERE is 315.
+-- THIS FILE HAS TWO KINDS OF SECTIONS. Cut along the markers "ONE-TIME PROOF" / "PERMANENT".
+--   ONE-TIME PROOF (sections 1a, 1b): old-versus-new equivalence, pinned to the OLD body of commit 66b96f5 (helpers/normalizer_equivalence.psql holds it).
+--     It proves THIS change (speed without a change of results). The next intended change to the function (T-332 as-of work, writing exclusion_marks, anything that
+--     changes a stored figure or a count) makes the old body wrong as a reference: remove sections 1a and 1b and the old body from the helper, or re-base the old body
+--     on the then-current function. The full-scale proof is a script: scripts/normalizer-bench/equivalence.sh (about 12 minutes).
+--   PERMANENT (keep): 1c the harness's own mutation test (its MECHANISM stays: build a changed copy of the function in pg_temp, run the comparison, assert a
+--     difference; re-point it at the new reference), 2 the counts of marked tombstones, 3 the gate (value check), 4 the run as the API role, grants, refusals, lane
+--     isolation, safeupdate scan (315). exclusion_marks is NOT written (not decidable from the data); when it is, update section 2's "not written" assertion.
 begin;
-select plan(73);
+select plan(79);
 \ir helpers/lane_rls.psql
 \ir helpers/normalizer_equivalence.psql
 
@@ -101,8 +100,13 @@ select pg_temp.raw('Purchase', 'PU-mk', '{"Id": "PU-mk", "Excluded": "employee"}
 select pg_temp.raw('Deposit', 'D1', '{"Id": "D1", "TxnDate": "2026-10-24", "TotalAmt": 100, "DepositToAccountRef": {"value": "10"}, "Line": [{"Id": "1", "Amount": 100, "DepositLineDetail": {"AccountRef": {"value": "40"}, "ClassRef": {"value": "class-a"}}}, {"Id": "2", "Amount": 5, "LinkedTxn": [{"TxnId": "P1", "TxnType": "Payment"}]}]}');
 select pg_temp.raw('JournalEntry', 'J1', '{"Id": "J1", "TxnDate": "2026-10-25", "TotalAmt": 75, "Line": [{"Id": "0", "Amount": 75, "JournalEntryLineDetail": {"PostingType": "Debit", "AccountRef": {"value": "20"}, "ClassRef": {"value": "class-a"}}}, {"Id": "1", "Amount": 75, "JournalEntryLineDetail": {"PostingType": "Credit", "AccountRef": {"value": "10"}}}]}');
 select pg_temp.raw('JournalEntry', 'J-pay', '{"Id": "J-pay", "TxnDate": "2026-10-26", "TotalAmt": 9, "Line": [{"Id": "0", "Amount": 9, "JournalEntryLineDetail": {"PostingType": "Debit", "AccountRef": {"value": "910"}}}, {"Id": "1", "Amount": 9, "JournalEntryLineDetail": {"PostingType": "Credit", "AccountRef": {"value": "10"}}}]}');
+select pg_temp.raw('Invoice', 'I-eur', '{"Id": "I-eur", "TxnDate": "2026-10-06", "TotalAmt": 15, "Balance": 15, "CurrencyRef": {"value": "EUR"}, "CustomerRef": {"value": "cust-pkg"}}');
+select pg_temp.raw('Invoice', 'I-lc', '{"Id": "I-lc", "TxnDate": "2026-10-06", "TotalAmt": 16, "Balance": 16, "CurrencyRef": {"value": "usd"}, "CustomerRef": {"value": "cust-pkg"}}');
+select pg_temp.raw('Payment', 'P-eur', '{"Id": "P-eur", "TxnDate": "2026-10-16", "TotalAmt": 15, "CurrencyRef": {"value": "EUR"}, "CustomerRef": {"value": "cust-pkg"}, "Line": [{"Amount": 15, "LinkedTxn": [{"TxnId": "I-eur", "TxnType": "Invoice"}]}]}');
+select pg_temp.raw('Purchase', 'PU-eur', '{"Id": "PU-eur", "TxnDate": "2026-10-29", "TotalAmt": 10, "CurrencyRef": {"value": "EUR"}, "AccountRef": {"value": "10"}, "Line": [{"Id": "1", "Amount": 10, "AccountBasedExpenseLineDetail": {"AccountRef": {"value": "20"}}}]}');
 select pg_temp.raw('Invoice', 'X1', '{"Id": "X1", "TxnDate": "2026-10-01", "TotalAmt": 1, "Balance": 1}', false, '2026-11-06T10:00:00Z', '00000000-0000-4000-8000-000000004602', 'APK');
 
+-- ================================================================ ONE-TIME PROOF 1a: the three helpers against their old bodies (pinned to 66b96f5)
 -- ---------------------------------------------------------------- the reference helpers: the three new wrappers against the three old bodies
 create temp table payloads on commit drop as
 select payload as p from raw.source_records where connection_id = '00000000-0000-4000-8000-000000004601'
@@ -123,6 +127,7 @@ select is((select string_agg(x, ',') from unnest(fin.qbo_account_refs('{"a": {"A
 select ok(not has_function_privilege('authenticated', 'fin.qbo_scan(jsonb)', 'execute') and not has_function_privilege('anon', 'fin.qbo_scan(jsonb)', 'execute'), 'fin.qbo_scan is not executable by an API role');
 select is((select count(*)::int from pg_proc p where p.pronamespace = 'fin'::regnamespace and p.proname = 'qbo_scan'), 1, 'one fin.qbo_scan');
 
+-- ================================================================ ONE-TIME PROOF 1b: old versus new over eight states (pinned to 66b96f5)
 -- ---------------------------------------------------------------- equivalence over eight states
 select pg_temp.step('E0 first run');
 select pg_temp.step('E1 second run, nothing to change');
@@ -174,6 +179,10 @@ select ok((select (new_counts -> 'invoices' ->> 'tombstoned')::int >= 1 and (new
 select ok((select (new_counts ->> 'dead_unseen')::int >= 2 from pg_temp.results where label like 'E5%'), 'control E5: records are unseen after the cutoff');
 select ok((select (new_counts ->> 'class_fallback')::boolean is not true and (old_counts ->> 'class_fallback_rows')::int = 0 from pg_temp.results where label like 'E6%')
           and (select (new_counts ->> 'class_fallback')::boolean from pg_temp.results where label like 'E7%'), 'control E6/E7: class fallback only without class tracking');
+select ok((select (new_counts ->> 'non_usd_invoices')::int = 1 and (new_counts ->> 'non_usd_payments')::int = 1 and (new_counts ->> 'non_usd_transactions')::int >= 1 and (new_counts -> 'invoices' ->> 'invalid')::int = 2
+                  and (old_counts ->> 'non_usd_invoices') = (new_counts ->> 'non_usd_invoices') and (old_counts ->> 'non_usd_payments') = (new_counts ->> 'non_usd_payments') and (old_counts ->> 'non_usd_transactions') = (new_counts ->> 'non_usd_transactions')
+                  from pg_temp.results where label like 'E0%'),
+          'control E0: the EUR invoice, payment and purchase are counted as non-dollar (1, 1, at least 1) and the lower-case currency and the bad date are the 2 invalid invoices; old and new agree on real values');
 -- the digest itself sees a one-row difference (negative control of the harness)
 create function pg_temp.digest_control() returns boolean language plpgsql as $$
 declare d1 jsonb; d2 jsonb;
@@ -189,6 +198,16 @@ begin
 end $$;
 select ok(pg_temp.digest_control(), 'negative control: the digest differs when one ledger row differs, and only in that table');
 
+-- ================================================================ PERMANENT 1c: the harness's own mutation test
+-- A copy of the NEW function in pg_temp with ONE expression changed (the time zone of the posting time: America/New_York -> UTC, which changes stored posted_at and
+-- paid_at for the fixture). The comparison harness must report a difference; without this only the digest's sensitivity would be proven, not the harness's.
+do $m$ begin
+  execute replace(replace(pg_get_functiondef('core.fin_qbo_normalize(text, uuid)'::regprocedure), 'FUNCTION core.fin_qbo_normalize(', 'FUNCTION pg_temp.mut_normalize('), 'America/New_York', 'UTC');
+end $m$;
+create temp table mut on commit drop as select pg_temp.nz_compare('PKG', '00000000-0000-4000-8000-000000004601', 'pg_temp.mut_normalize') as j;
+select is((select (j ->> 'same')::boolean from mut), false, 'mutation test: the harness reports a difference for a copy of the function with the posting time zone changed');
+select ok((select j -> 'differences' ? 'table transactions' and j -> 'differences' ? 'table payments' from mut), 'mutation test: it names the tables that differ (transactions and payments)');
+-- ================================================================ PERMANENT 2: T-336 (a): the counts
 -- ---------------------------------------------------------------- T-336 (a): the counts
 -- Rebuild a state that holds the whole fixture (unseen reset, mode file, tracking on), then read the counts of a fresh run.
 update raw.source_records set synced_at = '2026-11-30T13:00:00Z' where connection_id = '00000000-0000-4000-8000-000000004601';
@@ -234,12 +253,21 @@ reset role;
 select is((select (r -> 'dead_invoices_sensitive')::int - (select (r -> 'dead_invoices_sensitive')::int from c2) from c3), -1, 'T-336 a: an invoice whose mark is gone is no longer counted as dropped for a reason (an unmarked deletion is not)');
 select is((select (r -> 'dead_deleted')::int - (select (r -> 'dead_deleted')::int from c2) from c3), 1, 'T-336 a: it is filed as deleted instead');
 
+-- ================================================================ PERMANENT 4: the run as the API runs it
 -- ---------------------------------------------------------------- the run as the API runs it, refusals, lane isolation
 select ok(has_function_privilege('service_role', 'core.fin_qbo_normalize(text, uuid)', 'execute') and not has_function_privilege('authenticated', 'core.fin_qbo_normalize(text, uuid)', 'execute')
           and not has_function_privilege('anon', 'core.fin_qbo_normalize(text, uuid)', 'execute'), 'only service_role executes the normalizer (grants unchanged)');
 select is((select prosecdef::text || '/' || array_to_string(proconfig, ',') from pg_proc where oid = 'core.fin_qbo_normalize(text, uuid)'::regprocedure), 'true/search_path=""', 'security definer with an empty search_path (unchanged)');
 select ok((select prosrc ~ 'where p\.id is not null' and prosrc ~ 'pg_advisory_xact_lock' from pg_proc where oid = 'core.fin_qbo_normalize(text, uuid)'::regprocedure),
           'the explicit WHERE of the payment-entity update (pg-safeupdate, see 315) and the advisory lock are kept');
+select ok(has_function_privilege('service_role', 'fin.qbo_scan(jsonb)', 'execute') and not has_function_privilege('authenticated', 'fin.qbo_scan(jsonb)', 'execute') and not has_function_privilege('anon', 'fin.qbo_scan(jsonb)', 'execute'),
+          'fin.qbo_scan: service_role may execute it, authenticated and anon may not');
+select ok(has_function_privilege('service_role', 'fin.qbo_account_refs(jsonb)', 'execute') and has_function_privilege('service_role', 'fin.qbo_entity_refs(jsonb)', 'execute') and has_function_privilege('service_role', 'fin.qbo_is_employee(jsonb)', 'execute'),
+          'the three wrappers keep their service_role grant');
+set local role service_role;
+select is((select fin.qbo_account_refs('{"a": {"AccountRef": {"value": "5"}}}')::text || fin.qbo_entity_refs('{"EntityRef": {"value": "9"}}')::text || fin.qbo_is_employee('{"type": "Employee"}')::text), '{5}{9}true',
+          'the three wrappers really run as service_role (they call fin.qbo_scan)');
+reset role;
 set local role anon;
 select is(pg_temp.refusal($$select core.fin_qbo_normalize('PKG', '00000000-0000-4000-8000-000000004601')$$), '42501', 'anon cannot run the normalizer');
 reset role;
@@ -259,6 +287,7 @@ select is((select r #>> '{invoices,inserted}' from c4), '1', 'the other lane''s 
 select is((select d - 'run' from pkg_before), (pg_temp.nz_digest('00000000-0000-4000-8000-000000004601') - 'run'), 'lane isolation: the run of the other lane changed no row of this lane');
 select is((select count(*)::int from fin.invoices where lane_id = 'APK' and source_id <> 'X1'), 0, 'lane isolation: this lane''s records were not read into the other lane');
 
+-- ================================================================ PERMANENT 3: the gate
 -- ---------------------------------------------------------------- the gate: the VALUE of exclusion_marks
 create function pg_temp.setmarks(p jsonb) returns void language sql as
 $$ update fin.normalize_runs set counts = p where connection_id = '00000000-0000-4000-8000-000000004601' $$;
