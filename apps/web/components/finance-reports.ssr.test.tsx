@@ -88,7 +88,8 @@ describe("Cash page, server-side render", () => {
     const { html, errors } = await ssr(<CashView laneId="PKG" laneName="Pub K Group" data={cash()} />);
     expect(errors).toEqual([]);
     for (const text of ["Overview", "Cash", "Receivables", "Operating Checking", "Savings", "Shared account", "$1,000.50", "$3,000.75", "Total book balance", "Not read yet", "money in and out is not shown"]) expect(html).toContain(text);
-    expect(html).not.toMatch(/bank balance/i);
+    // Only the bank-feed note (T-337) may mention QuickBooks' own bank balance.
+    expect(html.replace(/QuickBooks(?:&#x27;|') own total bank balance counts bank-feed balances and can differ\./, "")).not.toMatch(/bank balance/i);
     expect(html).not.toContain("Could not load");
   });
 
