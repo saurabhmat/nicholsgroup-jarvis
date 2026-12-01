@@ -149,7 +149,7 @@ describe("T-332: the section note and the behind line use the read time", () => 
     expect(screen.getAllByTestId("finance-behind")).toHaveLength(1);
   });
   it("a webhook-only gap (last sync far later, last read equal to the read time) is not behind", () => {
-    draw(fin({ as_of: "2026-11-11T08:05:00Z", last_sync_at: "2026-11-11T19:55:00Z", data_read_at: "2026-11-11T08:00:00Z", last_read_at: "2026-11-11T08:00:00Z" }));
+    draw(fin({ as_of: "2026-11-11T08:05:00Z", last_sync_at: "2026-11-11T19:55:00Z", data_read_at: "2026-11-11T09:00:00Z", last_read_at: "2026-11-11T09:00:00Z" }));
     expect(screen.queryByTestId("finance-behind")).toBeNull();
   });
 });

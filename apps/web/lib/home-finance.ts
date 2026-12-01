@@ -24,7 +24,7 @@ export type HomeFinanceView =
       lastReadAt: string | null;
       /** core.connections.status of the QuickBooks connection (reconnect_required, degraded...), or null. */
       connectionStatus: string | null;
-      cash: { reason: string | null; total: number | null; /** exact decimal text of `total` (T-317), or null when it cannot be known exactly */ totalText: string | null; asOf: string | null; accounts: CashAccount[]; unmapped: number; /** T-331: bank accounts left out on purpose (config), their names (at most 20), and the names of the unmapped ones (same cap). */ leftOut: number; leftOutNames: string[]; unmappedNames: string[] };
+      cash: { reason: string | null; total: number | null; /** exact decimal text of `total` (T-317), or null when it cannot be known exactly */ totalText: string | null; accounts: CashAccount[]; unmapped: number; /** T-331: bank accounts left out on purpose (config), their names (at most 20), and the names of the unmapped ones (same cap). */ leftOut: number; leftOutNames: string[]; unmappedNames: string[] };
       ar: { reason: string | null; over30: number | null; over30Text: string | null; invoices: number; unmapped: number };
       pnl: { reason: string | null; income: number | null; expenses: number | null; net: number | null; netText: string | null; start: string | null; end: string | null; method: string | null; partial: boolean; asOf: string | null };
     };
@@ -88,7 +88,7 @@ export function toHomeFinance(data: unknown): HomeFinanceView {
     dataReadAt: instant(row.data_read_at),
     lastReadAt: instant(row.last_read_at),
     connectionStatus: text(row.connection_status),
-    cash: { reason: text(row.cash_reason), total: num(row.cash_total), totalText: exactText(row.cash_total), asOf: instant(row.cash_as_of), accounts: toAccounts(row.cash_accounts), unmapped: count(row.cash_unmapped), leftOut: count(row.cash_left_out), leftOutNames: toNames(row.cash_left_out_names), unmappedNames: toNames(row.cash_unmapped_names) },
+    cash: { reason: text(row.cash_reason), total: num(row.cash_total), totalText: exactText(row.cash_total), accounts: toAccounts(row.cash_accounts), unmapped: count(row.cash_unmapped), leftOut: count(row.cash_left_out), leftOutNames: toNames(row.cash_left_out_names), unmappedNames: toNames(row.cash_unmapped_names) },
     ar: { reason: text(row.ar_reason), over30: num(row.ar_over_30), over30Text: exactText(row.ar_over_30), invoices: count(row.ar_invoices), unmapped: count(row.ar_unmapped) },
     pnl: {
       reason: text(row.pnl_reason),
@@ -188,13 +188,25 @@ export function isBehind(t: ReadTimes): boolean {
   return !Number.isNaN(sync) && !Number.isNaN(done) && sync - done > BEHIND_AFTER_MS;
 }
 
+/** The inputs of "not read lately": the whole read's start when known, else the old sync end. */
+type ReadAnchor = { lastSyncAt: string | null | undefined; lastReadAt?: string | null | undefined };
 /**
- * THE rule for "QuickBooks has not been read lately" (the only copy): the last successful read is older than NOT_READ_AFTER_MS at `now`
- * (passed in: no clock is read here). False when the time is missing or not a time, or `now` is not a valid date.
+ * The time "QuickBooks was last read" means for the not-read-lately notice (T-332 review ruling): the start of the newest WHOLE read (`lastReadAt`) when it is a known time,
+ * because `lastSyncAt` is the end of ANY successful sync and a webhook run (a subset of record types) refreshes it; with no whole read recorded (the SQL before part 46) today's `lastSyncAt`.
  */
-export function isNotReadLately(lastSyncAt: string | null | undefined, now: Date): boolean {
-  const sync = asTime(lastSyncAt);
-  return !Number.isNaN(sync) && !Number.isNaN(now.getTime()) && now.getTime() - sync > NOT_READ_AFTER_MS;
+export function lastReadTime(t: ReadAnchor): string | null {
+  if (validTime(t.lastReadAt)) return t.lastReadAt;
+  return validTime(t.lastSyncAt) ? t.lastSyncAt : null;
+}
+const anchorOf = (a: string | null | undefined | ReadAnchor): string | null => (typeof a === "object" && a !== null ? lastReadTime(a) : validTime(a) ? a : null);
+
+/**
+ * THE rule for "QuickBooks has not been read lately" (the only copy): the last read (`lastReadTime`) is older than NOT_READ_AFTER_MS at `now` (passed in: no clock is read here).
+ * A plain time is read as the old sync end. False when there is no time, or `now` is not a valid date.
+ */
+export function isNotReadLately(from: string | null | undefined | ReadAnchor, now: Date): boolean {
+  const at = anchorOf(from);
+  return at !== null && !Number.isNaN(now.getTime()) && now.getTime() - Date.parse(at) > NOT_READ_AFTER_MS;
 }
 
 /** The full sentence for "behind" (shown once on a page), or null when not behind. */
@@ -203,9 +215,9 @@ export function behindLine(t: ReadTimes): string | null {
   if (usesReadTimes(t)) return `QuickBooks was last read ${formatAsOf(t.lastReadAt as string)}. These figures are ${lower(AS_OF_WORDS)} ${formatAsOf(t.dataReadAt as string)}. Newer changes are not shown yet.`;
   return `QuickBooks was last read ${formatAsOf(t.lastSyncAt as string)}. These figures were last updated ${formatAsOf(t.processedAt as string)}. Newer changes are not shown yet.`;
 }
-/** The full sentence for "QuickBooks not read lately", or null. */
-export function notReadLine(lastSyncAt: string | null | undefined, now: Date): string | null {
-  return isNotReadLately(lastSyncAt, now) ? `QuickBooks was last read ${formatAsOf(lastSyncAt as string)}. Figures may be out of date.` : null;
+/** The full sentence for "QuickBooks not read lately", or null; it prints the time the rule tested. */
+export function notReadLine(from: string | null | undefined | ReadAnchor, now: Date): string | null {
+  return isNotReadLately(from, now) ? `QuickBooks was last read ${formatAsOf(anchorOf(from) as string)}. Figures may be out of date.` : null;
 }
 
 export type Staleness = { kind: "not_read" | "behind"; /** The one full sentence for the page. */ line: string; /** The short flag for a card, tile or table cell. */ flag: string };
@@ -216,8 +228,8 @@ export const BEHIND_FLAG_READ = "Newer QuickBooks data is not shown yet";
  * has not been read for a long time, that is the truer and more useful statement (the processing time is then old as well).
  */
 export function staleness(t: ReadTimes, now: Date): Staleness | null {
-  const notRead = notReadLine(t.lastSyncAt, now);
-  if (notRead) return { kind: "not_read", line: notRead, flag: `Last read ${formatAsOf(t.lastSyncAt as string)}` };
+  const notRead = notReadLine(t, now);
+  if (notRead) return { kind: "not_read", line: notRead, flag: `Last read ${formatAsOf(lastReadTime(t) as string)}` };
   const behind = behindLine(t);
   if (behind) return { kind: "behind", line: behind, flag: usesReadTimes(t) ? BEHIND_FLAG_READ : `Not updated since ${formatAsOf(t.processedAt as string)}` };
   return null;
@@ -236,7 +248,7 @@ export function viewStaleness(view: HomeFinanceView, now: Date): Staleness | nul
 export function pageNotices(input: ReadTimes & { connectionStatus: string | null }, now: Date): { connection: string | null; line: string | null } {
   const conn = connectionNoteFor(input.connectionStatus);
   const s = staleness(input, now);
-  if (s?.kind === "not_read" && conn) return { connection: `${conn} QuickBooks was last read ${formatAsOf(input.lastSyncAt as string)}.`, line: null };
+  if (s?.kind === "not_read" && conn) return { connection: `${conn} QuickBooks was last read ${formatAsOf(lastReadTime(input) as string)}.`, line: null };
   return { connection: conn, line: s?.line ?? null };
 }
 

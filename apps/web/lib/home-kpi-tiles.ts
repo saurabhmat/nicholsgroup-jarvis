@@ -63,7 +63,7 @@ export function kpiTiles(finance: HomeFinanceView, detail: HomeFinanceDetail, fe
     qb = KEYS.map((k): KpiTile => {
       if (k === "bills14") {
         if (detail.state === "ok" && detail.bills.total !== null) {
-          const behind = staleness({ lastSyncAt: finance.lastSyncAt, lastReadAt: detail.lastReadAt ?? finance.lastReadAt, dataReadAt: detail.dataReadAt, processedAt: detail.asOf ?? finance.asOf }, now)?.flag ?? null;
+          const behind = staleness({ lastSyncAt: finance.lastSyncAt, lastReadAt: detail.lastReadAt, dataReadAt: detail.dataReadAt, processedAt: detail.asOf ?? finance.asOf }, now)?.flag ?? null;
           return { ...base(k), value: formatMoney(detail.bills.total), flags: [...(detail.unmappedBills > 0 ? [`Excludes ${plural(detail.unmappedBills, "bill", "bills")} with no company`] : []), ...(behind ? [behind] : []), ...staleFlag], note: `${plural(detail.bills.count, "bill", "bills")} \u00b7 ${SOURCE}` };
         }
         return { ...base(k), note: detail.state === "unavailable" ? "Could not load. Reload in a minute." : "Not available yet" };

@@ -364,9 +364,9 @@ describe("T-332 U-4: staleness texts", () => {
       flag: "Newer QuickBooks data is not shown yet",
     });
   });
-  it("not read lately still wins over behind, with today's texts", () => {
+  it("not read lately still wins over behind, with the whole read's time", () => {
     const late = new Date("2026-12-02T12:00:00Z");
-    expect(staleness(withRead, late)).toEqual({ kind: "not_read", line: "QuickBooks was last read Dec 1, 3:00 PM ET. Figures may be out of date.", flag: "Last read Dec 1, 3:00 PM ET" });
+    expect(staleness(withRead, late)).toEqual({ kind: "not_read", line: "QuickBooks was last read Dec 1, 2:30 PM ET. Figures may be out of date.", flag: "Last read Dec 1, 2:30 PM ET" });
   });
   it("without a read time the texts are today's, with today's rule", () => {
     const got = staleness({ ...withRead, dataReadAt: null, processedAt: "2026-12-01T10:00:00Z" }, now);
@@ -413,5 +413,43 @@ describe("T-332 U-6: financeCards", () => {
     expect(ar?.asOf).toBe("Read time not recorded yet");
     expect(JSON.stringify([cash, ar])).not.toContain("2:00 PM");
     expect(pnl?.asOf).toBe("As of Nov 30, 12:00 AM ET");
+  });
+});
+
+describe("T-332 review: 'not read lately' follows the last WHOLE read", () => {
+  // Three days of failed scheduled syncs; webhook syncs succeed every hour (they refresh last_sync_at only); the daily processing run carries the old read time.
+  const now = new Date("2026-12-04T15:00:00Z");
+  const threeDays = { lastSyncAt: "2026-12-04T14:00:00Z", lastReadAt: "2026-12-01T13:00:00Z", dataReadAt: "2026-12-01T13:00:00Z", processedAt: "2026-12-04T00:05:00Z" };
+  it("the three-day scenario gives the notice, printing the whole read's time, on the page line, the card flag and the connection note", () => {
+    expect(isBehind(threeDays)).toBe(false);
+    expect(isNotReadLately(threeDays, now)).toBe(true);
+    expect(staleness(threeDays, now)).toEqual({ kind: "not_read", line: "QuickBooks was last read Dec 1, 8:00 AM ET. Figures may be out of date.", flag: "Last read Dec 1, 8:00 AM ET" });
+    expect(pageNotices({ connectionStatus: "reconnect_required", ...threeDays }, now)).toEqual({ connection: "QuickBooks needs reconnecting. These figures may be out of date. QuickBooks was last read Dec 1, 8:00 AM ET.", line: null });
+    const v = ok({ as_of: threeDays.processedAt, last_sync_at: threeDays.lastSyncAt, data_read_at: threeDays.dataReadAt, last_read_at: threeDays.lastReadAt });
+    const [cash, ar] = financeCards(v, now);
+    expect(cash?.flags).toContain("Last read Dec 1, 8:00 AM ET");
+    expect(ar?.flags).toEqual(["Last read Dec 1, 8:00 AM ET"]);
+  });
+  it("a fresh whole read with an old last_sync_at gives no notice", () => {
+    const fresh = { lastSyncAt: "2026-11-20T00:00:00Z", lastReadAt: "2026-12-04T10:00:00Z", dataReadAt: "2026-12-04T10:00:00Z", processedAt: "2026-12-04T10:05:00Z" };
+    expect(isNotReadLately(fresh, now)).toBe(false);
+    expect(staleness(fresh, now)).toBeNull();
+  });
+  it("exactly 12 hours after the whole read is not 'not read'; one second more is", () => {
+    const at = { lastSyncAt: null, lastReadAt: "2026-12-04T03:00:00Z", dataReadAt: null, processedAt: null };
+    expect(isNotReadLately(at, new Date("2026-12-04T15:00:00Z"))).toBe(false);
+    expect(isNotReadLately(at, new Date("2026-12-04T15:00:01Z"))).toBe(true);
+  });
+  it("lastReadAt null: today's rule and today's time (lastSyncAt), as before", () => {
+    const none = { lastSyncAt: "2026-12-01T13:00:00Z", lastReadAt: null, dataReadAt: null, processedAt: "2026-12-01T13:05:00Z" };
+    expect(isNotReadLately(none, now)).toBe(true);
+    expect(staleness(none, now)).toMatchObject({ kind: "not_read", line: "QuickBooks was last read Dec 1, 8:00 AM ET. Figures may be out of date." });
+    expect(isNotReadLately("2026-12-01T13:00:00Z", now)).toBe(true);
+  });
+  it("behind and not read lately both true: 'not read lately' wins, with the whole read's time (as today)", () => {
+    const both = { lastSyncAt: "2026-12-04T14:00:00Z", lastReadAt: "2026-12-03T00:00:00Z", dataReadAt: "2026-12-01T13:00:00Z", processedAt: "2026-12-04T00:05:00Z" };
+    expect(isBehind(both)).toBe(true);
+    expect(isNotReadLately(both, now)).toBe(true);
+    expect(staleness(both, now)).toMatchObject({ kind: "not_read", flag: "Last read Dec 2, 7:00 PM ET" });
   });
 });

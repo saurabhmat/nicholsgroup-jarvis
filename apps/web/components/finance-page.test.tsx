@@ -371,3 +371,15 @@ describe("T-332: behind, with read times", () => {
     expect(card("Cash").textContent).toContain("Read time not recorded yet");
   });
 });
+
+describe("T-332 review: 'not read lately' on the page follows the last whole read", () => {
+  it("failed scheduled syncs and fresh webhook syncs: one page line, the card flags and Controls all print the whole read's time", () => {
+    const old = { data_read_at: "2026-11-11T13:00:00Z", last_read_at: "2026-11-11T13:00:00Z" };
+    draw(data({ finance: { ...old, last_sync_at: "2026-11-14T11:55:00Z" }, detail: old, overview: { ...old, last_sync_at: "2026-11-14T11:55:00Z" } }));
+    expect(screen.getByTestId("finance-behind").textContent).toBe("QuickBooks was last read Nov 11, 8:00 AM ET. Figures may be out of date.");
+    for (const name of ["Cash", "Accounts receivable", "Bills due in 14 days"]) expect(card(name).textContent).toContain("Last read Nov 11, 8:00 AM ET");
+    const sync = screen.getByTestId("finance-controls").querySelector("[data-control='last_sync']");
+    expect(sync?.getAttribute("data-status")).toBe("warn");
+    expect(sync?.textContent).toContain("Behind: QuickBooks was last read Nov 11, 8:00 AM ET. Figures may be out of date.");
+  });
+});

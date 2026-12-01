@@ -38,3 +38,16 @@ describe("T-332: Home tiles, the behind flag", () => {
     expect(flagsOf(t, "bills14")).toEqual(["Newer QuickBooks data is not shown yet"]);
   });
 });
+
+describe("T-332 review: Home tiles and 'not read lately'", () => {
+  it("webhook syncs keep last_sync_at fresh but the last whole read is 3 days old: every QuickBooks tile says 'Last read {whole read}'", () => {
+    const old = { data_read_at: "2026-11-28T13:00:00Z", last_read_at: "2026-11-28T13:00:00Z" };
+    const t = tiles({ ...old, last_sync_at: "2026-12-01T20:00:00Z" }, old);
+    for (const k of ["cash", "ar30", "bills14"]) expect(flagsOf(t, k), k).toEqual(["Last read Nov 28, 8:00 AM ET"]);
+  });
+  it("the Bills tile uses only the detail's own whole read", () => {
+    const t = tiles({ data_read_at: "2026-12-01T19:30:00Z", last_read_at: "2026-12-01T19:30:00Z" }, { data_read_at: "2026-11-28T13:00:00Z", last_read_at: "2026-11-28T13:00:00Z" });
+    expect(flagsOf(t, "cash")).toEqual([]);
+    expect(flagsOf(t, "bills14")).toEqual(["Last read Nov 28, 8:00 AM ET"]);
+  });
+});

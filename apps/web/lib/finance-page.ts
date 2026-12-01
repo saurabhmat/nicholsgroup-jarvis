@@ -302,7 +302,7 @@ export function controlRows(input: {
 }): ControlRow[] {
   const status = input.connectionStatus;
   const behind = behindLine({ lastSyncAt: input.lastSyncAt, lastReadAt: input.lastReadAt, dataReadAt: input.dataReadAt, processedAt: input.lastNormalizedAt });
-  const notRead = notReadLine(input.lastSyncAt, input.now);
+  const notRead = notReadLine({ lastSyncAt: input.lastSyncAt, lastReadAt: input.lastReadAt }, input.now);
   const connected = status === "active";
   const conn: ControlRow = {
     key: "quickbooks_connection",

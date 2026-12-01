@@ -32,7 +32,7 @@ const view = (o: Over = {}): Full => {
     dataReadAt: o.readAt === undefined ? T : o.readAt,
     lastReadAt: o.lastReadAt === undefined ? T : o.lastReadAt,
     connectionStatus: o.conn === undefined ? "active" : o.conn,
-    cash: { reason: null, total: cash === null ? null : 1, totalText: cash, asOf: null, accounts: o.shared ? [{ name: "Op", bookBalance: 1, shared: true }] : [], unmapped: o.cashUnmapped ?? 0, leftOut: 0, leftOutNames: [], unmappedNames: [] },
+    cash: { reason: null, total: cash === null ? null : 1, totalText: cash, accounts: o.shared ? [{ name: "Op", bookBalance: 1, shared: true }] : [], unmapped: o.cashUnmapped ?? 0, leftOut: 0, leftOutNames: [], unmappedNames: [] },
     ar: { reason: null, over30: ar === null ? null : 1, over30Text: ar, invoices: 1, unmapped: o.arUnmapped ?? 0 },
     pnl: { reason: null, income: 1, expenses: 1, net: net === null ? null : 1, netText: net, start: o.start === undefined ? "2026-11-01" : o.start, end: o.end === undefined ? "2026-11-12" : o.end, method: o.method === undefined ? "accrual" : o.method, partial: o.partial ?? false, asOf: o.pnlAsOf ?? null },
   };
@@ -181,7 +181,7 @@ describe("the conditions, their exact texts, and their order", () => {
   it("2 (T-332): no read time refuses the cash and AR sums, with no fallback; the P&L keeps the report's own time", () => {
     expect(shownCols([A(view({ readAt: null })), B()])).toEqual(["Sum not shown: no as-of time for Alpha Co", "Sum not shown: no as-of time for Alpha Co", "$60.00"]);
     // A processing time, a cash time or a sync time never stands in for the read time (fail closed).
-    expect(cash([A({ ...view({ readAt: null, asOf: T }), lastSyncAt: T, cash: { ...view().cash, asOf: T } }), B()])).toBe("Sum not shown: no as-of time for Alpha Co");
+    expect(cash([A({ ...view({ readAt: null, asOf: T }), lastSyncAt: T }), B()])).toBe("Sum not shown: no as-of time for Alpha Co");
     expect(cash([A(view({ readAt: null })), B(view({ readAt: null }))])).toBe("Sum not shown: no as-of time for Alpha Co and Beta Co");
     // The processing time is not needed when the read time is there.
     expect(cash([A(view({ asOf: null })), B()])).toBe("$200.00");

@@ -42,7 +42,6 @@ const lowerFirst = (s: string): string => (s === "" ? s : `${s.charAt(0).toLower
 const and = (names: readonly string[]): string => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`);
 const possessive = (names: readonly string[]): string => and(names.map((n) => `${n}'s`));
 
-/** T-332: the cash and AR as-of is the company's read time with no fallback (a processing time or a sync time would claim to be the data's time): a company without one refuses the sum (condition 2, fail closed). The P&L keeps the report's own time. */
 /** What one company contributes to one column, read from its view. */
 type Part = { row: SumRow; text: string | null; hasFigure: boolean; asOf: string | null; caveat: string | null };
 
@@ -51,6 +50,7 @@ const instantOrNull = (t: string | null): string | null => (t !== null && !Numbe
 /** Whether a caveat applies is read from the DATA (never from the card's wording); the text is the card's own line, with this fixed one if the card has none. */
 const CAVEAT_WITHOUT_TEXT = "Has a caveat on this figure";
 
+/** T-332: the cash and AR as-of is the company's read time with no fallback (a processing time or a sync time would claim to be the data's time): a company without one refuses the sum (condition 2, fail closed). The P&L keeps the report's own time. */
 function partOf(row: SumRow, col: SumColumn, now: Date): Part {
   const v = row.finance;
   const cardOf = (key: FinanceCardKey) => financeCards(v, now).find((c) => c.key === key);

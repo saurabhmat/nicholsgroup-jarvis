@@ -181,3 +181,17 @@ describe("T-332 U-7: controlRows, the figures_read row and the new behind senten
     expect(controlRows({ ...base, dataReadAt: null, lastReadAt: null }).find((r) => r.key === "last_sync")).toMatchObject({ status: "ok", text: "Dec 1, 3:00 PM ET" });
   });
 });
+
+describe("T-332 review: Controls follow the last whole read for 'not read lately'", () => {
+  const base = { connectionStatus: "active", lastSyncAt: "2026-12-04T14:00:00Z", lastNormalizedAt: "2026-12-04T00:05:00Z", dataReadAt: "2026-12-01T13:00:00Z", lastReadAt: "2026-12-01T13:00:00Z", unmappedBankAccounts: 0, unmappedInvoices: 0, unmappedBills: 0, sharedAccountNames: [], now: new Date("2026-12-04T15:00:00Z") };
+  it("three days of failed scheduled syncs with fresh webhook syncs: the sync row is red with the whole read's time", () => {
+    expect(controlRows(base).find((r) => r.key === "last_sync")).toEqual({ key: "last_sync", label: "Last QuickBooks sync", status: "warn", text: "Behind: QuickBooks was last read Dec 1, 8:00 AM ET. Figures may be out of date." });
+  });
+  it("a fresh whole read with an old last_sync_at: the row is ok and shows the sync time as before", () => {
+    const rows = controlRows({ ...base, lastSyncAt: "2026-11-20T00:00:00Z", lastReadAt: "2026-12-04T10:00:00Z", dataReadAt: "2026-12-04T10:00:00Z" });
+    expect(rows.find((r) => r.key === "last_sync")).toMatchObject({ status: "ok", text: "Nov 19, 7:00 PM ET" });
+  });
+  it("no whole read recorded: today's rule on last_sync_at", () => {
+    expect(controlRows({ ...base, lastReadAt: null, dataReadAt: null, lastSyncAt: "2026-12-01T13:00:00Z" }).find((r) => r.key === "last_sync")).toMatchObject({ status: "warn", text: "Behind: QuickBooks was last read Dec 1, 8:00 AM ET. Figures may be out of date." });
+  });
+});
