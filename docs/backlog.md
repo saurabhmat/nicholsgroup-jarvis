@@ -1975,7 +1975,7 @@ Earlier decision this reopens: `docs/plan-review.md` ("All companies (owner)" co
 - acceptance (as first written): (1) a production config part (precheck, part, check; gitignored) writing a new `lane_config` version whose `entities.bank_accounts` holds only the ids Saurabh names; (2) a list of accounts left out on purpose in `lane_config` so they are not counted as "unmapped" (schema, the finance SQL functions, pgTAP, a production part before the merge); (3) the Controls panel names the mapped accounts and says how many are left out on purpose; no zero-balance dead account is listed; "book balance" stays. Full review (SQL, data access).
 
 ### T-332 Finance: one true as-of time per figure
-- status: approved (Saurabh, Dec 1, 2026, with the four query results attached: "revuiew attached and go with your recommendations"; proposed by the agent from T-329)
+- status: done (true on merge, AFTER production part 46, H-106; built and reviewed Dec 1, 2026 on `agent/T-332`: full security and code review, no BLOCKER or HIGH, both MEDIUM fixed; the wording decision D-101 is open with its default built; `.agent/pr/T-332.md`); approved (Saurabh, Dec 1, 2026, with the four query results attached: "revuiew attached and go with your recommendations"; proposed by the agent from T-329)
 - depends: T-330 item 1 (migrations `20261211100000`, `20261211110000` on `agent/T-330-normalizer`; production part 45, H-105)
 - spec: `docs/specs/finance.md` §18 (planner, Dec 1, 2026; status proposed)
 - needs: H-106 (part 46 in production BEFORE the merge; it refuses without part 45); D-101 does not block (the default "As of" builds)
