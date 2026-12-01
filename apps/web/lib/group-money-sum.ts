@@ -98,7 +98,7 @@ function decide(rows: readonly SumRow[], col: SumColumn): ColumnSum {
   if (col === "cash" && rows.some((r) => r.finance.state === "ok" && r.finance.cash.accounts.some((a) => a.shared))) return no("a bank account is shared between companies");
   // 7. a caveat on the figure
   const caveated = parts.filter((p) => p.caveat !== null);
-  if (caveated.length > 0) return no(caveated.map((p) => `${p.row.laneName} ${lowerFirst(p.caveat ?? "")}`).join(" and "));
+  if (caveated.length > 0) return no(caveated.map((p) => `${p.row.laneName} ${lowerFirst(p.caveat ?? "").replace(/\.$/, "")}`).join(" and "));
   // 8. the QuickBooks connection needs attention
   const stale = rows.filter((r) => r.finance.state === "ok" && (r.finance.connectionStatus === "reconnect_required" || r.finance.connectionStatus === "degraded"));
   if (stale.length > 0) return no(`${possessive(stale.map((r) => r.laneName))} QuickBooks figures may be out of date`);

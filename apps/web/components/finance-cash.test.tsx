@@ -91,11 +91,27 @@ describe("Cash tab", () => {
     expect([...screen.getByTestId("finance-cash-table").querySelectorAll("[role='columnheader']")]).toHaveLength(2);
   });
 
+  it("T-337: the bank-feed note, exactly, on the Cash tab", () => {
+    draw();
+    expect(screen.getByTestId("finance-bank-feed-note").textContent).toBe("QuickBooks book balance. QuickBooks' own total bank balance counts bank-feed balances and can differ.");
+  });
+
+  it("T-330: when processing trails the last QuickBooks read, the tab says so under its tabs; not otherwise", () => {
+    draw(cash());
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
+    cleanup();
+    const ok = cash();
+    if (ok.state !== "ok") throw new Error("fixture");
+    draw({ ...ok, lastSyncAt: "2026-11-21T12:00:00Z", asOf: "2026-11-20T12:00:00Z" });
+    expect(screen.getByTestId("finance-behind").textContent).toBe("QuickBooks was last read Nov 21, 7:00 AM ET. These figures were last updated Nov 20, 7:00 AM ET. Newer changes are not shown yet.");
+  });
+
   it("says book balance, never bank balance; money in and out is not shown; payroll accounts are not listed", () => {
     draw();
     const body = document.body.textContent ?? "";
     expect(body).toMatch(/book balance/i);
-    expect(body).not.toMatch(/bank balance/i);
+    // The only mention of QuickBooks' own bank balance is the bank-feed note (T-337).
+    expect(body.replace(screen.getByTestId("finance-bank-feed-note").textContent ?? "", "")).not.toMatch(/bank balance/i);
     const note = screen.getByTestId("finance-cash-note").textContent ?? "";
     expect(note).toContain("The change is the difference of two book balances");
     expect(note).toContain("money in and out is not shown");

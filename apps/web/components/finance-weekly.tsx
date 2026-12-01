@@ -130,7 +130,7 @@ function WeeklyBody({ laneId, weekly, detail, week }: { laneId: string; weekly: 
 
 export function WeeklyView({ laneId, laneName, data }: { laneId: string; laneName: string; data: WeeklyData }) {
   const { weekly } = data;
-  const status = weekly.state === "unavailable" || weekly.state === "no_access" ? { state: weekly.state } : { state: weekly.state, lastSyncAt: weekly.lastSyncAt, connectionStatus: weekly.connectionStatus };
+  const status = weekly.state === "unavailable" || weekly.state === "no_access" ? { state: weekly.state } : { state: weekly.state, lastSyncAt: weekly.lastSyncAt, asOf: weekly.asOf, connectionStatus: weekly.connectionStatus };
   return (
     <ReportFrame laneId={laneId} laneName={laneName} accent="invoices and payments" active="weekly" title="Invoices and payments by week" status={status}>
       {weekly.state === "ok" ? (

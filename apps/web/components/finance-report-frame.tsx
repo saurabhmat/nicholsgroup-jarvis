@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { EmptyState, PageHeader, PageSection, laneHref } from "@nichols/ui";
-import { CONNECT_TEXT, connectionNoteFor, emptyTextFor } from "@/lib/home-finance";
+import { CONNECT_TEXT, behindLine, connectionNoteFor, emptyTextFor } from "@/lib/home-finance";
 import { FINANCE_TABS, type FinanceTabKey } from "@/lib/finance-reports";
 
 export const UNAVAILABLE = "Could not load. Reload in a minute.";
@@ -35,7 +35,7 @@ export function FinanceTabs({ laneId, active }: { laneId: string; active: Financ
   );
 }
 
-export type ReportState = { state: "unavailable" | "no_access" | "not_connected" | "no_data" | "mapping_missing" | "ok"; lastSyncAt?: string | null; connectionStatus?: string | null };
+export type ReportState = { state: "unavailable" | "no_access" | "not_connected" | "no_data" | "mapping_missing" | "ok"; lastSyncAt?: string | null; /** The last processing time (the view's as-of while ok): with lastSyncAt it says when the figures are behind (T-330). */ asOf?: string | null; connectionStatus?: string | null };
 
 /**
  * Header, tabs, connection note, and the state of the page: no access (no tabs, no figures), an outage, not connected, no data or no
@@ -53,11 +53,13 @@ export function ReportFrame({ laneId, laneName, accent, active, title, status, c
   }
   const empty = emptyTextFor(status.state, status.lastSyncAt ?? null);
   const note = connectionNoteFor(status.connectionStatus ?? null);
+  const behind = status.state === "ok" ? behindLine(status.lastSyncAt, status.asOf) : null;
   return (
     <div className="flex flex-col gap-6">
       {header}
       <FinanceTabs laneId={laneId} active={active} />
       {note ? <p data-testid="finance-connection-note" className="text-small text-muted-foreground">{note}</p> : null}
+      {empty === null && behind ? <p data-testid="finance-behind" className="text-small text-muted-foreground">{behind}</p> : null}
       {empty === null ? (
         children
       ) : (

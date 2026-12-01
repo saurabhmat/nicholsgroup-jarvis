@@ -144,13 +144,25 @@ describe("KPI row", () => {
     for (const t of tilesOf()) expect([...t.children].map((c) => c.tagName)).toHaveLength(3);
   });
 
+  it("T-335: the P&L tile is 'Net income' with no payroll row removed, 'Income less expenses, before payroll' when one was", () => {
+    const labelOf = (partial: boolean) => kpiTiles(toHomeFinance([{ ...okRow, pnl_partial: partial }]), toHomeFinanceDetail([detailRow]), []).find((t) => t.key === "pnl")?.label;
+    expect(labelOf(false)).toBe("Net income \u00b7 MTD");
+    expect(labelOf(true)).toBe("Income less expenses, before payroll \u00b7 MTD");
+  });
+
+  it("T-330: behind the QuickBooks read: Cash, AR over 30 days and Bills carry the line; the P&L tile does not", () => {
+    const line = "QuickBooks was last read Nov 11, 2:55 PM ET. These figures were last updated Nov 10, 3:00 PM ET. Newer changes are not shown yet.";
+    const tiles = kpiTiles(toHomeFinance([{ ...okRow, as_of: "2026-11-10T20:00:00Z", last_sync_at: "2026-11-11T19:55:00Z" }]), toHomeFinanceDetail([{ ...detailRow, as_of: "2026-11-10T20:00:00Z" }]), []);
+    expect(tiles.map((t) => [t.key, t.flags.includes(line)])).toEqual([["cash", true], ["ar30", true], ["bills14", true], ["pnl", false]]);
+  });
+
   it("figures carry their caveats (rule 7) and a stale connection is said on every figure", () => {
     render(<KpiStrip laneId="PKG" tiles={kpiTiles(toHomeFinance([{ ...okRow, cash_unmapped: 2, ar_unmapped: 1, pnl_partial: true, connection_status: "reconnect_required" }]), toHomeFinanceDetail([{ ...detailRow, unmapped_bills: 1 }]), [])} />);
     const [cash, ar, bills, pnl] = tilesOf() as HTMLElement[];
     expect(within(cash as HTMLElement).getByText("Excludes 2 unmapped accounts")).toBeTruthy();
     expect(within(ar as HTMLElement).getByText("Excludes 1 invoice with no company")).toBeTruthy();
     expect(within(bills as HTMLElement).getByText("Excludes 1 bill with no company")).toBeTruthy();
-    expect(within(pnl as HTMLElement).getByText("Excludes payroll accounts")).toBeTruthy();
+    expect(within(pnl as HTMLElement).getByText("Payroll accounts are not included.")).toBeTruthy();
     expect(screen.getAllByText("May be out of date. Reconnect QuickBooks in Settings.")).toHaveLength(4);
   });
 });

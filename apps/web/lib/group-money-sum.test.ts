@@ -212,7 +212,7 @@ describe("the conditions, their exact texts, and their order", () => {
   });
   it("7: a caveat on the figure, as the card says it (test 28)", () => {
     expect(shownCols([A(view({ cashUnmapped: 2 })), B()])).toEqual(["Sum not shown: Alpha Co excludes 2 unmapped accounts", "$40.00", "$60.00"]);
-    expect(shownCols([A(), B(view({ arUnmapped: 1, partial: true }))])).toEqual(["$200.00", "Sum not shown: Beta Co excludes 1 invoice with no company", "Sum not shown: Beta Co excludes payroll accounts"]);
+    expect(shownCols([A(), B(view({ arUnmapped: 1, partial: true }))])).toEqual(["$200.00", "Sum not shown: Beta Co excludes 1 invoice with no company", "Sum not shown: Beta Co payroll accounts are not included"]);
     expect(cash([A(view({ cashUnmapped: 1 })), B(view({ cashUnmapped: 3 }))])).toBe("Sum not shown: Alpha Co excludes 1 unmapped account and Beta Co excludes 3 unmapped accounts");
   });
   it("7: whether a caveat applies is read from the data: with no card line to quote, the sum is still withheld", () => {
@@ -239,7 +239,7 @@ describe("the conditions, their exact texts, and their order", () => {
     const p = (o: Over) => shownCols([A(view({ ...o })), B()])[2];
     expect(p({ start: "2026-10-01", method: "cash", partial: true })).toBe("Sum not shown: the months differ");
     expect(p({ method: "cash", partial: true, conn: "degraded" })).toBe("Sum not shown: the accounting methods differ");
-    expect(p({ partial: true, conn: "degraded" })).toBe("Sum not shown: Alpha Co excludes payroll accounts");
+    expect(p({ partial: true, conn: "degraded" })).toBe("Sum not shown: Alpha Co payroll accounts are not included");
     // 2 before 3, 1 before 2
     expect(shownCols([A(view({ asOf: null })), B(view({ asOf: "2026-11-20T15:00:00Z" }))])[1]).toBe("Sum not shown: no as-of time for Alpha Co");
     expect(shownCols([A(view({ asOf: null, ar: null })), B()])[1]).toBe("Sum not shown: no figure for Alpha Co");

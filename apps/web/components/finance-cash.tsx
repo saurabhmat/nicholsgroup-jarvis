@@ -8,7 +8,7 @@ import { PageSection } from "@nichols/ui";
 import { guards } from "@/lib/guards";
 import { loadLane } from "@/lib/lane-page";
 import { timed } from "@/lib/timed";
-import { formatAsOf, formatMoney, hasFinanceView } from "@/lib/home-finance";
+import { BANK_FEED_NOTE, formatAsOf, formatMoney, hasFinanceView } from "@/lib/home-finance";
 import { formatDay } from "@/lib/finance-page";
 import { CASH_MISSING_NOTE, CASH_NOTE, CASH_REASON_TEXT, HISTORY_OFF_TEXT, financeCashFor, type CashCell, type CashColumn, type FinanceCash, type FinanceCashData } from "@/lib/finance-reports";
 import { CardBoundary } from "./card-boundary";
@@ -99,12 +99,13 @@ function CashBody({ cash }: { cash: FinanceCashData }) {
       <Small>A total is shown only when every account of the column has a balance; it is never a partial sum.</Small>
       {weekColumns.length > 0 ? <Small testId="finance-cash-missing-note">{CASH_MISSING_NOTE}</Small> : null}
       <Small testId="finance-cash-note">{CASH_NOTE}</Small>
+      <Small testId="finance-bank-feed-note">{BANK_FEED_NOTE}</Small>
     </PageSection>
   );
 }
 
 export function CashView({ laneId, laneName, data }: { laneId: string; laneName: string; data: FinanceCash }) {
-  const status = data.state === "unavailable" || data.state === "no_access" ? { state: data.state } : { state: data.state, lastSyncAt: data.lastSyncAt, connectionStatus: data.connectionStatus };
+  const status = data.state === "unavailable" || data.state === "no_access" ? { state: data.state } : { state: data.state, lastSyncAt: data.lastSyncAt, asOf: data.asOf, connectionStatus: data.connectionStatus };
   return (
     <ReportFrame laneId={laneId} laneName={laneName} accent="cash" active="cash" title="Cash: book balance by account" status={status}>
       {data.state === "ok" ? (

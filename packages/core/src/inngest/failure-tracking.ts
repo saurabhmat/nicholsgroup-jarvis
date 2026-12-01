@@ -11,11 +11,16 @@ import "server-only";
 //   - recording never fails the run or the failure handler: the tracker's own errors are swallowed (logged by class only).
 // The function bodies are not changed. Crons that call step.* are fine: the success mark runs after the handler returned, which
 // happens only once all steps are done. The tracker (apps/web) writes through core.job_failure_record / core.job_failure_clear.
-// Event-triggered functions other than conn.sync are not tracked (their events are not schedules).
+// Event-triggered functions other than conn.sync and the finance processing run (T-330) are not tracked (their events are not schedules).
+// fin-qbo-normalize-connection (T-330): tracked per (lane, connection) from the event's own lane and connection, for every trigger
+// (after a sync, the daily 00:00 UTC run, a manual run). A run that ran out of its retries counts once; a run that completes resets;
+// a run that did not run (connection not usable, lane not served: `skipped` is a string) neither counts nor resets. The fan-out cron
+// that sends these events (fin-sync-quickbooks) is a different function id with its own count: it cannot hide or double-count them.
 import type { Inngest } from "inngest";
 
 export const FAILURE_ALERT_THRESHOLD = 3;
 export const TRACKED_EVENT_FUNCTION = "conn-sync";
+export const TRACKED_NORMALIZE_FUNCTION = "fin-qbo-normalize-connection";
 
 export type FailureTracker = {
   enabledLanes: () => readonly string[];
@@ -41,16 +46,22 @@ export function failureCode(error: unknown): string {
   return "failed";
 }
 
-type Kind = "cron" | "event";
+type Kind = "cron" | "event" | "normalize";
 const hasCron = (triggers: unknown): boolean => Array.isArray(triggers) && triggers.some((t) => typeof t === "object" && t !== null && "cron" in t);
-const kindOf = (opts: { id?: unknown; triggers?: unknown }): Kind | null => (opts.id === TRACKED_EVENT_FUNCTION ? "event" : hasCron(opts.triggers) ? "cron" : null);
+const kindOf = (opts: { id?: unknown; triggers?: unknown }): Kind | null =>
+  opts.id === TRACKED_EVENT_FUNCTION ? "event" : opts.id === TRACKED_NORMALIZE_FUNCTION ? "normalize" : hasCron(opts.triggers) ? "cron" : null;
 
 type Target = { laneId: string; connectionId: string; functionId: string };
 
-/** Who a run counts against: every enabled lane for a cron; the event's own lane and connection for a scheduled conn.sync; nobody otherwise. */
+/** Who a run counts against: every enabled lane for a cron; the event's own lane and connection for a scheduled conn.sync or any finance processing run; nobody otherwise. */
 function targets(kind: Kind, tracker: FailureTracker, functionId: string, eventData: unknown): Target[] {
   if (kind === "cron") return [...new Set(tracker.enabledLanes())].filter((l) => LANE.test(l)).map((laneId) => ({ laneId, connectionId: "", functionId }));
   const d = (typeof eventData === "object" && eventData !== null ? eventData : {}) as { laneId?: unknown; connectionId?: unknown; trigger?: unknown; streams?: unknown };
+  if (kind === "normalize") {
+    if (typeof d.laneId !== "string" || !LANE.test(d.laneId) || typeof d.connectionId !== "string" || !UUID_OK.test(d.connectionId)) return [];
+    if (!tracker.enabledLanes().includes(d.laneId)) return [];
+    return [{ laneId: d.laneId, connectionId: d.connectionId.toLowerCase(), functionId }];
+  }
   if (d.trigger !== "schedule" || typeof d.laneId !== "string" || !LANE.test(d.laneId) || typeof d.connectionId !== "string" || !UUID_OK.test(d.connectionId)) return [];
   if (!tracker.enabledLanes().includes(d.laneId)) return [];
   // The schedule runs mail and calendar as separate events (T-238 A), so each stream has its own streak: a calendar that keeps failing

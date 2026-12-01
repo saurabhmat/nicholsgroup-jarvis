@@ -26,9 +26,10 @@ describe("GroupMoney", () => {
     expect(a.getByTestId("money-cash").textContent).toContain("Excludes 1 unmapped account");
     expect(a.getByTestId("money-cash").textContent).toContain("As of");
     expect(a.getByTestId("money-ar30").textContent).toContain("$200.00");
-    expect(a.getByTestId("money-pnl").textContent).toContain("Excludes payroll accounts");
+    expect(a.getByTestId("money-pnl").textContent).toContain("Payroll accounts are not included.");
+    expect(a.getByTestId("money-pnl").textContent).toContain("Income less expenses, before payroll, ");
     expect(within(rows[1] as HTMLElement).getByTestId("money-cash").textContent).toContain("$5,000.00");
-    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Company", "Cash (book balance)", "AR more than 30 days past due", "P&L month to date (net)"]);
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Company", "Cash (book balance)", "AR more than 30 days past due", "P&L month to date"]);
     // T-317: two companies are drawn, so the sum row and its caption (the fixture's caveats make cash and P&L "not shown"; AR is summed)
     expect(screen.getByTestId("money-caption").textContent).toBe(MONEY_CAPTION_WITH_SUM);
     expect(MONEY_CAPTION).toBe("By company. Not a group total. Only companies whose finance you can see are listed.");

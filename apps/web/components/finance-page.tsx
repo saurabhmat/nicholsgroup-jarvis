@@ -10,7 +10,7 @@ import { loadLane } from "@/lib/lane-page";
 import { CardBoundary } from "./card-boundary";
 import { FinanceTabs } from "./finance-report-frame";
 import { timed } from "@/lib/timed";
-import { CONNECT_TEXT, connectionNote, emptyStateText, financeCards, formatAsOf, formatMoney, hasFinanceView, homeFinanceFor, type HomeFinanceView } from "@/lib/home-finance";
+import { BANK_FEED_NOTE, CONNECT_TEXT, NET_INCOME_LABEL, PAYROLL_NOT_INCLUDED, behindLine, connectionNote, emptyStateText, financeCards, formatAsOf, formatMoney, hasFinanceView, homeFinanceFor, pnlLabel, viewBehindLine, type HomeFinanceView } from "@/lib/home-finance";
 import { AGING_LABEL, barWidths, homeFinanceDetailFor, type HomeFinanceDetail } from "@/lib/home-finance-detail";
 import {
   CONTROLS_MISSING,
@@ -131,6 +131,7 @@ function ArCard({ laneId, data, level = "h2" }: CardProps) {
     overview.state === "ok" ? "All open invoices; equals the receivables aging total" : null,
     asOfLine(overview.state === "ok" ? overview.asOf : null),
     detail.state === "ok" && detail.unmappedInvoices > 0 ? `Excludes ${plural(detail.unmappedInvoices, "invoice", "invoices")} with no company` : null,
+    overview.state === "ok" ? behindLine(overview.lastSyncAt, overview.asOf) : null,
   ]);
   const value = overview.state === "ok" && overview.arTotal !== null ? { value: formatMoney(overview.arTotal) } : { statusText: overview.state === "unavailable" ? UNAVAILABLE : "No invoices synced yet" };
   return <KpiCard {...head} {...value} footer={<Footer lines={lines} laneId={laneId} />} />;
@@ -145,6 +146,7 @@ function BillsCard({ laneId, data, level = "h2" }: CardProps) {
     detail.state === "ok" ? plural(detail.bills.count, "bill", "bills") : null,
     asOfLine(detail.state === "ok" ? detail.asOf : null),
     detail.state === "ok" && detail.unmappedBills > 0 ? `Excludes ${plural(detail.unmappedBills, "bill", "bills")} with no company` : null,
+    detail.state === "ok" && data.finance.state === "ok" ? behindLine(data.finance.lastSyncAt, detail.asOf) : null,
   ]);
   const value = detail.state === "ok" && detail.bills.total !== null ? { value: formatMoney(detail.bills.total) } : { statusText: detail.state === "unavailable" ? UNAVAILABLE : "Not available yet" };
   return <KpiCard {...head} {...value} footer={<Footer lines={lines} laneId={laneId} />} />;
@@ -153,7 +155,7 @@ function BillsCard({ laneId, data, level = "h2" }: CardProps) {
 function NetIncomeCard({ laneId, period, data, level = "h2" }: CardProps) {
   const { pnl } = data;
   const e = pageEmpty(data.finance);
-  if (e) return <KpiCard label="Net income" headingLevel={level} qualifier={PERIOD_LABEL[period]} {...emptyProps(e, laneId)} />;
+  if (e) return <KpiCard label={NET_INCOME_LABEL} headingLevel={level} qualifier={PERIOD_LABEL[period]} {...emptyProps(e, laneId)} />;
   const window = pnl.state === "ok" && pnl.windowStart && pnl.windowEnd ? formatRange(pnl.windowStart, pnl.windowEnd) : null;
   const qualifier = window ? `${PERIOD_LABEL[period]} · ${window}` : PERIOD_LABEL[period];
   if (pnl.state === "ok" && pnl.reason === null && pnl.net !== null && pnl.income !== null && pnl.expenses !== null) {
@@ -161,12 +163,12 @@ function NetIncomeCard({ laneId, period, data, level = "h2" }: CardProps) {
       `Income ${formatMoney(pnl.income)} · Expenses ${formatMoney(pnl.expenses)}`,
       pnl.start && pnl.end ? `Report covers ${formatRange(pnl.start, pnl.end)}${pnl.method ? ` · ${pnl.method === "cash" ? "Cash" : "Accrual"} basis` : ""}` : null,
       asOfLine(pnl.reportAsOf),
-      pnl.partial ? "Excludes payroll accounts" : null,
+      pnl.partial ? PAYROLL_NOT_INCLUDED : null,
     ]);
-    return <KpiCard label="Net income" headingLevel={level} qualifier={qualifier} value={formatMoney(pnl.net)} footer={<Footer lines={lines} laneId={laneId} />} />;
+    return <KpiCard label={pnlLabel(pnl.partial)} headingLevel={level} qualifier={qualifier} value={formatMoney(pnl.net)} footer={<Footer lines={lines} laneId={laneId} />} />;
   }
   const statusText = pnl.state === "unavailable" ? UNAVAILABLE : pnl.state === "ok" && pnl.reason ? pnlReasonText(pnl.reason) : "Not available yet";
-  return <KpiCard label="Net income" headingLevel={level} qualifier={qualifier} statusText={statusText} footer={<Footer lines={[]} laneId={laneId} />} />;
+  return <KpiCard label={NET_INCOME_LABEL} headingLevel={level} qualifier={qualifier} statusText={statusText} footer={<Footer lines={[]} laneId={laneId} />} />;
 }
 
 /** The four figure cards of the Overview, shared with the group Finance page (T-314): one drawing, no copy. */
@@ -188,6 +190,7 @@ function AgingSection({ finance, detail, overview }: Pick<FinanceData, "finance"
   if (detail.state !== "ok") return emptySection("Receivables aging", "Point in time", "No receivables data yet");
   if (detail.aging.length !== 5) return emptySection("Receivables aging", "Point in time", "Not available yet");
   const widths = barWidths(detail.aging.map((a) => a.total));
+  const behind = viewBehindLine(finance);
   return (
     <PageSection title="Receivables aging" note="Point in time" ariaLabel="Receivables aging">
       <div data-testid="finance-aging" className="flex flex-col gap-3">
@@ -207,6 +210,7 @@ function AgingSection({ finance, detail, overview }: Pick<FinanceData, "finance"
           </div>
         ) : null}
         {detail.unmappedInvoices > 0 ? <Small>{`Excludes ${plural(detail.unmappedInvoices, "invoice", "invoices")} with no company`}</Small> : null}
+        {behind ? <Small testId="finance-behind">{behind}</Small> : null}
       </div>
     </PageSection>
   );
@@ -220,7 +224,10 @@ function CashSection({ finance }: { finance: HomeFinanceView }) {
   if (finance.state !== "ok") return null;
   const cash = financeCards(finance).find((c) => c.key === "cash");
   if (finance.cash.reason !== null || finance.cash.total === null) return emptySection("Cash by account", note, cash?.statusText ?? "Not available yet");
-  const sync = finance.lastSyncAt ? `Last sync ${formatAsOf(finance.lastSyncAt)}` : "Not synced yet";
+  // The balance's own time (the one the Cash card shows), never the connection's last sync (T-330): a stale balance cannot sit beside a fresh time.
+  const balanceAt = finance.cash.asOf ?? finance.asOf;
+  const asOf = balanceAt ? `Book balance as of ${formatAsOf(balanceAt)}` : "No time recorded";
+  const behind = viewBehindLine(finance);
   return (
     <PageSection title="Cash by account" note={note}>
       <ul data-testid="finance-cash-accounts" className="flex flex-col divide-y divide-border">
@@ -231,12 +238,14 @@ function CashSection({ finance }: { finance: HomeFinanceView }) {
                 <span className="truncate">{a.name}</span>
                 {a.shared ? <span className="rounded-control border border-border px-2 text-label text-muted-foreground">Shared account</span> : null}
               </span>
-              <span className="text-small text-muted-foreground">{sync}</span>
+              <span className="text-small text-muted-foreground">{asOf}</span>
             </span>
             <span className="shrink-0 font-semibold tabular-nums text-foreground">{a.bookBalance === null ? "No balance yet" : formatMoney(a.bookBalance)}</span>
           </li>
         ))}
       </ul>
+      {behind ? <Small testId="finance-behind">{behind}</Small> : null}
+      <Small testId="finance-bank-feed-note">{BANK_FEED_NOTE}</Small>
       {finance.cash.unmapped > 0 ? <Small>{`${plural(finance.cash.unmapped, "bank account is", "bank accounts are")} not mapped to a company. ${finance.cash.unmapped === 1 ? "It is" : "They are"} not listed or counted in cash.`}</Small> : null}
     </PageSection>
   );
@@ -256,6 +265,7 @@ function ControlsSection({ data }: { data: FinanceData }) {
     unmappedInvoices: detail.state === "ok" ? detail.unmappedInvoices : null,
     unmappedBills: overview.state === "ok" ? overview.unmappedBillsOpen : null,
     sharedAccountNames: finance.cash.accounts.filter((a) => a.shared).map((a) => a.name),
+    cashAccountNames: finance.cash.accounts.map((a) => a.name),
   });
   return (
     <PageSection title="Controls" note="What exists today">

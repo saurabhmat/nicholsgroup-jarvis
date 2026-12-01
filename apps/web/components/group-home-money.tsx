@@ -85,7 +85,7 @@ export async function GroupMoney({ results }: { results: readonly Promise<LaneRe
             <th scope="col" className="py-2 pr-3 font-medium">Company</th>
             <th scope="col" className="px-3 py-2 font-medium">Cash (book balance)</th>
             <th scope="col" className="px-3 py-2 font-medium">AR more than 30 days past due</th>
-            <th scope="col" className="px-3 py-2 font-medium">P&amp;L month to date (net)</th>
+            <th scope="col" className="px-3 py-2 font-medium">P&amp;L month to date</th>
           </tr>
         </thead>
         <tbody className="max-md:flex max-md:flex-col max-md:gap-3">
@@ -102,7 +102,7 @@ export async function GroupMoney({ results }: { results: readonly Promise<LaneRe
                 </th>
                 <Cell card={by("cash")} laneId={r.laneId} isAdmin={r.value.isAdmin} label="Cash (book balance)" />
                 <Cell card={by("ar30")} laneId={r.laneId} isAdmin={r.value.isAdmin} label="AR more than 30 days past due" />
-                <Cell card={by("pnl")} laneId={r.laneId} isAdmin={r.value.isAdmin} label="P&L month to date (net)" />
+                <Cell card={by("pnl")} laneId={r.laneId} isAdmin={r.value.isAdmin} label="P&L month to date" />
               </tr>
             );
           })}
@@ -113,7 +113,7 @@ export async function GroupMoney({ results }: { results: readonly Promise<LaneRe
               </th>
               <SumCell sum={sum.cash} testId="money-sum-cash" label="Cash (book balance)" book />
               <SumCell sum={sum.ar30} testId="money-sum-ar30" label="AR more than 30 days past due" />
-              <SumCell sum={sum.pnl} testId="money-sum-pnl" label="P&L month to date (net)" />
+              <SumCell sum={sum.pnl} testId="money-sum-pnl" label="P&L month to date" />
             </tr>
           ) : null}
         </tbody>

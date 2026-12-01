@@ -1,7 +1,7 @@
 // T-233: mapping, formatting and empty states of the Home finance cards. Figures are only formatted here (rule 7); the
 // numbers below are synthetic (rule 10). Never a sample number for an empty state.
 import { describe, expect, it, vi } from "vitest";
-import { connectionNote, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, hasFinanceView, homeFinanceFor, loadHomeFinance, toHomeFinance, type HomeFinanceView } from "./home-finance";
+import { BANK_FEED_NOTE, BEHIND_AFTER_MS, behindLine, connectionNote, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, hasFinanceView, homeFinanceFor, loadHomeFinance, toHomeFinance, type HomeFinanceView } from "./home-finance";
 
 const okRow = {
   state: "ok",
@@ -124,8 +124,13 @@ describe("cards with figures", () => {
   });
   it("P&L: net with the month and the payroll caveat", () => {
     expect(pnl?.value).toBe("$755.25");
-    expect(pnl?.qualifier).toBe("Net, November 2026");
-    expect(pnl?.flags).toEqual(["Excludes payroll accounts"]);
+    expect(pnl?.qualifier).toBe("Income less expenses, before payroll, November 2026");
+    expect(pnl?.flags).toEqual(["Payroll accounts are not included."]);
+  });
+  it("T-335: no payroll row removed: 'Net', no line", () => {
+    const p = financeCards(ok({ pnl_partial: false }))[2];
+    expect(p?.qualifier).toBe("Net, November 2026");
+    expect(p?.flags).toEqual([]);
   });
   it("a zero AR is a real figure, not an empty state", () => {
     const v = ok({ ar_over_30: 0, ar_invoices: 0 });
@@ -210,5 +215,30 @@ describe("hasFinanceView (T-237 review: outage shown only to the finance view)",
   it("fails closed on an error or a throw", async () => {
     expect(await hasFinanceView(g(["PKG"], { message: "x" }), "PKG")).toBe(false);
     expect(await hasFinanceView({ requireLane: async () => { throw new Error("x"); } } as never, "PKG")).toBe(false);
+  });
+});
+
+describe("T-330: figures behind the QuickBooks read", () => {
+  const SYNC = "2026-11-14T11:55:00Z";
+  it("says when the read is newer than the processing by more than 6 hours, in New York time", () => {
+    expect(BEHIND_AFTER_MS).toBe(6 * 3600 * 1000);
+    expect(behindLine(SYNC, "2026-11-13T11:00:00Z")).toBe("QuickBooks was last read Nov 14, 6:55 AM ET. These figures were last updated Nov 13, 6:00 AM ET. Newer changes are not shown yet.");
+  });
+  it("is silent at exactly 6 hours, when processing is newer, and when a time is missing or not a time", () => {
+    expect(behindLine("2026-11-14T12:00:00Z", "2026-11-14T06:00:00Z")).toBeNull();
+    expect(behindLine("2026-11-14T12:00:01Z", "2026-11-14T06:00:00Z")).not.toBeNull();
+    expect(behindLine("2026-11-13T00:00:00Z", SYNC)).toBeNull();
+    expect(behindLine(null, SYNC)).toBeNull();
+    expect(behindLine(SYNC, null)).toBeNull();
+    expect(behindLine(SYNC, "not a time")).toBeNull();
+  });
+  it("Cash and AR cards carry the line after their other caveats; the P&L card never does", () => {
+    const [cash, ar, pnl] = financeCards(ok({ as_of: "2026-11-13T11:00:00Z", last_sync_at: SYNC, cash_unmapped: 1 }));
+    expect(cash?.flags).toEqual(["Excludes 1 unmapped account", behindLine(SYNC, "2026-11-13T11:00:00Z")]);
+    expect(ar?.flags).toEqual([behindLine(SYNC, "2026-11-13T11:00:00Z")]);
+    expect(pnl?.flags.join(" ")).not.toContain("QuickBooks was last read");
+  });
+  it("the bank-feed note is the agreed plain sentence pair", () => {
+    expect(BANK_FEED_NOTE).toBe("QuickBooks book balance. QuickBooks' own total bank balance counts bank-feed balances and can differ.");
   });
 });

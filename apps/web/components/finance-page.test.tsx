@@ -24,9 +24,18 @@ describe("Finance page, live figures", () => {
     expect(card("Bills due in 14 days").textContent).toContain("2 bills");
     expect(card("Net income").textContent).toContain("$600.00");
     expect(card("Net income").textContent).toContain("Income $1,000.00 · Expenses $400.00");
-    expect(card("Net income").textContent).toContain("Excludes payroll accounts");
+    expect(card("Net income").textContent).not.toContain("Payroll accounts are not included");
     expect(card("Net income").textContent).toContain("Month to date");
     expect(card("Net income").textContent).toContain("Nov 1, 2026 – Nov 14, 2026");
+  });
+
+  it("T-335: payroll rows removed from the report: the figure is 'Income less expenses, before payroll' with its line, never 'Net income'", () => {
+    draw(data({ pnl: { pnl_partial: true } }));
+    const c = card("Income less expenses, before payroll");
+    expect(c.textContent).toContain("$600.00");
+    expect(c.textContent).toContain("Payroll accounts are not included.");
+    expect(screen.queryByRole("heading", { name: "Net income" })).toBeNull();
+    expect(document.body.textContent).not.toContain("Excludes payroll accounts");
   });
 
   it("the period toggle is links with ?period; the selected one is current; the default has no query", () => {
@@ -67,17 +76,30 @@ describe("Finance page, live figures", () => {
     expect(within(sec).getByTestId("finance-aging-total").textContent).toBe("$750.00");
   });
 
-  it("cash by account: each own account with its book balance, a shared flag and the last sync; unmapped counted, not listed", () => {
+  it("cash by account: each own account with its book balance, a shared flag and the balance's own time (not the connection's last sync); unmapped counted, not listed", () => {
     draw();
     const rows = screen.getAllByTestId("finance-cash-row");
     expect(rows).toHaveLength(2);
     expect(rows[0]?.textContent).toContain("Operating");
     expect(rows[0]?.textContent).toContain("$1,500.50");
-    expect(rows[0]?.textContent).toContain("Last sync Nov 14, 6:55 AM ET");
+    expect(rows[0]?.textContent).toContain("Book balance as of Nov 14, 6:55 AM ET");
+    expect(screen.getByRole("region", { name: "Cash by account" }).textContent).not.toContain("Last sync");
     expect(rows[0]?.textContent).not.toContain("Shared account");
     expect(rows[1]?.textContent).toContain("Shared account");
     expect(screen.getByRole("region", { name: "Cash by account" }).textContent).toContain("1 bank account is not mapped to a company");
     expect(screen.getByRole("region", { name: "Cash by account" }).textContent).toMatch(/Book balance/i);
+  });
+
+  it("T-337: the bank-feed note sits under Cash by account, plain text", () => {
+    draw();
+    expect(screen.getByTestId("finance-bank-feed-note").textContent).toBe("QuickBooks book balance. QuickBooks' own total bank balance counts bank-feed balances and can differ.");
+  });
+
+  it("T-330: a balance older than the connection's last sync shows its OWN time under the account, never the fresh sync time", () => {
+    draw(data({ finance: { as_of: "2026-11-10T22:00:00Z", cash_as_of: "2026-11-10T22:00:00Z", last_sync_at: "2026-11-14T11:55:00Z" } }));
+    const row = screen.getAllByTestId("finance-cash-row")[0];
+    expect(row?.textContent).toContain("Book balance as of Nov 10, 5:00 PM ET");
+    expect(row?.textContent).not.toContain("Nov 14");
   });
 
   it("controls: what exists, with an honest line for what is missing", () => {
@@ -87,6 +109,15 @@ describe("Finance page, live figures", () => {
     expect(list.querySelector("[data-control='unmapped_bank_accounts']")?.getAttribute("data-status")).toBe("warn");
     expect(list.querySelector("[data-control='shared_bank_account']")?.textContent).toContain("Reserve");
     expect(screen.getByTestId("finance-controls-missing").textContent).toMatch(/Reconciliation, bank feed health/);
+  });
+
+  it("T-331: Controls names the accounts counted as cash and keeps the unmapped count row", () => {
+    draw();
+    const list = screen.getByTestId("finance-controls");
+    const row = list.querySelector("[data-control='cash_accounts_counted']");
+    expect(row?.textContent).toBe("Cash accounts countedOperating, Reserve");
+    expect(row?.getAttribute("data-status")).toBe("ok");
+    expect(list.querySelector("[data-control='unmapped_bank_accounts']")?.textContent).toContain("1 account");
   });
 
   it("reports: cached reports (type, range, cache time) and the missing weekly and month-end reports", () => {
@@ -101,6 +132,37 @@ describe("Finance page, live figures", () => {
   it("subscriptions keep the current empty message", () => {
     draw();
     expect(screen.getByRole("region", { name: "Subscriptions" }).textContent).toContain("No subscription data yet");
+  });
+});
+
+describe("T-330: figures that are behind the QuickBooks read say so", () => {
+  const SENTENCE = "QuickBooks was last read Nov 14, 6:55 AM ET. These figures were last updated Nov 13, 6:00 AM ET. Newer changes are not shown yet.";
+  const behind = () => ({
+    finance: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", cash_as_of: "2026-11-13T11:00:00Z" },
+    detail: { as_of: "2026-11-13T11:00:00Z" },
+    overview: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", last_normalized_at: "2026-11-13T11:00:00Z" },
+  });
+
+  it("Cash, Accounts receivable, Bills due, Receivables aging and Cash by account each carry the line; the P&L card does not", () => {
+    draw(data(behind()));
+    for (const name of ["Cash", "Accounts receivable", "Bills due in 14 days"]) expect(card(name).textContent).toContain(SENTENCE);
+    expect(screen.getByRole("region", { name: "Receivables aging" }).textContent).toContain(SENTENCE);
+    expect(screen.getByRole("region", { name: "Cash by account" }).textContent).toContain(SENTENCE);
+    expect(card("Net income").textContent).not.toContain("QuickBooks was last read");
+  });
+
+  it("Controls: 'Last data processing' is red with the same sentence", () => {
+    draw(data(behind()));
+    const row = screen.getByTestId("finance-controls").querySelector("[data-control='last_processed']");
+    expect(row?.getAttribute("data-status")).toBe("warn");
+    expect(row?.textContent).toContain(SENTENCE);
+    expect(row?.querySelector("span.text-danger")).not.toBeNull();
+  });
+
+  it("not behind (processing within 6 hours of the read, or newer): no line anywhere and the Controls row is green with its time", () => {
+    draw(data({ finance: { as_of: "2026-11-14T06:00:00Z", last_sync_at: "2026-11-14T11:55:00Z" }, detail: { as_of: "2026-11-14T06:00:00Z" }, overview: { as_of: "2026-11-14T06:00:00Z", last_normalized_at: "2026-11-14T06:00:00Z" } }));
+    expect(document.body.textContent).not.toContain("QuickBooks was last read");
+    expect(screen.getByTestId("finance-controls").querySelector("[data-control='last_processed']")?.getAttribute("data-status")).toBe("ok");
   });
 });
 

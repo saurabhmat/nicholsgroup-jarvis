@@ -91,6 +91,18 @@ describe("controlRows", () => {
     expect(by.unmapped_bills?.text).toBe("3 bills");
     expect(by.shared_bank_account).toMatchObject({ status: "warn", text: "Reserve" });
   });
+  it("T-330: processing that trails the last read by more than 6 hours is red with the cards' sentence; a time alone is not green", () => {
+    const behind = controlRows({ ...base, lastSyncAt: "2026-11-14T11:55:00Z", lastNormalizedAt: "2026-11-13T11:00:00Z" }).find((r) => r.key === "last_processed");
+    expect(behind).toMatchObject({ status: "warn", text: "QuickBooks was last read Nov 14, 6:55 AM ET. These figures were last updated Nov 13, 6:00 AM ET. Newer changes are not shown yet." });
+    expect(controlRows(base).find((r) => r.key === "last_processed")).toMatchObject({ status: "ok", text: "Nov 14, 1:55 AM ET" });
+  });
+  it("T-331: a row names the accounts counted as cash, after the unmapped-accounts row; none given or none listed means no row", () => {
+    const rows = controlRows({ ...base, cashAccountNames: ["Operating Checking", "Reserve"], unmappedBankAccounts: 1 });
+    expect(rows.map((r) => r.key)).toEqual(["quickbooks_connection", "last_sync", "last_processed", "unmapped_bank_accounts", "cash_accounts_counted", "unmapped_invoices", "unmapped_bills", "shared_bank_account"]);
+    expect(rows.find((r) => r.key === "cash_accounts_counted")).toMatchObject({ label: "Cash accounts counted", status: "ok", text: "Operating Checking, Reserve" });
+    expect(rows.find((r) => r.key === "unmapped_bank_accounts")?.text).toBe("1 account");
+    expect(controlRows({ ...base, cashAccountNames: [] }).some((r) => r.key === "cash_accounts_counted")).toBe(false);
+  });
   it("a missing bank mapping is flagged, not reported as 'none unmapped'", () => {
     const row = controlRows({ ...base, bankMappingMissing: true }).find((r) => r.key === "unmapped_bank_accounts");
     expect(row).toMatchObject({ status: "warn", text: "Mapping missing" });

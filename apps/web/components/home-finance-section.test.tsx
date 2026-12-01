@@ -45,6 +45,28 @@ describe("Finance section", () => {
     expect(screen.getByTestId("finance-net").className).toContain("text-success");
   });
 
+  it("T-335: payroll rows removed: 'Income less expenses, before payroll' and its line; otherwise 'Net income' and no line", () => {
+    draw();
+    expect(screen.getByTestId("finance-mtd").textContent).toContain("Net income");
+    expect(screen.getByTestId("finance-mtd").textContent).not.toContain("Payroll accounts are not included.");
+    cleanup();
+    draw(fin({ pnl_partial: true }));
+    const mtd = screen.getByTestId("finance-mtd").textContent ?? "";
+    expect(mtd).toContain("Income less expenses, before payroll");
+    expect(mtd).toContain("Payroll accounts are not included.");
+    expect(mtd).not.toContain("Net income");
+    expect(mtd).not.toContain("Excludes payroll");
+  });
+
+  it("T-330: behind the QuickBooks read: the line sits in the receivables column, not the P&L column", () => {
+    draw(fin({ as_of: "2026-11-10T20:00:00Z", last_sync_at: "2026-11-11T19:55:00Z" }));
+    expect(screen.getByTestId("finance-aging").textContent).toContain("QuickBooks was last read Nov 11, 2:55 PM ET. These figures were last updated Nov 10, 3:00 PM ET. Newer changes are not shown yet.");
+    expect(screen.getByTestId("finance-mtd").textContent).not.toContain("QuickBooks was last read");
+    cleanup();
+    draw();
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
+  });
+
   it("a negative net income uses the danger token", () => {
     draw(fin({ pnl_net: -50, pnl_income: 100, pnl_expenses: 150 }));
     expect(screen.getByTestId("finance-net").className).toContain("text-danger");

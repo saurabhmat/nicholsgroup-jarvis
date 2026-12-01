@@ -122,7 +122,7 @@ function ReceivablesBody({ data }: { data: ReceivablesData }) {
 }
 
 export function ReceivablesView({ laneId, laneName, data }: { laneId: string; laneName: string; data: Receivables }) {
-  const status = data.state === "unavailable" || data.state === "no_access" ? { state: data.state } : { state: data.state, lastSyncAt: data.lastSyncAt, connectionStatus: data.connectionStatus };
+  const status = data.state === "unavailable" || data.state === "no_access" ? { state: data.state } : { state: data.state, lastSyncAt: data.lastSyncAt, asOf: data.asOf, connectionStatus: data.connectionStatus };
   return (
     <ReportFrame laneId={laneId} laneName={laneName} accent="receivables" active="receivables" title="Aged receivables by customer" status={status}>
       {data.state === "ok" ? (

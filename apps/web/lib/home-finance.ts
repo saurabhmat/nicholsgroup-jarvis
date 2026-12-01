@@ -107,6 +107,40 @@ const MONTH = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric",
 /** "November 2026" for a YYYY-MM-DD date string (no time zone shift: it is a calendar date). */
 export const formatMonth = (ymd: string): string => MONTH.format(new Date(`${ymd}T00:00:00Z`));
 
+// ---------------------------------------------------------------------------------------------------------- honest wording (T-330, T-335, T-337)
+
+/**
+ * How far the processed figures may trail the last QuickBooks read before the page says so (T-330). The sync interval of a company
+ * (lane_config finance.qbo_sync.interval_hours, default 4) is not among the fields the page reads, so this is one fixed 6 hours:
+ * the default interval plus a margin. Only two times the view already carries are compared; nothing is computed from a figure.
+ */
+export const BEHIND_AFTER_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * The line shown on every figure that comes from processed data, when the last successful QuickBooks read is newer than the last
+ * successful processing by more than BEHIND_AFTER_MS; otherwise null (also when either time is missing or not a time).
+ */
+export function behindLine(lastSyncAt: string | null | undefined, processedAt: string | null | undefined): string | null {
+  const sync = lastSyncAt ? Date.parse(lastSyncAt) : Number.NaN;
+  const done = processedAt ? Date.parse(processedAt) : Number.NaN;
+  if (Number.isNaN(sync) || Number.isNaN(done) || sync - done <= BEHIND_AFTER_MS) return null;
+  return `QuickBooks was last read ${formatAsOf(lastSyncAt as string)}. These figures were last updated ${formatAsOf(processedAt as string)}. Newer changes are not shown yet.`;
+}
+
+/** The line for a view that carries both times (`asOf` is the last processing time while the state is ok). */
+export function viewBehindLine(view: HomeFinanceView): string | null {
+  return view.state === "ok" ? behindLine(view.lastSyncAt, view.asOf) : null;
+}
+
+/** The profit-and-loss figure is net income only while no payroll row was removed from the report (D-25, D-89 a). */
+export const NET_INCOME_LABEL = "Net income";
+export const BEFORE_PAYROLL_LABEL = "Income less expenses, before payroll";
+export const PAYROLL_NOT_INCLUDED = "Payroll accounts are not included.";
+export const pnlLabel = (partial: boolean): string => (partial ? BEFORE_PAYROLL_LABEL : NET_INCOME_LABEL);
+
+/** Under "Cash by account" and in the Cash tab (T-337, D-90 a): plain text, no number. */
+export const BANK_FEED_NOTE = "QuickBooks book balance. QuickBooks' own total bank balance counts bank-feed balances and can differ.";
+
 // ---------------------------------------------------------------------------------------------------------- cards
 
 export const CONNECT_TEXT = "Connect QuickBooks in Settings";
@@ -186,6 +220,7 @@ export function financeCards(view: HomeFinanceView): FinanceCard[] {
     return at ? `As of ${formatAsOf(at)}` : null;
   };
 
+  const behind = viewBehindLine(view);
   const c = view.cash;
   const cash =
     c.reason === null && c.total !== null
@@ -193,7 +228,7 @@ export function financeCards(view: HomeFinanceView): FinanceCard[] {
           bookBalance: true,
           value: formatMoney(c.total),
           asOf: asOfFor(c.asOf),
-          flags: c.unmapped > 0 ? [`Excludes ${String(c.unmapped)} unmapped ${c.unmapped === 1 ? "account" : "accounts"}`] : [],
+          flags: [...(c.unmapped > 0 ? [`Excludes ${String(c.unmapped)} unmapped ${c.unmapped === 1 ? "account" : "accounts"}`] : []), ...(behind ? [behind] : [])],
         })
       : base("cash", "Cash", { bookBalance: true, statusText: reasonText(CASH_REASONS, c.reason ?? "") });
 
@@ -204,7 +239,7 @@ export function financeCards(view: HomeFinanceView): FinanceCard[] {
           value: formatMoney(a.over30),
           asOf: asOfFor(view.asOf),
           qualifier: "more than 30 days past due",
-          flags: a.unmapped > 0 ? [`Excludes ${String(a.unmapped)} ${a.unmapped === 1 ? "invoice" : "invoices"} with no company`] : [],
+          flags: [...(a.unmapped > 0 ? [`Excludes ${String(a.unmapped)} ${a.unmapped === 1 ? "invoice" : "invoices"} with no company`] : []), ...(behind ? [behind] : [])],
         })
       : base("ar30", "AR > 30 days", { statusText: reasonText(AR_REASONS, a.reason ?? "") });
 
@@ -212,10 +247,10 @@ export function financeCards(view: HomeFinanceView): FinanceCard[] {
   const pnl =
     p.reason === null && p.net !== null && p.income !== null && p.expenses !== null
       ? base("pnl", "P&L month to date", {
-          qualifier: `Net, ${p.start ? formatMonth(p.start) : "this month"}`,
+          qualifier: `${p.partial ? BEFORE_PAYROLL_LABEL : "Net"}, ${p.start ? formatMonth(p.start) : "this month"}`,
           value: formatMoney(p.net),
           asOf: asOfFor(p.asOf),
-          flags: p.partial ? ["Excludes payroll accounts"] : [],
+          flags: p.partial ? [PAYROLL_NOT_INCLUDED] : [],
         })
       : base("pnl", "P&L month to date", { statusText: reasonText(PNL_REASONS, p.reason ?? "") });
 

@@ -4,7 +4,7 @@
 // prior month is shown (there is no prior-month data). The row shows only connected sources (T-235). With QuickBooks not connected
 // (T-240) there are no QuickBooks tiles and, for a role that can connect, one slim strip line (`quickbooksStrip`) instead of the old
 // full-size "Connect QuickBooks" tile. A role without the finance view gets no finance tile and no strip at all.
-import { connectionNote, financeCards, formatMoney, type FinanceCardKey, type HomeFinanceView } from "./home-finance";
+import { behindLine, connectionNote, financeCards, formatMoney, pnlLabel, type FinanceCardKey, type HomeFinanceView } from "./home-finance";
 import type { HomeFinanceDetail } from "./home-finance-detail";
 import { homeKpis, type HomeView } from "./home";
 
@@ -62,7 +62,8 @@ export function kpiTiles(finance: HomeFinanceView, detail: HomeFinanceDetail, fe
     qb = KEYS.map((k): KpiTile => {
       if (k === "bills14") {
         if (detail.state === "ok" && detail.bills.total !== null) {
-          return { ...base(k), value: formatMoney(detail.bills.total), flags: [...(detail.unmappedBills > 0 ? [`Excludes ${plural(detail.unmappedBills, "bill", "bills")} with no company`] : []), ...staleFlag], note: `${plural(detail.bills.count, "bill", "bills")} \u00b7 ${SOURCE}` };
+          const behind = behindLine(finance.lastSyncAt, detail.asOf ?? finance.asOf);
+          return { ...base(k), value: formatMoney(detail.bills.total), flags: [...(detail.unmappedBills > 0 ? [`Excludes ${plural(detail.unmappedBills, "bill", "bills")} with no company`] : []), ...(behind ? [behind] : []), ...staleFlag], note: `${plural(detail.bills.count, "bill", "bills")} \u00b7 ${SOURCE}` };
         }
         return { ...base(k), note: detail.state === "unavailable" ? "Could not load. Reload in a minute." : "Not available yet" };
       }
@@ -78,6 +79,7 @@ export function kpiTiles(finance: HomeFinanceView, detail: HomeFinanceDetail, fe
         if ((finance.ar.over30 ?? 0) > 0) out.tone = "danger";
       } else {
         out.note = SOURCE;
+        out.label = `${pnlLabel(finance.pnl.partial)} \u00b7 MTD`;
         if ((finance.pnl.net ?? 0) > 0) out.tone = "success";
       }
       return out;

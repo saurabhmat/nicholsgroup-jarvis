@@ -4,7 +4,7 @@
 // not connected or the role has no finance view; an unavailable read is one muted line. Every bar has its figure as text.
 import Link from "next/link";
 import { laneHref } from "@nichols/ui";
-import { connectionNote, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, type HomeFinanceView } from "@/lib/home-finance";
+import { PAYROLL_NOT_INCLUDED, connectionNote, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, pnlLabel, viewBehindLine, type HomeFinanceView } from "@/lib/home-finance";
 import { AGING_LABEL, barWidths, type HomeFinanceDetail } from "@/lib/home-finance-detail";
 
 const AGING_BAR = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-danger", "bg-chart-4"] as const;
@@ -62,6 +62,7 @@ export function HomeFinanceSection({ laneId, finance, detail }: { laneId: string
   const month = p.start ? formatMonth(p.start).split(" ")[0] : null;
   const det = detail.state === "ok" ? detail : null;
   const agingWidths = det ? barWidths(det.aging.map((a) => a.total)) : [];
+  const behind = viewBehindLine(finance);
   const unmapped = det && det.unmappedInvoices > 0 ? `Excludes ${plural(det.unmappedInvoices, "invoice", "invoices")} with no company` : null;
   return (
     <Shell laneId={laneId} {...(asOf ? { note: `QuickBooks, book figures as of ${formatAsOf(asOf)}` } : {})}>
@@ -80,10 +81,10 @@ export function HomeFinanceSection({ laneId, finance, detail }: { laneId: string
                 <Bar pct={widths[1] ?? 0} className="bg-chart-3" />
               </div>
               <div className="flex items-baseline justify-between gap-2 border-t border-border pt-3 text-body">
-                <span className="font-medium">Net income</span>
+                <span className="font-medium">{pnlLabel(p.partial)}</span>
                 <span data-testid="finance-net" className={`font-semibold tabular-nums ${(p.net as number) > 0 ? "text-success" : (p.net as number) < 0 ? "text-danger" : "text-foreground"}`}>{formatMoney(p.net as number)}</span>
               </div>
-              {p.partial ? <p className="text-small text-muted-foreground">Excludes payroll accounts</p> : null}
+              {p.partial ? <p className="text-small text-muted-foreground">{PAYROLL_NOT_INCLUDED}</p> : null}
             </>
           ) : (
             <p className="text-small text-muted-foreground">{pnlCard?.statusText ?? "Not available yet"}</p>
@@ -105,6 +106,7 @@ export function HomeFinanceSection({ laneId, finance, detail }: { laneId: string
             <p className="text-small text-muted-foreground">{detail.state === "unavailable" ? "Could not load. Reload in a minute." : "Not available yet"}</p>
           )}
           {unmapped ? <p className="text-small text-muted-foreground">{unmapped}</p> : null}
+          {behind ? <p data-testid="finance-behind" className="text-small text-muted-foreground">{behind}</p> : null}
         </div>
         <div data-testid="finance-oldest" className="flex min-w-0 flex-col gap-3">
           <h3 className={COL_TITLE}>Oldest unpaid invoices</h3>
