@@ -71,9 +71,9 @@ function basisState(read: () => FinancePnl, asked: FinanceBasis | null): { curre
   } catch {
     pnl = { state: "unavailable" };
   }
-  const ok = pnl.state === "ok";
-  const defaultBasis = ok ? pnl.defaultBasis : null;
-  const current = (ok ? pnl.basis : null) ?? asked;
+  const ok = pnl.state === "ok" ? pnl : null;
+  const defaultBasis = ok?.defaultBasis ?? null;
+  const current = ok?.basis ?? asked;
   return { current, defaultBasis, keep: current !== null && current !== defaultBasis ? current : null };
 }
 

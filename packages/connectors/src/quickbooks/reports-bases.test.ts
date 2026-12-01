@@ -7,6 +7,7 @@ import { useMockServer } from "../testing/msw/index";
 import { createFakeIntuit, type FakeIntuit } from "../testing/msw/quickbooks/handlers";
 import { REPORT_PAYROLL_ACCOUNT_IDS, syntheticCashProfitAndLoss, syntheticData, syntheticParentHeaderProfitAndLoss, syntheticReportAccounts, type FakeObject } from "../testing/msw/quickbooks/fixtures";
 import { createQboHarness, type QboHarness } from "../testing/quickbooks-harness";
+import { assertContentAllowed, assertNoForbiddenFields } from "../raw/guard";
 import { projectTombstone, type ExclusionReason } from "./entities";
 import type { QboConnection } from "./guard";
 import { lastMonthWindow, planLastMonth, planReports, projectReport, reportPolicy, type ReportRequest, type ReportSettings } from "./reports";
@@ -321,6 +322,12 @@ describe("the exclusion marker on a tombstone (T-336 a, connector half)", () => 
       expect(t.payload).toEqual({ Id: "42", Excluded: reason });
       expect(JSON.stringify(t)).not.toMatch(/31337|SECRET|Alpha|CustomerRef|SyncToken/);
     }
+  });
+
+  it("the raw-record guards accept the marker: the key `Excluded` is not a forbidden or body field", () => {
+    const records = (["payroll", "employee", "entity"] as const).map((reason) => ({ provider: "quickbooks", payload: projectTombstone("Invoice", raw, reason)!.payload }));
+    expect(() => assertNoForbiddenFields(records)).not.toThrow();
+    expect(() => assertContentAllowed(records, { storeContentBodies: false })).not.toThrow();
   });
 
   it("a word outside the three is never stored (defence in depth for a cast value), and an object without a usable Id gives no tombstone", () => {

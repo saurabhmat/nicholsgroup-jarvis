@@ -73,7 +73,7 @@ describe("toFinancePnl: the basis comes from the report header, not from what wa
     expect(toFinancePnl([{ ...okPnl, basis: "weekly", default_basis: 3, pnl_basis_requested: null }], "mtd")).toMatchObject({ basis: null, defaultBasis: null, basisRequested: null });
   });
   it("the older SQL (no such columns) still maps: everything null", () => {
-    const { basis: _b, default_basis: _d, pnl_basis_requested: _r, ...old } = okPnl;
+    const old = Object.fromEntries(Object.entries(okPnl).filter(([k]) => !["basis", "default_basis", "pnl_basis_requested"].includes(k)));
     expect(toFinancePnl([old], "mtd")).toMatchObject({ state: "ok", method: "cash", basis: null, defaultBasis: null, basisRequested: null });
   });
   it("basisLine: the stated basis; or, when the header states none, which one was asked for", () => {
