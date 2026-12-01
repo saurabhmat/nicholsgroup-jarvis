@@ -829,19 +829,22 @@ isOneToOne: false
               "accounts": Json,"as_of": string,"business_date": string,"columns": Json,"connection_status": string,"history_enabled": boolean,"last_sync_at": string,"reason": string,"state": string,"totals": Json,"weeks": number
             }[]
                            },
+"finance_default_basis":
+{ Args: { "p_lane": string }; Returns: string
+                           },
 "finance_overview":
 { Args: { "p_lane": string }; Returns: {
-              "ar_invoices": number,"ar_total": number,"as_of": string,"connection_status": string,"last_normalized_at": string,"last_sync_at": string,"reports": Json,"state": string,"unmapped_bills_open": number
+              "ar_account_as_of": string,"ar_account_balance": number,"ar_account_difference": number,"ar_account_reason": string,"ar_invoices": number,"ar_total": number,"as_of": string,"connection_status": string,"last_normalized_at": string,"last_sync_at": string,"reports": Json,"state": string,"unmapped_bills_open": number
             }[]
                            },
 "finance_pnl":
-{ Args: { "p_lane": string,"p_period": string }; Returns: {
-              "as_of": string,"connection_status": string,"last_sync_at": string,"period": string,"pnl_as_of": string,"pnl_end": string,"pnl_expenses": number,"pnl_income": number,"pnl_method": string,"pnl_net": number,"pnl_partial": boolean,"pnl_reason": string,"pnl_start": string,"state": string,"window_end": string,"window_start": string
+{ Args: { "p_basis"?: string,"p_lane": string,"p_period": string }; Returns: {
+              "as_of": string,"basis": string,"connection_status": string,"default_basis": string,"last_sync_at": string,"period": string,"pnl_as_of": string,"pnl_basis_requested": string,"pnl_cogs": number,"pnl_end": string,"pnl_expenses": number,"pnl_expenses_only": number,"pnl_income": number,"pnl_income_only": number,"pnl_method": string,"pnl_net": number,"pnl_other_expenses": number,"pnl_other_income": number,"pnl_partial": boolean,"pnl_reason": string,"pnl_start": string,"state": string,"window_end": string,"window_start": string
             }[]
                            },
 "finance_pnl_window":
-{ Args: { "p_connections": (string)[],"p_end_from": string,"p_end_to": string,"p_lane": string,"p_mapping_mode": string,"p_start": string }; Returns: {
-              "pnl_as_of": string,"pnl_end": string,"pnl_expenses": number,"pnl_income": number,"pnl_method": string,"pnl_net": number,"pnl_partial": boolean,"pnl_reason": string,"pnl_start": string
+{ Args: { "p_connections": (string)[],"p_end_from": string,"p_end_to": string,"p_lane": string,"p_mapping_mode": string,"p_method": string,"p_start": string }; Returns: {
+              "pnl_as_of": string,"pnl_basis_requested": string,"pnl_cogs": number,"pnl_end": string,"pnl_expenses": number,"pnl_expenses_only": number,"pnl_income": number,"pnl_income_only": number,"pnl_method": string,"pnl_net": number,"pnl_other_expenses": number,"pnl_other_income": number,"pnl_partial": boolean,"pnl_reason": string,"pnl_start": string
             }[]
                            },
 "finance_receivables":
@@ -870,12 +873,12 @@ isOneToOne: false
                            },
 "home_finance":
 { Args: { "p_lane": string }; Returns: {
-              "ar_invoices": number,"ar_over_30": number,"ar_reason": string,"ar_unmapped": number,"as_of": string,"business_date": string,"cash_accounts": Json,"cash_as_of": string,"cash_reason": string,"cash_total": number,"cash_unmapped": number,"connection_status": string,"last_sync_at": string,"pnl_as_of": string,"pnl_end": string,"pnl_expenses": number,"pnl_income": number,"pnl_method": string,"pnl_net": number,"pnl_partial": boolean,"pnl_reason": string,"pnl_start": string,"state": string
+              "ar_invoices": number,"ar_over_30": number,"ar_reason": string,"ar_unmapped": number,"as_of": string,"business_date": string,"cash_accounts": Json,"cash_as_of": string,"cash_left_out": number,"cash_left_out_names": Json,"cash_reason": string,"cash_total": number,"cash_unmapped": number,"cash_unmapped_names": Json,"connection_status": string,"last_sync_at": string,"pnl_as_of": string,"pnl_end": string,"pnl_expenses": number,"pnl_income": number,"pnl_method": string,"pnl_net": number,"pnl_partial": boolean,"pnl_reason": string,"pnl_start": string,"state": string
             }[]
                            },
 "home_finance_context":
 { Args: { "p_lane": string }; Returns: {
-              "allowed": boolean,"bank_accounts": Json,"connected": boolean,"connection_status": string,"last_normalized_at": string,"last_sync_at": string,"mapping_mode": string,"own_entity": string,"qbo_connections": (string)[]
+              "allowed": boolean,"bank_accounts": Json,"bank_accounts_left_out": Json,"connected": boolean,"connection_status": string,"last_normalized_at": string,"last_sync_at": string,"mapping_mode": string,"own_entity": string,"qbo_connections": (string)[]
             }[]
                            },
 "home_finance_detail":
