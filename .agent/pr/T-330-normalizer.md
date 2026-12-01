@@ -51,7 +51,7 @@ The part replaces a function the live app calls from a job (`rpc("fin_qbo_normal
 ## Risks and what needs a human
 - D-100 (open): when the receivables comparison line may show its figures. The function cannot tell an old left-out record from a real deletion, so `exclusion_marks` is not written and the line stays "not available yet". Recommended: an owner-set time in `lane_config` after the full QuickBooks reload (H-101).
 - Speed in production is not verified (one-core local machine; the real payloads and their skew were never seen). The plan no longer depends on the statistics of `fin.*`, which is the cause found.
-- The precheck compares the production function with the repository version by md5. Whether production holds exactly that version was never seen by the agent: if it does not, the precheck row is false and the part refuses with nothing changed: send the rows.
+- The precheck compares the production function with the repository version by md5. Dec 1, 2026: Saurabh's precheck in production shows this row true (production holds exactly that version); the only false rows were the three that say part 43 has not been run yet.
 - T-332 (one true as-of time per figure) is not in this PR.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
