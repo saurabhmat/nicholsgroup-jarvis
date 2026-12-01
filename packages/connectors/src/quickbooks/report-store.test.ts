@@ -56,4 +56,30 @@ describe("createReportCacheStore", () => {
     expect(await kindOf(thrown.put("PKG", conn, entry))).toBe("transient");
     expect(await kindOf(createReportCacheStore(async () => { throw new Error("no lane"); }).put("PKG", conn, entry))).toBe("connection_unavailable");
   });
+
+  it("T-334 has: calls core.fin_report_cache_has with the lane, the connection, the report and the params, and returns its answer", async () => {
+    for (const answer of [true, false]) {
+      const calls: { fn: string; args: Record<string, unknown> }[] = [];
+      const c = { schema: () => ({ rpc: (fn: string, args: Record<string, unknown>) => { calls.push({ fn, args }); return { abortSignal: async () => ({ data: answer, error: null }) }; } }) };
+      const clientFor = vi.fn(async () => c as never);
+      expect(await createReportCacheStore(clientFor).has!("PKG", conn, "pnl", { method: "cash" })).toBe(answer);
+      expect(clientFor).toHaveBeenCalledWith("PKG");
+      expect(calls).toEqual([{ fn: "fin_report_cache_has", args: { p_lane: "PKG", p_connection_id: conn.id, p_report: "pnl", p_params: { method: "cash" } } }]);
+    }
+  });
+
+  it("T-334 has: another lane's connection is refused before any call; an RPC error, a throw or a non-boolean is a fixed error with no database text", async () => {
+    const { calls, clientFor } = client({});
+    expect(await kindOf(createReportCacheStore(clientFor).has!("APK", conn, "pnl", {}))).toBe("lane_mismatch");
+    expect(calls).toEqual([]);
+    const leak = "function core.fin_report_cache_has does not exist SECRET";
+    for (const run of [
+      client({ error: { code: "42883", message: leak } }),
+      client(() => { throw new Error(leak); }),
+    ]) {
+      const err = (await createReportCacheStore(run.clientFor).has!("PKG", conn, "pnl", {}).catch((e: unknown) => e)) as { info?: { kind?: string }; message: string };
+      expect(err.info?.kind).toBe("transient");
+      expect(err.message).not.toContain("SECRET");
+    }
+  });
 });

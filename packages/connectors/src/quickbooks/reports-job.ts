@@ -222,7 +222,9 @@ export function createQboReportsJob(deps: QboReportsJobDeps) {
               try {
                 cached = await has(laneId, conn, request.kind, request.params);
               } catch {
+                // Any failure (a refusal, a timeout, "function not found") reads as "not cached": one more request, the write is idempotent. Fixed code, report name and basis word only.
                 cached = false;
+                child.warn("qbo.reports.has_failed", { report: request.kind, basis: method });
               }
             }
             if (cached) lastMonthCached.add(method);

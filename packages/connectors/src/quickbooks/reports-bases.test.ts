@@ -189,6 +189,38 @@ describe("the nightly job: request counts, `has`, both bases stored apart", () =
     expect(planReports({ ...settings, kinds: [...settings.kinds] }, false, at("2026-11-20T15:00:00Z"), new Set(["accrual", "cash"])).filter((r) => r.params.end_date === "2026-10-31")).toHaveLength(0);
   });
 
+  it("T-334: `has` true: last month is not fetched after the refresh days; `has` false: fetched; `has` failing: fetched and ONE fixed log line per basis, no error text", async () => {
+    const a = await setup();
+    a.h.clock.t = at("2026-11-05T15:00:00Z");
+    await a.h.reportsJob.run(LANE, a.conn.id);
+    a.h.clock.t = at("2026-11-20T15:00:00Z");
+    a.intuit.state.reportRequests.length = 0;
+    await a.h.reportsJob.run(LANE, a.conn.id);
+    expect(a.intuit.state.reportRequests.some((r) => r.query.end_date === "2026-10-31")).toBe(false);
+    const b = await setup();
+    b.h.clock.t = at("2026-11-20T15:00:00Z");
+    await b.h.reportsJob.run(LANE, b.conn.id);
+    expect(b.intuit.state.reportRequests.filter((r) => r.query.end_date === "2026-10-31")).toHaveLength(2);
+    const c = await setup();
+    c.h.clock.t = at("2026-11-20T15:00:00Z");
+    c.h.reportState.failHas = true;
+    await c.h.reportsJob.run(LANE, c.conn.id);
+    expect(c.intuit.state.reportRequests.filter((r) => r.query.end_date === "2026-10-31")).toHaveLength(2);
+    const lines = c.h.logs.filter((l) => l.event === "qbo.reports.has_failed");
+    expect(lines.map((l) => l.fields)).toEqual([{ report: "pnl", basis: "accrual" }, { report: "pnl", basis: "cash" }].map((f) => expect.objectContaining(f)));
+    expect(JSON.stringify(lines)).not.toContain("unavailable");
+  });
+
+  it("T-334: `has` and the writer share one key: the params asked about are exactly the params written for the same basis and window", async () => {
+    const { h, conn } = await setup();
+    h.clock.t = at("2026-11-05T15:00:00Z");
+    await h.reportsJob.run(LANE, conn.id);
+    const written = h.reportState.stored.filter((e) => e.report === "pnl" && e.params.end_date === "2026-10-31").map((e) => JSON.stringify(Object.entries(e.params).sort()));
+    const asked = planLastMonth({ ...h.reportState.settings, kinds: ["pnl"] }, false, h.clock.t).map((m) => JSON.stringify(Object.entries(m.request.params).sort()));
+    expect(written.sort()).toEqual(asked.sort());
+    expect(asked).toHaveLength(2);
+  });
+
   it("with the cash basis as the configured default the cash report of each window is requested first", async () => {
     const { intuit, h, conn } = await setup();
     h.clock.t = at("2026-11-20T15:00:00Z");

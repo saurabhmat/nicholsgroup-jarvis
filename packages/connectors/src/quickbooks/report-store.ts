@@ -44,5 +44,23 @@ export function createReportCacheStore(clientFor: JobClientFor): ReportCacheStor
       if (code === "42501") throw new ConnectorError({ kind: "connection_unavailable", message: "The connection is not usable for report storage" });
       throw new ConnectorError({ kind: "transient", message: "Report store unavailable" });
     },
+    /** T-334: is a report with exactly these params cached? The params are the ones the job writes with (one builder, planReports). Any failure throws a fixed error; the job reads that as "not cached". */
+    async has(laneId: LaneId, conn, report, params) {
+      assertLaneBound(laneId, conn);
+      assertQuickbooksConnection(conn);
+      let client: Awaited<ReturnType<JobClientFor>>;
+      try {
+        client = await clientFor(laneId);
+      } catch {
+        throw new ConnectorError({ kind: "connection_unavailable", message: "Lane is not available for report storage" });
+      }
+      try {
+        const { data, error } = await client.schema("core").rpc("fin_report_cache_has", { p_lane: laneId, p_connection_id: conn.id, p_report: report, p_params: params }).abortSignal(AbortSignal.timeout(REPORT_STORE_TIMEOUT_MS));
+        if (!error && typeof data === "boolean") return data;
+      } catch {
+        // fall through to the fixed error
+      }
+      throw new ConnectorError({ kind: "transient", message: "Report store unavailable" });
+    },
   };
 }
