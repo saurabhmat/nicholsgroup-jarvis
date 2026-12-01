@@ -8,7 +8,7 @@
 -- Clock: window logic uses FIXED dates (2020 and 2021); the today-based parts use distinct as_of values and expectations computed independently of the
 -- functions, so the file passes on any day.
 begin;
-select plan(164);
+select plan(178);
 \ir helpers/lane_rls.psql
 
 update core.lanes set enabled = true where code in ('APK');
@@ -72,8 +72,8 @@ insert into core.connections (id, lane_id, provider, external_account_id, status
   ('00000000-0000-4000-8000-000000004401', 'PKG', 'quickbooks', '8800000000441', 'active', now() - interval '2 hours'),
   ('00000000-0000-4000-8000-000000004403', 'APK', 'quickbooks', '8800000000443', 'active', now() - interval '1 hour');
 insert into fin.normalize_runs (lane_id, connection_id, class_tracking, class_fallback, counts, started_at, finished_at) values
-  ('PKG', '00000000-0000-4000-8000-000000004401', false, false, '{"dead_invoices_sensitive": 0}', now() - interval '3 hours', now() - interval '2 hours 59 minutes'),
-  ('APK', '00000000-0000-4000-8000-000000004403', false, false, '{"dead_invoices_sensitive": 0}', now() - interval '3 hours', now() - interval '2 hours 59 minutes');
+  ('PKG', '00000000-0000-4000-8000-000000004401', false, false, '{"dead_invoices_sensitive": 0, "exclusion_marks": true}', now() - interval '3 hours', now() - interval '2 hours 59 minutes'),
+  ('APK', '00000000-0000-4000-8000-000000004403', false, false, '{"dead_invoices_sensitive": 0, "exclusion_marks": true}', now() - interval '3 hours', now() - interval '2 hours 59 minutes');
 
 -- PKG config WITHOUT any of the new keys: two mapped bank accounts, the lane's own entity PKG, no class split.
 insert into core.lane_config (lane_id, version, config)
@@ -378,14 +378,28 @@ select pg_temp.put('PKG', '00000000-0000-4000-8000-000000004401', date '2021-04-
     pg_temp.r('Data', 2, 'Income', 'Sub C', '905', '10.00'),
     pg_temp.r('Summary', 1, null, 'Total Zero Parent', null, '10.00'),
     pg_temp.r('Summary', 0, 'Income', 'Total Income', null, '50.00'))), timestamptz '2021-04-15 02:00+00');
--- F5: the header's account id is also on a Data row (ruling of Dec 1, 2026): the header figure is not added, the Data rows count (100 + 40), the report is NOT refused.
+-- F5 (ruling of Dec 1, 2026, tightened by the review): the header repeats a Data row (same account id) and QuickBooks' Summary (140) equals the Data rows alone: the header is ignored, the report is shown (140.00).
 select pg_temp.put('PKG', '00000000-0000-4000-8000-000000004401', date '2021-05-01', date '2021-05-14', 'accrual',
   pg_temp.rep(jsonb_build_array(
     pg_temp.r('Header', 0, 'Income', 'Income', null, ''),
     pg_temp.r('Header', 1, null, 'Parent', '901', '100.00'),
     pg_temp.r('Data', 2, 'Income', 'Parent (own)', '901', '100.00'), pg_temp.r('Data', 2, 'Income', 'Sub A', '902', '40.00'),
+    pg_temp.r('Summary', 1, null, 'Total Parent', null, '140.00'),
+    pg_temp.r('Summary', 0, 'Income', 'Total Income', null, '140.00'))), timestamptz '2021-05-15 02:00+00');
+-- F5b: the same rows, but QuickBooks' Summary (240) counts the header on top of the Data rows: the header is not a repeat, the reader cannot tell: refused.
+select pg_temp.put('PKG', '00000000-0000-4000-8000-000000004401', date '2021-05-20', date '2021-05-25', 'accrual',
+  pg_temp.rep(jsonb_build_array(
+    pg_temp.r('Header', 0, 'Income', 'Income', null, ''),
+    pg_temp.r('Header', 1, null, 'Parent', '901', '100.00'),
+    pg_temp.r('Data', 2, 'Income', 'Parent (own)', '901', '100.00'), pg_temp.r('Data', 2, 'Income', 'Sub A', '902', '40.00'),
     pg_temp.r('Summary', 1, null, 'Total Parent', null, '240.00'),
-    pg_temp.r('Summary', 0, 'Income', 'Total Income', null, '240.00'))), timestamptz '2021-05-15 02:00+00');
+    pg_temp.r('Summary', 0, 'Income', 'Total Income', null, '240.00'))), timestamptz '2021-05-25 02:00+00');
+-- F5c: the same repeat, but the closing Summary is withheld: refused.
+select pg_temp.put('PKG', '00000000-0000-4000-8000-000000004401', date '2021-05-26', date '2021-05-28', 'accrual',
+  pg_temp.rep(jsonb_build_array(
+    pg_temp.r('Header', 0, 'Income', 'Income', null, ''),
+    pg_temp.r('Header', 1, null, 'Parent', '901', '100.00'),
+    pg_temp.r('Data', 2, 'Income', 'Parent (own)', '901', '100.00'), pg_temp.r('Data', 2, 'Income', 'Sub A', '902', '40.00')), 'Accrual', 'true'), timestamptz '2021-05-28 02:00+00');
 -- F6: the closing Summary is withheld (a payroll row was removed below it): refused, whatever the figures.
 select pg_temp.put('PKG', '00000000-0000-4000-8000-000000004401', date '2021-06-01', date '2021-06-14', 'accrual',
   pg_temp.rep(jsonb_build_array(
@@ -432,14 +446,14 @@ select pg_temp.put('PKG', '00000000-0000-4000-8000-000000004401', date '2021-10-
     pg_temp.r('Header', 1, null, 'Parent', '901', '100.00'), pg_temp.r('Data', 2, 'Income', 'Sub A', '902', '40.00'), pg_temp.r('Summary', 1, null, 'Total Parent', null, '140.00'),
     pg_temp.r('Header', 1, null, 'Parent B', '903', '10.00'), pg_temp.r('Data', 2, 'Income', 'Sub B', '904', '1.00'), pg_temp.r('Summary', 1, null, 'Total Parent B', null, '99.00'),
     pg_temp.r('Summary', 0, 'Income', 'Total Income', null, '250.00'))), timestamptz '2021-10-15 02:00+00');
--- F11: an enclosing parent (30) whose inner header (id 913, 20) is also a Data row: the inner header is ignored, and the outer Summary (30 + 20) still ties.
+-- F11: reading: the inner header (id 913, 20) repeats the Data row 'P2 own' (20); Total P2 = the Data rows alone (20); the outer parent (30) has Total P1 = 30 + 20 = 50.
 select pg_temp.put('PKG', '00000000-0000-4000-8000-000000004401', date '2022-01-01', date '2022-01-14', 'accrual',
   pg_temp.rep(jsonb_build_array(
     pg_temp.r('Header', 0, 'Income', 'Income', null, ''),
     pg_temp.r('Header', 1, null, 'P1', '911', '30.00'),
     pg_temp.r('Header', 2, null, 'P2', '913', '20.00'),
     pg_temp.r('Data', 3, 'Income', 'P2 own', '913', '20.00'),
-    pg_temp.r('Summary', 2, null, 'Total P2', null, '40.00'),
+    pg_temp.r('Summary', 2, null, 'Total P2', null, '20.00'),
     pg_temp.r('Summary', 1, null, 'Total P1', null, '50.00'),
     pg_temp.r('Summary', 0, 'Income', 'Total Income', null, '50.00'))), timestamptz '2022-01-15 02:00+00');
 select pg_temp.claims('owner@example.test', 'aal2');
@@ -449,7 +463,9 @@ select is(pg_temp.sums(date '2021-01-01', date '2021-01-31', 'accrual'), '150.00
 select is(pg_temp.w(date '2021-02-01', date '2021-02-28', 'accrual'), 'parent_figure_unverified|-|-|-|-|-', 'B parent F2: a Summary that does not tie: parent_figure_unverified and no figure');
 select is(pg_temp.w(date '2021-03-01', date '2021-03-31', 'accrual'), 'parent_figure_unverified|-|-|-|-|-', 'B parent F3: a header figure equal to the whole section total: refused');
 select is(pg_temp.w(date '2021-04-01', date '2021-04-30', 'accrual'), 'ok|50.00|0.00|50.00|accrual|accrual', 'B parent F4: an empty or zero header figure changes nothing (Data rows only)');
-select is(pg_temp.w(date '2021-05-01', date '2021-05-31', 'accrual'), 'ok|140.00|0.00|140.00|accrual|accrual', 'B parent F5: the header id is also on a Data row: the header is not added, the Data rows count, the report is not refused');
+select is(pg_temp.w(date '2021-05-01', date '2021-05-31', 'accrual'), 'ok|140.00|0.00|140.00|accrual|accrual', 'B parent F5: the header repeats a Data row and the Summary confirms the Data rows alone: ignored, shown');
+select is(pg_temp.w(date '2021-05-20', date '2021-05-31', 'accrual'), 'parent_figure_unverified|-|-|-|-|-', 'B parent F5b: the Summary includes the header on top of the Data rows (240): refused, never 100 short');
+select is(pg_temp.w(date '2021-05-26', date '2021-05-31', 'accrual'), 'parent_figure_unverified|-|-|-|-|-', 'B parent F5c: the repeat with a withheld Summary: refused');
 select is(pg_temp.w(date '2022-01-01', date '2022-01-31', 'accrual'), 'ok|50.00|0.00|50.00|accrual|accrual', 'B parent F11: an ignored inner header does not break the enclosing parent check (30 + the Data row 20)');
 select is(pg_temp.w(date '2021-06-01', date '2021-06-30', 'accrual'), 'parent_figure_unverified|-|-|-|-|-', 'B parent F6: a withheld closing Summary: refused');
 select is(pg_temp.w(date '2021-07-01', date '2021-07-31', 'accrual'), 'ok|65.00|0.00|65.00|accrual|accrual', 'B parent F7: two levels of nesting, every Summary ties: 30 + 20 + 10 + 5 = 65.00, each figure once');
@@ -654,19 +670,45 @@ set local role authenticated;
 select is((select ar_account_reason || '/' || (ar_account_balance is null and ar_account_difference is null and ar_account_as_of is null)::text from core.finance_overview('PKG')), 'unreadable/true', 'C: a null balance: unreadable and no figure');
 reset role;
 update fin.accounts set current_balance = 50.10 where lane_id = 'PKG' and source_id = 'r-2';
+-- not_verified_yet (security review, HIGH): the normalizer does not write exclusion_marks yet. An invoice dropped for a payroll reason is filed as deleted, the
+-- count says 0, and without this reason the difference would be minus its balance. Fixture: a tombstoned Invoice (deleted) whose record is gone from fin.invoices.
+update fin.normalize_runs set counts = '{"dead_invoices_sensitive": 0}' where lane_id = 'PKG';
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is((select ar_account_reason || '/' || (ar_account_balance is null and ar_account_difference is null and ar_account_as_of is null)::text || '/' || ar_total from core.finance_overview('PKG')), 'not_verified_yet/true/500.25',
+          'C, the leak case: the run says 0 dropped invoices but has no exclusion_marks key: not_verified_yet, the three figures are null');
+select is((select core.finance_exclusion_marks_ready('PKG')), false, 'C: the helper says not ready');
+reset role;
+update fin.normalize_runs set counts = '{"dead_invoices_sensitive": 3}' where lane_id = 'PKG';
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is((select ar_account_reason from core.finance_overview('PKG')), 'not_verified_yet', 'C: a count without the key is not trusted either: not_verified_yet');
+reset role;
+-- two current connections, only one run has the key
+insert into core.connections (id, lane_id, provider, external_account_id, status, last_sync_at) values
+  ('00000000-0000-4000-8000-000000004405', 'PKG', 'quickbooks', '8800000000445', 'active', now() - interval '1 hour');
+insert into fin.normalize_runs (lane_id, connection_id, class_tracking, class_fallback, counts, started_at, finished_at)
+values ('PKG', '00000000-0000-4000-8000-000000004405', false, false, '{"dead_invoices_sensitive": 0, "exclusion_marks": true}', now() - interval '3 hours', now() - interval '2 hours 59 minutes');
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is((select ar_account_reason from core.finance_overview('PKG')), 'not_verified_yet', 'C: two current connections, only one run has the key: not_verified_yet');
+reset role;
+delete from fin.normalize_runs where connection_id = '00000000-0000-4000-8000-000000004405';
+delete from core.connections where id = '00000000-0000-4000-8000-000000004405';
+update fin.normalize_runs set counts = '{"dead_invoices_sensitive": 0, "exclusion_marks": true}' where lane_id = 'PKG';
 -- withheld: invoices were dropped for a payroll, employee or excluded-person reason
-update fin.normalize_runs set counts = '{"dead_invoices_sensitive": 2}' where lane_id = 'PKG';
+update fin.normalize_runs set counts = '{"dead_invoices_sensitive": 2, "exclusion_marks": true}' where lane_id = 'PKG';
 select pg_temp.claims('owner@example.test', 'aal2');
 set local role authenticated;
 select is((select ar_account_reason || '/' || (ar_account_balance is null and ar_account_difference is null and ar_account_as_of is null)::text || '/' || ar_total from core.finance_overview('PKG')), 'withheld/true/500.25', 'C: dropped invoices: withheld, the three figures are null, the invoices total is still shown');
 reset role;
 -- a run without the count is not readable either (fail closed)
-update fin.normalize_runs set counts = '{}' where lane_id = 'PKG';
+update fin.normalize_runs set counts = '{"exclusion_marks": true}' where lane_id = 'PKG';
 select pg_temp.claims('owner@example.test', 'aal2');
 set local role authenticated;
-select is((select ar_account_reason from core.finance_overview('PKG')), 'withheld', 'C: a run that did not count dropped invoices: withheld (fail closed)');
+select is((select ar_account_reason from core.finance_overview('PKG')), 'withheld', 'C: a run with the marker but without the dropped-invoice count: withheld (fail closed)');
 reset role;
-update fin.normalize_runs set counts = '{"dead_invoices_sensitive": 0}' where lane_id = 'PKG';
+update fin.normalize_runs set counts = '{"dead_invoices_sensitive": 0, "exclusion_marks": true}' where lane_id = 'PKG';
 -- not_one_company: mapping mode file_class (it beats withheld; here the counts are clean, the mode alone decides)
 insert into core.lane_config (lane_id, version, config)
 select lane_id, version + 1, config || '{"qbo": {"entity_mapping_mode": "file_class"}}'::jsonb from core.lane_config_current where lane_id = 'PKG';
@@ -675,7 +717,7 @@ set local role authenticated;
 select is((select ar_account_reason || '/' || (ar_account_balance is null and ar_account_difference is null and ar_account_as_of is null)::text from core.finance_overview('PKG')), 'not_one_company/true', 'C: mapping mode file_class: not_one_company, no figure');
 reset role;
 -- order of the reasons: withheld AND file_class: not_one_company wins
-update fin.normalize_runs set counts = '{"dead_invoices_sensitive": 1}' where lane_id = 'PKG';
+update fin.normalize_runs set counts = '{"dead_invoices_sensitive": 1, "exclusion_marks": true}' where lane_id = 'PKG';
 select pg_temp.claims('owner@example.test', 'aal2');
 set local role authenticated;
 select is((select ar_account_reason from core.finance_overview('PKG')), 'not_one_company', 'C: reason order: not_one_company before withheld');
@@ -683,12 +725,15 @@ reset role;
 -- several_connections: a second CURRENT connection; it wins over every other reason
 insert into core.connections (id, lane_id, provider, external_account_id, status, last_sync_at) values
   ('00000000-0000-4000-8000-000000004404', 'PKG', 'quickbooks', '8800000000444', 'active', now() - interval '1 hour');
+insert into fin.normalize_runs (lane_id, connection_id, class_tracking, class_fallback, counts, started_at, finished_at)
+values ('PKG', '00000000-0000-4000-8000-000000004404', false, false, '{"dead_invoices_sensitive": 0, "exclusion_marks": true}', now() - interval '3 hours', now() - interval '2 hours 59 minutes');
 select pg_temp.claims('owner@example.test', 'aal2');
 set local role authenticated;
 select is((select ar_account_reason || '/' || (ar_account_balance is null and ar_account_difference is null and ar_account_as_of is null)::text from core.finance_overview('PKG')), 'several_connections/true', 'C: two current connections: several_connections (before every other reason)');
 reset role;
+delete from fin.normalize_runs where connection_id = '00000000-0000-4000-8000-000000004404';
 delete from core.connections where id = '00000000-0000-4000-8000-000000004404';
-update fin.normalize_runs set counts = '{"dead_invoices_sensitive": 0}' where lane_id = 'PKG';
+update fin.normalize_runs set counts = '{"dead_invoices_sensitive": 0, "exclusion_marks": true}' where lane_id = 'PKG';
 insert into core.lane_config (lane_id, version, config)
 select lane_id, version + 1, config - 'qbo' from core.lane_config_current where lane_id = 'PKG';
 -- a disconnected connection is not counted as "several"
@@ -731,6 +776,31 @@ select is((select ar_account_balance from core.finance_overview('PKG')), 450.10:
 reset role;
 set local role anon;
 select is(pg_temp.refusal($$select * from core.finance_overview('PKG')$$), '42501', 'C, anon: finance_overview is refused');
+reset role;
+
+-- C: the helper behind not_verified_yet answers one boolean, only for a finance reader of that lane at AAL2
+update fin.normalize_runs set counts = '{"dead_invoices_sensitive": 0, "exclusion_marks": true}' where lane_id in ('PKG', 'APK');
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is(core.finance_exclusion_marks_ready('PKG'), true, 'C helper: ready when the latest run of every current connection has the key (positive control)');
+select is(core.finance_exclusion_marks_ready('APK'), false, 'C helper, cross-lane: a PKG finance reader asking for APK (which is ready) gets false');
+select throws_ok($$select core.finance_exclusion_marks_ready(null)$$, '22004', null, 'C helper: a lane is required');
+reset role;
+select pg_temp.claims('outsider@example.test', 'aal2');
+set local role authenticated;
+select is(core.finance_exclusion_marks_ready('APK'), true, 'C helper, positive control: the APK reader gets true for APK');
+select is(core.finance_exclusion_marks_ready('PKG'), false, 'C helper, cross-lane (reverse): the APK reader asking for PKG gets false');
+reset role;
+select pg_temp.claims('owner@example.test', 'aal1');
+set local role authenticated;
+select is(core.finance_exclusion_marks_ready('PKG'), false, 'C helper, AAL1: false');
+reset role;
+select pg_temp.claims('admin-technical@example.test', 'aal2');
+set local role authenticated;
+select is(core.finance_exclusion_marks_ready('PKG'), false, 'C helper, no finance view: false');
+reset role;
+set local role anon;
+select is(pg_temp.refusal($$select core.finance_exclusion_marks_ready('PKG')$$), '42501', 'C helper, anon: refused');
 reset role;
 
 select * from finish();

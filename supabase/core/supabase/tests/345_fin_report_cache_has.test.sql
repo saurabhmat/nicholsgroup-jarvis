@@ -3,7 +3,7 @@
 -- key order of params), false for another basis, period, report, connection, another lane's connection (cross-lane, both directions), a missing connection,
 -- the cached row of the other lane never answers, null arguments are refused, authenticated at AAL2 and anon cannot execute it. Synthetic rows, rolled back.
 begin;
-select plan(21);
+select plan(27);
 \ir helpers/lane_rls.psql
 
 update core.lanes set enabled = true where code = 'APK';
@@ -13,12 +13,12 @@ insert into core.connections (id, lane_id, provider, external_account_id, status
   ('00000000-0000-4000-8000-000000034502', 'PKG', 'quickbooks', 'realm-t345-b', 'active'),
   ('00000000-0000-4000-8000-000000034503', 'APK', 'quickbooks', 'realm-t345-c', 'active');
 
-select ok(has_function_privilege('service_role', 'core.fin_report_cache_has(text, uuid, text, jsonb)', 'execute')
-          and not has_function_privilege('authenticated', 'core.fin_report_cache_has(text, uuid, text, jsonb)', 'execute')
-          and not has_function_privilege('anon', 'core.fin_report_cache_has(text, uuid, text, jsonb)', 'execute')
-          and not has_function_privilege('public', 'core.fin_report_cache_has(text, uuid, text, jsonb)', 'execute'), 'grants: service_role only');
+select ok(has_function_privilege('service_role', 'core.fin_report_cache_has(text, uuid, text, jsonb, timestamptz)', 'execute')
+          and not has_function_privilege('authenticated', 'core.fin_report_cache_has(text, uuid, text, jsonb, timestamptz)', 'execute')
+          and not has_function_privilege('anon', 'core.fin_report_cache_has(text, uuid, text, jsonb, timestamptz)', 'execute')
+          and not has_function_privilege('public', 'core.fin_report_cache_has(text, uuid, text, jsonb, timestamptz)', 'execute'), 'grants: service_role only');
 select ok((select not prosecdef and proconfig = array['search_path=""'] and pg_get_userbyid(proowner) = 'postgres' and provolatile = 's' and prorettype = 'boolean'::regtype
-           from pg_proc where oid = 'core.fin_report_cache_has(text, uuid, text, jsonb)'::regprocedure), 'invoker, empty search_path, owner postgres, stable, returns boolean');
+           from pg_proc where oid = 'core.fin_report_cache_has(text, uuid, text, jsonb, timestamptz)'::regprocedure), 'invoker, empty search_path, owner postgres, stable, returns boolean');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'core' and p.proname = 'fin_report_cache_has'), 1, 'exactly one function of that name');
 
 -- Written by the writer (as the job does).
@@ -43,6 +43,12 @@ select throws_ok($$select core.fin_report_cache_has('PKG', '00000000-0000-4000-8
 -- a second copy of the key at another as_of still counts, a disconnected connection keeps answering for its own rows
 select core.fin_report_cache_put('PKG', '00000000-0000-4000-8000-000000034501', 'pnl',
   '{"start_date": "2026-11-01", "end_date": "2026-11-30", "method": "cash"}', '{"Header": {}, "Rows": {"Row": []}}', now() - interval '2 hours', now() - interval '2 hours');
+select is(core.fin_report_cache_has('PKG', '00000000-0000-4000-8000-000000034501', 'pnl', '{"start_date": "2026-11-01", "end_date": "2026-11-30", "method": "cash"}', now() - interval '30 minutes'), false, 'as_of_after: both copies were read before the instant: false');
+select is(core.fin_report_cache_has('PKG', '00000000-0000-4000-8000-000000034501', 'pnl', '{"start_date": "2026-11-01", "end_date": "2026-11-30", "method": "cash"}', now() - interval '90 minutes'), true, 'as_of_after: one copy (1 hour old) is after the instant: true');
+select is(core.fin_report_cache_has('PKG', '00000000-0000-4000-8000-000000034501', 'pnl', '{"start_date": "2026-11-01", "end_date": "2026-11-30", "method": "cash"}', null), true, 'as_of_after null: as before');
+select is(core.fin_report_cache_has('PKG', '00000000-0000-4000-8000-000000034503', 'pnl', '{"start_date": "2026-11-01", "end_date": "2026-11-30", "method": "accrual"}', now() - interval '3 hours'), false, 'as_of_after, cross-lane: still false for another lane''s connection');
+select is(core.fin_report_cache_has('APK', '00000000-0000-4000-8000-000000034503', 'pnl', '{"start_date": "2026-11-01", "end_date": "2026-11-30", "method": "accrual"}', now() - interval '3 hours'), true, 'as_of_after, positive control: APK''s own row is after the instant');
+select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'core' and p.proname = 'fin_report_cache_has' and p.pronargs = 5), 1, 'the only overload has 5 arguments');
 select is((select count(*)::int from fin.report_cache where lane_id = 'PKG'), 2, 'fixture: two stored copies (two as_of) of the key');
 select is(core.fin_report_cache_has('PKG', '00000000-0000-4000-8000-000000034501', 'pnl', '{"start_date": "2026-11-01", "end_date": "2026-11-30", "method": "cash"}'), true, 'still true with two copies');
 reset role;

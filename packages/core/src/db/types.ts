@@ -819,7 +819,7 @@ isOneToOne: false
 { Args: { "p_connection_id": string,"p_lane": string }; Returns: Json
                            },
 "fin_report_cache_has":
-{ Args: { "p_connection_id": string,"p_lane": string,"p_params": Json,"p_report": string }; Returns: boolean
+{ Args: { "p_as_of_after"?: string,"p_connection_id": string,"p_lane": string,"p_params": Json,"p_report": string }; Returns: boolean
                            },
 "fin_report_cache_put":
 { Args: { "p_as_of": string,"p_connection_id": string,"p_fetched_at": string,"p_lane": string,"p_params": Json,"p_payload": Json,"p_report": string }; Returns: string
@@ -834,6 +834,9 @@ isOneToOne: false
                            },
 "finance_default_basis":
 { Args: { "p_lane": string }; Returns: string
+                           },
+"finance_exclusion_marks_ready":
+{ Args: { "p_lane": string }; Returns: boolean
                            },
 "finance_overview":
 { Args: { "p_lane": string }; Returns: {
