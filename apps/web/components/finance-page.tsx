@@ -10,7 +10,7 @@ import { loadLane } from "@/lib/lane-page";
 import { CardBoundary } from "./card-boundary";
 import { FinanceTabs } from "./finance-report-frame";
 import { timed } from "@/lib/timed";
-import { BANK_FEED_NOTE, CONNECT_TEXT, NET_INCOME_LABEL, PAYROLL_NOT_INCLUDED, behindLine, connectionNote, emptyStateText, financeCards, formatAsOf, formatMoney, hasFinanceView, homeFinanceFor, pnlLabel, viewBehindLine, type HomeFinanceView } from "@/lib/home-finance";
+import { BANK_FEED_NOTE, CONNECT_TEXT, NET_INCOME_LABEL, PAYROLL_NOT_INCLUDED, emptyStateText, financeCards, formatAsOf, formatMoney, hasFinanceView, homeFinanceFor, pageNotices, pnlLabel, staleness, type HomeFinanceView } from "@/lib/home-finance";
 import { AGING_LABEL, barWidths, homeFinanceDetailFor, type HomeFinanceDetail } from "@/lib/home-finance-detail";
 import {
   CONTROLS_MISSING,
@@ -97,7 +97,8 @@ function Footer({ lines, connectLink, laneId }: { lines: string[]; connectLink?:
 }
 
 /** `level` is the heading level of the card's title: h2 on the company page (the default); the group Finance page puts a company name above and uses h3. */
-type CardProps = { laneId: string; period: FinancePeriod; data: FinanceData; level?: "h2" | "h3" };
+/** `now` is the request time, passed in (no clock is read here): the short "Not updated since" / "Last read" flag depends on it. */
+type CardProps = { laneId: string; period: FinancePeriod; data: FinanceData; now: Date; level?: "h2" | "h3" };
 const asOfLine = (iso: string | null) => (iso ? `As of ${formatAsOf(iso)}` : null);
 const present = (xs: (string | null)[]) => xs.filter((x): x is string => x !== null);
 
@@ -113,16 +114,16 @@ function emptyProps(e: { text: string; connectLink: boolean }, laneId: string) {
   return { statusText: e.text, footer: <Footer lines={[]} connectLink={e.connectLink} laneId={laneId} /> };
 }
 
-function CashCard({ laneId, data, level = "h2" }: CardProps) {
+function CashCard({ laneId, data, now, level = "h2" }: CardProps) {
   const head = { label: "Cash", headingLevel: level, bookBalance: true, qualifier: "Per QuickBooks, not the bank" } as const;
   const e = pageEmpty(data.finance);
   if (e) return <KpiCard {...head} {...emptyProps(e, laneId)} />;
-  const cash = financeCards(data.finance).find((c) => c.key === "cash");
+  const cash = financeCards(data.finance, now).find((c) => c.key === "cash");
   const lines = present([cash?.asOf ?? null, ...(cash?.flags ?? [])]);
   return <KpiCard {...head} {...(cash?.value ? { value: cash.value } : { statusText: cash?.statusText ?? UNAVAILABLE })} footer={<Footer lines={lines} laneId={laneId} />} />;
 }
 
-function ArCard({ laneId, data, level = "h2" }: CardProps) {
+function ArCard({ laneId, data, now, level = "h2" }: CardProps) {
   const { detail, overview } = data;
   const head = { label: "Accounts receivable", headingLevel: level, qualifier: "Open invoices" } as const;
   const e = pageEmpty(data.finance);
@@ -131,13 +132,13 @@ function ArCard({ laneId, data, level = "h2" }: CardProps) {
     overview.state === "ok" ? "All open invoices; equals the receivables aging total" : null,
     asOfLine(overview.state === "ok" ? overview.asOf : null),
     detail.state === "ok" && detail.unmappedInvoices > 0 ? `Excludes ${plural(detail.unmappedInvoices, "invoice", "invoices")} with no company` : null,
-    overview.state === "ok" ? behindLine(overview.lastSyncAt, overview.asOf) : null,
+    overview.state === "ok" ? (staleness(overview.lastSyncAt, overview.asOf, now)?.flag ?? null) : null,
   ]);
   const value = overview.state === "ok" && overview.arTotal !== null ? { value: formatMoney(overview.arTotal) } : { statusText: overview.state === "unavailable" ? UNAVAILABLE : "No invoices synced yet" };
   return <KpiCard {...head} {...value} footer={<Footer lines={lines} laneId={laneId} />} />;
 }
 
-function BillsCard({ laneId, data, level = "h2" }: CardProps) {
+function BillsCard({ laneId, data, now, level = "h2" }: CardProps) {
   const { detail } = data;
   const head = { label: "Bills due in 14 days", headingLevel: level, qualifier: "Point in time" } as const;
   const e = pageEmpty(data.finance);
@@ -146,7 +147,7 @@ function BillsCard({ laneId, data, level = "h2" }: CardProps) {
     detail.state === "ok" ? plural(detail.bills.count, "bill", "bills") : null,
     asOfLine(detail.state === "ok" ? detail.asOf : null),
     detail.state === "ok" && detail.unmappedBills > 0 ? `Excludes ${plural(detail.unmappedBills, "bill", "bills")} with no company` : null,
-    detail.state === "ok" && data.finance.state === "ok" ? behindLine(data.finance.lastSyncAt, detail.asOf) : null,
+    detail.state === "ok" && data.finance.state === "ok" ? (staleness(data.finance.lastSyncAt, detail.asOf, now)?.flag ?? null) : null,
   ]);
   const value = detail.state === "ok" && detail.bills.total !== null ? { value: formatMoney(detail.bills.total) } : { statusText: detail.state === "unavailable" ? UNAVAILABLE : "Not available yet" };
   return <KpiCard {...head} {...value} footer={<Footer lines={lines} laneId={laneId} />} />;
@@ -171,7 +172,10 @@ function NetIncomeCard({ laneId, period, data, level = "h2" }: CardProps) {
   return <KpiCard label={NET_INCOME_LABEL} headingLevel={level} qualifier={qualifier} statusText={statusText} footer={<Footer lines={[]} laneId={laneId} />} />;
 }
 
-/** The four figure cards of the Overview, shared with the group Finance page (T-314): one drawing, no copy. */
+/**
+ * The four figure cards of the Overview, shared with the group Finance page (T-314): one drawing, no copy.
+ * The fixed label "Net income" here is used only when there is no figure (the card draws pnlLabel(partial) when it has one).
+ */
 export const KPI_CARDS = [
   { key: "cash", label: "Cash", Card: CashCard },
   { key: "ar", label: "Accounts receivable", Card: ArCard },
@@ -190,7 +194,6 @@ function AgingSection({ finance, detail, overview }: Pick<FinanceData, "finance"
   if (detail.state !== "ok") return emptySection("Receivables aging", "Point in time", "No receivables data yet");
   if (detail.aging.length !== 5) return emptySection("Receivables aging", "Point in time", "Not available yet");
   const widths = barWidths(detail.aging.map((a) => a.total));
-  const behind = viewBehindLine(finance);
   return (
     <PageSection title="Receivables aging" note="Point in time" ariaLabel="Receivables aging">
       <div data-testid="finance-aging" className="flex flex-col gap-3">
@@ -210,24 +213,22 @@ function AgingSection({ finance, detail, overview }: Pick<FinanceData, "finance"
           </div>
         ) : null}
         {detail.unmappedInvoices > 0 ? <Small>{`Excludes ${plural(detail.unmappedInvoices, "invoice", "invoices")} with no company`}</Small> : null}
-        {behind ? <Small testId="finance-behind">{behind}</Small> : null}
       </div>
     </PageSection>
   );
 }
 
-function CashSection({ finance }: { finance: HomeFinanceView }) {
+function CashSection({ finance, now }: { finance: HomeFinanceView; now: Date }) {
   const note = "Book balance, per QuickBooks";
   if (finance.state === "no_access") return null;
   const empty = emptyStateText(finance);
   if (empty !== null) return emptySection("Cash by account", note, empty);
   if (finance.state !== "ok") return null;
-  const cash = financeCards(finance).find((c) => c.key === "cash");
+  const cash = financeCards(finance, now).find((c) => c.key === "cash");
   if (finance.cash.reason !== null || finance.cash.total === null) return emptySection("Cash by account", note, cash?.statusText ?? "Not available yet");
   // The balance's own time (the one the Cash card shows), never the connection's last sync (T-330): a stale balance cannot sit beside a fresh time.
   const balanceAt = finance.cash.asOf ?? finance.asOf;
   const asOf = balanceAt ? `Book balance as of ${formatAsOf(balanceAt)}` : "No time recorded";
-  const behind = viewBehindLine(finance);
   return (
     <PageSection title="Cash by account" note={note}>
       <ul data-testid="finance-cash-accounts" className="flex flex-col divide-y divide-border">
@@ -244,14 +245,13 @@ function CashSection({ finance }: { finance: HomeFinanceView }) {
           </li>
         ))}
       </ul>
-      {behind ? <Small testId="finance-behind">{behind}</Small> : null}
       <Small testId="finance-bank-feed-note">{BANK_FEED_NOTE}</Small>
       {finance.cash.unmapped > 0 ? <Small>{`${plural(finance.cash.unmapped, "bank account is", "bank accounts are")} not mapped to a company. ${finance.cash.unmapped === 1 ? "It is" : "They are"} not listed or counted in cash.`}</Small> : null}
     </PageSection>
   );
 }
 
-function ControlsSection({ data }: { data: FinanceData }) {
+function ControlsSection({ data, now }: { data: FinanceData; now: Date }) {
   const { finance, detail, overview } = data;
   if (finance.state === "no_access") return null;
   const empty = finance.state === "unavailable" ? UNAVAILABLE : emptyStateText(finance);
@@ -266,6 +266,7 @@ function ControlsSection({ data }: { data: FinanceData }) {
     unmappedBills: overview.state === "ok" ? overview.unmappedBillsOpen : null,
     sharedAccountNames: finance.cash.accounts.filter((a) => a.shared).map((a) => a.name),
     cashAccountNames: finance.cash.accounts.map((a) => a.name),
+    now,
   });
   return (
     <PageSection title="Controls" note="What exists today">
@@ -312,7 +313,7 @@ function ReportsSection({ data }: { data: FinanceData }) {
   );
 }
 
-export function FinanceView({ laneId, laneName, period, data }: { laneId: string; laneName: string; period: FinancePeriod; data: FinanceData }) {
+export function FinanceView({ laneId, laneName, period, data, now }: { laneId: string; laneName: string; period: FinancePeriod; data: FinanceData; now: Date }) {
   const header = <PageHeader eyebrow={laneName} title="Finance" accent="at a glance" {...(data.finance.state === "no_access" ? {} : { actions: <PeriodLinks laneId={laneId} period={period} /> })} />;
   if (data.finance.state === "no_access") {
     return (
@@ -322,17 +323,21 @@ export function FinanceView({ laneId, laneName, period, data }: { laneId: string
       </div>
     );
   }
-  const note = connectionNote(data.finance);
+  // The notices are said ONCE here, under the header (T-330 review fix 1, 3): cards carry only a short flag. One notice when the connection note already says it.
+  const notices = data.finance.state === "unavailable" ? { connection: null, line: null } : pageNotices({ connectionStatus: data.finance.connectionStatus, lastSyncAt: data.finance.lastSyncAt, processedAt: data.finance.asOf }, now);
+  const note = notices.connection;
+  const behind = data.finance.state === "ok" ? notices.line : null;
   return (
     <div className="flex flex-col gap-6">
       {header}
       <FinanceTabs laneId={laneId} active="overview" />
       {note ? <p data-testid="finance-connection-note" className="text-small text-muted-foreground">{note}</p> : null}
+      {behind ? <p data-testid="finance-behind" role="status" className="text-small text-muted-foreground">{behind}</p> : null}
       {/* Keyed on the period: a card that failed gets a fresh boundary when the period link changes (soft navigation). */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {KPI_CARDS.map(({ key, label, Card }) => (
           <CardBoundary key={`${key}-${period}`} label={label} kind="kpi">
-            <Card laneId={laneId} period={period} data={data} />
+            <Card laneId={laneId} period={period} data={data} now={now} />
           </CardBoundary>
         ))}
       </div>
@@ -343,11 +348,11 @@ export function FinanceView({ laneId, laneName, period, data }: { laneId: string
         </CardBoundary>
       </div>
       <CardBoundary key={period} label="Cash by account" kind="section">
-        <CashSection finance={data.finance} />
+        <CashSection finance={data.finance} now={now} />
       </CardBoundary>
       <div className="grid gap-6 lg:grid-cols-2">
         <CardBoundary key={period} label="Controls" kind="section">
-          <ControlsSection data={data} />
+          <ControlsSection data={data} now={now} />
         </CardBoundary>
         <CardBoundary key={period} label="Reports" kind="section">
           <ReportsSection data={data} />
@@ -377,5 +382,6 @@ export function startFinance(params: Promise<{ laneId: string }>, searchParams: 
 export async function FinancePage({ params, searchParams }: { params: Promise<{ laneId: string }>; searchParams?: SearchParams }) {
   const lane = await loadLane((await params).laneId);
   const { period, data } = await financeData(lane.laneId, searchParams);
-  return <FinanceView laneId={lane.laneId} laneName={lane.name} period={period} data={data} />;
+  // The one request time of the page (read at the page edge, passed down).
+  return <FinanceView laneId={lane.laneId} laneName={lane.name} period={period} data={data} now={new Date()} />;
 }

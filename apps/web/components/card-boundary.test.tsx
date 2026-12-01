@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { FinanceView, type FinanceData } from "./finance-page";
-import { data } from "./finance-page.fixtures";
+import { NOW, data } from "./finance-page.fixtures";
 
 afterEach(cleanup);
 
@@ -20,7 +20,7 @@ describe("Finance card error boundary", () => {
     };
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      render(<FinanceView laneId="PKG" laneName="Pub K Group" period="mtd" data={broken} />);
+      render(<FinanceView laneId="PKG" laneName="Pub K Group" period="mtd" data={broken} now={NOW} />);
       expect(card("Net income").textContent).toContain("Could not load. Reload in a minute.");
       expect(card("Cash").textContent).toContain("$2,001.00");
       expect(card("Bills due in 14 days").textContent).toContain("$410.50");
@@ -42,9 +42,9 @@ describe("Finance card error boundary", () => {
     };
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
-      const view = render(<FinanceView laneId="PKG" laneName="Pub K Group" period="mtd" data={broken} />);
+      const view = render(<FinanceView laneId="PKG" laneName="Pub K Group" period="mtd" data={broken} now={NOW} />);
       expect(card("Net income").textContent).toContain("Could not load");
-      view.rerender(<FinanceView laneId="PKG" laneName="Pub K Group" period="ytd" data={data({}, "ytd")} />);
+      view.rerender(<FinanceView laneId="PKG" laneName="Pub K Group" period="ytd" data={data({}, "ytd")} now={NOW} />);
       expect(card("Net income").textContent).not.toContain("Could not load");
       expect(card("Net income").textContent).toContain("$600.00");
     } finally {

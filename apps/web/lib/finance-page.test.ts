@@ -74,7 +74,7 @@ describe("toFinanceOverview", () => {
 });
 
 describe("controlRows", () => {
-  const base = { connectionStatus: "active", lastSyncAt: "2026-11-14T06:50:00Z", lastNormalizedAt: "2026-11-14T06:55:00Z", unmappedBankAccounts: 0, unmappedInvoices: 0, unmappedBills: 0, sharedAccountNames: [] };
+  const base = { connectionStatus: "active", lastSyncAt: "2026-11-14T06:50:00Z", lastNormalizedAt: "2026-11-14T06:55:00Z", unmappedBankAccounts: 0, unmappedInvoices: 0, unmappedBills: 0, sharedAccountNames: [], now: new Date("2026-11-14T12:30:00Z") };
   it("all clear", () => {
     const rows = controlRows(base);
     expect(rows.every((r) => r.status === "ok")).toBe(true);
@@ -93,8 +93,21 @@ describe("controlRows", () => {
   });
   it("T-330: processing that trails the last read by more than 6 hours is red with the cards' sentence; a time alone is not green", () => {
     const behind = controlRows({ ...base, lastSyncAt: "2026-11-14T11:55:00Z", lastNormalizedAt: "2026-11-13T11:00:00Z" }).find((r) => r.key === "last_processed");
-    expect(behind).toMatchObject({ status: "warn", text: "QuickBooks was last read Nov 14, 6:55 AM ET. These figures were last updated Nov 13, 6:00 AM ET. Newer changes are not shown yet." });
+    expect(behind).toMatchObject({ status: "warn", text: "Behind: QuickBooks was last read Nov 14, 6:55 AM ET. These figures were last updated Nov 13, 6:00 AM ET. Newer changes are not shown yet." });
+    // The sync row itself is fine here: the read is recent.
+    expect(controlRows({ ...base, lastSyncAt: "2026-11-14T11:55:00Z", lastNormalizedAt: "2026-11-13T11:00:00Z" }).find((r) => r.key === "last_sync")).toMatchObject({ status: "ok", text: "Nov 14, 6:55 AM ET" });
     expect(controlRows(base).find((r) => r.key === "last_processed")).toMatchObject({ status: "ok", text: "Nov 14, 1:55 AM ET" });
+  });
+  it("T-330 fix 3: QuickBooks not read for over 12 hours turns the sync row red and starts it with 'Behind:'; exactly 12 hours is fine; processing is not blamed", () => {
+    const now = new Date("2026-11-14T18:50:00Z"); // 12 h after 06:50
+    expect(controlRows({ ...base, now }).find((r) => r.key === "last_sync")).toMatchObject({ status: "ok", text: "Nov 14, 1:50 AM ET" });
+    const rows = controlRows({ ...base, now: new Date("2026-11-14T18:50:01Z") });
+    expect(rows.find((r) => r.key === "last_sync")).toMatchObject({ status: "warn", text: "Behind: QuickBooks was last read Nov 14, 1:50 AM ET. Figures may be out of date." });
+    expect(rows.find((r) => r.key === "last_processed")).toMatchObject({ status: "ok", text: "Nov 14, 1:55 AM ET" });
+  });
+  it("T-330: processing never succeeded: the row says 'Not processed yet' (today's behaviour, pinned) and nothing says 'Behind' for it", () => {
+    const row = controlRows({ ...base, lastNormalizedAt: null }).find((r) => r.key === "last_processed");
+    expect(row).toMatchObject({ status: "warn", text: "Not processed yet" });
   });
   it("T-331: a row names the accounts counted as cash, after the unmapped-accounts row; none given or none listed means no row", () => {
     const rows = controlRows({ ...base, cashAccountNames: ["Operating Checking", "Reserve"], unmappedBankAccounts: 1 });

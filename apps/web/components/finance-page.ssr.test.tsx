@@ -5,11 +5,11 @@ import { renderToReadableStream } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { PERIODS } from "@nichols/ui";
 import { FinanceView, type FinanceData } from "./finance-page";
-import { data } from "./finance-page.fixtures";
+import { NOW, data } from "./finance-page.fixtures";
 
 async function ssr(d: FinanceData): Promise<{ html: string; errors: unknown[] }> {
   const errors: unknown[] = [];
-  const stream = await renderToReadableStream(<FinanceView laneId="PKG" laneName="Pub K Group" period="mtd" data={d} />, {
+  const stream = await renderToReadableStream(<FinanceView laneId="PKG" laneName="Pub K Group" period="mtd" data={d} now={NOW} />, {
     onError: (e) => {
       errors.push(e);
     },

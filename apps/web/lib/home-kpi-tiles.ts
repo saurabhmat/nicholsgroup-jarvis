@@ -4,7 +4,7 @@
 // prior month is shown (there is no prior-month data). The row shows only connected sources (T-235). With QuickBooks not connected
 // (T-240) there are no QuickBooks tiles and, for a role that can connect, one slim strip line (`quickbooksStrip`) instead of the old
 // full-size "Connect QuickBooks" tile. A role without the finance view gets no finance tile and no strip at all.
-import { behindLine, connectionNote, financeCards, formatMoney, pnlLabel, type FinanceCardKey, type HomeFinanceView } from "./home-finance";
+import { connectionNote, financeCards, formatMoney, pnlLabel, staleness, type FinanceCardKey, type HomeFinanceView } from "./home-finance";
 import type { HomeFinanceDetail } from "./home-finance-detail";
 import { homeKpis, type HomeView } from "./home";
 
@@ -29,6 +29,7 @@ export type KpiTile = {
 export type QuickbooksStrip = { kind: "not_connected" | "reconnect_required"; text: string; canConnect: boolean; actionLabel: string };
 
 type Key = FinanceCardKey | "bills14";
+// LABEL.pnl ("Net income") is used only when there is no figure (an empty tile); with a figure the label is pnlLabel(partial).
 const LABEL: Record<Key, string> = { cash: "Cash", ar30: "AR over 30 days", bills14: "Bills due in 14 days", pnl: "Net income \u00b7 MTD" };
 const KEYS: Key[] = ["cash", "ar30", "bills14", "pnl"];
 const SOURCE = "QuickBooks";
@@ -49,20 +50,20 @@ export function quickbooksStrip(finance: HomeFinanceView, canConnect: boolean): 
   return null;
 }
 
-export function kpiTiles(finance: HomeFinanceView, detail: HomeFinanceDetail, feeds: HomeView["feeds"]): KpiTile[] {
+export function kpiTiles(finance: HomeFinanceView, detail: HomeFinanceDetail, feeds: HomeView["feeds"], now: Date): KpiTile[] {
   const base = (key: Key): KpiTile => ({ key, label: LABEL[key], bookBalance: key === "cash", flags: [] });
   let qb: KpiTile[];
   if (finance.state === "unavailable") qb = KEYS.map((k) => ({ ...base(k), note: "Could not load. Reload in a minute." }));
   else if (finance.state === "no_access") qb = []; // a role without the finance view gets no finance tile at all
   else if (finance.state === "not_connected") qb = []; // the slim strip says so (quickbooksStrip)
   else {
-    const cards = financeCards(finance);
+    const cards = financeCards(finance, now);
     const stale = connectionNote(finance) !== null; // reconnect_required / degraded: say so on every figure
     const staleFlag = stale ? ["May be out of date. Reconnect QuickBooks in Settings."] : [];
     qb = KEYS.map((k): KpiTile => {
       if (k === "bills14") {
         if (detail.state === "ok" && detail.bills.total !== null) {
-          const behind = behindLine(finance.lastSyncAt, detail.asOf ?? finance.asOf);
+          const behind = staleness(finance.lastSyncAt, detail.asOf ?? finance.asOf, now)?.flag ?? null;
           return { ...base(k), value: formatMoney(detail.bills.total), flags: [...(detail.unmappedBills > 0 ? [`Excludes ${plural(detail.unmappedBills, "bill", "bills")} with no company`] : []), ...(behind ? [behind] : []), ...staleFlag], note: `${plural(detail.bills.count, "bill", "bills")} \u00b7 ${SOURCE}` };
         }
         return { ...base(k), note: detail.state === "unavailable" ? "Could not load. Reload in a minute." : "Not available yet" };

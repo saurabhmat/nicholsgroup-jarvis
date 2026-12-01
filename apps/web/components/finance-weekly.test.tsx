@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { toFinanceWeekly } from "@/lib/finance-reports";
 import { WeeklyView, type WeeklyData } from "./finance-weekly";
-import { weekly } from "./finance-reports.fixtures";
+import { NOW, weekly } from "./finance-reports.fixtures";
 
 // Recharts measures its container with ResizeObserver, which jsdom does not have.
 beforeAll(() => {
@@ -12,7 +12,7 @@ beforeAll(() => {
 });
 afterEach(cleanup);
 
-const draw = (d: WeeklyData = weekly()) => render(<WeeklyView laneId="PKG" laneName="Pub K Group" data={d} />);
+const draw = (d: WeeklyData = weekly()) => render(<WeeklyView laneId="PKG" laneName="Pub K Group" data={d} now={NOW} />);
 const figures = (row: HTMLElement) => [...row.querySelectorAll("[data-field]")].map((c) => c.textContent?.replace(/\s+/g, " ").trim());
 
 describe("Invoices & payments tab", () => {
@@ -127,5 +127,28 @@ describe("Invoices & payments tab", () => {
     cleanup();
     draw({ weekly: { state: "unavailable" }, detail: { state: "unavailable" }, week: null });
     expect(document.body.textContent).toContain("Could not load QuickBooks figures");
+  });
+});
+
+describe("T-330: the Invoices & payments tab says when its figures are behind QuickBooks", () => {
+  it("one line under the tabs (role status) when processing trails the last read by more than 6 hours; none otherwise", () => {
+    draw();
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
+    cleanup();
+    const w = weekly();
+    if (w.weekly.state !== "ok") throw new Error("fixture");
+    draw({ ...w, weekly: { ...w.weekly, lastSyncAt: "2026-11-27T14:00:00Z", asOf: "2026-11-27T07:00:00Z" } });
+    const line = screen.getByTestId("finance-behind");
+    expect(line.textContent).toBe("QuickBooks was last read Nov 27, 9:00 AM ET. These figures were last updated Nov 27, 2:00 AM ET. Newer changes are not shown yet.");
+    expect(line.getAttribute("role")).toBe("status");
+  });
+  it("a missing sync time or processing time: no line, no crash", () => {
+    const w = weekly();
+    if (w.weekly.state !== "ok") throw new Error("fixture");
+    draw({ ...w, weekly: { ...w.weekly, lastSyncAt: null } });
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
+    cleanup();
+    draw({ ...w, weekly: { ...w.weekly, asOf: null } });
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
   });
 });

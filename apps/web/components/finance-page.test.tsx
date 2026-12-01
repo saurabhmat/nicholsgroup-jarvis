@@ -4,11 +4,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import type { FinancePeriod } from "@/lib/finance-page";
 import { FinanceView } from "./finance-page";
-import { data } from "./finance-page.fixtures";
+import { NOW, data } from "./finance-page.fixtures";
 
 afterEach(cleanup);
 
-const draw = (d = data(), period: FinancePeriod = "mtd") => render(<FinanceView laneId="PKG" laneName="Pub K Group" period={period} data={d} />);
+const draw = (d = data(), period: FinancePeriod = "mtd", now = NOW) => render(<FinanceView laneId="PKG" laneName="Pub K Group" period={period} data={d} now={now} />);
 const card = (name: string) => screen.getByRole("heading", { name }).closest("[data-slot='kpi-card']") as HTMLElement;
 
 describe("Finance page, live figures", () => {
@@ -29,9 +29,9 @@ describe("Finance page, live figures", () => {
     expect(card("Net income").textContent).toContain("Nov 1, 2026 – Nov 14, 2026");
   });
 
-  it("T-335: payroll rows removed from the report: the figure is 'Income less expenses, before payroll' with its line, never 'Net income'", () => {
+  it("T-335: payroll rows removed from the report: the figure is 'Net income before payroll' with its line, never 'Net income'", () => {
     draw(data({ pnl: { pnl_partial: true } }));
-    const c = card("Income less expenses, before payroll");
+    const c = card("Net income before payroll");
     expect(c.textContent).toContain("$600.00");
     expect(c.textContent).toContain("Payroll accounts are not included.");
     expect(screen.queryByRole("heading", { name: "Net income" })).toBeNull();
@@ -137,32 +137,84 @@ describe("Finance page, live figures", () => {
 
 describe("T-330: figures that are behind the QuickBooks read say so", () => {
   const SENTENCE = "QuickBooks was last read Nov 14, 6:55 AM ET. These figures were last updated Nov 13, 6:00 AM ET. Newer changes are not shown yet.";
+  const FLAG = "Not updated since Nov 13, 6:00 AM ET";
   const behind = () => ({
     finance: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", cash_as_of: "2026-11-13T11:00:00Z" },
     detail: { as_of: "2026-11-13T11:00:00Z" },
     overview: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", last_normalized_at: "2026-11-13T11:00:00Z" },
   });
+  const count = (text: string, part: string) => text.split(part).length - 1;
 
-  it("Cash, Accounts receivable, Bills due, Receivables aging and Cash by account each carry the line; the P&L card does not", () => {
+  it("the full sentence appears ONCE, under the header (role status); Cash, AR and Bills carry only the short flag; the P&L card nothing", () => {
     draw(data(behind()));
-    for (const name of ["Cash", "Accounts receivable", "Bills due in 14 days"]) expect(card(name).textContent).toContain(SENTENCE);
-    expect(screen.getByRole("region", { name: "Receivables aging" }).textContent).toContain(SENTENCE);
-    expect(screen.getByRole("region", { name: "Cash by account" }).textContent).toContain(SENTENCE);
-    expect(card("Net income").textContent).not.toContain("QuickBooks was last read");
+    const line = screen.getByTestId("finance-behind");
+    expect(line.textContent).toBe(SENTENCE);
+    expect(line.getAttribute("role")).toBe("status");
+    // Above the cards, below the tabs.
+    expect(screen.getByTestId("finance-tabs").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(line.compareDocumentPosition(card("Cash")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const name of ["Cash", "Accounts receivable", "Bills due in 14 days"]) {
+      expect(card(name).textContent).toContain(FLAG);
+      expect(card(name).textContent).not.toContain("QuickBooks was last read");
+    }
+    expect(card("Net income").textContent).not.toContain("Not updated since");
+    expect(screen.getByRole("region", { name: "Receivables aging" }).textContent).not.toContain("QuickBooks was last read");
+    expect(screen.getByRole("region", { name: "Cash by account" }).textContent).not.toContain("QuickBooks was last read");
+    // Once on the page besides the Controls row (which starts with "Behind:").
+    const body = document.body.textContent ?? "";
+    expect(count(body, "Newer changes are not shown yet.")).toBe(2);
   });
 
-  it("Controls: 'Last data processing' is red with the same sentence", () => {
+  it("Controls: 'Last data processing' is red, starts with 'Behind:' and carries the sentence", () => {
     draw(data(behind()));
     const row = screen.getByTestId("finance-controls").querySelector("[data-control='last_processed']");
     expect(row?.getAttribute("data-status")).toBe("warn");
-    expect(row?.textContent).toContain(SENTENCE);
+    expect(row?.textContent).toContain(`Behind: ${SENTENCE}`);
     expect(row?.querySelector("span.text-danger")).not.toBeNull();
   });
 
-  it("not behind (processing within 6 hours of the read, or newer): no line anywhere and the Controls row is green with its time", () => {
+  it("not behind (processing within 6 hours of the read, or newer): no line, no flag, and the Controls row is green with its time", () => {
     draw(data({ finance: { as_of: "2026-11-14T06:00:00Z", last_sync_at: "2026-11-14T11:55:00Z" }, detail: { as_of: "2026-11-14T06:00:00Z" }, overview: { as_of: "2026-11-14T06:00:00Z", last_normalized_at: "2026-11-14T06:00:00Z" } }));
     expect(document.body.textContent).not.toContain("QuickBooks was last read");
+    expect(document.body.textContent).not.toContain("Not updated since");
     expect(screen.getByTestId("finance-controls").querySelector("[data-control='last_processed']")?.getAttribute("data-status")).toBe("ok");
+  });
+
+  it("a missing processing time or a missing sync time: no line, no flag, no crash", () => {
+    draw(data({ finance: { as_of: null }, detail: { as_of: null }, overview: { as_of: null, last_normalized_at: null } }));
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
+    expect(document.body.textContent).not.toContain("Not updated since");
+    cleanup();
+    draw(data({ finance: { last_sync_at: null }, overview: { last_sync_at: null } }));
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
+    expect(document.body.textContent).not.toContain("Not updated since");
+    expect(document.body.textContent).not.toContain("Last read");
+  });
+
+  it("processing never succeeded while invoices exist: the cards say nothing (the view's time falls back to the sync), Controls says 'Not processed yet' (pinned, today's behaviour)", () => {
+    draw(data({ finance: { as_of: "2026-11-14T11:55:00Z" }, overview: { last_normalized_at: null } }));
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
+    expect(card("Accounts receivable").textContent).not.toContain("Not updated since");
+    expect(screen.getByTestId("finance-controls").querySelector("[data-control='last_processed']")?.textContent).toContain("Not processed yet");
+  });
+
+  it("T-330 fix 3: QuickBooks not read for over 12 hours: one line 'Figures may be out of date' (it wins over 'behind'), cards say 'Last read', the sync row is red", () => {
+    const late = new Date("2026-11-15T01:00:00Z"); // 13 h after the 11:55Z (6:55 ET) read
+    draw(data(behind()), "mtd", late);
+    expect(screen.getByTestId("finance-behind").textContent).toBe("QuickBooks was last read Nov 14, 6:55 AM ET. Figures may be out of date.");
+    expect(screen.getAllByTestId("finance-behind")).toHaveLength(1);
+    for (const name of ["Cash", "Accounts receivable", "Bills due in 14 days"]) expect(card(name).textContent).toContain("Last read Nov 14, 6:55 AM ET");
+    expect(card("Cash").textContent).not.toContain("Not updated since");
+    const sync = screen.getByTestId("finance-controls").querySelector("[data-control='last_sync']");
+    expect(sync?.getAttribute("data-status")).toBe("warn");
+    expect(sync?.textContent).toContain("Behind: ");
+  });
+
+  it("fix 3: when the connection note already says the figures may be out of date, there is ONE notice with the read time added", () => {
+    const late = new Date("2026-11-15T01:00:00Z");
+    draw(data({ ...behind(), finance: { ...behind().finance, connection_status: "reconnect_required" } }), "mtd", late);
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
+    expect(screen.getByTestId("finance-connection-note").textContent).toBe("QuickBooks needs reconnecting. These figures may be out of date. QuickBooks was last read Nov 14, 6:55 AM ET.");
   });
 });
 

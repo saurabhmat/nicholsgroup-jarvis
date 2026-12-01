@@ -19,6 +19,7 @@ type Ok = Exclude<HomeFinanceView, { state: "no_access" }>;
 type Over = { cash?: string | null; ar?: string | null; net?: string | null; asOf?: string | null; cashAsOf?: string | null; pnlAsOf?: string | null; start?: string | null; end?: string | null; method?: string | null; shared?: boolean; cashUnmapped?: number; arUnmapped?: number; partial?: boolean; conn?: string | null };
 type Full = Extract<Ok, { cash: unknown }>;
 const T = "2026-11-12T15:00:00Z";
+const NOW = new Date("2026-11-12T15:30:00Z");
 const view = (o: Over = {}): Full => {
   const t = (k: "cash" | "ar" | "net", d: string): string | null => (k in o ? ((o as Record<string, string | null>)[k] ?? null) : d);
   const cash = t("cash", "100.00");
@@ -38,7 +39,7 @@ const row = (laneId: string, laneName: string, f: Ok = view()): SumRow => ({ lan
 const A = (f?: Ok) => row("AA", "Alpha Co", f);
 const B = (f?: Ok) => row("BB", "Beta Co", f);
 const shownCols = (rows: SumRow[]) => {
-  const s = sumShown(rows);
+  const s = sumShown(rows, NOW);
   return [s.cash, s.ar30, s.pnl].map((c) => ("notShown" in c ? c.notShown : c.value));
 };
 
@@ -150,7 +151,7 @@ describe("exact text and cents", () => {
 
 describe("the sum row's values", () => {
   it("adds each column, as-of is the earliest summed time, P&L carries the month, nothing else shown", () => {
-    const s = sumShown([A(view({ cash: "100.00", cashAsOf: "2026-11-12T16:00:00Z" })), B(view({ cash: "50.25", cashAsOf: "2026-11-12T14:00:00Z" }))]);
+    const s = sumShown([A(view({ cash: "100.00", cashAsOf: "2026-11-12T16:00:00Z" })), B(view({ cash: "50.25", cashAsOf: "2026-11-12T14:00:00Z" }))], NOW);
     expect(s.cash).toMatchObject({ value: "$150.25", asOf: "2026-11-12T14:00:00Z" });
     expect(s.cash).toHaveProperty("asOfLine", expect.stringMatching(/^As of Nov 12, 9:00 AM ET$/));
     expect(s.ar30).toMatchObject({ value: "$40.00" });
@@ -212,20 +213,36 @@ describe("the conditions, their exact texts, and their order", () => {
   });
   it("7: a caveat on the figure, as the card says it (test 28)", () => {
     expect(shownCols([A(view({ cashUnmapped: 2 })), B()])).toEqual(["Sum not shown: Alpha Co excludes 2 unmapped accounts", "$40.00", "$60.00"]);
-    expect(shownCols([A(), B(view({ arUnmapped: 1, partial: true }))])).toEqual(["$200.00", "Sum not shown: Beta Co excludes 1 invoice with no company", "Sum not shown: Beta Co payroll accounts are not included"]);
+    expect(shownCols([A(), B(view({ arUnmapped: 1, partial: true }))])).toEqual(["$200.00", "Sum not shown: Beta Co excludes 1 invoice with no company", "Sum not shown: Beta Co's payroll accounts are not included"]);
     expect(cash([A(view({ cashUnmapped: 1 })), B(view({ cashUnmapped: 3 }))])).toBe("Sum not shown: Alpha Co excludes 1 unmapped account and Beta Co excludes 3 unmapped accounts");
+  });
+  it("T-335: the payroll reason reads grammatically for one and for two companies", () => {
+    expect(shownCols([A(view({ partial: true })), B()])[2]).toBe("Sum not shown: Alpha Co's payroll accounts are not included");
+    expect(shownCols([A(view({ partial: true })), B(view({ partial: true }))])[2]).toBe("Sum not shown: Alpha Co's and Beta Co's payroll accounts are not included");
   });
   it("7: whether a caveat applies is read from the data: with no card line to quote, the sum is still withheld", () => {
     cards.none = true;
     expect(cash([A(view({ cashUnmapped: 2 })), B()])).toBe("Sum not shown: Alpha Co has a caveat on this figure");
     expect(shownCols([A(view({ arUnmapped: 1 })), B()])[1]).toBe("Sum not shown: Alpha Co has a caveat on this figure");
-    expect(shownCols([A(), B(view({ partial: true }))])[2]).toBe("Sum not shown: Beta Co has a caveat on this figure");
+    // The P&L caveat has one fixed meaning (payroll rows removed), so its reason does not quote the card either.
+    expect(shownCols([A(), B(view({ partial: true }))])[2]).toBe("Sum not shown: Beta Co's payroll accounts are not included");
     expect(cash([A(), B()])).toBe("$200.00");
   });
   it("8: the connection needs attention", () => {
     expect(cash([A(view({ conn: "reconnect_required" })), B()])).toBe("Sum not shown: Alpha Co's QuickBooks figures may be out of date");
     expect(cash([A(), B(view({ conn: "degraded" }))])).toBe("Sum not shown: Beta Co's QuickBooks figures may be out of date");
     expect(cash([A(view({ conn: "degraded" })), B(view({ conn: "reconnect_required" }))])).toBe("Sum not shown: Alpha Co's and Beta Co's QuickBooks figures may be out of date");
+  });
+  it("9 (T-330): a company whose figures are behind QuickBooks refuses the cash and AR sums; the P&L sum is not affected", () => {
+    // Last read 7 hours after the last processing (more than the 6-hour rule); the as-of day is the same.
+    const behind = (o: Over = {}): Full => ({ ...view({ asOf: "2026-11-12T15:00:00Z", ...o }), lastSyncAt: "2026-11-12T22:00:00Z" });
+    expect(shownCols([A(behind()), B()])).toEqual(["Sum not shown: Alpha Co's figures are behind QuickBooks", "Sum not shown: Alpha Co's figures are behind QuickBooks", "$60.00"]);
+    expect(shownCols([A(behind()), B(behind())])[0]).toBe("Sum not shown: Alpha Co's and Beta Co's figures are behind QuickBooks");
+    expect(shownCols([A(), B(behind())])[1]).toBe("Sum not shown: Beta Co's figures are behind QuickBooks");
+    // Exactly 6 hours is not behind (the same boundary as the flag).
+    expect(cash([A({ ...view(), lastSyncAt: "2026-11-12T21:00:00Z" }), B()])).toBe("$200.00");
+    // After the connection reason (8), before the sum: a degraded connection is told first.
+    expect(cash([A({ ...behind(), connectionStatus: "degraded" }), B()])).toBe("Sum not shown: Alpha Co's QuickBooks figures may be out of date");
   });
   it("order: 1 before 2 before 3 before 4 before 5 before 6 before 7 before 8", () => {
     const base: Over = { conn: "degraded", cashUnmapped: 1, shared: true, method: "cash", start: "2026-10-01", cashAsOf: "2026-11-14T15:00:00Z" };
@@ -239,7 +256,7 @@ describe("the conditions, their exact texts, and their order", () => {
     const p = (o: Over) => shownCols([A(view({ ...o })), B()])[2];
     expect(p({ start: "2026-10-01", method: "cash", partial: true })).toBe("Sum not shown: the months differ");
     expect(p({ method: "cash", partial: true, conn: "degraded" })).toBe("Sum not shown: the accounting methods differ");
-    expect(p({ partial: true, conn: "degraded" })).toBe("Sum not shown: Alpha Co payroll accounts are not included");
+    expect(p({ partial: true, conn: "degraded" })).toBe("Sum not shown: Alpha Co's payroll accounts are not included");
     // 2 before 3, 1 before 2
     expect(shownCols([A(view({ asOf: null })), B(view({ asOf: "2026-11-20T15:00:00Z" }))])[1]).toBe("Sum not shown: no as-of time for Alpha Co");
     expect(shownCols([A(view({ asOf: null, ar: null })), B()])[1]).toBe("Sum not shown: no figure for Alpha Co");

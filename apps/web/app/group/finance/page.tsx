@@ -15,7 +15,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     <div className="flex flex-col gap-6">
       <PageHeader eyebrow={group.name} title="Finance" accent="at a glance" />
       <Suspense fallback={<CardSkeleton />}>
-        <GroupFinanceBody read={read} />
+        <GroupFinanceBody read={read} now={new Date()} />
       </Suspense>
     </div>
   );

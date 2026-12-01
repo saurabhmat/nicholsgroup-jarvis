@@ -155,7 +155,7 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
   // T-318: mergeSummaries is pure; it takes the display rules and the time wording company Home's summary uses (home-text, news-time) and the stale-data line.
   merge: { "@nichols/briefing/domain": ["attentionBand", "formatDateTimeIn", "sameInvitation", "staleDataLine"], "lib/home-text": ["fieldText", "sentencesText"], "lib/news-time": ["newsTime"] },
   // T-317: the money sum (lib/group-money-sum.ts) is pure: one date helper, and the formatting and card wording of the finance view it adds up (no loader).
-  sum: { "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth"] },
+  sum: { "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth", "isBehind"] },
   sections: {},
   // T-323: the ONE server action file (ACTION_FILE). Nothing else: the session's own lane list, the group setting, the run's two entry functions, the auth error and `after`. A new import is a visible edit of this list.
   action: {
@@ -1040,7 +1040,7 @@ describe("the scanner catches each known evasion", () => {
     expect(bad("lib/group-sections.ts", 'import { guards } from "./guards";')).toHaveLength(1);
     expect(bad("lib/group-money-sum.ts", 'import { homeFinanceFor } from "./home-finance";')).toHaveLength(1);
     expect(bad("lib/group-money-sum.ts", 'import { rankAttention } from "@nichols/briefing/domain";')).toHaveLength(1);
-    expect(bad("lib/group-money-sum.ts", 'import { localDate } from "@nichols/briefing/domain";\nimport { financeCards, formatAsOf, formatMonth } from "./home-finance";')).toEqual([]);
+    expect(bad("lib/group-money-sum.ts", 'import { localDate } from "@nichols/briefing/domain";\nimport { financeCards, formatAsOf, formatMonth, isBehind } from "./home-finance";')).toEqual([]);
     // T-313: the fan-out file takes the company Inbox's list loaders and its parser, and never the message reader (no body is read on a group page)
     expect(bad("lib/group-home.ts", 'import { inboxFor, waitingFor, isWaitingView, parseInboxQuery, PAGE_SIZE } from "./inbox";')).toEqual([]);
     expect(bad("lib/group-home.ts", 'import { mailboxesFor, mailboxIdOf } from "./inbox";')).toEqual([]);
@@ -1090,7 +1090,7 @@ describe("the scanner catches each known evasion", () => {
       "lib/combined-summary": ["combinedEligible", "latestCombined"],
     });
     expect(IMPORT_ALLOW.merge).toEqual({ "@nichols/briefing/domain": ["attentionBand", "formatDateTimeIn", "sameInvitation", "staleDataLine"], "lib/home-text": ["fieldText", "sentencesText"], "lib/news-time": ["newsTime"] });
-    expect(IMPORT_ALLOW.sum).toEqual({ "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth"] });
+    expect(IMPORT_ALLOW.sum).toEqual({ "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth", "isBehind"] });
     expect(IMPORT_ALLOW.sections).toEqual({});
     expect(IMPORT_ALLOW.component).toEqual({
       react: "*",

@@ -67,7 +67,7 @@ function Cell({ card, laneId, isAdmin, label }: { card: FinanceCard | undefined;
   );
 }
 
-export async function GroupMoney({ results }: { results: readonly Promise<LaneResult<FinanceRead>>[] }) {
+export async function GroupMoney({ results, now }: { results: readonly Promise<LaneResult<FinanceRead>>[]; now: Date }) {
   const all = await settled(results);
   const companies: Company[] = all.map(({ laneId, laneName }) => ({ laneId, laneName }));
   // Only a company whose finance answered is drawn. A company that hides Finance, has no finance view for this person, or could not be asked at all is not drawn and not named: a role
@@ -75,7 +75,7 @@ export async function GroupMoney({ results }: { results: readonly Promise<LaneRe
   const shown = all.flatMap((r) => (r.state === "ok" ? [r] : []));
   if (shown.length === 0) return null;
   // The sum covers exactly the companies drawn here (never one that is hidden, refused or unavailable), and only when there are two or more.
-  const sum = shown.length >= 2 ? sumShown(shown.map((r) => ({ laneId: r.laneId, laneName: chipLabel(r, companies), finance: r.value.finance }))) : null;
+  const sum = shown.length >= 2 ? sumShown(shown.map((r) => ({ laneId: r.laneId, laneName: chipLabel(r, companies), finance: r.value.finance })), now) : null;
   return (
     <section aria-label="Money by company" data-testid="group-money" className="flex min-w-0 flex-col gap-4 rounded-card border border-border bg-card p-6 text-body text-card-foreground shadow-card">
       <h2 className="font-heading text-card-title font-semibold text-foreground">Money by company</h2>
@@ -91,7 +91,7 @@ export async function GroupMoney({ results }: { results: readonly Promise<LaneRe
         <tbody className="max-md:flex max-md:flex-col max-md:gap-3">
           {shown.map((r) => {
             const name = chipLabel(r, companies);
-            const cards = financeCards(r.value.finance);
+            const cards = financeCards(r.value.finance, now);
             const by = (k: FinanceCard["key"]) => cards.find((c) => c.key === k);
             return (
               <tr key={r.laneId} data-testid="money-row" data-lane={r.laneId} className="border-b border-border last:border-0 max-md:flex max-md:flex-col max-md:rounded-control max-md:border max-md:p-3">

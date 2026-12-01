@@ -3,12 +3,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ReceivablesView } from "./finance-receivables";
-import { receivables } from "./finance-reports.fixtures";
+import { NOW, receivables } from "./finance-reports.fixtures";
 import { toReceivables } from "@/lib/finance-reports";
 
 afterEach(cleanup);
 
-const draw = (data = receivables()) => render(<ReceivablesView laneId="PKG" laneName="Pub K Group" data={data} />);
+const draw = (data = receivables()) => render(<ReceivablesView laneId="PKG" laneName="Pub K Group" data={data} now={NOW} />);
 const cells = (el: HTMLElement) => [...el.querySelectorAll("[data-bucket], [data-field='total'], [data-field='invoices']")].map((c) => c.textContent?.replace(/\s+/g, " ").trim());
 
 describe("Receivables tab", () => {
@@ -144,5 +144,28 @@ describe("Receivables tab", () => {
     draw({ state: "unavailable" });
     expect(document.body.textContent).toContain("Could not load QuickBooks figures");
     expect(document.body.textContent).not.toMatch(/\$\d/);
+  });
+});
+
+describe("T-330: the Receivables tab says when its figures are behind QuickBooks", () => {
+  it("one line under the tabs (role status) when processing trails the last read by more than 6 hours; none otherwise", () => {
+    draw();
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
+    cleanup();
+    const ok = receivables();
+    if (ok.state !== "ok") throw new Error("fixture");
+    draw({ ...ok, lastSyncAt: "2026-11-27T14:00:00Z", asOf: "2026-11-27T07:00:00Z" });
+    const line = screen.getByTestId("finance-behind");
+    expect(line.textContent).toBe("QuickBooks was last read Nov 27, 9:00 AM ET. These figures were last updated Nov 27, 2:00 AM ET. Newer changes are not shown yet.");
+    expect(line.getAttribute("role")).toBe("status");
+  });
+  it("a missing sync time or processing time: no line, no crash", () => {
+    const ok = receivables();
+    if (ok.state !== "ok") throw new Error("fixture");
+    draw({ ...ok, lastSyncAt: null });
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
+    cleanup();
+    draw({ ...ok, asOf: null });
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
   });
 });

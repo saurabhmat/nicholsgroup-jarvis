@@ -18,6 +18,8 @@ const arOk = {
   check_reason: null, check_total: 360, check_report_date: "2026-11-27", check_difference: 1.36,
 };
 
+/** The request time the report-tab tests use: shortly after the fixture times (nothing is behind or unread). */
+export const NOW = new Date("2026-11-27T15:30:00Z");
 export const receivables = (over: Record<string, unknown> = {}) => toReceivables([{ ...arOk, ...over }]);
 
 const w = (start: string, end: string, through: string, cur: boolean, ic: number, ia: number, rc: number, ra: number) =>

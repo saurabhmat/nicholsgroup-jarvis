@@ -27,6 +27,9 @@ const overviewRow = {
   reports: [{ report: "pnl", start_date: "2026-11-01", end_date: "2026-11-14", report_date: null, method: "accrual", class_filtered: false, as_of: "2026-11-14T11:00:00Z" }],
 };
 
+/** The request time the view tests use: shortly after the fixture times (nothing is behind or unread). */
+export const NOW = new Date("2026-11-14T12:30:00Z");
+
 export function data(over: { finance?: Record<string, unknown>; detail?: Record<string, unknown>; pnl?: Record<string, unknown>; overview?: Record<string, unknown> } = {}, period: FinancePeriod = "mtd"): FinanceData {
   return {
     finance: toHomeFinance([{ ...okRow, ...over.finance }]),

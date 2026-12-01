@@ -3,11 +3,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { CashView, formatChange } from "./finance-cash";
-import { cash } from "./finance-reports.fixtures";
+import { NOW, cash } from "./finance-reports.fixtures";
 import type { FinanceCash } from "@/lib/finance-reports";
 
 afterEach(cleanup);
-const draw = (d: FinanceCash = cash()) => render(<CashView laneId="PKG" laneName="Pub K Group" data={d} />);
+const draw = (d: FinanceCash = cash()) => render(<CashView laneId="PKG" laneName="Pub K Group" data={d} now={NOW} />);
 const flat = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
 const cellsOf = (row: HTMLElement) => [...row.querySelectorAll("[role='cell']")].map((c) => flat(c));
 
@@ -93,7 +93,9 @@ describe("Cash tab", () => {
 
   it("T-337: the bank-feed note, exactly, on the Cash tab", () => {
     draw();
-    expect(screen.getByTestId("finance-bank-feed-note").textContent).toBe("QuickBooks book balance. QuickBooks' own total bank balance counts bank-feed balances and can differ.");
+    // The tab's own note already says the figures are book balances: only the second sentence is added.
+    expect(screen.getByTestId("finance-bank-feed-note").textContent).toBe("QuickBooks' own total bank balance counts bank-feed balances and can differ.");
+    expect(document.body.textContent).not.toContain("QuickBooks book balance.");
   });
 
   it("T-330: when processing trails the last QuickBooks read, the tab says so under its tabs; not otherwise", () => {
@@ -102,8 +104,9 @@ describe("Cash tab", () => {
     cleanup();
     const ok = cash();
     if (ok.state !== "ok") throw new Error("fixture");
-    draw({ ...ok, lastSyncAt: "2026-11-21T12:00:00Z", asOf: "2026-11-20T12:00:00Z" });
-    expect(screen.getByTestId("finance-behind").textContent).toBe("QuickBooks was last read Nov 21, 7:00 AM ET. These figures were last updated Nov 20, 7:00 AM ET. Newer changes are not shown yet.");
+    draw({ ...ok, lastSyncAt: "2026-11-27T14:00:00Z", asOf: "2026-11-27T07:00:00Z" });
+    expect(screen.getByTestId("finance-behind").textContent).toBe("QuickBooks was last read Nov 27, 9:00 AM ET. These figures were last updated Nov 27, 2:00 AM ET. Newer changes are not shown yet.");
+    expect(screen.getByTestId("finance-behind").getAttribute("role")).toBe("status");
   });
 
   it("says book balance, never bank balance; money in and out is not shown; payroll accounts are not listed", () => {

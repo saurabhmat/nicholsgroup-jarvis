@@ -5,7 +5,7 @@ import { renderToReadableStream } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ReceivablesView } from "./finance-receivables";
 import { WeeklyView, type WeeklyData } from "./finance-weekly";
-import { receivables, weekly, cash } from "./finance-reports.fixtures";
+import { NOW, receivables, weekly, cash } from "./finance-reports.fixtures";
 import { CashView } from "./finance-cash";
 import type { Receivables } from "@/lib/finance-reports";
 
@@ -18,7 +18,7 @@ async function ssr(node: React.ReactElement): Promise<{ html: string; errors: un
 
 describe("Receivables page, server-side render", () => {
   it("renders the tabs, the customer rows, the totals row and the check line without errors", async () => {
-    const { html, errors } = await ssr(<ReceivablesView laneId="PKG" laneName="Pub K Group" data={receivables()} />);
+    const { html, errors } = await ssr(<ReceivablesView laneId="PKG" laneName="Pub K Group" data={receivables()} now={NOW} />);
     expect(errors).toEqual([]);
     for (const text of ["Overview", "Receivables", "Invoices &amp; payments", "Alpha Co", "Beta Co", "Unknown customer", "$361.36", "$300.30", "QuickBooks AR aging report, as of Nov 27, 2026: $360.00", "$1.36"]) expect(html).toContain(text);
     expect(html).not.toContain("Could not load");
@@ -34,7 +34,7 @@ describe("Receivables page, server-side render", () => {
           throw new TypeError("synthetic card failure");
         },
       } as unknown as Receivables;
-      const { html, errors } = await ssr(<ReceivablesView laneId="PKG" laneName="Pub K Group" data={broken} />);
+      const { html, errors } = await ssr(<ReceivablesView laneId="PKG" laneName="Pub K Group" data={broken} now={NOW} />);
       expect(errors).toHaveLength(1);
       expect(html).toContain("Finance");
       expect(html).toContain("Invoices &amp; payments");
@@ -47,7 +47,7 @@ describe("Receivables page, server-side render", () => {
 
 describe("Invoices & payments page, server-side render", () => {
   it("renders the tabs, the chart container, the weekly table and the chosen week without errors", async () => {
-    const { html, errors } = await ssr(<WeeklyView laneId="PKG" laneName="Pub K Group" data={weekly({ week: "2026-11-14" })} />);
+    const { html, errors } = await ssr(<WeeklyView laneId="PKG" laneName="Pub K Group" data={weekly({ week: "2026-11-14" })} now={NOW} />);
     expect(errors).toEqual([]);
     expect(html).toContain("finance-weekly-chart");
     // Recharts 3 draws its SVG after it has measured the container in the browser: the server document holds the sized wrapper (no layout
@@ -73,7 +73,7 @@ describe("Invoices & payments page, server-side render", () => {
           },
         },
       };
-      const { html, errors } = await ssr(<WeeklyView laneId="PKG" laneName="Pub K Group" data={broken} />);
+      const { html, errors } = await ssr(<WeeklyView laneId="PKG" laneName="Pub K Group" data={broken} now={NOW} />);
       expect(errors).toHaveLength(1);
       expect(html).toContain("Invoices &amp; payments");
       expect(html).not.toContain("$1,000.50");
@@ -85,7 +85,7 @@ describe("Invoices & payments page, server-side render", () => {
 
 describe("Cash page, server-side render", () => {
   it("renders the tabs (Cash second), the account rows, the total row and the notes without errors", async () => {
-    const { html, errors } = await ssr(<CashView laneId="PKG" laneName="Pub K Group" data={cash()} />);
+    const { html, errors } = await ssr(<CashView laneId="PKG" laneName="Pub K Group" data={cash()} now={NOW} />);
     expect(errors).toEqual([]);
     for (const text of ["Overview", "Cash", "Receivables", "Operating Checking", "Savings", "Shared account", "$1,000.50", "$3,000.75", "Total book balance", "Not read yet", "money in and out is not shown"]) expect(html).toContain(text);
     // Only the bank-feed note (T-337) may mention QuickBooks' own bank balance.
@@ -104,7 +104,7 @@ describe("Cash page, server-side render", () => {
           throw new TypeError("synthetic card failure");
         },
       };
-      const { html, errors } = await ssr(<CashView laneId="PKG" laneName="Pub K Group" data={broken} />);
+      const { html, errors } = await ssr(<CashView laneId="PKG" laneName="Pub K Group" data={broken} now={NOW} />);
       expect(errors).toHaveLength(1);
       expect(html).toContain("Finance");
       expect(html).toContain("Invoices &amp; payments");
