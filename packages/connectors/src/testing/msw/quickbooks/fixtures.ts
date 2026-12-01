@@ -132,6 +132,49 @@ export function syntheticReportAccounts(): FakeObject[] {
   ];
 }
 
+/**
+ * The CASH-basis P&L of the fake (T-333): different figures from the accrual one (so a test can tell the two apart), the header says Cash,
+ * and it carries the same payroll rows (so payroll removal is exercised in both bases). Invented values only.
+ */
+export function syntheticCashProfitAndLoss(time: string = new Date(Date.now() - 600_000).toISOString().replace(/\.\d{3}Z$/, "Z")): FakeObject {
+  return {
+    Header: reportHeader(time, "ProfitAndLoss", "Cash"),
+    Columns: { Column: accountColumns },
+    Rows: {
+      Row: [
+        section("Income", "Income", undefined, [dataRow("Subscription Income", "41", "140000.25")], ["140000.25"]),
+        section(
+          "Expenses",
+          "Expenses",
+          undefined,
+          [
+            dataRow("Office Supplies", "50", "1100.00"),
+            section("PayrollExpenses", "Team Costs", "60", [dataRow("Team Costs Adjustments", "61", "8000.00"), dataRow("Base Costs", "60", "28000.00")], ["36000.00"]),
+            dataRow("Salaries and Wages", "99", "450.00"),
+          ],
+          ["37550.00"],
+        ),
+        { type: "Section", group: "NetIncome", Summary: { ColData: [cd("Net Income"), cd("102450.25")] } },
+      ],
+    },
+  };
+}
+
+/** An accrual P&L in which a PARENT account has its own postings on its section header row (T-334); the closing total ties. Synthetic. */
+export function syntheticParentHeaderProfitAndLoss(time: string = new Date(Date.now() - 600_000).toISOString().replace(/\.\d{3}Z$/, "Z")): FakeObject {
+  const parent = {
+    type: "Section",
+    Header: { ColData: [cd("Office Costs", "80"), cd("300.00")] },
+    Rows: { Row: [dataRow("Office Supplies", "50", "1200.00")] },
+    Summary: { ColData: [cd("Total Office Costs"), cd("1500.00")] },
+  };
+  return {
+    Header: reportHeader(time, "ProfitAndLoss", "Accrual"),
+    Columns: { Column: accountColumns },
+    Rows: { Row: [section("Income", "Income", undefined, [dataRow("Subscription Income", "41", "152000.50")], ["152000.50"]), { ...section("Expenses", "Expenses", undefined, [parent], ["1500.00"]) }] },
+  };
+}
+
 export function syntheticReports(time: string = new Date(Date.now() - 600_000).toISOString().replace(/\.\d{3}Z$/, "Z")): FakeReports {
   const header = (name: string, basis: string | null, extra: FakeObject = {}) => reportHeader(time, name, basis, extra);
   const pnl = {

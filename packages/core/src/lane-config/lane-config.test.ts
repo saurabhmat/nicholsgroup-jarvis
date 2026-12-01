@@ -64,7 +64,7 @@ describe("mail_transport (T-219, D-30, D-37)", () => {
 describe("lane config schema", () => {
   it("accepts a valid config and fills the spec defaults", () => {
     const c = parseLaneConfig(VALID);
-    expect(c.finance).toEqual({ accounting_method: "accrual", weekly_cash_time: "06:00", monthly_close_trigger: "manual", payroll: { account_ids: [], account_subtypes: [...QBO_PAYROLL_SUBTYPES], excluded_entity_ids: [] }, reports: { period: "year_to_date", kinds: ["pnl", "ar_aging_summary", "ap_aging_summary"], weeks: 4, cash_history: false }, qbo_sync: { interval_hours: 4 } });
+    expect(c.finance).toEqual({ accounting_method: "accrual", weekly_cash_time: "06:00", monthly_close_trigger: "manual", payroll: { account_ids: [], account_subtypes: [...QBO_PAYROLL_SUBTYPES], excluded_entity_ids: [] }, reports: { period: "year_to_date", kinds: ["pnl", "ar_aging_summary", "ap_aging_summary"], weeks: 4, cash_history: false, last_month_refresh_days: 10 }, qbo_sync: { interval_hours: 4 } });
     expect(c.approvals.approvals_live).toBe(false);
     expect(c.approvals.step_up_max_age_s).toBe(300);
     expect(c.approvals.teams_step_up_max_age_s).toBe(300); // T-286, D-67 open: the same as email until the owner decides
@@ -499,5 +499,36 @@ describe("several mail providers per lane (T-269, D-57)", () => {
       "$.microsoft.calendar_ids[1]",
     ]);
     expect(() => parseLaneConfig({ ...VALID, microsoft: { ...MS, calendar_ids: ["ya29.synthetic"] } })).toThrow(/secret-like/);
+  });
+});
+
+describe("T-331 item 2 and T-334: accounts left out of cash, and the last-month refresh days", () => {
+  const withEntities = (extra: Record<string, unknown>) => ({ ...VALID, entities: { ...VALID.entities, ...extra } });
+
+  it("a stored config without the new keys parses exactly as before, with the defaults", () => {
+    const parsed = parseLaneConfig(VALID);
+    expect(parsed.entities?.bank_accounts_left_out).toEqual([]);
+    expect(parsed.finance.reports.last_month_refresh_days).toBe(10);
+    expect(parseLaneConfig({}).finance.reports.last_month_refresh_days).toBe(10);
+  });
+
+  it("bank_accounts_left_out: digits only, at most 200, and an id is either mapped or left out", () => {
+    expect(parseLaneConfig(withEntities({ bank_accounts_left_out: ["21", "1234567890"] })).entities?.bank_accounts_left_out).toEqual(["21", "1234567890"]);
+    for (const bad of [["a1"], ["1 2"], [""], ["123456789012345678901"], [21], "21"]) {
+      expect(laneConfigSchema.safeParse(withEntities({ bank_accounts_left_out: bad })).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(laneConfigSchema.safeParse(withEntities({ bank_accounts_left_out: Array.from({ length: 200 }, (_v, i) => String(i)) })).success).toBe(true);
+    expect(laneConfigSchema.safeParse(withEntities({ bank_accounts_left_out: Array.from({ length: 201 }, (_v, i) => String(i)) })).success).toBe(false);
+    const both = laneConfigSchema.safeParse(withEntities({ bank_accounts: [{ qbo_account_id: "11", owner_entity: "PKG" }], bank_accounts_left_out: ["11"] }));
+    expect(both.success).toBe(false);
+    expect(both.error?.issues.find((i) => i.message === "an account is either mapped or left out")?.path).toEqual(["entities", "bank_accounts_left_out"]);
+    // another id is fine; the strict object still refuses unknown keys
+    expect(laneConfigSchema.safeParse(withEntities({ bank_accounts: [{ qbo_account_id: "11", owner_entity: "PKG" }], bank_accounts_left_out: ["12"] })).success).toBe(true);
+    expect(laneConfigSchema.safeParse(withEntities({ note: "x" })).success).toBe(false);
+  });
+
+  it("finance.reports.last_month_refresh_days: an integer from 0 to 28, default 10", () => {
+    for (const n of [0, 1, 10, 28]) expect(parseLaneConfig({ finance: { reports: { last_month_refresh_days: n } } }).finance.reports.last_month_refresh_days).toBe(n);
+    for (const bad of [-1, 29, 1.5, "10", null]) expect(laneConfigSchema.safeParse({ finance: { reports: { last_month_refresh_days: bad } } }).success, String(bad)).toBe(false);
   });
 });

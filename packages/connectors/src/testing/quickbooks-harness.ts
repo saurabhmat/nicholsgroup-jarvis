@@ -247,9 +247,11 @@ export function createQboHarness(options: QboHarnessOptions) {
     return payrollState.settings;
   } });
   // ---- T-052 twins: lane_config report settings and fin.report_cache (with the database guard's rules ported).
-  const reportState: { settings: ReportSettings; failSettings: boolean; stored: ReportCacheEntry[]; failStore: { reports: readonly string[] | "all"; kind: "transient" | "provider_error" } | null } = {
-    settings: { method: "accrual", period: "year_to_date", classIds: [], kinds: ["pnl", "balance_sheet", "cash_flow", "ar_aging_summary", "ap_aging_summary"], weeks: 4, cashHistory: false },
+  const reportState: { settings: ReportSettings; failSettings: boolean; failHas: boolean; hasCalls: number; stored: ReportCacheEntry[]; failStore: { reports: readonly string[] | "all"; kind: "transient" | "provider_error" } | null } = {
+    settings: { method: "accrual", period: "year_to_date", classIds: [], kinds: ["pnl", "balance_sheet", "cash_flow", "ar_aging_summary", "ap_aging_summary"], weeks: 4, cashHistory: false, lastMonthRefreshDays: 10 },
     failSettings: false,
+    failHas: false,
+    hasCalls: 0,
     stored: [],
     failStore: null,
   };
@@ -282,6 +284,14 @@ export function createQboHarness(options: QboHarnessOptions) {
       const at = reportState.stored.findIndex(same);
       if (at >= 0) reportState.stored[at] = entry;
       else reportState.stored.push(entry);
+    },
+    /** Twin of the store's `has`: one row with exactly these params (any as_of). `hasAvailable = false` removes the answer (a store without it). */
+    async has(laneId, conn, report, params) {
+      assertLaneBound(laneId, conn);
+      if (reportState.failHas) throw new ConnectorError({ kind: "transient", message: "Report store unavailable" });
+      const key = JSON.stringify(Object.entries(params).sort());
+      reportState.hasCalls += 1;
+      return reportState.stored.some((e) => e.report === report && JSON.stringify(Object.entries(e.params).sort()) === key);
     },
   };
   /** Twin of core.fin_cash_account_ids / core.fin_cash_book_balances_put (T-302): the ids the normalizer kept, and a writer that refuses the whole call for any other id. */
