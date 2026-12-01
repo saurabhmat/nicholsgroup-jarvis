@@ -30,9 +30,6 @@ export function parseBasis(value: unknown): FinanceBasis | null {
   return value === "accrual" || value === "cash" ? value : null;
 }
 
-/** A basis word from SQL, only when it is one of the two (anything else is unknown). */
-const basisOf = (v: unknown): FinanceBasis | null => parseBasis(v);
-
 /**
  * A link to the company Finance page. Only whitelisted values are written: the period key when it is not the default period, the basis when it is given (the caller passes a basis only when
  * it is not the company's default, so the default basis has no key). Period links keep the basis; basis links keep the period.
@@ -92,9 +89,9 @@ export function toFinancePnl(data: unknown, period: FinancePeriod): FinancePnl {
     start: ymd(row.pnl_start),
     end: ymd(row.pnl_end),
     method: text(row.pnl_method),
-    basis: basisOf(row.basis),
-    defaultBasis: basisOf(row.default_basis),
-    basisRequested: basisOf(row.pnl_basis_requested),
+    basis: parseBasis(row.basis),
+    defaultBasis: parseBasis(row.default_basis),
+    basisRequested: parseBasis(row.pnl_basis_requested),
     partial: row.pnl_partial === true,
     reportAsOf: instant(row.pnl_as_of),
   };
@@ -247,6 +244,7 @@ export function reportLine(r: CachedReport): { title: string; covers: string; ca
 export const invoicesOnlyLine = (companyName: string): string => `${companyName} invoices only`;
 
 const AR_ACCOUNT_REASONS: Record<string, string> = {
+  not_verified_yet: "not available yet",
   withheld: "withheld because some invoices are not stored for privacy reasons",
   not_one_company: "not comparable: the company file has several companies",
   several_connections: "not comparable: there are several QuickBooks connections",
@@ -262,7 +260,7 @@ export function arAccountLine(a: ArAccountLine | null): string | null {
   if (a === null) return null;
   if (a.reason !== null) return `QuickBooks A/R account balance: ${AR_ACCOUNT_REASONS[a.reason] ?? "not available"}`;
   if (a.balance === null || a.difference === null) return "QuickBooks A/R account balance: not available";
-  return `QuickBooks A/R account balance ${formatMoney(a.balance)} · Difference ${formatMoney(a.difference)}`;
+  return `QuickBooks A/R account balance ${formatMoney(a.balance)} · Difference ${formatMoney(a.difference)}${a.asOf ? ` · as of ${formatAsOf(a.asOf)}` : ""}`;
 }
 
 export type ControlStatus = "ok" | "warn";

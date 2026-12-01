@@ -68,11 +68,12 @@ export type ReportCacheEntry = {
 export interface ReportCacheStore {
   put(laneId: LaneId, conn: QboConnection, entry: ReportCacheEntry): Promise<void>;
   /**
-   * T-334: is a report with exactly these `params` already cached for this connection (any `as_of`)? Used only for the P&L of a closed month, once the refresh days
+   * T-334: is a report with exactly these `params` already cached for this connection, read strictly after `asOfAfter` (a report read before the month ended
+   * misses its last days, so it does not count)? Used only for the P&L of a closed month, once the refresh days
    * of the month are over, so a deploy or a failed night still fills it. OPTIONAL: a store without it never fetches last month outside the refresh days.
    * An answer that throws counts as "not cached" (one more request, never a wrong figure).
    */
-  has?(laneId: LaneId, conn: QboConnection, report: QboReportKind, params: Record<string, string>): Promise<boolean>;
+  has?(laneId: LaneId, conn: QboConnection, report: QboReportKind, params: Record<string, string>, asOfAfter?: string): Promise<boolean>;
 }
 
 export type QboReportsJobDeps = {
@@ -215,12 +216,12 @@ export function createQboReportsJob(deps: QboReportsJobDeps) {
         const lastMonthCached = new Set<ReportBasisKey>();
         const has = deps.store.has?.bind(deps.store);
         if (kinds.includes("pnl") && businessDate(startedMs).d > settings.lastMonthRefreshDays) {
-          for (const { method, request } of planLastMonth({ ...settings, kinds }, classTracking, startedMs)) {
+          for (const { method, request, asOfAfter } of planLastMonth({ ...settings, kinds }, classTracking, startedMs)) {
             // Without a `has` the job does not fetch outside the refresh days: it is the store that says "not cached".
             let cached = has === undefined;
             if (has) {
               try {
-                cached = await has(laneId, conn, request.kind, request.params);
+                cached = await has(laneId, conn, request.kind, request.params, asOfAfter);
               } catch {
                 // Any failure (a refusal, a timeout, "function not found") reads as "not cached": one more request, the write is idempotent. Fixed code, report name and basis word only.
                 cached = false;

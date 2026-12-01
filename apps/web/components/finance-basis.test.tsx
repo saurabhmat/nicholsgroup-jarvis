@@ -110,7 +110,7 @@ describe("the receivables line (T-336 b)", () => {
   it("'{Company} invoices only' from the lane name, then the QuickBooks balance and difference, then the as-of line", () => {
     draw(data(), { name: "Alpha Co" });
     const lines = [...card("Accounts receivable").querySelectorAll("p")].map((p) => p.textContent);
-    expect(lines.slice(1, 4)).toEqual(["Alpha Co invoices only", "QuickBooks A/R account balance $800.00 · Difference $50.00", "As of Nov 14, 7:00 AM ET"]);
+    expect(lines.slice(1, 4)).toEqual(["Alpha Co invoices only", "QuickBooks A/R account balance $800.00 · Difference $50.00 · as of Nov 14, 6:58 AM ET", "As of Nov 14, 7:00 AM ET"]);
     cleanup();
     draw(data(), { name: "Beta Co" });
     expect(card("Accounts receivable").textContent).toContain("Beta Co invoices only");
@@ -123,6 +123,14 @@ describe("the receivables line (T-336 b)", () => {
     expect(t).not.toContain("$800.00");
     expect(t).not.toContain("Difference");
     expect(t).toContain("$750.00");
+  });
+  it("not verified yet: the reason text, and no figure even when SQL sent one", () => {
+    draw(data({ overview: { ar_account_reason: "not_verified_yet" } }));
+    const t = card("Accounts receivable").textContent ?? "";
+    expect(t).toContain("QuickBooks A/R account balance: not available yet");
+    expect(t).not.toContain("$800.00");
+    expect(t).not.toContain("Difference");
+    expect(t).not.toContain("as of Nov 14, 6:58");
   });
   it("several companies in the file: not comparable", () => {
     draw(data({ overview: { ar_account_reason: "not_one_company", ar_account_balance: null, ar_account_difference: null } }));

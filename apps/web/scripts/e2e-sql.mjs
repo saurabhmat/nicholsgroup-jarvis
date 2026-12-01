@@ -9,6 +9,14 @@ export function sql(statement) {
 }
 
 /**
+ * One value from a read-only query (first column of the first row, as text; "" when no row). LOCAL database only; used by specs to compare the page with what the SQL holds.
+ * @param {string} query
+ */
+export function sqlValue(query) {
+  return execFileSync("docker", ["exec", "-i", DB_CONTAINER, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-q", "-t", "-A"], { input: query, stdio: ["pipe", "pipe", "inherit"], encoding: "utf8" }).trim();
+}
+
+/**
  * H-042: every brain row in one lane (pages and their versions, employee profiles, skills, imports, T-227 section
  * completions), so each spec starts with nothing set up. The synthetic seed has no brain rows, so this is the seeded
  * state. LOCAL database only; the lane is a code like "PKG", checked before it is put into the SQL.

@@ -136,11 +136,12 @@ describe("the A/R account line (T-336 b): withheld exactly when SQL says so; the
     return v.state === "ok" ? arAccountLine(v.arAccount) : "not ok";
   };
   it("shows the balance and the difference when there is no reason", () => {
-    expect(line({ ar_account_balance: "800.00", ar_account_difference: "100.00", ar_account_as_of: "2026-11-14T06:55:00Z", ar_account_reason: null })).toBe("QuickBooks A/R account balance $800.00 · Difference $100.00");
+    expect(line({ ar_account_balance: "800.00", ar_account_difference: "100.00", ar_account_as_of: "2026-11-14T06:55:00Z", ar_account_reason: null })).toBe("QuickBooks A/R account balance $800.00 · Difference $100.00 · as of Nov 14, 1:55 AM ET");
     expect(line({ ar_account_balance: 650, ar_account_difference: -50, ar_account_reason: null })).toBe("QuickBooks A/R account balance $650.00 · Difference -$50.00");
   });
   it("a reason hides both figures, even when SQL sent them", () => {
     const texts: Record<string, string> = {
+      not_verified_yet: "QuickBooks A/R account balance: not available yet",
       withheld: "QuickBooks A/R account balance: withheld because some invoices are not stored for privacy reasons",
       not_one_company: "QuickBooks A/R account balance: not comparable: the company file has several companies",
       several_connections: "QuickBooks A/R account balance: not comparable: there are several QuickBooks connections",
@@ -149,9 +150,10 @@ describe("the A/R account line (T-336 b): withheld exactly when SQL says so; the
       something_new: "QuickBooks A/R account balance: not available",
     };
     for (const [reason, text] of Object.entries(texts)) {
-      const t = line({ ar_account_balance: "800.00", ar_account_difference: "100.00", ar_account_reason: reason });
+      // a figure (and a time) sent together with a reason is never drawn
+      const t = line({ ar_account_balance: "800.00", ar_account_difference: "100.00", ar_account_as_of: "2026-11-14T06:55:00Z", ar_account_reason: reason });
       expect(t, reason).toBe(text);
-      expect(t, reason).not.toMatch(/\$/);
+      expect(t, reason).not.toMatch(/\$|800|100|as of/);
     }
   });
   it("no reason but a missing figure fails closed; the older SQL (no columns) gives no line at all", () => {

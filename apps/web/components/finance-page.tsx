@@ -64,7 +64,7 @@ async function loadData(laneId: string, period: FinancePeriod, basis: FinanceBas
  * (a whitelisted word, never the raw text). `keep` is the basis a link must carry: null when it is the default (the default has no key in the address).
  */
 function basisState(read: () => FinancePnl, asked: FinanceBasis | null): { current: FinanceBasis | null; defaultBasis: FinanceBasis | null; keep: FinanceBasis | null } {
-  // The header must not fail with the P&L card: whatever the read does, the toggle falls back to what the address asked for.
+  // The header must not fail with the P&L card: the read is of a data field that a card's own failure can make throw (card-boundary tests do exactly that), and the toggle then falls back to what the address asked for.
   let pnl: FinancePnl;
   try {
     pnl = read();

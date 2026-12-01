@@ -6,7 +6,7 @@
 //   this month  accrual: income 1200.00, expenses 300.00, net 900.00      cash: income 800.00, expenses 100.00, net 700.00
 //   last month  accrual: income 5000.00, expenses 1000.00, net 4000.00    cash: income 4000.00, expenses 500.00, net 3500.00
 import { expect, test, type Page } from "@playwright/test";
-import { sql } from "../scripts/e2e-sql.mjs";
+import { sql, sqlValue } from "../scripts/e2e-sql.mjs";
 import { makeSignIn, OWNER } from "./group-session";
 
 const signInAs = makeSignIn(process.env.E2E_SUPABASE_PUBLISHABLE_KEY ?? "");
@@ -74,15 +74,26 @@ test.describe("Finance: the basis toggle, last month and the receivables line", 
     await expect(page).toHaveURL(/\/PKG\/finance\?period=ytd$/);
   });
 
-  test("works without JavaScript: the toggle and the period links are plain links in the server HTML", async ({ browser, baseURL }) => {
-    const context = await browser.newContext({ javaScriptEnabled: false, baseURL: baseURL ?? "" });
-    await signInAs(context, OWNER);
-    const page = await context.newPage();
-    await page.goto("/PKG/finance?basis=cash");
-    await expect(netCard(page)).toContainText("$700.00", { timeout: 60_000 });
-    await expect(basisNav(page).getByRole("link", { name: /^Accrual/ })).toHaveAttribute("href", "/PKG/finance");
-    await expect(periodNav(page).getByRole("link", { name: "Last month" })).toHaveAttribute("href", "/PKG/finance?period=last_month&basis=cash");
-    await context.close();
+  test("the toggle and the period links are plain links in the served HTML: no button or script-only control stands in for them", async ({ context }) => {
+    // The page streams its cards (Suspense), so it is NOT claimed to work without JavaScript. What is true: the HTML the server sends holds the controls as ordinary
+    // <a href> elements (wherever in the document they come), fetched here without any browser rendering.
+    const res = await context.request.get("/PKG/finance?basis=cash");
+    expect(res.ok()).toBe(true);
+    const html = await res.text();
+    const navHtml = (testId: string) => {
+      const m = new RegExp(`<nav\\b[^>]*data-testid="${testId}"[^>]*>([\\s\\S]*?)</nav>`).exec(html);
+      expect(m, `${testId} is in the served HTML`).not.toBeNull();
+      return m?.[1] ?? "";
+    };
+    const hrefsIn = (fragment: string) => [...fragment.matchAll(/<a\b[^>]*\shref="([^"]*)"/g)].map((x) => (x[1] ?? "").replace(/&amp;/g, "&"));
+    const basis = navHtml("finance-basis");
+    const period = navHtml("finance-period");
+    expect(hrefsIn(basis)).toEqual(["/PKG/finance", "/PKG/finance?basis=cash"]);
+    expect(hrefsIn(period)).toEqual(["/PKG/finance?period=week&basis=cash", "/PKG/finance?basis=cash", "/PKG/finance?period=last_month&basis=cash", "/PKG/finance?period=ytd&basis=cash"]);
+    for (const fragment of [basis, period]) {
+      expect(fragment).not.toMatch(/<button\b|role="button"|onclick=|<form\b/i);
+      expect((fragment.match(/<a\b/g) ?? []).length).toBe(hrefsIn(fragment).length);
+    }
   });
 
   test("an unknown or repeated basis value changes nothing and is never echoed into a link or the page", async ({ page }) => {
@@ -91,8 +102,13 @@ test.describe("Finance: the basis toggle, last month and the receivables line", 
       await expect(netCard(page)).toContainText("$900.00", { timeout: 60_000 });
       await expect(netCard(page)).toContainText("Accrual basis, as stated by QuickBooks");
       await expect(basisNav(page).getByRole("link", { name: /^Accrual/ })).toHaveAttribute("aria-current", "page");
-      const hrefs = await page.locator("main a[href^='/PKG/finance']").evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? ""));
-      for (const href of hrefs) expect(href, href).toMatch(/^\/PKG\/finance(\?(period=(week|last_month|ytd))?(&?basis=(cash|accrual))?)?$/);
+      // the links of the two toggles (not the other Finance tabs, which are also under the finance path) hold only the whitelisted words
+      const toggleHrefs = await page.locator("nav[data-testid='finance-basis'] a, nav[data-testid='finance-period'] a").evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? ""));
+      expect(toggleHrefs).toHaveLength(6);
+      for (const href of toggleHrefs) expect(href, href).toMatch(/^\/PKG\/finance(\?(period=(week|last_month|ytd))?(&?basis=(cash|accrual))?)?$/);
+      // and no link anywhere in the page holds the unknown value, in any form
+      const allHrefs = await page.locator("main a[href]").evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? ""));
+      for (const href of allHrefs) expect(href, href).not.toMatch(/weird|%3C|<|basis=CASH|basis=(&|$)|basis=[a-z]+&basis=/);
       await expect(page.locator("main")).not.toContainText("weird");
     }
   });
@@ -111,7 +127,7 @@ test.describe("Finance: the basis toggle, last month and the receivables line", 
   });
 
   test("a basis that is not cached says which report is waiting, and shows no figure", async ({ page }) => {
-    sql("delete from fin.report_cache where params ->> 'e2e' = 'finance-basis' and params ->> 'method' = 'cash' and (params ->> 'end_date')::date >= date_trunc('month', now())::date;");
+    sql(`delete from fin.report_cache where params ->> 'e2e' = 'finance-basis' and params ->> 'method' = 'cash' and (params ->> 'end_date')::date >= date_trunc('month', ${TODAY})::date;`);
     try {
       await page.goto("/PKG/finance?basis=cash");
       await expect(netCard(page)).toContainText("The Cash basis report is fetched nightly; it has not been read yet.", { timeout: 60_000 });
@@ -123,14 +139,57 @@ commit;`);
     }
   });
 
-  test("the receivables card says whose invoices these are, from the company's own record, and gives QuickBooks' A/R line its own state", async ({ page }) => {
+  const arCard = (page: Page) => page.getByRole("heading", { name: "Accounts receivable" }).first().locator("xpath=ancestor::*[@data-slot='kpi-card'][1]");
+
+  test("the receivables card says whose invoices these are (the lane record's name) and that QuickBooks' A/R account line is not available yet", async ({ page }) => {
+    // What core.finance_overview returns for the seed: its latest processing run has no `exclusion_marks`, so the reason is not_verified_yet (first in the order of reasons, ahead of
+    // the several-companies reason the seed would otherwise give: its file is in mapping mode file_class).
+    const company = sqlValue("select name from core.lanes where code = 'PKG';");
+    expect(company.length).toBeGreaterThan(0);
     await page.goto("/PKG/finance");
-    const ar = page.getByRole("heading", { name: "Accounts receivable" }).first().locator("xpath=ancestor::*[@data-slot='kpi-card'][1]");
-    await expect(ar).toContainText("Pub K Group invoices only", { timeout: 60_000 });
-    // the seed holds no A/R account: the line says so instead of showing a figure
-    await expect(ar).toContainText("QuickBooks A/R account balance: not available");
+    const ar = arCard(page);
+    await expect(ar).toContainText(`${company} invoices only`, { timeout: 60_000 });
+    await expect(ar).toContainText("QuickBooks A/R account balance: not available yet");
     await expect(ar).not.toContainText("Difference");
     await expect(page.getByTestId("finance-aging")).toContainText("All open invoices; equals the receivables aging total");
+  });
+
+  test("with a one-company file and a verified processing run the card shows QuickBooks' A/R account balance and the difference as the SQL computes them", async ({ page }) => {
+    // What core.finance_overview needs for figures (migration G): one current connection; mapping mode `file` (one company in the file); a processing run of that connection that is its
+    // latest and carries counts.exclusion_marks and a zero dead_invoices_sensitive; one active Accounts Receivable account with a balance. core.lane_config is insert-only, so the mode
+    // is changed in a NEW version and put back in a further version equal to the original.
+    const RUN = "'00000000-0000-4000-8000-0000003110b1'";
+    const latest = "select config from core.lane_config where lane_id = 'PKG' order by version desc limit 1";
+    const before = sqlValue("select max(version) from core.lane_config where lane_id = 'PKG';");
+    expect(before).toMatch(/^\d+$/);
+    expect(sqlValue(`select config #>> '{qbo,entity_mapping_mode}' from (${latest}) c;`)).toBe("file_class");
+    try {
+      sql(`begin;
+insert into core.lane_config (lane_id, version, config)
+select 'PKG', max(version) + 1, (select jsonb_set(config, '{qbo,entity_mapping_mode}', '"file"') from (${latest}) c) from core.lane_config where lane_id = 'PKG';
+insert into fin.normalize_runs (lane_id, connection_id, mapping_mode, class_tracking, class_fallback, counts, started_at, finished_at)
+values ('PKG', ${RUN}, 'file', false, false, '{"exclusion_marks": true, "dead_invoices_sensitive": 0, "e2e": "finance-basis"}', now() - interval '3 minutes', now() - interval '2 minutes');
+insert into fin.accounts (lane_id, connection_id, provider, source_id, name, type, subtype, entity_code, active, current_balance)
+values ('PKG', ${RUN}, 'quickbooks', 'e2e-finance-basis-ar', 'Synthetic Accounts Receivable', 'Accounts Receivable', 'AccountsReceivable', 'PKG', true, 1500.00);
+commit;`);
+      // the difference as the SQL defines it: the own entity's open USD invoices (not voided, not deleted) minus the account balance
+      const diff = Number(sqlValue("select (coalesce(sum(i.balance), 0) - 1500.00)::numeric(18,2) from fin.invoices i where i.lane_id = 'PKG' and i.entity_code = 'PKG' and not i.voided and not i.deleted and i.balance > 0 and i.currency_code = 'USD';"));
+      const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      await page.goto("/PKG/finance");
+      const ar = arCard(page);
+      await expect(ar).toContainText(`QuickBooks A/R account balance $1,500.00 · Difference ${money(diff)} · as of `, { timeout: 60_000 });
+      await expect(ar).not.toContainText("not available");
+      await expect(ar).not.toContainText("not comparable");
+    } finally {
+      // every row removed and the config put back: a further version equal to the original (the version in between stays in the history); only when the change was made
+      sql(`begin;
+delete from fin.accounts where connection_id = ${RUN} and source_id = 'e2e-finance-basis-ar';
+delete from fin.normalize_runs where connection_id = ${RUN} and counts ->> 'e2e' = 'finance-basis';
+insert into core.lane_config (lane_id, version, config)
+select 'PKG', v.m + 1, (select config from core.lane_config where lane_id = 'PKG' and version = ${before}) from (select max(version) as m from core.lane_config where lane_id = 'PKG') v where (select config #>> '{qbo,entity_mapping_mode}' from (${latest}) c) = 'file';
+commit;`);
+    }
+    expect(sqlValue(`select config #>> '{qbo,entity_mapping_mode}' from (${latest}) c;`)).toBe("file_class");
   });
 
   test("Home shows the default basis whatever the Finance page was last set to", async ({ page }) => {
