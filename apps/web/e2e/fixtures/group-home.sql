@@ -89,9 +89,21 @@ from (values
 ) as v(id, lane, content, refs);
 reset role;
 
--- Money (PKG only): a bank account the lane config maps to PKG, one invoice past due, a finished normalize run (the "as of"). NC has no QuickBooks.
-insert into fin.normalize_runs (lane_id, connection_id, mapping_mode, class_tracking, class_fallback, counts, started_at, finished_at)
-values ('PKG', '00000000-0000-4000-8000-0000003110b1', 'file_class', true, false, '{}', now() - interval '12 minutes', now() - interval '10 minutes');
+-- Money (PKG only): a bank account the lane config maps to PKG, one invoice past due, a finished normalize run, and the sync rows it was made from (the "as of"). NC has no QuickBooks.
+-- T-332: the "as of" of every processed figure is the READ time of the run (data_read_at: the start of the newest succeeded whole-connection sync, not a webhook, not the reports or processing job),
+-- never the processing time or the connection's last sync. The four times are four different minutes on purpose so a page can be told which one it draws:
+--   15 minutes ago  start of the succeeded scheduled sync  = the run's data_read_at   (what the page must show)
+--   12 / 10 minutes ago  the processing run's start / finish
+--    5 minutes ago  a succeeded WEBHOOK sync (a subset of entity types: it must NOT count as a read)
+--    4 minutes ago  a succeeded REPORTS job row (must NOT count either)
+--    3 minutes ago  core.connections.last_sync_at (set above)
+insert into core.sync_runs (id, lane_id, connection_id, kind, trigger, status, started_at, finished_at, job)
+values
+  ('00000000-0000-4000-8000-0000003110e1', 'PKG', '00000000-0000-4000-8000-0000003110b1', 'incremental', 'schedule', 'succeeded', now() - interval '15 minutes', now() - interval '14 minutes', 'sync'),
+  ('00000000-0000-4000-8000-0000003110e2', 'PKG', '00000000-0000-4000-8000-0000003110b1', 'incremental', 'webhook', 'succeeded', now() - interval '5 minutes', now() - interval '4 minutes 30 seconds', 'sync'),
+  ('00000000-0000-4000-8000-0000003110e3', 'PKG', '00000000-0000-4000-8000-0000003110b1', 'snapshot', 'schedule', 'succeeded', now() - interval '4 minutes', now() - interval '3 minutes 30 seconds', 'reports');
+insert into fin.normalize_runs (lane_id, connection_id, mapping_mode, class_tracking, class_fallback, counts, started_at, finished_at, data_read_at)
+values ('PKG', '00000000-0000-4000-8000-0000003110b1', 'file_class', true, false, '{}', now() - interval '12 minutes', now() - interval '10 minutes', now() - interval '15 minutes');
 insert into fin.accounts (lane_id, connection_id, provider, source_id, name, type, subtype, is_bank, entity_code, active, current_balance)
 values ('PKG', '00000000-0000-4000-8000-0000003110b1', 'quickbooks', 'bank-synthetic-1', 'Synthetic operating account', 'Bank', 'Checking', true, 'PKG', true, 48250.00);
 insert into fin.invoices (lane_id, connection_id, provider, source_id, customer_id, customer_name, issue_date, due_date, total, balance, entity_code, currency_code)

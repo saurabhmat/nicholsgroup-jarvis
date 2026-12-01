@@ -64,3 +64,12 @@ describe("oldest unpaid invoices mapper (T-237 review)", () => {
     expect(v.state === "ok" && v.oldest).toEqual([{ customer: "D", balance: 2, daysOverdue: 1 }, { customer: "E", balance: 3, daysOverdue: 7 }]);
   });
 });
+
+describe("T-332 U-1: toHomeFinanceDetail reads the two keys", () => {
+  it("reads both as instants; missing columns (the SQL before part 46), null and a non-time give null", () => {
+    expect(toHomeFinanceDetail([{ ...row, data_read_at: "2026-11-11T13:00:00+00:00", last_read_at: "2026-11-11T17:00:00Z" }])).toMatchObject({ dataReadAt: "2026-11-11T13:00:00.000Z", lastReadAt: "2026-11-11T17:00:00.000Z" });
+    for (const over of [{}, { data_read_at: null, last_read_at: null }, { data_read_at: "soon", last_read_at: 3 }]) {
+      expect(toHomeFinanceDetail([{ ...row, ...over }])).toMatchObject({ dataReadAt: null, lastReadAt: null });
+    }
+  });
+});

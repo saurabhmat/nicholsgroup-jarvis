@@ -1,10 +1,12 @@
 // T-233: mapping, formatting and empty states of the Home finance cards. Figures are only formatted here (rule 7); the
 // numbers below are synthetic (rule 10). Never a sample number for an empty state.
 import { describe, expect, it, vi } from "vitest";
-import { BANK_FEED_DIFFERS, BANK_FEED_NOTE, BEHIND_AFTER_MS, NOT_READ_AFTER_MS, behindLine, connectionNote, isBehind, isNotReadLately, pageNotices, staleness, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, hasFinanceView, homeFinanceFor, loadHomeFinance, toHomeFinance, type HomeFinanceView } from "./home-finance";
+import { AS_OF_WORDS, BANK_FEED_DIFFERS, READ_TIME_MISSING, bookBalanceAsOfLine, dataFromNote, homeSectionAsOfLine, readAsOfLine, BANK_FEED_NOTE, BEHIND_AFTER_MS, NOT_READ_AFTER_MS, behindLine, connectionNote, isBehind, isNotReadLately, pageNotices, staleness, viewStaleness, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, hasFinanceView, homeFinanceFor, loadHomeFinance, toHomeFinance, type HomeFinanceView } from "./home-finance";
 
 // The request time of these tests: shortly after the sync time of the fixture row.
 const NOW = new Date("2026-11-11T20:30:00Z");
+/** The old input of the behind rule (T-330): no read times, as the SQL before part 46 sends. */
+const old = (lastSyncAt: string | null, processedAt: string | null) => ({ lastSyncAt, lastReadAt: null, dataReadAt: null, processedAt });
 
 const okRow = {
   state: "ok",
@@ -113,17 +115,19 @@ describe("cards with figures", () => {
   const cards = financeCards(ok(), NOW);
   const [cash, ar, pnl] = cards;
 
-  it("Cash: Book balance label, total, unmapped caveat, its own as-of", () => {
+  it("Cash: Book balance label, total, unmapped caveat, and the read time as-of line (T-332: never the processing or sync time)", () => {
     expect(cash?.bookBalance).toBe(true);
     expect(cash?.value).toBe("$1,314.66");
     expect(cash?.flags).toEqual(["Excludes 1 unmapped account"]);
-    expect(cash?.asOf).toBe("As of Nov 10, 3:00 PM ET");
+    expect(financeCards(ok({ data_read_at: "2026-11-10T20:00:00Z" }), NOW)[0]?.asOf).toBe("As of Nov 10, 3:00 PM ET");
+    expect(cash?.asOf).toBe("Read time not recorded yet");
   });
-  it("AR > 30: figure, no caveat when all invoices have a company, as-of is the sync's", () => {
+  it("AR > 30: figure, no caveat when all invoices have a company, as-of is the read time", () => {
     expect(ar?.value).toBe("$160.25");
     expect(ar?.flags).toEqual([]);
     expect(financeCards(ok({ ar_unmapped: 2 }), NOW)[1]?.flags).toEqual(["Excludes 2 invoices with no company"]);
-    expect(ar?.asOf).toBe("As of Nov 11, 3:00 PM ET");
+    expect(financeCards(ok({ data_read_at: "2026-11-11T20:00:00Z" }), NOW)[1]?.asOf).toBe("As of Nov 11, 3:00 PM ET");
+    expect(ar?.asOf).toBe("Read time not recorded yet");
   });
   it("P&L: net with the month and the payroll caveat", () => {
     expect(pnl?.value).toBe("$755.25");
@@ -225,15 +229,15 @@ describe("T-330: figures behind the QuickBooks read", () => {
   const SYNC = "2026-11-14T11:55:00Z";
   it("says when the read is newer than the processing by more than 6 hours, in New York time", () => {
     expect(BEHIND_AFTER_MS).toBe(6 * 3600 * 1000);
-    expect(behindLine(SYNC, "2026-11-13T11:00:00Z")).toBe("QuickBooks was last read Nov 14, 6:55 AM ET. These figures were last updated Nov 13, 6:00 AM ET. Newer changes are not shown yet.");
+    expect(behindLine(old(SYNC, "2026-11-13T11:00:00Z"))).toBe("QuickBooks was last read Nov 14, 6:55 AM ET. These figures were last updated Nov 13, 6:00 AM ET. Newer changes are not shown yet.");
   });
   it("is silent at exactly 6 hours, when processing is newer, and when a time is missing or not a time", () => {
-    expect(behindLine("2026-11-14T12:00:00Z", "2026-11-14T06:00:00Z")).toBeNull();
-    expect(behindLine("2026-11-14T12:00:01Z", "2026-11-14T06:00:00Z")).not.toBeNull();
-    expect(behindLine("2026-11-13T00:00:00Z", SYNC)).toBeNull();
-    expect(behindLine(null, SYNC)).toBeNull();
-    expect(behindLine(SYNC, null)).toBeNull();
-    expect(behindLine(SYNC, "not a time")).toBeNull();
+    expect(behindLine(old("2026-11-14T12:00:00Z", "2026-11-14T06:00:00Z"))).toBeNull();
+    expect(behindLine(old("2026-11-14T12:00:01Z", "2026-11-14T06:00:00Z"))).not.toBeNull();
+    expect(behindLine(old("2026-11-13T00:00:00Z", SYNC))).toBeNull();
+    expect(behindLine(old(null, SYNC))).toBeNull();
+    expect(behindLine(old(SYNC, null))).toBeNull();
+    expect(behindLine(old(SYNC, "not a time"))).toBeNull();
   });
   it("Cash and AR cards carry only the SHORT flag after their other caveats; the P&L card never does", () => {
     const [cash, ar, pnl] = financeCards(ok({ as_of: "2026-11-13T11:00:00Z", last_sync_at: SYNC, cash_unmapped: 1 }), new Date("2026-11-14T12:30:00Z"));
@@ -244,9 +248,9 @@ describe("T-330: figures behind the QuickBooks read", () => {
   });
   it("one place decides: isBehind and isNotReadLately, with the 6-hour and 12-hour boundaries", () => {
     expect(NOT_READ_AFTER_MS).toBe(12 * 3600 * 1000);
-    expect(isBehind("2026-11-14T12:00:00Z", "2026-11-14T06:00:00Z")).toBe(false);
-    expect(isBehind("2026-11-14T12:00:01Z", "2026-11-14T06:00:00Z")).toBe(true);
-    expect(isBehind(null, SYNC)).toBe(false);
+    expect(isBehind(old("2026-11-14T12:00:00Z", "2026-11-14T06:00:00Z"))).toBe(false);
+    expect(isBehind(old("2026-11-14T12:00:01Z", "2026-11-14T06:00:00Z"))).toBe(true);
+    expect(isBehind(old(null, SYNC))).toBe(false);
     expect(isNotReadLately(SYNC, new Date("2026-11-14T23:55:00Z"))).toBe(false);
     expect(isNotReadLately(SYNC, new Date("2026-11-14T23:55:01Z"))).toBe(true);
     expect(isNotReadLately(null, NOW)).toBe(false);
@@ -254,10 +258,10 @@ describe("T-330: figures behind the QuickBooks read", () => {
   });
   it("T-330 fix 3: not read lately wins over behind, with its own sentence and flag; exactly the same time gives one or the other, never both", () => {
     const late = new Date("2026-11-15T12:00:00Z"); // 24 h after SYNC
-    const both = staleness(SYNC, "2026-11-13T11:00:00Z", late);
+    const both = staleness(old(SYNC, "2026-11-13T11:00:00Z"), late);
     expect(both).toEqual({ kind: "not_read", line: "QuickBooks was last read Nov 14, 6:55 AM ET. Figures may be out of date.", flag: "Last read Nov 14, 6:55 AM ET" });
-    expect(staleness(SYNC, "2026-11-13T11:00:00Z", new Date("2026-11-14T12:30:00Z"))).toMatchObject({ kind: "behind", flag: "Not updated since Nov 13, 6:00 AM ET" });
-    expect(staleness(SYNC, SYNC, new Date("2026-11-14T12:30:00Z"))).toBeNull();
+    expect(staleness(old(SYNC, "2026-11-13T11:00:00Z"), new Date("2026-11-14T12:30:00Z"))).toMatchObject({ kind: "behind", flag: "Not updated since Nov 13, 6:00 AM ET" });
+    expect(staleness(old(SYNC, SYNC), new Date("2026-11-14T12:30:00Z"))).toBeNull();
     // Cards: Cash and AR say "Last read", nothing else changes.
     const [cash, ar, pnl] = financeCards(ok({ as_of: SYNC, last_sync_at: SYNC, cash_unmapped: 0 }), late);
     expect(cash?.flags).toEqual(["Last read Nov 14, 6:55 AM ET"]);
@@ -265,21 +269,149 @@ describe("T-330: figures behind the QuickBooks read", () => {
     expect(pnl?.flags).toEqual(["Payroll accounts are not included."]);
   });
   it("a missing sync time or processing time: no line, no flag, no crash", () => {
-    expect(staleness(null, "2026-11-13T11:00:00Z", NOW)).toBeNull();
-    expect(staleness(SYNC, null, new Date("2026-11-14T12:30:00Z"))).toBeNull();
+    expect(staleness(old(null, "2026-11-13T11:00:00Z"), NOW)).toBeNull();
+    expect(staleness(old(SYNC, null), new Date("2026-11-14T12:30:00Z"))).toBeNull();
     const [cash, ar] = financeCards(ok({ as_of: null, last_sync_at: null }), NOW);
     expect(cash?.flags).toEqual(["Excludes 1 unmapped account"]);
     expect(ar?.flags).toEqual([]);
   });
   it("pageNotices: one notice when the connection note already says it, with the read time added; otherwise the connection note and the line", () => {
     const late = new Date("2026-11-15T12:00:00Z");
-    expect(pageNotices({ connectionStatus: "reconnect_required", lastSyncAt: SYNC, processedAt: SYNC }, late)).toEqual({ connection: "QuickBooks needs reconnecting. These figures may be out of date. QuickBooks was last read Nov 14, 6:55 AM ET.", line: null });
-    expect(pageNotices({ connectionStatus: "active", lastSyncAt: SYNC, processedAt: SYNC }, late)).toEqual({ connection: null, line: "QuickBooks was last read Nov 14, 6:55 AM ET. Figures may be out of date." });
-    expect(pageNotices({ connectionStatus: "degraded", lastSyncAt: SYNC, processedAt: "2026-11-13T11:00:00Z" }, new Date("2026-11-14T12:30:00Z"))).toMatchObject({ connection: "The QuickBooks connection has problems. These figures may be out of date.", line: expect.stringContaining("Newer changes are not shown yet.") });
-    expect(pageNotices({ connectionStatus: null, lastSyncAt: SYNC, processedAt: SYNC }, new Date("2026-11-14T12:30:00Z"))).toEqual({ connection: null, line: null });
+    expect(pageNotices({ connectionStatus: "reconnect_required", ...old(SYNC, SYNC) }, late)).toEqual({ connection: "QuickBooks needs reconnecting. These figures may be out of date. QuickBooks was last read Nov 14, 6:55 AM ET.", line: null });
+    expect(pageNotices({ connectionStatus: "active", ...old(SYNC, SYNC) }, late)).toEqual({ connection: null, line: "QuickBooks was last read Nov 14, 6:55 AM ET. Figures may be out of date." });
+    expect(pageNotices({ connectionStatus: "degraded", ...old(SYNC, "2026-11-13T11:00:00Z") }, new Date("2026-11-14T12:30:00Z"))).toMatchObject({ connection: "The QuickBooks connection has problems. These figures may be out of date.", line: expect.stringContaining("Newer changes are not shown yet.") });
+    expect(pageNotices({ connectionStatus: null, ...old(SYNC, SYNC) }, new Date("2026-11-14T12:30:00Z"))).toEqual({ connection: null, line: null });
   });
   it("the bank-feed note is the agreed plain sentence pair", () => {
     expect(BANK_FEED_DIFFERS).toBe("QuickBooks' own total bank balance counts bank-feed balances and can differ.");
     expect(BANK_FEED_NOTE).toBe(`QuickBooks book balance. ${BANK_FEED_DIFFERS}`);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------- T-332: one true as-of time per figure
+
+describe("T-332 U-1: toHomeFinance reads the two keys", () => {
+  it("reads data_read_at and last_read_at as instants", () => {
+    const v = ok({ data_read_at: "2026-11-11T13:00:00+00:00", last_read_at: "2026-11-11T17:00:00Z" });
+    if (v.state !== "ok") throw new Error("state");
+    expect(v.dataReadAt).toBe("2026-11-11T13:00:00.000Z");
+    expect(v.lastReadAt).toBe("2026-11-11T17:00:00.000Z");
+  });
+  it("the SQL before part 46 (no such keys), null, and a non-time string all give null", () => {
+    for (const over of [{}, { data_read_at: null, last_read_at: null }, { data_read_at: "not a time", last_read_at: 5 }]) {
+      const v = ok(over);
+      if (v.state !== "ok") throw new Error("state");
+      expect(v.dataReadAt).toBeNull();
+      expect(v.lastReadAt).toBeNull();
+    }
+  });
+});
+
+describe("T-332 U-2: readAsOfLine and the lines built on the one wording", () => {
+  it("As of {t} with a read time; Read time not recorded yet without one; never another time", () => {
+    expect(AS_OF_WORDS).toBe("As of");
+    expect(readAsOfLine("2026-12-01T13:00:00Z")).toBe("As of Dec 1, 8:00 AM ET");
+    expect(readAsOfLine(null)).toBe("Read time not recorded yet");
+    expect(readAsOfLine(undefined)).toBe(READ_TIME_MISSING);
+    expect(readAsOfLine("not a time")).toBe(READ_TIME_MISSING);
+  });
+  it("the cash-account line, the Home section note and the report note", () => {
+    expect(bookBalanceAsOfLine("2026-12-01T13:00:00Z")).toBe("Book balance as of Dec 1, 8:00 AM ET");
+    expect(bookBalanceAsOfLine(null)).toBe("Book balance: read time not recorded yet");
+    expect(homeSectionAsOfLine("2026-12-01T13:00:00Z")).toBe("QuickBooks, book figures as of Dec 1, 8:00 AM ET");
+    expect(homeSectionAsOfLine(null)).toBe("QuickBooks book figures; read time not recorded yet");
+    expect(dataFromNote("2026-12-01T13:00:00Z")).toBe(" \u00b7 data from Dec 1, 8:00 AM ET");
+    expect(dataFromNote(null)).toBe(" \u00b7 read time not recorded yet");
+  });
+});
+
+describe("T-332 U-3: isBehind, the one rule with two inputs", () => {
+  const READ = "2026-12-01T13:00:00Z"; // data_read_at
+  const times = (over: Partial<Parameters<typeof isBehind>[0]> = {}) => ({ lastSyncAt: "2026-12-01T20:00:00Z", lastReadAt: "2026-12-01T19:00:00Z", dataReadAt: READ, processedAt: "2026-12-01T18:30:00Z", ...over });
+  it("the new rule: exactly 6 hours after the read time is not behind; 6 hours and one minute is", () => {
+    expect(isBehind(times({ lastReadAt: "2026-12-01T19:00:00Z" }))).toBe(false);
+    expect(isBehind(times({ lastReadAt: "2026-12-01T19:01:00Z" }))).toBe(true);
+    expect(isBehind(times({ lastReadAt: READ }))).toBe(false);
+    expect(isBehind(times({ lastReadAt: "2026-12-01T10:00:00Z" }))).toBe(false);
+  });
+  it("a webhook run moves last_sync_at only: 7 hours later with last_read_at equal to the read time is NOT behind (the old rule would say behind)", () => {
+    const webhook = times({ lastSyncAt: "2026-12-01T20:00:00Z", lastReadAt: READ, processedAt: READ });
+    expect(isBehind(webhook)).toBe(false);
+    expect(isBehind(old(webhook.lastSyncAt, webhook.processedAt))).toBe(true);
+  });
+  it("the new rule ignores last_sync_at and the processing time", () => {
+    expect(isBehind(times({ lastSyncAt: "2026-12-05T00:00:00Z", processedAt: "2026-11-01T00:00:00Z", lastReadAt: "2026-12-01T18:59:00Z" }))).toBe(false);
+  });
+  it("falls back to today's rule (last sync against the processing time) when either read time is missing or not a time", () => {
+    const behindOld = { lastSyncAt: "2026-12-01T20:00:00.000Z", processedAt: "2026-12-01T10:00:00Z" };
+    expect(isBehind({ ...behindOld, lastReadAt: null, dataReadAt: READ })).toBe(true);
+    expect(isBehind({ ...behindOld, lastReadAt: "2026-12-01T20:00:00Z", dataReadAt: null })).toBe(true);
+    expect(isBehind({ ...behindOld, lastReadAt: undefined, dataReadAt: undefined })).toBe(true);
+    expect(isBehind({ ...behindOld, lastReadAt: "not a time", dataReadAt: READ })).toBe(true);
+    expect(isBehind({ lastSyncAt: "2026-12-01T20:00:00Z", processedAt: "2026-12-01T14:00:00Z", lastReadAt: null, dataReadAt: null })).toBe(false);
+    expect(isBehind({ lastSyncAt: null, processedAt: null, lastReadAt: null, dataReadAt: READ })).toBe(false);
+  });
+});
+
+describe("T-332 U-4: staleness texts", () => {
+  const now = new Date("2026-12-01T20:30:00Z");
+  const READ = "2026-12-01T13:00:00Z";
+  const withRead = { lastSyncAt: "2026-12-01T20:00:00Z", lastReadAt: "2026-12-01T19:30:00Z", dataReadAt: READ, processedAt: "2026-12-01T19:40:00Z" };
+  it("behind with a read time: the new sentence and the short flag (no time in the flag)", () => {
+    expect(staleness(withRead, now)).toEqual({
+      kind: "behind",
+      line: "QuickBooks was last read Dec 1, 2:30 PM ET. These figures are as of Dec 1, 8:00 AM ET. Newer changes are not shown yet.",
+      flag: "Newer QuickBooks data is not shown yet",
+    });
+  });
+  it("not read lately still wins over behind, with today's texts", () => {
+    const late = new Date("2026-12-02T12:00:00Z");
+    expect(staleness(withRead, late)).toEqual({ kind: "not_read", line: "QuickBooks was last read Dec 1, 3:00 PM ET. Figures may be out of date.", flag: "Last read Dec 1, 3:00 PM ET" });
+  });
+  it("without a read time the texts are today's, with today's rule", () => {
+    const got = staleness({ ...withRead, dataReadAt: null, processedAt: "2026-12-01T10:00:00Z" }, now);
+    expect(got).toEqual({
+      kind: "behind",
+      line: "QuickBooks was last read Dec 1, 3:00 PM ET. These figures were last updated Dec 1, 5:00 AM ET. Newer changes are not shown yet.",
+      flag: "Not updated since Dec 1, 5:00 AM ET",
+    });
+  });
+  it("viewStaleness uses the view's own times; the cards carry the new flag on Cash and AR but never on the P&L", () => {
+    const v = ok({ data_read_at: READ, last_read_at: "2026-12-01T19:30:00Z", last_sync_at: "2026-12-01T20:00:00Z", as_of: "2026-12-01T19:40:00Z", cash_unmapped: 0 });
+    expect(viewStaleness(v, now)).toMatchObject({ kind: "behind", flag: "Newer QuickBooks data is not shown yet" });
+    const [cash, ar, pnl] = financeCards(v, now);
+    expect(cash?.flags).toEqual(["Newer QuickBooks data is not shown yet"]);
+    expect(ar?.flags).toEqual(["Newer QuickBooks data is not shown yet"]);
+    expect(pnl?.flags).toEqual(["Payroll accounts are not included."]);
+  });
+});
+
+describe("T-332 U-5: pageNotices", () => {
+  const READ = "2026-12-01T13:00:00Z";
+  it("connection note plus not read lately still gives one notice; the behind line uses the read times", () => {
+    const base = { lastSyncAt: "2026-12-01T15:00:00Z", lastReadAt: "2026-12-01T15:00:00Z", dataReadAt: READ, processedAt: READ };
+    expect(pageNotices({ connectionStatus: "reconnect_required", ...base }, new Date("2026-12-02T12:00:00Z"))).toEqual({ connection: "QuickBooks needs reconnecting. These figures may be out of date. QuickBooks was last read Dec 1, 10:00 AM ET.", line: null });
+    expect(pageNotices({ connectionStatus: "active", ...base, lastReadAt: "2026-12-01T19:30:00Z", lastSyncAt: "2026-12-01T19:30:00Z" }, new Date("2026-12-01T20:00:00Z"))).toEqual({
+      connection: null,
+      line: "QuickBooks was last read Dec 1, 2:30 PM ET. These figures are as of Dec 1, 8:00 AM ET. Newer changes are not shown yet.",
+    });
+    expect(pageNotices({ connectionStatus: "degraded", ...base, lastReadAt: "2026-12-01T19:30:00Z", lastSyncAt: "2026-12-01T19:30:00Z" }, new Date("2026-12-01T20:00:00Z")).connection).toBe("The QuickBooks connection has problems. These figures may be out of date.");
+  });
+});
+
+describe("T-332 U-6: financeCards", () => {
+  const now = new Date("2026-12-01T20:30:00Z");
+  it("Cash and AR draw the read time; the P&L draws the report's own time", () => {
+    const [cash, ar, pnl] = financeCards(ok({ data_read_at: "2026-12-01T13:00:00Z", as_of: "2026-12-01T19:00:00Z", cash_as_of: "2026-12-01T18:00:00Z", pnl_as_of: "2026-11-30T05:00:00Z" }), now);
+    expect(cash?.asOf).toBe("As of Dec 1, 8:00 AM ET");
+    expect(ar?.asOf).toBe("As of Dec 1, 8:00 AM ET");
+    expect(pnl?.asOf).toBe("As of Nov 30, 12:00 AM ET");
+  });
+  it("no read time: Read time not recorded yet on Cash and AR, never the processing or sync time; the P&L is unchanged", () => {
+    const [cash, ar, pnl] = financeCards(ok({ as_of: "2026-12-01T19:00:00Z", cash_as_of: "2026-12-01T18:00:00Z", last_sync_at: "2026-12-01T19:30:00Z", pnl_as_of: "2026-11-30T05:00:00Z" }), now);
+    expect(cash?.asOf).toBe("Read time not recorded yet");
+    expect(ar?.asOf).toBe("Read time not recorded yet");
+    expect(JSON.stringify([cash, ar])).not.toContain("2:00 PM");
+    expect(pnl?.asOf).toBe("As of Nov 30, 12:00 AM ET");
   });
 });

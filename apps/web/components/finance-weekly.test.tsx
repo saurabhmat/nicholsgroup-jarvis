@@ -137,7 +137,7 @@ describe("T-330: the Invoices & payments tab says when its figures are behind Qu
     cleanup();
     const w = weekly();
     if (w.weekly.state !== "ok") throw new Error("fixture");
-    draw({ ...w, weekly: { ...w.weekly, lastSyncAt: "2026-11-27T14:00:00Z", asOf: "2026-11-27T07:00:00Z" } });
+    draw({ ...w, weekly: { ...w.weekly, lastSyncAt: "2026-11-27T14:00:00Z", asOf: "2026-11-27T07:00:00Z", dataReadAt: null, lastReadAt: null } }); // no read times: today's rule and texts
     const line = screen.getByTestId("finance-behind");
     expect(line.textContent).toBe("QuickBooks was last read Nov 27, 9:00 AM ET. These figures were last updated Nov 27, 2:00 AM ET. Newer changes are not shown yet.");
     expect(line.getAttribute("role")).toBe("status");
@@ -150,5 +150,26 @@ describe("T-330: the Invoices & payments tab says when its figures are behind Qu
     cleanup();
     draw({ ...w, weekly: { ...w.weekly, asOf: null } });
     expect(screen.queryByTestId("finance-behind")).toBeNull();
+  });
+});
+
+describe("T-332: the tab note and the behind line use the read time", () => {
+  const noteOf = () => screen.getByRole("region", { name: "Invoices and payments by week" }).querySelector("p")?.textContent;
+  it("'... · data from {read time}', never the processing time (10:00 AM)", () => {
+    draw();
+    expect(noteOf()).toBe("As of Nov 27, 2026 · Weeks run Saturday to Friday (New York) · data from Nov 27, 9:50 AM ET");
+    expect(document.body.textContent).not.toContain("10:00 AM");
+  });
+  it("without a read time: '· read time not recorded yet'", () => {
+    const w = weekly();
+    if (w.weekly.state !== "ok") throw new Error("fixture");
+    draw({ ...w, weekly: { ...w.weekly, dataReadAt: null, lastReadAt: null } });
+    expect(noteOf()).toBe("As of Nov 27, 2026 · Weeks run Saturday to Friday (New York) · read time not recorded yet");
+  });
+  it("behind with read times: the new sentence", () => {
+    const w = weekly();
+    if (w.weekly.state !== "ok") throw new Error("fixture");
+    draw({ ...w, weekly: { ...w.weekly, dataReadAt: "2026-11-27T07:00:00Z", lastReadAt: "2026-11-27T14:00:00Z" } });
+    expect(screen.getByTestId("finance-behind").textContent).toBe("QuickBooks was last read Nov 27, 9:00 AM ET. These figures are as of Nov 27, 2:00 AM ET. Newer changes are not shown yet.");
   });
 });

@@ -24,10 +24,10 @@ const det = (over: Record<string, unknown> = {}) => toHomeFinanceDetail([{ ...de
 const draw = (finance = fin(), detail = det()) => render(<HomeFinanceSection laneId="PKG" finance={finance} detail={detail} now={NOW} />);
 
 describe("Finance section", () => {
-  it("title, 'QuickBooks, book figures as of <time ET>' and the Open Finance link", () => {
-    draw();
+  it("title, 'QuickBooks, book figures as of <read time ET>' (T-332: not the processing time 3:00 PM) and the Open Finance link", () => {
+    draw(fin({ data_read_at: "2026-11-11T19:50:00Z", last_read_at: "2026-11-11T19:50:00Z" }));
     const s = screen.getByRole("region", { name: "Finance" });
-    expect(within(s).getByTestId("finance-as-of").textContent).toBe("\u00b7 QuickBooks, book figures as of Nov 11, 3:00 PM ET");
+    expect(within(s).getByTestId("finance-as-of").textContent).toBe("\u00b7 QuickBooks, book figures as of Nov 11, 2:50 PM ET");
     expect(within(s).getByRole("link", { name: /Open Finance/ }).getAttribute("href")).toBe("/PKG/finance");
     expect(s.textContent).not.toMatch(/Z\b|T\d\d:\d\d/);
   });
@@ -132,5 +132,24 @@ describe("Finance section", () => {
   it("a report that is not synced yet says why instead of showing bars", () => {
     draw(fin({ pnl_reason: "month_report_not_cached", pnl_income: null, pnl_expenses: null, pnl_net: null }));
     expect(screen.getByTestId("finance-mtd").textContent).toContain("The month-to-date report is not synced yet");
+  });
+});
+
+describe("T-332: the section note and the behind line use the read time", () => {
+  it("no read time: 'QuickBooks book figures; read time not recorded yet', never the processing or sync time", () => {
+    draw();
+    const note = screen.getByTestId("finance-as-of").textContent;
+    expect(note).toBe("\u00b7 QuickBooks book figures; read time not recorded yet");
+    expect(note).not.toContain("3:00 PM");
+    expect(note).not.toContain("2:55 PM");
+  });
+  it("behind with read times: the new sentence, once; the processing time does not matter", () => {
+    draw(fin({ as_of: "2026-11-11T19:58:00Z", data_read_at: "2026-11-11T08:00:00Z", last_read_at: "2026-11-11T19:55:00Z" }));
+    expect(screen.getByTestId("finance-behind").textContent).toBe("QuickBooks was last read Nov 11, 2:55 PM ET. These figures are as of Nov 11, 3:00 AM ET. Newer changes are not shown yet.");
+    expect(screen.getAllByTestId("finance-behind")).toHaveLength(1);
+  });
+  it("a webhook-only gap (last sync far later, last read equal to the read time) is not behind", () => {
+    draw(fin({ as_of: "2026-11-11T08:05:00Z", last_sync_at: "2026-11-11T19:55:00Z", data_read_at: "2026-11-11T08:00:00Z", last_read_at: "2026-11-11T08:00:00Z" }));
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
   });
 });

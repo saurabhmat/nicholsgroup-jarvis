@@ -158,6 +158,7 @@ commit;`);
     // What core.finance_overview needs for figures (migration G): one current connection; mapping mode `file` (one company in the file); a processing run of that connection that is its
     // latest and carries counts.exclusion_marks and a zero dead_invoices_sensitive; one active Accounts Receivable account with a balance. core.lane_config is insert-only, so the mode
     // is changed in a NEW version and put back in a further version equal to the original.
+    // T-332: the A/R account line's "as of" is the run's data_read_at (null for a run without one: no "as of"), so this run carries one.
     const RUN = "'00000000-0000-4000-8000-0000003110b1'";
     const latest = "select config from core.lane_config where lane_id = 'PKG' order by version desc limit 1";
     const before = sqlValue("select max(version) from core.lane_config where lane_id = 'PKG';");
@@ -167,8 +168,8 @@ commit;`);
       sql(`begin;
 insert into core.lane_config (lane_id, version, config)
 select 'PKG', max(version) + 1, (select jsonb_set(config, '{qbo,entity_mapping_mode}', '"file"') from (${latest}) c) from core.lane_config where lane_id = 'PKG';
-insert into fin.normalize_runs (lane_id, connection_id, mapping_mode, class_tracking, class_fallback, counts, started_at, finished_at)
-values ('PKG', ${RUN}, 'file', false, false, '{"exclusion_marks": true, "dead_invoices_sensitive": 0, "e2e": "finance-basis"}', now() - interval '3 minutes', now() - interval '2 minutes');
+insert into fin.normalize_runs (lane_id, connection_id, mapping_mode, class_tracking, class_fallback, counts, started_at, finished_at, data_read_at)
+values ('PKG', ${RUN}, 'file', false, false, '{"exclusion_marks": true, "dead_invoices_sensitive": 0, "e2e": "finance-basis"}', now() - interval '3 minutes', now() - interval '2 minutes', now() - interval '15 minutes');
 insert into fin.accounts (lane_id, connection_id, provider, source_id, name, type, subtype, entity_code, active, current_balance)
 values ('PKG', ${RUN}, 'quickbooks', 'e2e-finance-basis-ar', 'Synthetic Accounts Receivable', 'Accounts Receivable', 'AccountsReceivable', 'PKG', true, 1500.00);
 commit;`);

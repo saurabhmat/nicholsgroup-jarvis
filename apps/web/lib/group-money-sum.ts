@@ -42,6 +42,7 @@ const lowerFirst = (s: string): string => (s === "" ? s : `${s.charAt(0).toLower
 const and = (names: readonly string[]): string => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`);
 const possessive = (names: readonly string[]): string => and(names.map((n) => `${n}'s`));
 
+/** T-332: the cash and AR as-of is the company's read time with no fallback (a processing time or a sync time would claim to be the data's time): a company without one refuses the sum (condition 2, fail closed). The P&L keeps the report's own time. */
 /** What one company contributes to one column, read from its view. */
 type Part = { row: SumRow; text: string | null; hasFigure: boolean; asOf: string | null; caveat: string | null };
 
@@ -57,11 +58,11 @@ function partOf(row: SumRow, col: SumColumn, now: Date): Part {
   // "Has a figure" is the card's own rule: the sum adds what the row above it shows.
   if (col === "cash") {
     const has = v.cash.reason === null && v.cash.total !== null;
-    return { row, hasFigure: has, text: has ? (v.cash.totalText ?? null) : null, asOf: instantOrNull(v.cash.asOf ?? v.asOf), caveat: v.cash.unmapped > 0 ? (cardOf("cash")?.flags[0] ?? CAVEAT_WITHOUT_TEXT) : null };
+    return { row, hasFigure: has, text: has ? (v.cash.totalText ?? null) : null, asOf: instantOrNull(v.dataReadAt), caveat: v.cash.unmapped > 0 ? (cardOf("cash")?.flags[0] ?? CAVEAT_WITHOUT_TEXT) : null };
   }
   if (col === "ar30") {
     const has = v.ar.reason === null && v.ar.over30 !== null;
-    return { row, hasFigure: has, text: has ? (v.ar.over30Text ?? null) : null, asOf: instantOrNull(v.asOf), caveat: v.ar.unmapped > 0 ? (cardOf("ar30")?.flags[0] ?? CAVEAT_WITHOUT_TEXT) : null };
+    return { row, hasFigure: has, text: has ? (v.ar.over30Text ?? null) : null, asOf: instantOrNull(v.dataReadAt), caveat: v.ar.unmapped > 0 ? (cardOf("ar30")?.flags[0] ?? CAVEAT_WITHOUT_TEXT) : null };
   }
   const has = v.pnl.reason === null && v.pnl.net !== null && v.pnl.income !== null && v.pnl.expenses !== null;
   return { row, hasFigure: has, text: has ? (v.pnl.netText ?? null) : null, asOf: instantOrNull(v.pnl.asOf ?? v.asOf), caveat: v.pnl.partial ? (cardOf("pnl")?.flags[0] ?? CAVEAT_WITHOUT_TEXT) : null };
@@ -106,7 +107,7 @@ function decide(rows: readonly SumRow[], col: SumColumn, now: Date): ColumnSum {
   if (stale.length > 0) return no(`${possessive(stale.map((r) => r.laneName))} QuickBooks figures may be out of date`);
   // 9. a company's figures are behind QuickBooks (T-330): after the connection reason (8) and before the sum. The same test as the card flag (`isBehind`); the P&L sum is not affected.
   if (col !== "pnl") {
-    const behind = rows.filter((r) => r.finance.state === "ok" && isBehind(r.finance.lastSyncAt, r.finance.asOf));
+    const behind = rows.filter((r) => r.finance.state === "ok" && isBehind({ lastSyncAt: r.finance.lastSyncAt, lastReadAt: r.finance.lastReadAt, dataReadAt: r.finance.dataReadAt, processedAt: r.finance.asOf }));
     if (behind.length > 0) return no(`${possessive(behind.map((r) => r.laneName))} figures are behind QuickBooks`);
   }
 

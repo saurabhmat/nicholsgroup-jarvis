@@ -6,7 +6,7 @@ import { PageSection } from "@nichols/ui";
 import { guards } from "@/lib/guards";
 import { loadLane } from "@/lib/lane-page";
 import { timed } from "@/lib/timed";
-import { formatAsOf, formatMoney, hasFinanceView } from "@/lib/home-finance";
+import { dataFromNote, formatMoney, hasFinanceView } from "@/lib/home-finance";
 import { AGING_BUCKETS, AGING_LABEL } from "@/lib/home-finance-detail";
 import { formatDay } from "@/lib/finance-page";
 import { BUCKET_RULE, CHECK_REASON_TEXT, CREDITS_NOTE, receivablesFor, type ArCheck, type ReceivableCustomer, type Receivables, type ReceivablesData } from "@/lib/finance-reports";
@@ -85,7 +85,7 @@ function CheckLine({ check, total }: { check: ArCheck | null; total: number | nu
 }
 
 function ReceivablesBody({ data }: { data: ReceivablesData }) {
-  const note = data.businessDate ? `As of ${formatDay(data.businessDate)}${data.asOf ? ` · data from ${formatAsOf(data.asOf)}` : ""}` : "Point in time";
+  const note = data.businessDate ? `As of ${formatDay(data.businessDate)}${dataFromNote(data.dataReadAt)}` : "Point in time";
   if ((data.customers.length === 0 && data.unreadableCustomers === 0) || data.total === null || data.buckets.length !== 5) {
     return <PageSection title="Aged receivables by customer" note={note} emptyTitle={data.invoiceCount === 0 && data.total !== null ? "No open invoices" : "Not available yet"} />;
   }
@@ -122,7 +122,7 @@ function ReceivablesBody({ data }: { data: ReceivablesData }) {
 }
 
 export function ReceivablesView({ laneId, laneName, data, now }: { laneId: string; laneName: string; now: Date; data: Receivables }) {
-  const status = data.state === "unavailable" || data.state === "no_access" ? { state: data.state } : { state: data.state, lastSyncAt: data.lastSyncAt, asOf: data.asOf, connectionStatus: data.connectionStatus };
+  const status = data.state === "unavailable" || data.state === "no_access" ? { state: data.state } : { state: data.state, lastSyncAt: data.lastSyncAt, lastReadAt: data.lastReadAt, dataReadAt: data.dataReadAt, asOf: data.asOf, connectionStatus: data.connectionStatus };
   return (
     <ReportFrame laneId={laneId} laneName={laneName} accent="receivables" active="receivables" title="Aged receivables by customer" status={status} now={now}>
       {data.state === "ok" ? (

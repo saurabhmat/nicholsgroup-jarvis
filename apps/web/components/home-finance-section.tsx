@@ -4,7 +4,7 @@
 // not connected or the role has no finance view; an unavailable read is one muted line. Every bar has its figure as text.
 import Link from "next/link";
 import { laneHref } from "@nichols/ui";
-import { EXPENSES_LABEL, INCOME_LABEL, PAYROLL_NOT_INCLUDED, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, pageNotices, pnlLabel, type HomeFinanceView } from "@/lib/home-finance";
+import { EXPENSES_LABEL, INCOME_LABEL, PAYROLL_NOT_INCLUDED, emptyStateText, financeCards, formatMoney, formatMonth, homeSectionAsOfLine, pageNotices, pnlLabel, type HomeFinanceView } from "@/lib/home-finance";
 import { AGING_LABEL, barWidths, type HomeFinanceDetail } from "@/lib/home-finance-detail";
 
 const AGING_BAR = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-danger", "bg-chart-4"] as const;
@@ -53,9 +53,8 @@ export function HomeFinanceSection({ laneId, finance, detail, now }: { laneId: s
       </Shell>
     );
   }
-  const asOf = finance.asOf ?? (detail.state === "ok" ? detail.asOf : null);
   // One full line at the top of the section (T-330 review fix 1); the tiles above carry the short flag.
-  const notices = pageNotices({ connectionStatus: finance.connectionStatus, lastSyncAt: finance.lastSyncAt, processedAt: finance.asOf }, now);
+  const notices = pageNotices({ connectionStatus: finance.connectionStatus, lastSyncAt: finance.lastSyncAt, lastReadAt: finance.lastReadAt, dataReadAt: finance.dataReadAt, processedAt: finance.asOf }, now);
   const stale = notices.connection;
   const behind = notices.line;
   const pnlCard = financeCards(finance, now).find((c) => c.key === "pnl");
@@ -67,7 +66,7 @@ export function HomeFinanceSection({ laneId, finance, detail, now }: { laneId: s
   const agingWidths = det ? barWidths(det.aging.map((a) => a.total)) : [];
   const unmapped = det && det.unmappedInvoices > 0 ? `Excludes ${plural(det.unmappedInvoices, "invoice", "invoices")} with no company` : null;
   return (
-    <Shell laneId={laneId} {...(asOf ? { note: `QuickBooks, book figures as of ${formatAsOf(asOf)}` } : {})}>
+    <Shell laneId={laneId} note={homeSectionAsOfLine(finance.dataReadAt)}>
       {stale ? <p className="text-small text-muted-foreground">{stale}</p> : null}
       {behind ? <p data-testid="finance-behind" role="status" className="text-small text-muted-foreground">{behind}</p> : null}
       <div className="grid gap-6 md:grid-cols-3">

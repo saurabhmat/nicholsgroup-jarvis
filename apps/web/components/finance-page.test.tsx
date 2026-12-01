@@ -85,7 +85,7 @@ describe("Finance page, live figures", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]?.textContent).toContain("Operating");
     expect(rows[0]?.textContent).toContain("$1,500.50");
-    expect(rows[0]?.textContent).toContain("Book balance as of Nov 14, 6:55 AM ET");
+    expect(rows[0]?.textContent).toContain("Book balance as of Nov 14, 6:50 AM ET");
     expect(screen.getByRole("region", { name: "Cash by account" }).textContent).not.toContain("Last sync");
     expect(rows[0]?.textContent).not.toContain("Shared account");
     expect(rows[1]?.textContent).toContain("Shared account");
@@ -98,8 +98,8 @@ describe("Finance page, live figures", () => {
     expect(screen.getByTestId("finance-bank-feed-note").textContent).toBe("QuickBooks book balance. QuickBooks' own total bank balance counts bank-feed balances and can differ.");
   });
 
-  it("T-330: a balance older than the connection's last sync shows its OWN time under the account, never the fresh sync time", () => {
-    draw(data({ finance: { as_of: "2026-11-10T22:00:00Z", cash_as_of: "2026-11-10T22:00:00Z", last_sync_at: "2026-11-14T11:55:00Z" } }));
+  it("T-330, T-332: a balance read before the connection's last sync shows its OWN read time under the account, never the fresh sync or processing time", () => {
+    draw(data({ finance: { as_of: "2026-11-14T11:58:00Z", cash_as_of: "2026-11-14T11:58:00Z", data_read_at: "2026-11-10T22:00:00Z", last_read_at: "2026-11-10T22:00:00Z", last_sync_at: "2026-11-14T11:55:00Z" } }));
     const row = screen.getAllByTestId("finance-cash-row")[0];
     expect(row?.textContent).toContain("Book balance as of Nov 10, 5:00 PM ET");
     expect(row?.textContent).not.toContain("Nov 14");
@@ -141,10 +141,12 @@ describe("Finance page, live figures", () => {
 describe("T-330: figures that are behind the QuickBooks read say so", () => {
   const SENTENCE = "QuickBooks was last read Nov 14, 6:55 AM ET. These figures were last updated Nov 13, 6:00 AM ET. Newer changes are not shown yet.";
   const FLAG = "Not updated since Nov 13, 6:00 AM ET";
+  // The T-330 texts and rule: the read times are missing (the SQL before part 46, or no run since part 46), so the old rule and the old texts apply.
+  const NO_READ = { data_read_at: null, last_read_at: null };
   const behind = () => ({
-    finance: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", cash_as_of: "2026-11-13T11:00:00Z" },
-    detail: { as_of: "2026-11-13T11:00:00Z" },
-    overview: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", last_normalized_at: "2026-11-13T11:00:00Z" },
+    finance: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", cash_as_of: "2026-11-13T11:00:00Z", ...NO_READ },
+    detail: { as_of: "2026-11-13T11:00:00Z", ...NO_READ },
+    overview: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", last_normalized_at: "2026-11-13T11:00:00Z", ...NO_READ },
   });
   const count = (text: string, part: string) => text.split(part).length - 1;
 
@@ -177,7 +179,7 @@ describe("T-330: figures that are behind the QuickBooks read say so", () => {
   });
 
   it("not behind (processing within 6 hours of the read, or newer): no line, no flag, and the Controls row is green with its time", () => {
-    draw(data({ finance: { as_of: "2026-11-14T06:00:00Z", last_sync_at: "2026-11-14T11:55:00Z" }, detail: { as_of: "2026-11-14T06:00:00Z" }, overview: { as_of: "2026-11-14T06:00:00Z", last_normalized_at: "2026-11-14T06:00:00Z" } }));
+    draw(data({ finance: { as_of: "2026-11-14T06:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", ...NO_READ }, detail: { as_of: "2026-11-14T06:00:00Z", ...NO_READ }, overview: { as_of: "2026-11-14T06:00:00Z", last_normalized_at: "2026-11-14T06:00:00Z", ...NO_READ } }));
     expect(document.body.textContent).not.toContain("QuickBooks was last read");
     expect(document.body.textContent).not.toContain("Not updated since");
     expect(screen.getByTestId("finance-controls").querySelector("[data-control='last_processed']")?.getAttribute("data-status")).toBe("ok");
@@ -195,7 +197,7 @@ describe("T-330: figures that are behind the QuickBooks read say so", () => {
   });
 
   it("processing never succeeded while invoices exist: the cards say nothing (the view's time falls back to the sync), Controls says 'Not processed yet' (pinned, today's behaviour)", () => {
-    draw(data({ finance: { as_of: "2026-11-14T11:55:00Z" }, overview: { last_normalized_at: null } }));
+    draw(data({ finance: { as_of: "2026-11-14T11:55:00Z", ...NO_READ }, overview: { last_normalized_at: null, ...NO_READ } }));
     expect(screen.queryByTestId("finance-behind")).toBeNull();
     expect(card("Accounts receivable").textContent).not.toContain("Not updated since");
     expect(screen.getByTestId("finance-controls").querySelector("[data-control='last_processed']")?.textContent).toContain("Not processed yet");
@@ -268,5 +270,104 @@ describe("Finance page, non-ok states", () => {
   it("a reconnect-required connection is noted", () => {
     draw(data({ finance: { connection_status: "reconnect_required" } }));
     expect(screen.getByTestId("finance-connection-note").textContent).toMatch(/needs reconnecting/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------- T-332
+
+describe("T-332 U-10: every processed figure draws the SQL read time", () => {
+  const NO_READ = { data_read_at: null, last_read_at: null };
+  const asOfOf = (name: string) => [...card(name).querySelectorAll("p")].map((p) => p.textContent);
+  it("Cash, AR and Bills cards say 'As of {read time}' (06:50 AM), not the processing time (7:00 AM) or the sync time", () => {
+    draw();
+    for (const name of ["Cash", "Accounts receivable", "Bills due in 14 days"]) {
+      expect(asOfOf(name)).toContain("As of Nov 14, 6:50 AM ET");
+      expect(card(name).textContent).not.toContain("7:00 AM");
+      expect(card(name).textContent).not.toContain("6:55 AM");
+    }
+  });
+  it("each card reads its OWN view's time: Cash from Home finance, AR from the overview, Bills from the detail", () => {
+    draw(data({ finance: { data_read_at: "2026-11-14T10:00:00Z", last_read_at: "2026-11-14T10:00:00Z" }, overview: { data_read_at: "2026-11-14T11:00:00Z", last_read_at: "2026-11-14T11:00:00Z" }, detail: { data_read_at: "2026-11-14T12:00:00Z", last_read_at: "2026-11-14T12:00:00Z" } }));
+    expect(asOfOf("Cash")).toContain("As of Nov 14, 5:00 AM ET");
+    expect(asOfOf("Accounts receivable")).toContain("As of Nov 14, 6:00 AM ET");
+    expect(asOfOf("Bills due in 14 days")).toContain("As of Nov 14, 7:00 AM ET");
+  });
+  it("without a read time every processed figure says 'Read time not recorded yet', never another time; the P&L card keeps the report's time", () => {
+    draw(data({ finance: NO_READ, overview: NO_READ, detail: NO_READ }));
+    for (const name of ["Cash", "Accounts receivable", "Bills due in 14 days"]) {
+      expect(asOfOf(name)).toContain("Read time not recorded yet");
+      expect(card(name).textContent).not.toMatch(/As of/);
+    }
+    expect(asOfOf("Net income")).toContain("As of Nov 14, 6:00 AM ET");
+    const rows = screen.getAllByTestId("finance-cash-row");
+    expect(rows[0]?.textContent).toContain("Book balance: read time not recorded yet");
+    expect(rows[0]?.textContent).not.toContain("Nov 14");
+  });
+  it("Cash by account: the same read time under every account", () => {
+    draw();
+    const rows = screen.getAllByTestId("finance-cash-row");
+    expect(rows.map((r) => r.textContent?.includes("Book balance as of Nov 14, 6:50 AM ET"))).toEqual([true, true]);
+  });
+  it("the receivables aging section draws no time of its own (unchanged)", () => {
+    draw();
+    expect(screen.getByRole("region", { name: "Receivables aging" }).textContent).not.toMatch(/As of|read time/i);
+  });
+});
+
+describe("T-332 U-11: the P&L card's read line is unchanged", () => {
+  const pnlLines = () => [...card("Net income").querySelectorAll("p")].map((p) => p.textContent);
+  it("'As of {report}' for the period views, 'Read {report}' for last month, whatever the read time", () => {
+    draw(data({ finance: { data_read_at: null } }));
+    expect(pnlLines()).toContain("As of Nov 14, 6:00 AM ET");
+    cleanup();
+    draw(data({ pnl: { period: "last_month" }, finance: { data_read_at: "2026-11-01T00:00:00Z" } }, "last_month"), "last_month");
+    expect(pnlLines()).toContain("Read Nov 14, 6:00 AM ET");
+  });
+});
+
+describe("T-332: behind, with read times", () => {
+  const SENTENCE = "QuickBooks was last read Nov 14, 6:55 AM ET. These figures are as of Nov 13, 6:00 AM ET. Newer changes are not shown yet.";
+  const FLAG = "Newer QuickBooks data is not shown yet";
+  const behindRead = () => ({
+    finance: { as_of: "2026-11-14T11:58:00Z", last_sync_at: "2026-11-14T11:55:00Z", data_read_at: "2026-11-13T11:00:00Z", last_read_at: "2026-11-14T11:55:00Z" },
+    detail: { as_of: "2026-11-14T11:58:00Z", data_read_at: "2026-11-13T11:00:00Z", last_read_at: "2026-11-14T11:55:00Z" },
+    overview: { as_of: "2026-11-14T11:58:00Z", last_sync_at: "2026-11-14T11:55:00Z", last_normalized_at: "2026-11-14T11:58:00Z", data_read_at: "2026-11-13T11:00:00Z", last_read_at: "2026-11-14T11:55:00Z" },
+  });
+  it("the new sentence once under the header, the new flag on Cash, AR and Bills (each beside its as-of line), the P&L card nothing", () => {
+    draw(data(behindRead()));
+    expect(screen.getByTestId("finance-behind").textContent).toBe(SENTENCE);
+    for (const name of ["Cash", "Accounts receivable", "Bills due in 14 days"]) {
+      expect(card(name).textContent).toContain(FLAG);
+      expect(card(name).textContent).toContain("As of Nov 13, 6:00 AM ET");
+    }
+    expect(card("Net income").textContent).not.toContain(FLAG);
+  });
+  it("Controls: 'Last data processing' carries the new sentence and 'Figures are as of' shows the read time", () => {
+    draw(data(behindRead()));
+    const list = screen.getByTestId("finance-controls");
+    expect(list.querySelector("[data-control='last_processed']")?.textContent).toContain(`Behind: ${SENTENCE}`);
+    const row = list.querySelector("[data-control='figures_read']");
+    expect(row?.getAttribute("data-status")).toBe("ok");
+    expect(row?.textContent).toBe("Figures are as ofNov 13, 6:00 AM ET");
+    const keys = [...list.querySelectorAll("[data-control]")].map((e) => e.getAttribute("data-control"));
+    expect(keys.indexOf("figures_read")).toBe(keys.indexOf("last_processed") + 1);
+  });
+  it("a webhook-only difference (last sync 7 hours after the read, last whole read equal to it) is NOT behind", () => {
+    draw(data({ finance: { last_sync_at: "2026-11-14T18:50:00Z" }, overview: { last_sync_at: "2026-11-14T18:50:00Z" } }, "mtd"), "mtd", new Date("2026-11-14T19:00:00Z"));
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
+    expect(document.body.textContent).not.toContain(FLAG);
+  });
+  it("Controls without a read time: a warning with the exact words", () => {
+    draw(data({ finance: { data_read_at: null, last_read_at: null } }));
+    const row = screen.getByTestId("finance-controls").querySelector("[data-control='figures_read']");
+    expect(row?.getAttribute("data-status")).toBe("warn");
+    expect(row?.textContent).toBe("Figures are as ofNot recorded yet. The next data processing records it.");
+  });
+  it("the old SQL (no keys at all): the page says so, with today's rule and today's texts", () => {
+    const strip = (o: Record<string, unknown>) => ({ ...o, data_read_at: undefined, last_read_at: undefined });
+    draw(data({ finance: strip({ as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z" }), detail: strip({}), overview: strip({ as_of: "2026-11-13T11:00:00Z", last_normalized_at: "2026-11-13T11:00:00Z" }) }));
+    expect(screen.getByTestId("finance-behind").textContent).toBe("QuickBooks was last read Nov 14, 6:55 AM ET. These figures were last updated Nov 13, 6:00 AM ET. Newer changes are not shown yet.");
+    expect(card("Cash").textContent).toContain("Not updated since Nov 13, 6:00 AM ET");
+    expect(card("Cash").textContent).toContain("Read time not recorded yet");
   });
 });

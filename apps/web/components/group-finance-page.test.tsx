@@ -39,16 +39,31 @@ describe("group Finance (test 25)", () => {
   });
 
   it("T-330: a company that is behind QuickBooks carries the short flag on its Cash, Accounts receivable and Bills cards; no full sentence anywhere; the other company is untouched", async () => {
+    // No read times (the SQL before part 46): today's rule and today's texts.
+    const none = { data_read_at: null, last_read_at: null };
     const behind = data({
-      finance: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", cash_as_of: "2026-11-13T11:00:00Z" },
-      detail: { as_of: "2026-11-13T11:00:00Z" },
-      overview: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", last_normalized_at: "2026-11-13T11:00:00Z" },
+      finance: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", cash_as_of: "2026-11-13T11:00:00Z", ...none },
+      detail: { as_of: "2026-11-13T11:00:00Z", ...none },
+      overview: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", last_normalized_at: "2026-11-13T11:00:00Z", ...none },
     }) as FinanceOverviewRead;
     await draw([ok("AA", "Alpha Co", behind), ok("BB", "Beta Co")]);
     const [a, b] = columns() as [HTMLElement, HTMLElement];
     expect((a.textContent?.match(/Not updated since Nov 13, 6:00 AM ET/g) ?? []).length).toBe(3);
     expect(b.textContent).not.toContain("Not updated since");
     expect(document.body.textContent).not.toContain("QuickBooks was last read");
+    expect(document.body.textContent).not.toContain("Newer changes are not shown yet");
+  });
+
+  it("T-332: with read times the short flag is 'Newer QuickBooks data is not shown yet' beside each card's own 'As of {read time}'; a company without a read time says so on its cards", async () => {
+    const read = { data_read_at: "2026-11-13T11:00:00Z", last_read_at: "2026-11-14T11:55:00Z" };
+    const behind = data({ finance: read, detail: read, overview: read }) as FinanceOverviewRead;
+    const unread = data({ finance: { data_read_at: null, last_read_at: null }, detail: { data_read_at: null, last_read_at: null }, overview: { data_read_at: null, last_read_at: null } }) as FinanceOverviewRead;
+    await draw([ok("AA", "Alpha Co", behind), ok("BB", "Beta Co", unread)]);
+    const [a, b] = columns() as [HTMLElement, HTMLElement];
+    expect((a.textContent?.match(/Newer QuickBooks data is not shown yet/g) ?? []).length).toBe(3);
+    expect((a.textContent?.match(/As of Nov 13, 6:00 AM ET/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    expect((b.textContent?.match(/Read time not recorded yet/g) ?? []).length).toBe(3);
+    expect(b.textContent).not.toContain("Newer QuickBooks data");
     expect(document.body.textContent).not.toContain("Newer changes are not shown yet");
   });
 

@@ -12,21 +12,22 @@ const AA = { laneId: "AA", laneName: "Alpha Co" };
 const BB = { laneId: "BB", laneName: "Beta Co" };
 const NOW = new Date("2026-11-12T17:00:00Z");
 const okView = (cash: number, ar: number, net: number): Exclude<HomeFinanceView, { state: "no_access" }> =>
-  ({ state: "ok", asOf: "2026-11-12T11:00:00Z", lastSyncAt: "2026-11-12T11:00:00Z", connectionStatus: "active", cash: { total: cash, totalText: String(cash), asOf: "2026-11-12T11:00:00Z", reason: null, unmapped: 1, accounts: [] }, ar: { over30: ar, over30Text: String(ar), reason: null, unmapped: 0 }, pnl: { start: "2026-11-01", income: net + 10, expenses: 10, net, netText: String(net), partial: true, asOf: "2026-11-12T11:00:00Z", reason: null } }) as unknown as Exclude<HomeFinanceView, { state: "no_access" }>;
+  ({ state: "ok", asOf: "2026-11-12T11:00:00Z", lastSyncAt: "2026-11-12T11:00:00Z", dataReadAt: "2026-11-12T11:00:00Z", lastReadAt: "2026-11-12T11:00:00Z", connectionStatus: "active", cash: { total: cash, totalText: String(cash), asOf: "2026-11-12T11:00:00Z", reason: null, unmapped: 1, accounts: [] }, ar: { over30: ar, over30Text: String(ar), reason: null, unmapped: 0 }, pnl: { start: "2026-11-01", income: net + 10, expenses: 10, net, netText: String(net), partial: true, asOf: "2026-11-12T11:00:00Z", reason: null } }) as unknown as Exclude<HomeFinanceView, { state: "no_access" }>;
 const ok = (c: { laneId: string; laneName: string }, finance: FinanceRead["finance"], isAdmin = true): Promise<LaneResult<FinanceRead>> => Promise.resolve({ ...c, state: "ok", value: { finance, isAdmin } });
 const st = (c: { laneId: string; laneName: string }, state: "unavailable" | "hidden" | "no_access"): Promise<LaneResult<FinanceRead>> => Promise.resolve({ ...c, state });
 
 describe("GroupMoney, behind QuickBooks (T-330)", () => {
-  // Last read 7 hours after the last processing: behind. The other company is current.
-  const behindView = (): Exclude<HomeFinanceView, { state: "no_access" }> => ({ ...okView(1000, 200, 300), asOf: "2026-11-12T05:00:00Z", lastSyncAt: "2026-11-12T11:30:00Z" }) as Exclude<HomeFinanceView, { state: "no_access" }>;
+  // T-332: QuickBooks was last read 6.5 hours after the data the figures describe: behind. The other company is current.
+  const behindView = (): Exclude<HomeFinanceView, { state: "no_access" }> => ({ ...okView(1000, 200, 300), dataReadAt: "2026-11-12T05:00:00Z", lastReadAt: "2026-11-12T11:30:00Z", lastSyncAt: "2026-11-12T11:30:00Z" }) as Exclude<HomeFinanceView, { state: "no_access" }>;
   it("a company that is behind carries the SHORT flag in its Cash and AR cells, never in P&L; no full sentence in a cell; the cash and AR sums are withheld", async () => {
     render(await GroupMoney({ results: [ok(AA, behindView()), ok(BB, okView(5000, 410, 730))], now: NOW }));
     const [a, b] = screen.getAllByTestId("money-row").map((r) => within(r)) as [ReturnType<typeof within>, ReturnType<typeof within>];
     for (const id of ["money-cash", "money-ar30"]) {
-      expect(a.getByTestId(id).textContent).toContain("Not updated since Nov 12, 12:00 AM ET");
-      expect(b.getByTestId(id).textContent).not.toContain("Not updated since");
+      expect(a.getByTestId(id).textContent).toContain("Newer QuickBooks data is not shown yet");
+      expect(a.getByTestId(id).textContent).toContain("As of Nov 12, 12:00 AM ET");
+      expect(b.getByTestId(id).textContent).not.toContain("Newer QuickBooks data");
     }
-    expect(a.getByTestId("money-pnl").textContent).not.toContain("Not updated since");
+    expect(a.getByTestId("money-pnl").textContent).not.toContain("Newer QuickBooks data");
     expect(document.body.textContent).not.toContain("Newer changes are not shown yet");
     expect(document.body.textContent).not.toContain("QuickBooks was last read");
     expect(screen.getByTestId("money-sum-ar30").textContent).toContain("Sum not shown: Alpha Co's figures are behind QuickBooks");
@@ -34,7 +35,7 @@ describe("GroupMoney, behind QuickBooks (T-330)", () => {
   it("two companies behind: both flagged and both named in the reason", async () => {
     render(await GroupMoney({ results: [ok(AA, behindView()), ok(BB, behindView())], now: NOW }));
     expect(screen.getByTestId("money-sum-ar30").textContent).toContain("Sum not shown: Alpha Co's and Beta Co's figures are behind QuickBooks");
-    expect(screen.getAllByText("Not updated since Nov 12, 12:00 AM ET")).toHaveLength(4);
+    expect(screen.getAllByText("Newer QuickBooks data is not shown yet")).toHaveLength(4);
   });
   it("not read for over 12 hours: the cells say 'Last read' with the time", async () => {
     render(await GroupMoney({ results: [ok(AA, okView(1000, 200, 300)), ok(BB, okView(5000, 410, 730))], now: new Date("2026-11-13T01:00:01Z") }));
@@ -72,7 +73,7 @@ describe("GroupMoney", () => {
   });
 
   const clean = (cash: string, ar: string, net: string, at = "2026-11-12T11:00:00Z"): Exclude<HomeFinanceView, { state: "no_access" }> =>
-    ({ state: "ok", asOf: at, lastSyncAt: at, connectionStatus: "active", cash: { total: 1, totalText: cash, asOf: at, reason: null, unmapped: 0, accounts: [{ name: "Op", bookBalance: 1, shared: false }] }, ar: { over30: 1, over30Text: ar, reason: null, unmapped: 0 }, pnl: { start: "2026-11-01", end: "2026-11-12", method: "accrual", income: 1, expenses: 1, net: 1, netText: net, partial: false, asOf: at, reason: null } }) as unknown as Exclude<HomeFinanceView, { state: "no_access" }>;
+    ({ state: "ok", asOf: at, lastSyncAt: at, dataReadAt: at, lastReadAt: at, connectionStatus: "active", cash: { total: 1, totalText: cash, asOf: at, reason: null, unmapped: 0, accounts: [{ name: "Op", bookBalance: 1, shared: false }] }, ar: { over30: 1, over30Text: ar, reason: null, unmapped: 0 }, pnl: { start: "2026-11-01", end: "2026-11-12", method: "accrual", income: 1, expenses: 1, net: 1, netText: net, partial: false, asOf: at, reason: null } }) as unknown as Exclude<HomeFinanceView, { state: "no_access" }>;
 
   it("T-317 (spec tests 27, 31): two companies with comparable figures: a row 'Sum of the companies shown' with the exact sums, cash labelled book balance, the earliest as-of, the new caption", async () => {
     render(await GroupMoney({ results: [ok(AA, clean("0.10", "200.00", "300.00", "2026-11-12T16:00:00Z")), ok(BB, clean("0.20", "410.50", "-730.00", "2026-11-12T14:00:00Z"))], now: NOW }));
@@ -89,15 +90,29 @@ describe("GroupMoney", () => {
     expect(screen.getByTestId("money-caption").textContent).toBe("By company, with the sum of the companies shown. Not a consolidation: amounts between the companies are not removed. Only companies whose finance you can see are listed and summed.");
   });
 
-  it("T-317 (test 29): the cash times on different New York days: the cash cell says so, AR and P&L are decided on their own and carry no figure in a not-shown cell", async () => {
+  it("T-317, T-332 (test 29): the read times on different New York days: the cash and AR cells say so, the P&L is decided on its own (the report's time) and carries no figure in a not-shown cell", async () => {
     const a = clean("1.00", "2.00", "3.00", "2026-11-12T16:00:00Z");
     const b = clean("1.00", "2.00", "3.00", "2026-11-13T16:00:00Z");
     if (a.state === "ok" && b.state === "ok") { b.asOf = a.asOf; b.lastSyncAt = a.lastSyncAt; }
     if (a.state === "ok" && b.state === "ok") b.pnl.asOf = a.pnl.asOf;
     render(await GroupMoney({ results: [ok(AA, a), ok(BB, b)], now: NOW }));
     expect(screen.getByTestId("money-sum-cash").textContent).toBe("Cash (book balance)Sum not shown: the figures are not from the same day");
-    expect(screen.getByTestId("money-sum-ar30").textContent).toContain("$4.00");
+    expect(screen.getByTestId("money-sum-ar30").textContent).toContain("Sum not shown: the figures are not from the same day");
     expect(screen.getByTestId("money-sum-pnl").textContent).toContain("$6.00");
+  });
+
+  it("T-332: a company with no read time refuses the cash and AR sums ('no as-of time for Beta Co') and its cells say 'Read time not recorded yet'; no other time stands in; the P&L still sums", async () => {
+    const a = clean("1.00", "2.00", "3.00");
+    const b = clean("1.00", "2.00", "3.00");
+    if (b.state === "ok") { b.dataReadAt = null; b.lastReadAt = null; }
+    render(await GroupMoney({ results: [ok(AA, a), ok(BB, b)], now: NOW }));
+    expect(screen.getByTestId("money-sum-cash").textContent).toBe("Cash (book balance)Sum not shown: no as-of time for Beta Co");
+    expect(screen.getByTestId("money-sum-ar30").textContent).toBe("AR more than 30 days past dueSum not shown: no as-of time for Beta Co");
+    expect(screen.getByTestId("money-sum-pnl").textContent).toContain("$6.00");
+    const beta = within(screen.getAllByTestId("money-row")[1] as HTMLElement);
+    expect(beta.getByTestId("money-cash").textContent).toContain("Read time not recorded yet");
+    expect(beta.getByTestId("money-ar30").textContent).toContain("Read time not recorded yet");
+    expect(beta.getByTestId("money-pnl").textContent).toContain("As of Nov 12, 6:00 AM ET");
   });
 
   it("T-317: no row with one company (drawn alone, or the other hidden, refused or unavailable), the old caption, and the sum never names or counts a company that is not drawn (test 30)", async () => {

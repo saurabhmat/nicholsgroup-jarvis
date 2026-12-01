@@ -45,6 +45,9 @@ export type ArCheck =
 export type ReceivablesData = {
       state: Exclude<FinanceState, "no_access">;
       asOf: string | null;
+      /** T-332: the read time of the data, and the start of QuickBooks' newest whole-connection read; null = not recorded (also the SQL before part 46). */
+      dataReadAt: string | null;
+      lastReadAt: string | null;
       lastSyncAt: string | null;
       connectionStatus: string | null;
       businessDate: string | null;
@@ -106,12 +109,14 @@ export function toReceivables(data: unknown): Receivables {
   const state = stateOf(row);
   if (!row || state === null) return { state: "no_access" };
   if (state !== "ok") {
-    return { state, asOf: instant(row.as_of), lastSyncAt: instant(row.last_sync_at), connectionStatus: text(row.connection_status), businessDate: ymd(row.business_date), buckets: [], total: null, invoiceCount: 0, customers: [], unreadableCustomers: 0, customerCount: 0, customersShown: 0, customerCap: 0, invoiceCap: 0, check: null };
+    return { state, asOf: instant(row.as_of), dataReadAt: instant(row.data_read_at), lastReadAt: instant(row.last_read_at), lastSyncAt: instant(row.last_sync_at), connectionStatus: text(row.connection_status), businessDate: ymd(row.business_date), buckets: [], total: null, invoiceCount: 0, customers: [], unreadableCustomers: 0, customerCount: 0, customersShown: 0, customerCap: 0, invoiceCap: 0, check: null };
   }
   const { rows: customers, unreadable } = toCustomers(row.customers);
   return {
     state,
     asOf: instant(row.as_of),
+    dataReadAt: instant(row.data_read_at),
+    lastReadAt: instant(row.last_read_at),
     lastSyncAt: instant(row.last_sync_at),
     connectionStatus: text(row.connection_status),
     businessDate: ymd(row.business_date),
@@ -142,7 +147,7 @@ export type WeekRow = {
   receivedCount: number;
   receivedAmount: number;
 };
-export type FinanceWeeklyData = { state: Exclude<FinanceState, "no_access">; asOf: string | null; lastSyncAt: string | null; connectionStatus: string | null; businessDate: string | null; weeks: WeekRow[] };
+export type FinanceWeeklyData = { state: Exclude<FinanceState, "no_access">; asOf: string | null; /** T-332: see ReceivablesData. */ dataReadAt: string | null; lastReadAt: string | null; lastSyncAt: string | null; connectionStatus: string | null; businessDate: string | null; weeks: WeekRow[] };
 export type FinanceWeekly = { state: "unavailable" } | { state: "no_access" } | FinanceWeeklyData;
 
 function toWeeks(v: unknown): WeekRow[] {
@@ -163,7 +168,7 @@ export function toFinanceWeekly(data: unknown): FinanceWeekly {
   const row = rowOf(data);
   const state = stateOf(row);
   if (!row || state === null) return { state: "no_access" };
-  return { state, asOf: instant(row.as_of), lastSyncAt: instant(row.last_sync_at), connectionStatus: text(row.connection_status), businessDate: ymd(row.business_date), weeks: state === "ok" ? toWeeks(row.weeks) : [] };
+  return { state, asOf: instant(row.as_of), dataReadAt: instant(row.data_read_at), lastReadAt: instant(row.last_read_at), lastSyncAt: instant(row.last_sync_at), connectionStatus: text(row.connection_status), businessDate: ymd(row.business_date), weeks: state === "ok" ? toWeeks(row.weeks) : [] };
 }
 
 export type WeekInvoice = { customer: string | null; date: string | null; total: number; openBalance: number };
@@ -206,7 +211,7 @@ export type CashColumn = {
   kind: "today" | "week_end";
   /** Today (New York) or the Friday that ends a completed business week, YYYY-MM-DD. */
   date: string;
-  /** Today: the books sync; a week end: when QuickBooks was read (the oldest read of the column). null: not read yet. */
+  /** Today: the old books-sync time (T-332: no longer drawn; the page draws the report's `dataReadAt`); a week end: when QuickBooks was read (the oldest read of the column). null: not read yet. */
   asOf: string | null;
   /** Accounts that have a stored book balance in this column, of `accounts`. 0 of n = "not read yet". */
   read: number;
@@ -220,6 +225,9 @@ export type CashTotal = CashCell & { missing: number };
 export type FinanceCashData = {
   state: Exclude<FinanceState, "no_access">;
   asOf: string | null;
+  /** T-332: the read time of today's balances (the Today column), and the start of QuickBooks' newest whole-connection read; null = not recorded (also the SQL before part 46). */
+  dataReadAt: string | null;
+  lastReadAt: string | null;
   lastSyncAt: string | null;
   connectionStatus: string | null;
   businessDate: string | null;
@@ -264,7 +272,7 @@ export function toFinanceCash(data: unknown): FinanceCash {
   const row = rowOf(data);
   const state = stateOf(row);
   if (!row || state === null) return { state: "no_access" };
-  const base = { state, asOf: instant(row.as_of), lastSyncAt: instant(row.last_sync_at), connectionStatus: text(row.connection_status), businessDate: ymd(row.business_date), weeks: count(row.weeks), historyEnabled: row.history_enabled === true };
+  const base = { state, asOf: instant(row.as_of), dataReadAt: instant(row.data_read_at), lastReadAt: instant(row.last_read_at), lastSyncAt: instant(row.last_sync_at), connectionStatus: text(row.connection_status), businessDate: ymd(row.business_date), weeks: count(row.weeks), historyEnabled: row.history_enabled === true };
   const reason = row.reason === "bank_mapping_missing" || row.reason === "no_own_bank_accounts" ? row.reason : null;
   if (state !== "ok") return { ...base, reason: null, columns: [], accounts: [], totals: [], unreadableAccounts: 0 };
   const columns = toCashColumns(row.columns);

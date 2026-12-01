@@ -18,6 +18,9 @@ export type HomeFinanceDetail =
   | {
       state: Exclude<FinanceState, "no_access">;
       asOf: string | null;
+      /** T-332: the read time of the bills, aging and oldest invoices, and the start of QuickBooks' newest whole-connection read; null = not recorded (also the SQL before part 46). */
+      dataReadAt: string | null;
+      lastReadAt: string | null;
       bills: { total: number | null; count: number };
       /** The five buckets in order (only when state is ok and every bucket was readable), else []. */
       aging: AgingRow[];
@@ -61,6 +64,8 @@ export function toHomeFinanceDetail(data: unknown): HomeFinanceDetail {
   return {
     state: row.state as Exclude<FinanceState, "no_access">,
     asOf: instant(row.as_of),
+    dataReadAt: instant(row.data_read_at),
+    lastReadAt: instant(row.last_read_at),
     bills: { total: num(row.bills_due_14_total), count: count(row.bills_due_14_count) },
     aging: toAging(row.aging),
     oldest: toOldest(row.oldest),

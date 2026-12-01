@@ -8,6 +8,7 @@ delete from brief.briefings where id in ('00000000-0000-4000-8000-0000003110c1',
 delete from fin.invoices where connection_id = '00000000-0000-4000-8000-0000003110b1';
 delete from fin.accounts where connection_id = '00000000-0000-4000-8000-0000003110b1';
 delete from fin.normalize_runs where connection_id = '00000000-0000-4000-8000-0000003110b1';
+delete from core.sync_runs where connection_id = '00000000-0000-4000-8000-0000003110b1';
 delete from cal.event_index where connection_id::text like '00000000-0000-4000-8000-0000003110a_';
 delete from comms.message_index where connection_id::text like '00000000-0000-4000-8000-0000003110a_';
 delete from core.sync_cursors where connection_id::text like '00000000-0000-4000-8000-0000003110__';

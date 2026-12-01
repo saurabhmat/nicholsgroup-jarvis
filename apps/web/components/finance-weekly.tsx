@@ -7,7 +7,7 @@ import { PageSection, laneHref } from "@nichols/ui";
 import { guards } from "@/lib/guards";
 import { loadLane } from "@/lib/lane-page";
 import { timed } from "@/lib/timed";
-import { formatAsOf, formatMoney, hasFinanceView } from "@/lib/home-finance";
+import { dataFromNote, formatMoney, hasFinanceView } from "@/lib/home-finance";
 import { formatDay, formatRange } from "@/lib/finance-page";
 import { PAYMENT_AMOUNT_NOTE, WEEKLY_NOT_INCLUDED, financeWeeklyFor, parseWeek, weekDetailFor, type FinanceWeekly, type FinanceWeeklyData, type WeekDetail, type WeekRow } from "@/lib/finance-reports";
 import { CardBoundary } from "./card-boundary";
@@ -94,7 +94,7 @@ function WeekDetailView({ detail }: { detail: Extract<WeekDetail, { state: "ok" 
 }
 
 function WeeklyBody({ laneId, weekly, detail, week }: { laneId: string; weekly: FinanceWeeklyData; detail: WeekDetail; week: string | null }) {
-  const note = `${weekly.businessDate ? `As of ${formatDay(weekly.businessDate)} · ` : ""}Weeks run Saturday to Friday (New York)${weekly.asOf ? ` · data from ${formatAsOf(weekly.asOf)}` : ""}`;
+  const note = `${weekly.businessDate ? `As of ${formatDay(weekly.businessDate)} · ` : ""}Weeks run Saturday to Friday (New York)${dataFromNote(weekly.dataReadAt)}`;
   if (weekly.weeks.length === 0) return <PageSection title="Invoices and payments by week" note={note} emptyTitle="Not available yet" />;
   const completed = weekly.weeks.filter((w) => !w.isCurrent).length;
   // Oldest week on the left of the chart; only the order changes, the figures are SQL's.
@@ -130,7 +130,7 @@ function WeeklyBody({ laneId, weekly, detail, week }: { laneId: string; weekly: 
 
 export function WeeklyView({ laneId, laneName, data, now }: { laneId: string; laneName: string; now: Date; data: WeeklyData }) {
   const { weekly } = data;
-  const status = weekly.state === "unavailable" || weekly.state === "no_access" ? { state: weekly.state } : { state: weekly.state, lastSyncAt: weekly.lastSyncAt, asOf: weekly.asOf, connectionStatus: weekly.connectionStatus };
+  const status = weekly.state === "unavailable" || weekly.state === "no_access" ? { state: weekly.state } : { state: weekly.state, lastSyncAt: weekly.lastSyncAt, lastReadAt: weekly.lastReadAt, dataReadAt: weekly.dataReadAt, asOf: weekly.asOf, connectionStatus: weekly.connectionStatus };
   return (
     <ReportFrame laneId={laneId} laneName={laneName} accent="invoices and payments" active="weekly" title="Invoices and payments by week" status={status} now={now}>
       {weekly.state === "ok" ? (
