@@ -30,6 +30,7 @@ begin
   if p_lane is not null and p_connection_id is not null and exists (select 1 from core.connections c where c.id = p_connection_id and c.lane_id = p_lane) then
     v := zz_equiv.nz_compare(p_lane, p_connection_id);
     if not (v ->> 'same')::boolean then raise exception 'EQUIV DIFF %', v -> 'differences'; end if;
+    raise warning 'EQUIV compared';
   end if;
   return core.fin_qbo_normalize_new(p_lane, p_connection_id);
 end $$;

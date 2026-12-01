@@ -1306,6 +1306,11 @@ isOneToOne: false
 "qbo_resolve_entity":
 { Args: { "p_class_map": Json,"p_classes": (string)[],"p_customer": string,"p_customer_map": Json,"p_mode": string,"p_own": string,"p_tracking": boolean }; Returns: string
                            },
+"qbo_scan":
+{ Args: { "p": Json }; Returns: {
+              "account_refs": (string)[],"entity_refs": (string)[],"is_employee": boolean
+            }[]
+                           },
 "ytd_range":
 { Args: { "p_d": string }; Returns: {
               "period_end": string,"period_start": string
