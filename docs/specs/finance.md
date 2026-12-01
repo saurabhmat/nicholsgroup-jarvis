@@ -602,3 +602,307 @@ All through `packages/connectors/src/quickbooks/reports.ts`, both bases, same pa
 - **D-98** Days "Last month" is refreshed: 10 (default) or another number (config).
 - **D-99** The group Finance page: (a) cards and "Last month" only (default); (b) the new sections too, per company.
 
+## 18. One true as-of time per figure (T-332)
+
+Status: proposed (planner, Dec 1, 2026). Written for the approved task T-332 (Saurabh, Dec 1, 2026: "the normalizer stores when the data it processed was read from QuickBooks; Cash, AR, bills, receivables and the weekly views show that time; AR can no longer show a new time with old figures; P&L keeps the report's own time. Migration replacing the normalizer and the read functions, pgTAP, a production part before the merge. Full review."). Decision used: D-101 (wording; the default builds). Built on top of T-330 item 1 (migrations `20261211100000_fin_normalize_fast.sql` and `20261211110000_fin_normalize_fast_followup.sql`, production part 45, H-105).
+
+Everything in §3 applies. Rule 1: every function takes the lane. Rule 3: no new table; the one new column is on `fin.normalize_runs`, which already has `lane_id` and RLS (the health view), and gets pgTAP in the same change. Rule 7: every time comes from SQL; the page only formats and picks which time to draw. Rule 11: times are `timestamptz`. Rule 12: agents never run the production part.
+
+### 18.1 Why
+
+From the diagnosis (`.agent/notes/T-329.md` §2, and the backlog sections T-329 and T-330): processing stopped on Nov 27 while the sync went on. The Cash, AR, bills and receivables figures stayed at the last successful processing, but their "As of" was a processing time, not a QuickBooks time. Two faults follow from that, both PROVEN from the code:
+- **A fresh time over old figures.** The daily processing run at 00:00 UTC (`fin-sync.ts`) stamps a new processing time even when no sync succeeded for days. AR, bills and the receivables views use the processing time, so they could say "As of" today with figures of last week.
+- **A time later than the data.** Even when everything works, a processing time is later than the moment the data was read from QuickBooks (the sync start), and with a long-running or failed processing it can be hours or days later.
+
+T-330 added notices that say when processing is behind the sync. They make the fault visible; they do not give each figure an honest time. T-332 does.
+
+### 18.2 What each figure says today, and what it will say (read Dec 1, 2026)
+
+`home_finance_context` (newest body in `20261210100000_finance_left_out_bank_accounts.sql`) gives every reader two times: `last_sync_at` = the newest `core.connections.last_sync_at` over the lane's current QuickBooks connections (the END of the last successful sync of any trigger, set by `recordOutcome` in `packages/connectors/src/sync/store.ts`), and `last_normalized_at` = the newest `fin.normalize_runs.finished_at` over the current connections (the END of the last successful processing). Note that both are the NEWEST over the connections, so with two connections the older connection's figures carry the newer connection's time.
+
+No `fin.v_*` views exist (searched every migration; the views listed in §6 were never built: the `core.*` functions below took their place). The assistant has no finance tool (`packages/ai/src/tools/catalog.ts` registers only `mailTool` and `meetingsTool`), so nothing there changes.
+
+| Figure (where it is drawn) | As-of today, and where it comes from | As-of after T-332 |
+|---|---|---|
+| Cash card total (Finance Overview, Home tile, group Home money cell) | `home_finance.cash_as_of` = `least(coalesce(last_sync_at, last_normalized_at), coalesce(last_normalized_at, last_sync_at))` (`20261210110000_finance_basis_periods_parent.sql`, the cash block). The older of the last sync END and the last processing END: still later than the read. | `data_read_at` (§18.3) |
+| Cash by account, the line under each account (Finance Overview) | The page draws `cash.asOf ?? asOf` as "Book balance as of {t}" (`apps/web/components/finance-page.tsx`, `CashSection`; T-330 replaced "Last sync" by this). | `data_read_at`, the same for every account (§18.5) |
+| Cash tab, Today column | `finance_cash.columns[0].as_of` = the same `least(...)` (`20261208100000_finance_cash_report.sql`); drawn as "Books synced {t}" (`finance-cash.tsx`). | `data_read_at`, drawn as "As of {t}" |
+| Cash tab, each Friday column (stored weekly snapshot) | `min(fin.cash_book_balances.as_of)`: the Balance Sheet report's own time (Intuit's production time when plausible, else the fetch time: `reports-job.ts`, `plausibleAsOf`). Drawn "Read {t}". | Unchanged. A stored snapshot keeps the time of the report it was made from; the processing run plays no part in it. |
+| AR over 30 days (Home tile, Home Finance section, group Home money cell) | `home_finance.as_of` = `coalesce(last_normalized_at, last_sync_at)` (`20261210110000`). | `data_read_at` |
+| Accounts receivable card total (Finance Overview, group Finance page) | `finance_overview.as_of` = `coalesce(last_normalized_at, last_sync_at)` (`20261211100000_fin_normalize_fast.sql`). | `data_read_at` |
+| QuickBooks A/R account line (§16.4) | `finance_overview.ar_account_as_of` = `last_normalized_at`. Not drawn today: the line is held back while D-100 is open (`ar_account_reason = 'not_verified_yet'`). | `data_read_at` (§16.4 said T-332 replaces it) |
+| Bills due in 14 days (Finance card, Home tile) | `home_finance_detail.as_of` = `coalesce(last_normalized_at, last_sync_at)` (`20261123100000_finance_current_connections.sql`). | `data_read_at` |
+| Receivables aging section, oldest invoices (Finance Overview, Home Finance section) | `home_finance_detail.as_of`; the Home section note uses `finance.asOf ?? detail.asOf` (`home-finance-section.tsx`). | `data_read_at` |
+| Receivables tab (aged AR by customer) | `finance_receivables.as_of` = `coalesce(last_normalized_at, last_sync_at)` (`20261206100000_finance_reports_ar_weekly.sql`); drawn "data from {t}". The check line refuses a report dated before the New York date of `last_normalized_at` (`older_than_data`). | `data_read_at`; the check line compares with the New York date of `data_read_at` (§18.5) |
+| Receivables tab check line (QuickBooks' AgedReceivables total) | The report's `params.report_date`. | Unchanged |
+| Invoices and payments by week (Weekly tab) | `finance_weekly.as_of` = `coalesce(last_normalized_at, last_sync_at)` (`20261206100000`); drawn "data from {t}". The week detail (`finance_week_detail`) returns no time. | `data_read_at`; week detail unchanged |
+| Net income, every period, both bases (Finance card, Home tile, group pages) | `pnl_as_of` = `fin.report_cache.as_of` of the cached report (`finance_pnl_window`, newest body in `20261210160000_finance_review_fixes.sql`). `finance_pnl.as_of` is a processing time but is drawn nowhere (the card draws `reportAsOf` = `pnl_as_of`). | Unchanged, both bases: the report's own time. `finance_pnl` and `finance_pnl_window` are not touched. |
+| Reports list ("Cached {t}") | `fin.report_cache.as_of` | Unchanged |
+| Group money sum (cash and AR columns) | The earliest of the companies' `cash.asOf ?? asOf` and `asOf` (`apps/web/lib/group-money-sum.ts`). | The earliest `data_read_at`; a company without one refuses the sum ("no as-of time for {Company}", the existing condition) |
+| Group money sum (P&L column) | `pnl.asOf ?? asOf` | Unchanged |
+| Controls "Last QuickBooks sync" | `last_sync_at` | Unchanged |
+| Controls "Last data processing" | `finance_overview.last_normalized_at` | Unchanged (a health fact, not a figure's time); a new row shows `data_read_at` (§18.6) |
+
+The existing keys `as_of`, `cash_as_of`, `last_sync_at` and `last_normalized_at` keep their values (the app that is live today keeps drawing what it draws now, §18.9). The page built by T-332 draws `data_read_at` instead.
+
+### 18.3 The read time of a processing run (decision, item 1)
+
+**The rule.** For one processing run of one connection, the read time is the START (`core.sync_runs.started_at`) of the newest sync run of that connection that, at the moment the processing run begins, is recorded as:
+- `job = 'sync'` (the reports job and the processing job also write rows into `core.sync_runs`, with `job` = `reports` or `normalize`: `20261117100000_connector_api_errors.sql`),
+- `status = 'succeeded'`,
+- `kind in ('full', 'incremental')`,
+- `trigger <> 'webhook'`,
+
+and never earlier than the read time stored by this connection's previous processing run. If neither exists, the read time is null. If the value found is later than the processing run's own start (clock difference, see below), the run's own start is stored instead.
+
+**Why the start of a succeeded, whole-connection sync.**
+- A sync's records carry `synced_at` = the instant the connector began that run (`sync.ts`: `syncedAt = new Date(deps.now())`, taken before any read), and `core.sync_runs.started_at` is written before the connector is called (`store.ts`, `start`). Every record a run delivers was read from QuickBooks at or after that start. The start is therefore never later than the truth.
+- A run is marked succeeded only after the connector has returned, and the connector returns only after every batch was written (`sink` is awaited per batch; `job.ts` calls `finish` after the runner). So a run that is "succeeded" when the processing run looks has all its records committed, and the processing run's later statements see them (each statement of the function reads committed data at its own start).
+- **Incremental runs.** QuickBooks' Change Data Capture returns every object changed since the cursor; the cursor is the start of the last fully successful run minus a small overlap (`sync.ts` header, `runners.ts`). An object that the CDC answer does not return was unchanged at the time of the call, which is after the run's start. Account balances move without `LastUpdatedTime`, so every run that includes accounts re-reads ALL accounts (`sync.ts`, T-243 block). So after a succeeded incremental run, the whole raw set is at least as fresh as that run's start. A CDC answer that hits Intuit's cap turns the run into a full reload (`sync.ts`), which is still one run with one start.
+- **Full reload.** A full run reads every object after its start: the same rule holds.
+- **Webhook runs are not counted.** A webhook asks for a subset of entity types (`qbo-webhook-sync.ts` sends `objectTypes`); such a run does not advance the cursor and does not re-read the other types, so its start says nothing about them. `core.sync_runs` does not record the subset, so the rule leaves out every row with `trigger = 'webhook'`. A webhook run that fell back to a whole-connection run (`runners.ts`, the `invalid_input` path) is also left out: the time is then older than it could be, never newer. Only the webhook function sends `objectTypes` today (searched `apps/web` and `packages/core`); a test pins that (§18.11, U-9).
+- **A sync running while the processing runs.** Its row says `running`, so it is not counted; some of its records may already be in the raw table and get processed. The figures are then a little newer than the time they claim. That is allowed: the time is never later than the truth.
+- **A failed or partial sync.** Not counted. Records it wrote before failing are newer than the claimed time, as above. A sync whose finish could not be logged is cancelled later as stale (`store.ts`, `STALE_RUN_MS`) and is never counted: older, never newer.
+- **No succeeded sync** (a lane whose syncs all failed, or data loaded without a run row): the previous run's read time is carried; with none, null.
+- **Never backwards.** The raw table only moves forward (`core.source_records_upsert` never lets an older provider version overwrite a newer one, `20261102080000_raw_source_records.sql`), so data processed now is at least as fresh as the data the previous run processed. Taking the greater of the found start and the previous run's read time is therefore still true, and keeps the time steady if `core.sync_runs` rows were ever removed (no retention removes them today: searched). The same pattern already keeps `unseen_cutoff` from moving back.
+- **Two connections in one lane.** Each run stores its own connection's time. The lane's time for a figure is the OLDEST of the current connections' latest read times (§18.5), and null when any current connection has no run or its latest run has no time.
+- **Clock difference.** `core.sync_runs.started_at` is written with the job server's clock (`store.ts` passes `started_at: at.toISOString()`); the processing run's `started_at` is the database clock (`clock_timestamp()`). The stored value is capped at the run's own start, which is certainly not earlier than the real read. The cap must be written as `case when v_read_at > v_started then v_started else v_read_at end`, NOT `least(v_read_at, v_started)`: Postgres' `least` ignores a null and would turn "no time" into the processing time (an invented time).
+
+**Rejected alternatives.**
+- The newest `raw.source_records.synced_at` of the records read: a sync running while the processing runs gives its own start to the whole set, which is later than the truth for every record it has not reached yet.
+- The oldest `synced_at`: an incremental sync rewrites `synced_at` only for records it delivers, so an unchanged invoice keeps a months-old `synced_at`; the minimum would be far too old to be useful (it says nothing true about the set).
+- `core.connections.last_sync_at`: the END of the last successful sync of any trigger (including webhook subsets): later than the truth.
+
+**Where the function looks it up.** In `core.fin_qbo_normalize`, in the `config` step, right after the existing `v_cutoff` lines and BEFORE the working tables are built (so a sync that finishes after this point is never claimed, even if its records are processed):
+```sql
+select max(r.started_at) into v_read_at
+from core.sync_runs r
+where r.connection_id = p_connection_id and r.lane_id = p_lane and r.job = 'sync'
+  and r.status = 'succeeded' and r.kind in ('full', 'incremental') and r.trigger <> 'webhook';
+-- Never move back (greatest ignores a null on either side).
+select greatest(v_read_at, max(n.data_read_at)) into v_read_at from fin.normalize_runs n where n.connection_id = p_connection_id;
+-- Never after this run's own start; a null stays null.
+v_read_at := case when v_read_at > v_started then v_started else v_read_at end;
+```
+The lookup uses the existing index `sync_runs_connection_started_idx (connection_id, started_at desc)`.
+
+**What a person sees, by example (synthetic).** Alpha Co's scheduled sync starts 8:00 AM and ends 8:03 AM; processing runs 8:04 to 8:10. Every processed figure says "As of 8:00 AM ET". The noon sync fails; at 7:00 PM the daily processing run runs again: the figures still say 8:00 AM, and Controls says the processing ran at 7:00 PM.
+
+### 18.4 Where it is stored (item 2)
+
+- New column `fin.normalize_runs.data_read_at timestamptz` (nullable), with `check (data_read_at is null or data_read_at <= started_at)` and the comment "T-332: when the data this run processed was read from QuickBooks: the start of the newest succeeded whole-connection sync (job sync, not webhook) recorded before the run began, never earlier than the previous run's value, never after this run's start; null when unknown."
+- Written by the one `insert into fin.normalize_runs` at the end of the function, the same statement and transaction that ends the run whose figures it describes (the figures and the run row commit together or not at all, as today).
+- NOT inside `counts` (a count is not a time, and `counts` is size-checked JSON).
+- The function's return value is unchanged (`NormalizeResultSchema` in `normalize-store.ts` drops unknown keys anyway; nothing is added).
+- Old rows hold null. There is no backfill: a run row records what that run knew, and the old runs did not know it.
+- Readers treat null as "not recorded": they return null and never substitute another time (§18.5). The page then says the read time is not recorded (§18.6). The first processing run after part 46 writes a time.
+- RLS and grants: unchanged (select for the health view at AAL2; rows written only by the definer function). The column holds a time, no finance content.
+
+### 18.5 SQL readers: final signatures and the keys they add (items 3 and 5)
+
+All readers keep their arguments, security mode (invoker, except the context, which is definer), `stable`, `search_path = ''`, gate (finance view at AAL2 through `core.home_finance_context`), states and grants (`revoke all ... from public, anon; grant execute ... to authenticated, service_role`). New output columns are added at the END, so each one is `drop function` then `create function` (the return type changes), with the comment, revoke and grant repeated. Every body is the NEWEST body named below plus only the changes listed. No key is renamed or removed; no existing key changes value except `finance_overview.ar_account_as_of` and the comparison day of the receivables check line.
+
+**`core.home_finance_context(p_lane text)`** (definer; body of `20261210100000`). Two new LAST columns:
+- `data_read_at timestamptz`: for each current QuickBooks connection (`status <> 'disconnected'`, as `qbo_connections`), its latest run (`order by finished_at desc, started_at desc limit 1`, the order `finance_ar_total_readable` uses) and that run's `data_read_at`; the lane value is the oldest of these; null when the lane has no current connection, or any current connection has no run, or any latest run has a null time.
+- `last_read_at timestamptz`: the newest `started_at` over the current connections of a sync run that meets the four conditions of §18.3 (`job = 'sync'`, succeeded, full or incremental, not webhook); null when none. This is "QuickBooks was last read" for the behind rule (§18.6). It hands a finance reader one more time of the same kind as `last_sync_at`, which the context already returns; the security review confirms it reveals nothing else (no counts, no errors, no other lane).
+- The `allowed = false` row returns null for both.
+
+**`core.home_finance(p_lane text)`** (body of `20261210110000`, which carries T-331's columns). New LAST columns `data_read_at timestamptz`, `last_read_at timestamptz`, from the context, in every state (null for `no_access`). They are the read time of Cash (total and every account) and AR over 30 days. P&L columns unchanged.
+
+**`core.home_finance_detail(p_lane text)`** (body of `20261123100000`). New LAST columns `data_read_at`, `last_read_at`: the time of bills due in 14 days, the aging buckets and the oldest invoices.
+
+**`core.finance_overview(p_lane text)`** (body of `20261211100000`, with its value check of `exclusion_marks`). New LAST columns `data_read_at`, `last_read_at`. `ar_account_as_of` becomes `c.data_read_at` (it was `c.last_normalized_at`): the A/R account balance is `fin.accounts.current_balance`, read in the same sync as every other account. Still returned only when `ar_account_reason` is null (today never, while D-100 holds the line).
+
+**`core.finance_receivables(p_lane text)`** (body of `20261206100000`). New LAST columns `data_read_at`, `last_read_at`. The check line's comparison day becomes `coalesce((c.data_read_at at time zone 'America/New_York')::date, (c.last_normalized_at at time zone 'America/New_York')::date, v_today)`: a QuickBooks report dated on or after the day the data was read is comparable; one dated before it is `older_than_data`. Reason: the data describes QuickBooks at the read, not at the processing; the old rule refused reports dated between the two for no reason. When the read time is null the rule is today's.
+
+**`core.finance_weekly(p_lane text, p_weeks integer default null)`** (body of `20261206100000`). New LAST columns `data_read_at`, `last_read_at`.
+
+**`core.finance_cash(p_lane text, p_weeks integer default null)`** (body of `20261208100000`). New LAST columns `data_read_at`, `last_read_at`. The `columns` JSON is unchanged (its Today `as_of` keeps today's value for the live app); the new page draws the Today column's time from `data_read_at` and each Friday column's from its own `as_of`.
+
+**`core.fin_qbo_normalize(p_lane text, p_connection_id uuid) returns jsonb`** (definer, service_role only; body of `20261211110000`). Same signature and return value; `create or replace`. Two changes only: the lookup of §18.3 (new variable `v_read_at timestamptz`) and `data_read_at` in the final insert.
+
+**Not changed:** `core.finance_week_detail` (returns no time), `core.finance_pnl`, `core.finance_pnl_window`, `core.finance_default_basis`, `core.finance_ar_total_readable`, `core.finance_exclusion_marks_ready`, `core.finance_report_weeks`, `core.fin_cash_*`, `core.fin_report_cache_*`. They call the context with `select * into c` (unaffected by columns added at the end) or do not call it.
+
+**Cash by account: one time for every account.** All bank accounts of a connection are read by the one Account query of each whole-connection sync (`sync.ts`, step 1b), so their balances share that sync's start. `fin.accounts.source_updated_at` is QuickBooks' `LastUpdatedTime`, which does NOT move when a balance moves (the T-243 comment in `sync.ts`), so it is not the balance's time and must not be shown as such. With two connections the shared time is the older connection's: true for both. The line under each account therefore keeps showing one time (now the read time); no per-account key is added.
+
+**Lane isolation.** Every reader still answers only through the context's gate: a caller without the lane's finance view at AAL2 gets `no_access` and null times. `core.fin_qbo_normalize` keeps its lane and connection check (42501 for a connection of another lane) and is executable by service_role only. pgTAP per changed function: own lane, cross-lane denial, no finance view, AAL1, anon (§18.11).
+
+### 18.6 The page: every time and every notice, exactly (item 4)
+
+The page computes no figure and no time; it picks which SQL time to draw and compares two SQL times for "behind", as T-330 does. One copy of every rule and text lives in `apps/web/lib/home-finance.ts`.
+
+**Mapping.** `HomeFinanceView` (ok), `FinanceOverview`, `HomeFinanceDetail`, the receivables, weekly and cash data of `finance-reports.ts` each gain `dataReadAt: string | null` and `lastReadAt: string | null` (detail: `dataReadAt` only is needed, both are mapped), read with `instant(row.data_read_at)` / `instant(row.last_read_at)`. Missing columns (the SQL before part 46) give null.
+
+**The time line of a processed figure** (new `readAsOfLine(dataReadAt)` in `home-finance.ts`):
+- read time known: "As of {t}" (D-101 default; t formatted by `formatAsOf`, "Dec 1, 8:00 AM ET").
+- read time null: "Read time not recorded yet". No other time is drawn in its place (a processing time or a sync time would claim to be the data's time).
+
+Where: Cash card, AR card, Bills card (Finance Overview and the group Finance page through `KPI_CARDS`); Home tiles Cash, AR over 30 days, Bills (`home-kpi-tiles.ts`, through `financeCards`); group Home money cells. Under each cash account: "Book balance as of {t}", or "Book balance: read time not recorded yet". Home Finance section note: "QuickBooks, book figures as of {t}", or "QuickBooks book figures; read time not recorded yet". Receivables tab and Weekly tab note: the part "· data from {t}" now uses `dataReadAt` (the note already begins "As of {business date}", so "data from" stays); null: "· read time not recorded yet". Cash tab Today column: "As of {t}" (it said "Books synced {t}", which named a sync but showed a mixed time), null: "Read time not recorded yet"; Friday columns unchanged ("Read {t}" / "Not read yet"). P&L lines unchanged everywhere.
+
+**"Behind": one rule, two inputs.** `isBehind` (still the only copy) takes `{ lastSyncAt, lastReadAt, dataReadAt, processedAt }`:
+- When `dataReadAt` and `lastReadAt` are both known: behind when `lastReadAt` is later than `dataReadAt` by more than `BEHIND_AFTER_MS` (6 hours, unchanged). Both are sync starts of whole-connection reads, so a webhook run (which moves `last_sync_at` without a full read) can no longer make a lane with a long sync interval look behind.
+- Otherwise (the window after the deploy, or the SQL before part 46): today's rule, `lastSyncAt` against `processedAt` (= the view's `as_of`).
+
+With two connections the lane rule compares the newest read with the oldest processed read: it may warn when one file is simply read less often. That errs towards a warning, never towards silence.
+
+**Texts** (`staleness`, `pageNotices`, `controlRows`):
+
+| Where | Today (T-330) | After T-332, read time known | After T-332, read time null |
+|---|---|---|---|
+| Page line, behind (Finance header, report tabs, Home Finance section; `finance-behind`) | "QuickBooks was last read {last sync}. These figures were last updated {processing}. Newer changes are not shown yet." | "QuickBooks was last read {last_read_at}. These figures are as of {data_read_at}. Newer changes are not shown yet." | Unchanged (today's text and rule) |
+| Page line, not read lately | "QuickBooks was last read {last sync}. Figures may be out of date." | Unchanged | Unchanged |
+| Connection note plus not read lately | "QuickBooks needs reconnecting. These figures may be out of date. QuickBooks was last read {t}." (or the degraded wording) | Unchanged | Unchanged |
+| Card, tile and cell flag, behind | "Not updated since {processing}" | "Newer QuickBooks data is not shown yet" (the time is already on the as-of line beside it; repeating it is redundant) | Unchanged |
+| Card flag, not read lately | "Last read {t}" | Unchanged | Unchanged |
+| Controls "Last QuickBooks sync" | time, or "Behind: QuickBooks was last read {t}. Figures may be out of date." (warn) | Unchanged | Unchanged |
+| Controls "Last data processing" | time, or "Behind: {behind sentence}" (warn) | time, or "Behind: {the new behind sentence}" (warn) | Unchanged |
+| Controls, NEW row after "Last data processing": key `figures_read`, label "Figures are as of" | (none) | status ok, text "{data_read_at}" | status warn, text "Not recorded yet. The next data processing records it." |
+| Group sum refusal, behind (condition 9) | "Sum not shown: {Company}'s figures are behind QuickBooks" | Same words; uses the new `isBehind` | Same words; today's rule |
+| Group sum, cash and AR as-of | earliest `cash.asOf ?? asOf` / `asOf` | earliest `dataReadAt`; "As of {t}" | "Sum not shown: no as-of time for {Company}" (the existing condition 2: fail closed) |
+
+Nothing becomes redundant as a whole: the page line still says that newer data exists, which the as-of time alone does not; only the time inside the short flag is dropped. In Phase 2 these rows move under the Data health line (§17.6) unchanged.
+
+**No new read.** Every new key arrives in a read the page already makes; `apps/web/tests/navigation-levels.test.ts` and `group-navigation-levels.test.ts` stay as they are.
+
+### 18.7 The one-time equivalence proof of T-330 (pgTAP 346)
+
+`346_fin_normalize_fast.test.sql` sections 1a and 1b compare the function with the OLD body of commit `66b96f5` (`helpers/normalizer_equivalence.psql`). T-332 changes the function on purpose (one stored column), so:
+- **1a (the three helpers against their old bodies): removed**, with the old helper bodies in the helper file. It proved T-330's helper change; T-332 does not touch `fin.qbo_scan` or its wrappers, and a re-based 1a would compare the helpers with themselves.
+- **1b (old against new over eight states): re-based.** The reference ("old") body becomes the body of `20261211110000_fin_normalize_fast_followup.sql` as committed (renamed into `pg_temp` as the helper does today); "new" is T-332's body. The digest of `fin.normalize_runs` leaves out `data_read_at` (as it leaves out the clock columns); every other table and every count must be IDENTICAL in all eight states. The special handling of the five `dead_*` keys moved on purpose by T-336 (a) is removed: both bodies now count marked tombstones the same way, so those keys must be equal too. Each state also asserts the new run's `data_read_at` against the sync rows of that state's fixture (the expected time is written in the test, not computed by the function under test).
+- **1c (mutation test): kept**, re-pointed at T-332's body (the changed copy must still be reported as different).
+- **2, 3, 4: kept** unchanged, including the assertion that `exclusion_marks` is not written.
+- The header comment is rewritten to say: the reference is now `20261211110000`; the next intended change re-bases or removes 1b again.
+- The scripts are run ONCE with the re-based reference and the results go into `.agent/notes/T-332.md`: `scripts/normalizer-bench/equivalence.sh` (full scale, 11 states, identical except `data_read_at`) and `scripts/normalizer-bench/fixtures-equivalence.sh` (every pgTAP fixture, 0 differences). Both take the reference from the helper file; the builder edits them only if they name `66b96f5` directly.
+
+### 18.8 Speed (item 7)
+
+The function took 5 to 6 seconds on its second run on the synthetic production-size dataset (`.agent/notes/T-330-normalizer.md` §5, §11). T-332 adds two indexed lookups; it must not be slower.
+- Measure with `scripts/normalizer-bench/time.sh` (instrumented copy in `pg_temp`, run 1 on empty `fin.*`, ANALYZE, run 2), on the dataset of `scripts/normalizer-bench/load.sql` (it already inserts one succeeded sync run for lane `BNCH`; the builder adds a failed run, a webhook run and a `reports` row with later starts so the lookup has rows to skip, and checks that `cleanup.sql` still removes everything).
+- Alternate: old (`20261211110000`), new, old, new, on a quiet machine (one builder at a time). Limit: the median of the new run-2 times is at most 10 percent above the median of the old run-2 times. Run 1 is reported, not limited. Numbers in `.agent/notes/T-332.md` and the PR note.
+
+### 18.9 Deploy order and production part 46 (item 6)
+
+**Is the live app correct against the new SQL?** Yes, by reading the call sites:
+- Every call keeps its argument list: `home_finance` (`p_lane`), `home_finance_detail` (`p_lane`), `finance_overview` (`p_lane`), `finance_receivables` (`p_lane`), `finance_weekly` (`p_lane`), `finance_week_detail` (unchanged), `finance_cash` (`p_lane`), `finance_pnl` (unchanged) in `apps/web/lib/home-finance.ts`, `home-finance-detail.ts`, `finance-page.ts`, `finance-reports.ts`.
+- The mappers read columns by name and ignore others (`toHomeFinance`, `toFinanceOverview`, `toHomeFinanceDetail`, the report mappers).
+- Existing keys keep their values, except `ar_account_as_of` (drawn only without a reason; today the reason is always `not_verified_yet`, so nothing visible) and the receivables check day (it can now accept a report dated the read day; the "readable" gate is unchanged).
+- So between part 46 and the deploy, a person sees exactly what they see today.
+
+**Who calls a changed function without a person on the page?**
+- `core.fin_qbo_normalize`: the processing job (`fin-qbo-normalize-connection`, through `normalize-store.ts`, service_role), after every sync and daily at 00:00 UTC. Same arguments, same result; the new body needs the new column, which is in the same part.
+- The readers and the context: only the person's own session (the context returns `allowed = false` to service_role, which has no AAL2 claim). No job, retention task or other SQL function calls them, except the readers calling the context.
+- No retention touches `fin.normalize_runs` or `core.sync_runs` (searched).
+
+**Is the new app correct against the old SQL?** Yes: missing keys map to null, the page shows "Read time not recorded yet" and uses today's behind rule. So neither order breaks anything. The approved order stands: **part 46 BEFORE the merge**, so that the first deploy can show true times as soon as one processing run has written one.
+
+**The windows.**
+1. Part 46 run, app not yet deployed: today's page, unchanged.
+2. Deployed, no processing run since part 46: processed figures say "Read time not recorded yet"; the Controls row "Figures are as of" is warn with "Not recorded yet. The next data processing records it."; the behind notice uses today's rule; the group sum would refuse with "no as-of time" (in production only one company has QuickBooks, so no sum row is drawn).
+3. After the first processing run that follows part 46: true times. That run follows the next scheduled sync: for QuickBooks every sync "writes" (`runners.ts` returns `written` = records delivered, and every run delivers Preferences, CompanyInfo and every Account: `sync.ts`), so `shouldNormalizeAfterSync` never skips it; with the default 4-hour interval, within 4 hours. It needs part 45 in place (the processing must finish inside 60 seconds). A manual sync from Settings starts it at once.
+
+**Part 46** (gitignored `supabase/core/bootstrap/manual-migrations/`), proven locally in a rolled-back transaction, named with their row counts in the PR note:
+| File | What it does |
+|---|---|
+| `part-46-T-332-precheck.sql` | Read-only rows, each with `ok`: part 45 is in (`fin.qbo_scan(jsonb)` exists AND service_role may execute it, the follow-up's grant; the normalizer's body contains the follow-up's key-only `analyze pg_temp.q_cust (id)`); part 43's readers exist with their current signatures; `fin.normalize_runs.data_read_at` does NOT exist yet. |
+| `part-46-T-332.sql` | One transaction: the migration's text. Refuses at the top (raise, nothing changed) when part 45 is missing or the column already exists (a second run). Ends as parts 43 and 45 end (the builder copies their ending, including any PostgREST schema reload they use). |
+| `part-46-T-332-check.sql` | Read-only rows with `ok`: the column (type, nullable, check constraint, comment); every changed function's result columns include `data_read_at` and `last_read_at`; grants (readers: authenticated and service_role, not anon; normalizer: service_role only); the md5 of each function definition equals the local one; the latest run of each current QuickBooks connection is listed with `data_read_at` (null right after the part: information, not a fault). |
+| `finance-read-time-after-part-46.sql` | Read-only, run the morning after: per current QuickBooks connection, the latest run's start, finish and `data_read_at`, the newest qualifying sync start, and `ok` = the run's `data_read_at` equals that start (or is the previous value while no newer sync succeeded) and is not after the run's start. Times only, no amounts. |
+
+The human step is H-106. The production part comes before the merge; the merge comes after its check is all `ok`.
+
+### 18.10 Build order (item 8)
+
+**Database engineer** (one builder; app code untouched in these steps):
+1. Confirm §18.2 on the branch: the newest body of each function named in §18.5 (search all migrations; a newer body than the one named wins and is the base). Find every seed or fixture that inserts `fin.normalize_runs` or `core.sync_runs` (`supabase/core/supabase/seed*.sql`, `apps/web/e2e/fixtures/*.sql`, pgTAP files) and list them in the notes. Not determined by reading: whether any seed inserts runs; this step decides it.
+2. Baseline: `scripts/normalizer-bench/time.sh` on `20261211110000_fin_normalize_fast_followup.sql` (after adding the extra sync rows of §18.8 to `load.sql`).
+3. Migration `supabase/core/supabase/migrations/20261212100000_fin_data_read_at.sql`: the column, constraint and comment; `core.fin_qbo_normalize` (§18.3, §18.4); `core.home_finance_context`; `core.home_finance`, `core.home_finance_detail`, `core.finance_overview`, `core.finance_receivables`, `core.finance_weekly`, `core.finance_cash` (§18.5), each with comment, revoke and grant. A header comment lists every function, its base file, and the callers answer of §18.9.
+4. pgTAP: new `supabase/core/supabase/tests/347_fin_data_read_at.test.sql` (§18.11 D-1 to D-24); `346_fin_normalize_fast.test.sql` and `tests/helpers/normalizer_equivalence.psql` as §18.7; any catalog test that pins function result columns or definitions (for example 335, 336, 339) edited visibly. Run `pnpm test:db` (with `--no-reset` if a live local connection must survive).
+5. Regenerate `packages/core/src/db/types.ts`.
+6. Speed and equivalence: §18.8 timings; `equivalence.sh` and `fixtures-equivalence.sh` once (§18.7). Results in `.agent/notes/T-332.md`.
+7. Part 46 files and the after-query (§18.9), proven locally in a rolled-back transaction, including the two refusals (without part 45: simulate by revoking the follow-up's grant inside the rolled-back transaction; a second run).
+8. Full security and code review of the SQL; every BLOCKER and HIGH fixed.
+
+**App builder** (after the database steps, on the same branch):
+9. `apps/web/lib/home-finance.ts`: the two keys in `HomeFinanceView` and `toHomeFinance`; `readAsOfLine`; `isBehind`, `staleness`, `viewStaleness`, `pageNotices` with the new input (§18.6); `financeCards` (Cash and AR as-of and flags).
+10. `apps/web/lib/finance-page.ts` (`FinanceOverview`, `toFinanceOverview`, `controlRows` with the `figures_read` row), `apps/web/lib/home-finance-detail.ts`, `apps/web/lib/finance-reports.ts`, `apps/web/lib/home-kpi-tiles.ts`, `apps/web/lib/group-money-sum.ts` (cash and AR as-of from `dataReadAt`, no fallback; condition 9 with the new `isBehind`).
+11. Components: `finance-page.tsx` (cards, Cash by account line, notices, Controls), `finance-report-frame.tsx` (`ReportState` gains the two times), `finance-cash.tsx` (Today column), `finance-receivables.tsx`, `finance-weekly.tsx`, `home-finance-section.tsx`, `group-home-money.tsx` if it draws a time itself.
+12. Tests (§18.11 U-1 to U-12) next to each file; the e2e fixture SQL gains sync rows and a run with `data_read_at`; Playwright spec `apps/web/e2e/finance-read-time.spec.ts` written, NOT run (desktop and 375 px).
+13. Assistant: no finance tool exists; nothing to change (said in the PR).
+14. Full security and code review; PR note `.agent/pr/T-332.md` with changes, tests, timings, the verification table (§18.12), the deploy order and H-106.
+
+### 18.11 Tests (item 9; fixed timestamps only, all in the past, nothing depends on the time of day)
+
+**pgTAP `347_fin_data_read_at.test.sql`** (synthetic lane data, "Alpha Co", round amounts; sync rows inserted with explicit `started_at` / `finished_at`, for example Nov 2 2026 08:00:00Z):
+- D-1 Column: type `timestamptz`, nullable, the check refuses `data_read_at > started_at` (23514), the comment exists.
+- D-2 One succeeded scheduled sync (start 08:00, end 08:03), then processing: the run stores 08:00, not its own start and not 08:03.
+- D-3 A newer sync row `running` (start 12:00) with raw records of `synced_at` 12:00 already written: the run stores 08:00.
+- D-4 A newer `failed` sync (12:00): stores 08:00. A newer `cancelled` one: stores 08:00.
+- D-5 A newer succeeded `webhook` sync: stores 08:00.
+- D-6 Newer succeeded rows with `job = 'reports'` and `job = 'normalize'`: stores 08:00.
+- D-7 A newer succeeded `manual` run and a `connect` (full) run: each is counted (stores its start).
+- D-8 No succeeded sync and no earlier run: stores null. Then an earlier run with 08:00 and still no succeeded sync row: stores 08:00 (carried).
+- D-9 Never backwards: run A stores 16:00; the 16:00 sync row is deleted; run B stores 16:00. A newer succeeded sync at 20:00; run C stores 20:00.
+- D-10 Clock difference: a succeeded sync whose `started_at` is later than the processing run's start stores the run's own start, and a lane with no time still stores null (the `least` pitfall of §18.3 is tested directly).
+- D-11 Old rows: a run row inserted with `data_read_at` null as the latest run: every reader returns `data_read_at` null and its old keys unchanged; the next function run stores a time and the readers return it.
+- D-12 "AR can no longer show a new time with old figures": processing at read 08:00 stores invoices; a later succeeded sync (16:00) changes raw invoice balances; processing is NOT run. `finance_overview` returns `data_read_at` 08:00, `last_read_at` 16:00, the old `ar_total`; `home_finance.data_read_at` 08:00. Then the noon-style case: a failed sync at 20:00 and the daily processing run: `data_read_at` 16:00 (the run processed the 16:00 data), never the processing run's time.
+- D-13 Two current connections: latest reads 08:00 and 16:00: the lane value is 08:00; `last_read_at` 16:00. One of them without any run: null. One whose latest run has null: null. A disconnected third connection with a newer run is ignored.
+- D-14 Every reader's `data_read_at` equals the context's value for the same lane (`home_finance`, `home_finance_detail`, `finance_overview`, `finance_receivables`, `finance_weekly`, `finance_cash`), in state ok and in the states not_connected, mapping_missing, no_data where they apply.
+- D-15 `finance_overview.ar_account_as_of` equals `data_read_at` when the reason is null (use the stand-in for the gate that 346 section 3 uses) and is null with a reason.
+- D-16 Receivables check line: a cached AgedReceivables report dated the read day (New York) is compared; dated the day before is `older_than_data`; with `data_read_at` null the old rule (processing day) holds. Include a read time of 03:30Z (the previous New York day) to pin the time zone.
+- D-17 Weekly snapshot keeps its time: `finance_cash` Friday columns' `as_of` equals the stored `fin.cash_book_balances.as_of` whatever `data_read_at` is; the Today column's `columns[0].as_of` keeps its old value; top-level `data_read_at` is the read time.
+- D-18 P&L unchanged: `finance_pnl.pnl_as_of` and `home_finance.pnl_as_of` equal `fin.report_cache.as_of` for both bases, whatever the read time.
+- D-19 Old keys unchanged: `as_of`, `cash_as_of`, `last_sync_at`, `last_normalized_at` equal what the T-330 bodies returned on the same fixture.
+- D-20 Lane isolation, for EACH of the seven readers and the context: own lane returns the times; a member of lane B calling with lane A gets `no_access` (context: `allowed` false) and null times (**cross-lane denial**); a lane member without the finance view gets `no_access`; the same member at AAL1 gets `no_access`; `anon` cannot execute (42501).
+- D-21 `core.fin_qbo_normalize`: `anon` and `authenticated` cannot execute; service_role with lane B and a connection of lane A gets 42501 and writes no run; a lane B sync row never sets lane A's time (rows of another connection are ignored).
+- D-22 `fin.normalize_runs` RLS unchanged: a health-view member of lane B sees no lane A run; a finance-only member sees none (health view needed).
+- D-23 Return value of the function unchanged: the same keys as before (compared with the key list of the 20261211110000 body on the same fixture).
+- D-24 The safeupdate scan (pgTAP 315) passes with the new body (no new UPDATE or DELETE is added).
+- 346 as §18.7.
+
+**Unit and component (Vitest, fixed `now`):**
+- U-1 `toHomeFinance`, `toFinanceOverview`, detail and report mappers: the two keys read; missing columns give null; a non-time string gives null.
+- U-2 `readAsOfLine`: "As of {t}" and "Read time not recorded yet"; never a processing time.
+- U-3 `isBehind`: new rule at exactly 6 hours (not behind) and 6 hours plus one minute (behind); the webhook case (`lastSyncAt` 7 hours after `dataReadAt` but `lastReadAt` equal to it: not behind); fallback to today's rule when either read time is null.
+- U-4 `staleness`: not read lately still wins; the new behind sentence and the flag "Newer QuickBooks data is not shown yet"; fallback texts unchanged.
+- U-5 `pageNotices`: connection note plus not read lately gives one notice (unchanged).
+- U-6 `financeCards`: Cash and AR as-of lines from `dataReadAt`; null gives "Read time not recorded yet"; P&L line from `pnl.asOf` unchanged.
+- U-7 `controlRows`: the `figures_read` row after `last_processed`, ok and warn texts exactly; the "Last data processing" behind sentence.
+- U-8 `sumShown`: cash and AR as-of are the earliest `dataReadAt`; a company with null refuses with "no as-of time for {Company}"; condition 9 with the new rule; P&L column unchanged.
+- U-9 Source test: in `packages/core/src/inngest`, only `qbo-webhook-sync.ts` creates `conn/sync.requested` with `objectTypes`, and with `trigger: "webhook"` (the assumption of §18.3).
+- U-10 Components: Cash card, AR card, Bills card, Cash by account rows, Home tiles, Home Finance section note, Receivables and Weekly notes, Cash tab Today column: the exact texts of §18.6 in both cases.
+- U-11 The P&L card's read line is unchanged ("As of {report}" and "Read {report}" for last month).
+- U-12 No new read: `navigation-levels.test.ts` and `group-navigation-levels.test.ts` pass unchanged.
+
+**Playwright (written, not run):** `apps/web/e2e/finance-read-time.spec.ts`, desktop and 375 px, on seeded synthetic rows: the Overview shows "As of" the seeded sync start (not the seeded processing time) on Cash, AR and Bills and under each cash account; the Controls row "Figures are as of"; a seeded newer full read 7 hours later shows the new behind sentence and the flag; the Cash tab Today column; the P&L card keeps its report time.
+
+### 18.12 Verification (item 10; for the PR note, no amounts)
+
+| Portal figure | Where the time is seen | Compare with | Checked by |
+|---|---|---|---|
+| Cash card and Cash by account | Finance Overview "As of" and "Book balance as of"; Home Cash tile | The after-query of H-106 (the latest run's `data_read_at` equals the start of the newest scheduled sync); then QuickBooks' Chart of accounts balance, read soon after that time | Saurabh; the balance with the finance controller |
+| Accounts receivable, AR over 30 days | AR card, Home AR tile | The same read time; QuickBooks A/R Aging Summary as of that day | Saurabh, finance controller |
+| Bills due in 14 days | Bills card, Home Bills tile | The same read time; QuickBooks Unpaid Bills | finance controller |
+| Receivables aging, Receivables tab | Section and tab note "data from {t}" | The same read time | Saurabh |
+| Invoices and payments by week | Weekly tab note | The same read time | Saurabh |
+| Cash tab, Today and Friday columns | Column headings | Today: the read time; Fridays: unchanged "Read {t}" | Saurabh |
+| Controls "Figures are as of" | Finance Overview, Controls | The after-query's `data_read_at` | Saurabh |
+| Net income (both bases) | Card read line | Unchanged: the report's time | Saurabh |
+| A sync that fails | Next morning | The "As of" does not move; Controls "Last data processing" does | Saurabh (only if a sync happens to fail) |
+
+Verifiable only in production: that production's `core.sync_runs` rows carry the job, trigger and kind values the code writes (and whether webhook runs occur there); the first processing run after part 46 records a time; the clock difference between the job server and the database (the cap makes it harmless, the after-query shows whether it was used: `data_read_at` equal to the run's start); every comparison with QuickBooks itself. Everything else is verified locally by pgTAP and Vitest.
+
+### 18.13 How §17 uses this, and what is not in scope (item 11)
+
+**§17's "every figure carries its as-of time".** The Phase 2 readers built later (`core.finance_book_detail`, and the Data health counts) take the processed-data time from `core.home_finance_context(p_lane).data_read_at` and return it as their `data_read_at` (with `last_read_at` for the behind rule), never `last_normalized_at`. The page draws it with `readAsOfLine` and decides "behind" with the same `isBehind`. The P&L readers of §17 (`finance_pnl_detail`, `finance_pnl_trend`) keep the report's own `as_of`, as the P&L card does. The cash change since Friday shows both times: the Friday snapshot's own `as_of` and today's `data_read_at`. §17.6's "Behind: the page notice (T-330)" means the notice as T-332 leaves it. Nothing in §17 computes a time of its own.
+
+**Not in scope.**
+- Writing `exclusion_marks` (D-100 is open; the gate stays closed; 346 section 2 keeps asserting that it is not written).
+- The Overview redesign (§17, T-338 to T-344, proposed only).
+- An incremental processing design (`.agent/notes/T-330-normalizer.md` §9: worth a task only when the data is ten times larger or runs approach 60 seconds again).
+- Per-record read times (the raw `synced_at` of an incremental sync is not a read time of unchanged records, §18.3).
+- Making the 6-hour "behind" threshold follow each company's sync interval (the page does not read `finance.qbo_sync.interval_hours`; unchanged from T-330).
+- Removing the old keys (`as_of`, `cash_as_of`): they stay for the live app and for the fallback rule.
+
+### 18.14 Open decision (the default builds)
+- **D-101** The words in front of the read time on processed figures: (a) "As of {t}" (default; the words the cards already use, now with the honest time); (b) "Read from QuickBooks {t}" (says what the time is, longer on a phone tile). Until answered: (a). One constant in `home-finance.ts`; changing it later is a text change only.
+
