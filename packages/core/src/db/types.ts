@@ -818,6 +818,9 @@ isOneToOne: false
 "fin_qbo_normalize":
 { Args: { "p_connection_id": string,"p_lane": string }; Returns: Json
                            },
+"fin_report_cache_has":
+{ Args: { "p_connection_id": string,"p_lane": string,"p_params": Json,"p_report": string }; Returns: boolean
+                           },
 "fin_report_cache_put":
 { Args: { "p_as_of": string,"p_connection_id": string,"p_fetched_at": string,"p_lane": string,"p_params": Json,"p_payload": Json,"p_report": string }; Returns: string
                            },
