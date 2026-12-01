@@ -750,15 +750,17 @@ With two connections the lane rule compares the newest read with the oldest proc
 | Where | Today (T-330) | After T-332, read time known | After T-332, read time null |
 |---|---|---|---|
 | Page line, behind (Finance header, report tabs, Home Finance section; `finance-behind`) | "QuickBooks was last read {last sync}. These figures were last updated {processing}. Newer changes are not shown yet." | "QuickBooks was last read {last_read_at}. These figures are as of {data_read_at}. Newer changes are not shown yet." | Unchanged (today's text and rule) |
-| Page line, not read lately | "QuickBooks was last read {last sync}. Figures may be out of date." | Unchanged | Unchanged |
+| Page line, not read lately | "QuickBooks was last read {last sync}. Figures may be out of date." | Same words; the 12-hour test and the time printed use `last_read_at` when it is known (review ruling below) | Unchanged |
 | Connection note plus not read lately | "QuickBooks needs reconnecting. These figures may be out of date. QuickBooks was last read {t}." (or the degraded wording) | Unchanged | Unchanged |
 | Card, tile and cell flag, behind | "Not updated since {processing}" | "Newer QuickBooks data is not shown yet" (the time is already on the as-of line beside it; repeating it is redundant) | Unchanged |
-| Card flag, not read lately | "Last read {t}" | Unchanged | Unchanged |
+| Card flag, not read lately | "Last read {t}" | Same words; t is `last_read_at` when it is known | Unchanged |
 | Controls "Last QuickBooks sync" | time, or "Behind: QuickBooks was last read {t}. Figures may be out of date." (warn) | Unchanged | Unchanged |
 | Controls "Last data processing" | time, or "Behind: {behind sentence}" (warn) | time, or "Behind: {the new behind sentence}" (warn) | Unchanged |
 | Controls, NEW row after "Last data processing": key `figures_read`, label "Figures are as of" | (none) | status ok, text "{data_read_at}" | status warn, text "Not recorded yet. The next data processing records it." |
 | Group sum refusal, behind (condition 9) | "Sum not shown: {Company}'s figures are behind QuickBooks" | Same words; uses the new `isBehind` | Same words; today's rule |
 | Group sum, cash and AR as-of | earliest `cash.asOf ?? asOf` / `asOf` | earliest `dataReadAt`; "As of {t}" | "Sum not shown: no as-of time for {Company}" (the existing condition 2: fail closed) |
+
+**Review ruling (lead, Dec 1, 2026; code review MEDIUM).** "Not read lately" follows the last WHOLE read. As first written this section left that rule on `last_sync_at`, the end of the last successful sync of any trigger, which a webhook run (a subset of record types) refreshes. Then scheduled syncs could fail for days while webhook runs succeed, and neither notice would appear: the read times are equal (not behind) and `last_sync_at` is fresh. So: when `last_read_at` is known, the 12-hour test and every text that prints the "last read" time of this notice (page line, connection note, card flag, the warn form of the Controls row "Last QuickBooks sync") use `last_read_at`; when it is null, today's rule and time apply. One copy of the rule, in `home-finance.ts`; the limit stays 12 hours.
 
 Nothing becomes redundant as a whole: the page line still says that newer data exists, which the as-of time alone does not; only the time inside the short flag is dropped. In Phase 2 these rows move under the Data health line (§17.6) unchanged.
 
