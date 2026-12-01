@@ -1,7 +1,7 @@
 -- T-330: OLD versus NEW core.fin_qbo_normalize on the benchmark dataset (lane BNCH), across a series of states. Local database only.
 -- Run:  psql ... -v ON_ERROR_STOP=1 -f scripts/normalizer-bench/equivalence.sql   (load.sql first; cleanup.sql afterwards). About 10 minutes on the build server.
--- Method: for each state, pg_temp.nz_compare runs the OLD function (git text of commit 66b96f5, with its own copies of the three reference
--- helpers) and then the NEW function from the SAME committed starting state, each inside a sub-transaction that is rolled back, takes an
+-- Method: for each state, pg_temp.nz_compare runs the REFERENCE function (the body of migration 20261211110000, re-based by T-332; the helper file holds it)
+-- and then the NEW function from the SAME committed starting state, each inside a sub-transaction that is rolled back, takes an
 -- ordered digest of every table the function writes (fin.accounts, invoices, bills, payments, transactions, normalize_runs) and compares the
 -- digests and the returned counts. The state then advances by running the NEW function for real, so the next state starts from its output.
 -- "same" must be true on every row; "differences" lists the tables or count keys that differ.

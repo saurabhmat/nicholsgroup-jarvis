@@ -1,6 +1,6 @@
 #!/bin/sh
-# T-330: runs EVERY existing pgTAP file with core.fin_qbo_normalize replaced by a checking wrapper: each call runs the OLD function (commit 66b96f5)
-# and the NEW one from the same state, compares every table they write and the returned counts, and raises "EQUIV DIFF" when they differ; then it
+# T-330, re-based by T-332: runs EVERY existing pgTAP file with core.fin_qbo_normalize replaced by a checking wrapper: each call runs the REFERENCE function (the body of
+# migration 20261211110000, held by helpers/normalizer_equivalence.psql) and the real one from the same state, compares every table they write and the returned counts, and raises "EQUIV DIFF" when they differ; then it
 # runs the new function for real. So every normalizer call of every existing fixture is an old-versus-new comparison.
 # Local database only. Never resets it (--no-reset). It RESTORES the real function at the end (also on failure). Expected failures that are NOT
 # differences: pgTAP 050 (a catalog test that pins the list of core functions sees core.fin_qbo_normalize_new while installed).
@@ -27,7 +27,7 @@ trap restore EXIT INT TERM
 $PSQL -q -c "create schema zz_equiv" || exit 1
 SCHEMA=1
 # the harness with its functions moved from pg_temp to zz_equiv (the temp TABLES of the function bodies keep pg_temp), calling the renamed new function
-sed -e 's/pg_temp\.o_/zz_equiv.o_/g' -e 's/pg_temp\.old_qbo_normalize/zz_equiv.old_qbo_normalize/g' -e 's/pg_temp\.nz_/zz_equiv.nz_/g' "$H" | $PSQL -q || exit 1
+sed -e 's/pg_temp\.old_qbo_normalize/zz_equiv.old_qbo_normalize/g' -e 's/pg_temp\.nz_/zz_equiv.nz_/g' "$H" | $PSQL -q || exit 1
 $PSQL -q -c "alter function core.fin_qbo_normalize(text, uuid) rename to fin_qbo_normalize_new" || exit 1
 RENAMED=1
 $PSQL -q <<'SQL' || exit 1
