@@ -628,7 +628,7 @@ end;
 $$;
 
 comment on function core.fin_qbo_normalize(text, uuid) is
-  'Normalizes one QuickBooks connection''s raw.source_records into fin.* (T-056; T-243: stores Account.CurrentBalance; T-242: the error names the step, built keys checked, every UPDATE/DELETE has a WHERE for pg-safeupdate). Idempotent, lane-checked, never deletes, tombstones deleted/unseen/excluded records, tags entities from lane_config. Service_role only.';
+  'Normalizes one QuickBooks connection''s raw.source_records into fin.* (T-056; T-243: stores Account.CurrentBalance; T-242: the error names the step, built keys checked, every UPDATE/DELETE has a WHERE for pg-safeupdate; T-330: its working tables are analyzed and indexed so the plan does not depend on the size of fin.*; T-336 a: a tombstone the connector marked Excluded is counted under its reason). Idempotent, lane-checked, never deletes, tombstones deleted/unseen/excluded records, tags entities from lane_config. Service_role only.';
 revoke all on function core.fin_qbo_normalize(text, uuid) from public, anon, authenticated;
 grant execute on function core.fin_qbo_normalize(text, uuid) to service_role;
 
