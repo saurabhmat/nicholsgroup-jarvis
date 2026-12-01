@@ -652,7 +652,12 @@ select is((select state || '/' || ar_total from core.finance_overview('PKG')), '
 select is((select ar_account_balance from core.finance_overview('PKG')), 450.10::numeric, 'C: the A/R account balance is the sum of the active, not deleted A/R accounts of the current connection (inactive, deleted, sandbox, other type, other lane left out)');
 select is((select ar_account_difference from core.finance_overview('PKG')), 50.15::numeric, 'C: the difference is invoices total minus the account balance, to the cent (500.25 - 450.10)');
 select is((select ar_account_reason from core.finance_overview('PKG')), null, 'C: no reason when the figures are shown');
-select ok((select ar_account_as_of = last_normalized_at and ar_account_as_of is not null from core.finance_overview('PKG')), 'C: the as-of is the processing time of the lane''s last normalizer run');
+-- T-332: the as-of of the A/R account balance is when the data was READ from QuickBooks (data_read_at), no longer when it was processed (last_normalized_at). The fixture's runs are
+-- old-style rows without a read time (the as-of would be null, tested in 347); they get one, an hour before their own start.
+reset role;
+update fin.normalize_runs set data_read_at = started_at - interval '1 hour' where connection_id = '00000000-0000-4000-8000-000000004401';
+set local role authenticated;
+select ok((select ar_account_as_of = data_read_at and ar_account_as_of <> last_normalized_at and ar_account_as_of is not null from core.finance_overview('PKG')), 'C: the as-of is the read time of the lane''s last normalizer run (data_read_at), not its processing time');
 select is((select pg_typeof(ar_account_balance)::text || ',' || pg_typeof(ar_account_difference)::text || ',' || pg_typeof(ar_account_as_of)::text from core.finance_overview('PKG')), 'numeric,numeric,timestamp with time zone', 'C: numeric and timestamptz columns');
 select is((select count(*)::int from core.finance_overview('PKG')), 1, 'C: one row');
 reset role;
