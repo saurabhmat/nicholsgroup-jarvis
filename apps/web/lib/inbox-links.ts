@@ -30,8 +30,33 @@ export function listQueryOf(params: Record<string, string | string[] | undefined
   return q.toString();
 }
 
-/** The sessionStorage key of "the previous history entry is this company's list" (set by the list's row link on click, read by the pane's back arrow). The value is the mail's path. */
-export const listPrevKey = (laneId: string): string => `mail-pane:list-prev:${laneId}`;
+const LIST_PREV_PREFIX = "mail-pane:list-prev:";
+/** The browser-memory note "the previous history entry is this company's list, reached by the row click that opened this mail" (lane to the mail's path). It lives in this document only (a hard load, a reload or another tab never has it) and a pane clears its own note when it stops being shown. */
+const listPrev = new Map<string, string>();
+export const noteListPrev = (laneId: string, mailPath: string): void => void listPrev.set(laneId, mailPath);
+export const dropListPrev = (laneId: string): void => void listPrev.delete(laneId);
+export const listPrevIs = (laneId: string, mailPath: string): boolean => listPrev.get(laneId) === mailPath;
 
-/** The page's scroll position on the phone when a row was tapped (the list is hidden with CSS while a mail is open, which resets the page's scroll): the frame puts it back when the list shows again. Browser memory only. */
-export const phoneScroll = { y: 0 };
+/** Whether an address is the company's list itself (`/{lane}/inbox`, with or without a query). */
+export function isListPath(pathname: string): boolean {
+  const parts = pathname.split("?")[0]?.split("/").filter((p) => p !== "") ?? [];
+  return parts.length === 2 && parts[0] !== "group" && parts[1] === "inbox";
+}
+
+/** The page's scroll position on the phone when a row was tapped (the list is hidden with CSS while a mail is open, which resets the page's scroll). Armed by that tap for that company, used once by the frame when the person closes the mail, and disarmed when the frame is hidden. */
+export const phoneScroll = { armed: false, lane: "", y: 0 };
+
+/** Sign-out: forgets every note (memory, and any `mail-pane:list-prev:*` key an older version wrote to sessionStorage) and the armed scroll. */
+export function clearListPrevNotes(): void {
+  listPrev.clear();
+  phoneScroll.armed = false;
+  try {
+    const store = window.sessionStorage;
+    for (let i = store.length - 1; i >= 0; i--) {
+      const k = store.key(i);
+      if (k?.startsWith(LIST_PREV_PREFIX)) store.removeItem(k);
+    }
+  } catch {
+    // storage refused: nothing to remove
+  }
+}

@@ -148,4 +148,22 @@ describe("the body is inert text (rule 9)", () => {
     const links = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
     expect(links.some((h) => /evil|javascript/.test(h ?? ""))).toBe(false);
   });
+
+  it("the sender, To and Cc lose bidi and control characters like the subject (lib/inbox.ts openMessageRef)", async () => {
+    const { openMessageRef } = await vi.importActual<typeof import("@/lib/inbox")>("@/lib/inbox");
+    const client = {
+      schema: () => ({
+        rpc: async (fn: string) =>
+          fn === "inbox_message_ref"
+            ? { data: [{ connection_id: "c1", provider: "google", received_at: "2026-11-20T12:00:00Z", from_name: "Ann\u202Egnp.exe\u0007", from_address: "ann@alpha.example.test\u2066", to_recipients: [{ name: "Bo\u202Eb", address: "bo@beta.example.test\u200F" }], cc_recipients: [{ address: "cy\u0000@beta.example.test" }], subject: "Plan\u202E" }], error: null }
+            : { data: [], error: null },
+      }),
+    };
+    const ref = await openMessageRef(client as never, "PKG", "m1");
+    expect(ref?.meta.fromName).toBe("Anngnp.exe");
+    expect(ref?.meta.fromAddress).toBe("ann@alpha.example.test");
+    expect(ref?.meta.to).toEqual(["Bob <bo@beta.example.test>"]);
+    expect(ref?.meta.cc).toEqual(["cy@beta.example.test"]);
+    expect(ref?.meta.subject).toBe("Plan");
+  });
 });

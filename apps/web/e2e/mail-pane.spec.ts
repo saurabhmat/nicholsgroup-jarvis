@@ -6,6 +6,7 @@
 // "could not be loaded" state under the mail's header, which is enough here (the header and subject are what the pane is asked to show).
 import { expect, test, type Page } from "@playwright/test";
 import { sql } from "../scripts/e2e-sql.mjs";
+import { aal2Cookie } from "./api-session";
 import { OWNER, makeSignIn } from "./group-session";
 
 const signInAs = makeSignIn(process.env.E2E_SUPABASE_PUBLISHABLE_KEY ?? "");
@@ -44,11 +45,12 @@ async function settled(page: Page): Promise<void> {
 
 async function openList(page: Page, query = ""): Promise<void> {
   await page.goto(`/PKG/inbox${query}`);
-  await expect(page.getByTestId("inbox-list").locator("li").first()).toBeVisible({ timeout: 60_000 });
+  await expect(listUl(page).locator("li").first()).toBeVisible({ timeout: 60_000 });
   await settled(page);
 }
 
-const listUl = (page: Page) => page.getByTestId("inbox-list");
+/** The list lives in the `children` slot: after a hard load of a mail (default.tsx) and a later Close (page.tsx) an earlier copy of it may be kept in the page, hidden: always the visible one. */
+const listUl = (page: Page) => page.locator('[data-testid="inbox-list"]:visible');
 const listPane = (page: Page) => page.getByTestId("inbox-list-pane");
 /** Next 16 keeps the PREVIOUS route's slot in the page, hidden (React Activity): anything that lives in the pane is looked up among the VISIBLE elements only, and never counted. */
 const readerEmpty = (page: Page) => page.locator('[data-testid="inbox-reader-empty"]:visible');
@@ -60,7 +62,7 @@ test("(a) a row click opens the mail in the pane; the list node, its scroll and 
   await expect(listUl(page).locator("li").first()).toBeVisible({ timeout: 60_000 });
   await settled(page);
   expect(await listUl(page).locator("li").count()).toBeGreaterThanOrEqual(COUNT);
-  await expect(page.getByTestId("inbox-reader-empty")).toHaveText("Select a mail to read it.");
+  await expect(readerEmpty(page)).toHaveText("Select a mail to read it.");
 
   const link = rowLink(page, OPEN_N);
   await link.scrollIntoViewIfNeeded();
@@ -80,21 +82,8 @@ test("(a) a row click opens the mail in the pane; the list node, its scroll and 
   const after = await listPane(page).evaluate((el) => el.scrollTop);
   expect(Math.abs(after - before), `scrollTop ${String(before)} -> ${String(after)}`).toBeLessThanOrEqual(2);
   await expect(rowLink(page, OPEN_N)).toHaveAttribute("aria-current", "true");
-  // Next 16 with cacheComponents keeps the previous route's slot in the DOM, hidden (React Activity), so the empty pane may still be an
-  // element; what matters is that a person does not see it. The lead's diagnostic line says how it is hidden.
-  const hiddenBy = await page.getByTestId("inbox-reader-empty").evaluateAll((els) =>
-    els.map((el) => {
-      let n: Element | null = el;
-      while (n) {
-        const d = getComputedStyle(n).display;
-        if (d === "none") return `display:none on <${n.tagName.toLowerCase()}${n.hasAttribute("hidden") ? " hidden" : ""}${n.id ? ` id=${n.id}` : ""}>`;
-        n = n.parentElement;
-      }
-      return "VISIBLE";
-    }),
-  );
-  console.log(`T-349 spike: empty pane after opening a mail: ${JSON.stringify(hiddenBy)}`);
-  await expect(page.getByTestId("inbox-reader-empty")).toBeHidden();
+  // Next 16 with cacheComponents keeps the previous route's slot in the page, hidden (React Activity), so the empty pane may still be an element: what counts is that nobody can see it.
+  await expect(readerEmpty(page)).toHaveCount(0);
   await expect(page.getByTestId("inbox-frame")).toHaveAttribute("data-open", "true");
 });
 
@@ -164,7 +153,7 @@ test("(d) a filter link while a mail is open: the list is re-rendered for the fi
   await settled(page);
   await expect(listUl(page).locator("li")).toHaveCount(COUNT / 2);
   // the earlier mail's pane may still be in the page, hidden (see above): what counts is that nobody can see it
-  await expect(page.locator('[data-testid="inbox-reader-pane"]').getByText(subject(4))).toBeHidden();
+  await expect(page.locator('[data-testid="inbox-reader-pane"]:visible').getByText(subject(4))).toHaveCount(0);
 });
 
 // ---- Stage 2 (T-349): acceptance tests 1 to 5 and 15 of spec 3.8, and the cross-lane case 1 of 3.6. WRITTEN, NOT RUN by the builder.
@@ -215,7 +204,7 @@ for (const width of [1280, 375] as const) {
       await expect(listPane(page)).toBeHidden();
       const back = page.locator('[data-testid="mail-pane-back"]:visible');
       await expect(back).toHaveText("← Mail");
-      await expect(page.locator('[data-testid="mail-pane-close"]')).toBeHidden();
+      await expect(page.locator('[data-testid="mail-pane-close"]:visible')).toHaveCount(0);
       await back.click();
       await expect(page).toHaveURL(/\/PKG\/inbox$/);
       await expect(listPane(page)).toBeVisible();
@@ -246,11 +235,11 @@ for (const width of [1280, 375] as const) {
       await expect(paneText(page, subject(35))).toBeVisible({ timeout: 30_000 });
     });
 
-    test("5: an unknown id and a malformed id are the same in-pane text, the list stays, and no body is read; a visible mail does read (control)", async ({ page }) => {
+    test("5: an unknown id and an id with an encoded slash are the same in-pane text, the list stays, and no body is read; a visible mail does read (control)", async ({ page }) => {
       // control first: the seeded mail attempts its body read (no provider locally: the state text says so)
       await page.goto(`/PKG/inbox/${id(3)}`);
       await expect(paneText(page, BODY_STATE)).toBeVisible({ timeout: 60_000 });
-      for (const bad of ["t349-does-not-exist", "%E0%A4%A", "a%2Fb"]) {
+      for (const bad of ["t349-does-not-exist", "a%2Fb"]) {
         await page.goto(`/PKG/inbox/${bad}`);
         await expect(listUl(page).locator("li").first()).toBeVisible({ timeout: 60_000 });
         await expect(paneText(page, NOT_FOUND)).toBeVisible({ timeout: 60_000 });
@@ -259,6 +248,20 @@ for (const width of [1280, 375] as const) {
         await expect(page.locator('[data-testid="message-body"]:visible')).toHaveCount(0);
         expect(await page.title()).not.toMatch(/404|not found/i); // a normal page, not the 404 page
       }
+    });
+
+    test("5: a malformed escape (%E0%A4%A) is refused by Next itself or shows the same in-pane text; either way no mail text and no body read", async ({ page }) => {
+      const res = await page.goto("/PKG/inbox/%E0%A4%A");
+      const status = res?.status() ?? 0;
+      if (status < 400) {
+        // the app did render: the same in-pane text as for an unknown id
+        await expect(paneText(page, NOT_FOUND)).toBeVisible({ timeout: 60_000 });
+        await settled(page);
+      }
+      expect(status >= 400 || (await paneText(page, NOT_FOUND).isVisible()), `status ${String(status)}`).toBe(true);
+      await expect(page.locator('[data-testid="message-body"]')).toHaveCount(0);
+      await expect(page.getByText(BODY_STATE)).toHaveCount(0);
+      await expect(page.getByText("Spike T-349 mail")).toHaveCount(0); // none of the synthetic mails is in the page
     });
   });
 }
@@ -289,15 +292,49 @@ test("15: a row of the group Inbox opens that company's Mail page with the mail 
   await expect(page.locator('[data-testid="inbox-list-pane"]').getByText("Fixture NC 1:")).toHaveCount(0); // that company's list only
 });
 
-test("a mail opened in one company leaves nothing in the page after switching company (a full navigation)", async ({ page }) => {
+test("switching company (a soft navigation) leaves nothing of the old mail VISIBLE; the new company's pane shows its own state and a row click there opens its own mail", async ({ page }) => {
   test.skip(!GROUP_ON, "needs the group fixture (two companies): E2E_GROUP_VIEW=1 GROUP_SEED=1");
   await page.goto("/PKG/inbox/g311-pkg1");
   await expect(paneText(page, "Fixture PKG 1: evidence package questions")).toBeVisible({ timeout: 60_000 });
-  await page.goto("/NC/inbox");
+  // The company switcher keeps the page (Mail) and is a client navigation: the earlier company's pane may stay in the page, hidden, for the same person (accepted); nobody can see it.
+  const switcher = page.locator("[data-slot=lane-switcher]:visible");
+  await switcher.locator("summary").click();
+  await switcher.locator('a[href="/NC/inbox"]').click();
+  await expect(page).toHaveURL(/\/NC\/inbox$/);
   await expect(listUl(page).locator("li").first()).toBeVisible({ timeout: 60_000 });
   await settled(page);
-  // the earlier mail's pane is kept (hidden) only inside the same page; a full navigation to another company starts a new document
-  await expect(page.getByText("Fixture PKG 1")).toHaveCount(0);
+  await expect(readerEmpty(page)).toHaveText("Select a mail to read it.");
+  await expect(page.locator('[data-testid="inbox-reader-pane"]:visible').getByText("Fixture PKG 1")).toHaveCount(0);
+  await expect(page.locator('[data-testid="inbox-list-pane"]:visible').getByText("Fixture PKG 1")).toHaveCount(0);
+  await listUl(page).locator('a[href^="/NC/inbox/g311-nc1"]').click();
+  await expect(page).toHaveURL(/\/NC\/inbox\/g311-nc1$/);
+  await expect(paneText(page, "Fixture NC 1: term sheet questions")).toBeVisible({ timeout: 60_000 });
+});
+
+test("sign-out is a full page load: after it the page holds NO element with the opened mail's text, hidden or not", async ({ page, context }) => {
+  // a session of its own, so the cached owner session of the other cases is not ended
+  const header = await aal2Cookie(OWNER, process.env.E2E_SUPABASE_PUBLISHABLE_KEY ?? "");
+  await context.clearCookies();
+  await context.addCookies(header.split("; ").map((pair) => ({ name: pair.slice(0, pair.indexOf("=")), value: pair.slice(pair.indexOf("=") + 1), domain: "127.0.0.1", path: "/" })));
+  await openList(page);
+  await rowLink(page, 3).click();
+  await expect(paneText(page, subject(3))).toBeVisible({ timeout: 60_000 });
+  await settled(page);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.waitForURL(/\/sign-in/, { timeout: 60_000 });
+  await page.waitForLoadState("load");
+  // a reloaded document: count 0 is right here (the mail's earlier pane cannot be kept in it)
+  await expect(page.getByText(subject(3))).toHaveCount(0);
+  await expect(page.locator('[data-testid="message-body"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="inbox-reader-pane"]')).toHaveCount(0);
+});
+
+test("desktop: the window itself does not scroll while the list pane does (the pane height fits the shell)", async ({ page }) => {
+  await openList(page);
+  const m = await page.evaluate(() => ({ over: (document.scrollingElement?.scrollHeight ?? 0) - window.innerHeight }));
+  expect(m.over, "the document is no taller than the window").toBeLessThanOrEqual(1);
+  const pane = await listPane(page).evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
+  expect(pane.scroll, "the list pane scrolls on its own").toBeGreaterThan(pane.client);
 });
 
 test("the Close link on desktop returns to the same list (its query kept)", async ({ page }) => {

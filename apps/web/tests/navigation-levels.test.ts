@@ -156,6 +156,8 @@ vi.mock("@/components/messages-scope", async (orig) => ({
 // T-288: the Send box (state scope, bubbles, composer) is client-only too; the server draws its children
 vi.mock("@/components/messages-send", () => ({ SendScope: ({ children }: { children: ReactNode }) => children, Composer: () => null, PendingBubbles: () => null }));
 vi.mock("@/components/messages-dot", () => ({ MessagesDot: () => null, useMessagesDot: () => false }));
+// T-349: the pane's top line is a client component with a hook (its own tests: components/inbox-pane-client.test.tsx); the server draws nothing of the mail in it.
+vi.mock("@/components/mail-pane-top", () => ({ MailPaneTop: () => null }));
 vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => null }));
 vi.mock("@/components/sign-out-form", () => ({ SignOutForm: ({ children }: { children: ReactNode }) => children }));
 vi.mock("../app/sign-in/actions", () => ({ signOut: async () => undefined }));
@@ -735,6 +737,9 @@ describe("Mail pane (T-349)", () => {
     await openPane("m1", { filter: "important" });
     expect(t.calls.map((c) => c.name).sort()).toEqual(["from:lane_config_current", "lane.check", "lane.list", "rpc:briefing_coverage", "rpc:inbox_message_ref"]);
     expect(count("rpc:inbox_messages")).toBe(0);
+    // as the mail page always did: the lane check and list (1), the gate's config (2), the mail proof (3, the pane renders after the gate), the mailbox label that needs the proof's connection (4)
+    expect(maxLevel()).toBe(4);
+    expect(t.calls.filter((c) => c.name.startsWith("rpc:")).map((c) => [c.name, c.level])).toEqual([["rpc:inbox_message_ref", 3], ["rpc:briefing_coverage", 4]]);
     expect(t.bodyReads).toEqual(["m1"]);
     expect(t.rendered).toContain("MessagePage");
     expect(t.rendered).not.toContain("InboxPage");

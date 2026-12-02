@@ -271,6 +271,8 @@ const SPOOF = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E
 /** Display-safe text: React escapes HTML; this removes characters that could disguise what the text says. */
 export const displayText = (v: string): string => v.replace(SPOOF, "");
 
+const safe = (v: string | null): string | null => (v === null ? null : displayText(v));
+
 function addresses(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   return v.flatMap((a: unknown) => {
@@ -313,11 +315,12 @@ export async function openMessageRef(client: Db, laneId: string, messageId: stri
   const gmailUrl = row.provider === "google" ? gmailThreadUrl(mailbox, str(row.thread_id)) : null;
   const meta: MessageMeta = {
     messageId,
-    fromName: str(row.from_name),
-    fromAddress: str(row.from_address),
-    to: addresses(row.to_recipients),
-    cc: addresses(row.cc_recipients),
-    subject: (v => v && displayText(v))(str(row.subject)),
+    // Every header text of the pane goes through the same text path as the subject (rule 9): control and bidi characters are removed.
+    fromName: safe(str(row.from_name)),
+    fromAddress: safe(str(row.from_address)),
+    to: addresses(row.to_recipients).map(displayText),
+    cc: addresses(row.cc_recipients).map(displayText),
+    subject: safe(str(row.subject)),
     receivedAt: new Date(Date.parse(row.received_at)).toISOString(),
     mailbox,
     gmailUrl,

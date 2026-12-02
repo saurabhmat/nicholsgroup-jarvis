@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inboxHref, isMailPath, listPrevKey, listQueryOf } from "./inbox-links";
+import { inboxHref, isListPath, isMailPath, listPrevIs, listQueryOf, noteListPrev, dropListPrev } from "./inbox-links";
 
 describe("inboxHref", () => {
   it("is the Jarvis thread route for the lane, with the id as one encoded segment", () => {
@@ -37,7 +37,19 @@ describe("listQueryOf (T-349: what a row link and Close keep)", () => {
     expect(listQueryOf({ filter: ["unread", "important"], mailbox: "<script>", view: "x" })).toBe("");
     expect(listQueryOf({ filter: "javascript:alert(1)" })).toBe("");
   });
-  it("the sessionStorage key is per lane", () => {
-    expect(listPrevKey("PKG")).not.toBe(listPrevKey("NC"));
+  it("the list-previous note is per lane and per mail path", () => {
+    noteListPrev("PKG", "/PKG/inbox/a");
+    expect(listPrevIs("PKG", "/PKG/inbox/a")).toBe(true);
+    expect(listPrevIs("PKG", "/PKG/inbox/b")).toBe(false);
+    expect(listPrevIs("NC", "/PKG/inbox/a")).toBe(false);
+    dropListPrev("PKG");
+    expect(listPrevIs("PKG", "/PKG/inbox/a")).toBe(false);
+  });
+});
+
+describe("isListPath", () => {
+  it("is the company's list only", () => {
+    for (const p of ["/PKG/inbox", "/PKG/inbox/", "/PKG/inbox?filter=unread"]) expect(isListPath(p), p).toBe(true);
+    for (const p of ["/PKG/inbox/a", "/group/inbox", "/PKG", "/PKG/finance"]) expect(isListPath(p), p).toBe(false);
   });
 });

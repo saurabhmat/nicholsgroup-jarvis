@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { cn } from "@nichols/ui";
-import { listPrevKey, phoneScroll } from "@/lib/inbox-links";
+import { dropListPrev, isMailPath, noteListPrev, phoneScroll } from "@/lib/inbox-links";
 
 const decoded = (s: string): string => {
   try {
@@ -18,14 +18,18 @@ export function SelectableRowLink({ href, className, children }: { href: string;
   const pathname = usePathname();
   const path = decoded(href.split("?")[0] ?? href);
   const selected = decoded(pathname) === path;
-  // The click makes the list the previous history entry: the pane's back arrow uses router.back() (the list returns from the router cache, scrolled) only when this note names the mail it is showing.
+  // A tap on a row of the list makes the list the previous history entry: the pane's back arrow then uses router.back() (the list returns from the router cache, scrolled). If a mail is already open
+  // (the list is beside it on desktop), the previous entry is that mail, not the list: no note, and the arrow is the plain link.
+  const lane = path.split("/")[1] ?? "";
   const mark = () => {
-    phoneScroll.y = window.scrollY;
-    try {
-      window.sessionStorage.setItem(listPrevKey(path.split("/")[1] ?? ""), path);
-    } catch {
-      // storage refused (private mode): the back arrow is then a plain link
+    if (isMailPath(decoded(pathname))) {
+      dropListPrev(lane);
+      return;
     }
+    noteListPrev(lane, path);
+    phoneScroll.armed = true;
+    phoneScroll.lane = lane;
+    phoneScroll.y = window.scrollY;
   };
   return (
     <Link href={href} prefetch={false} onClick={mark} aria-current={selected ? "true" : undefined} data-selected={selected ? "true" : undefined} className={cn(className, selected && "bg-primary-tint")}>
