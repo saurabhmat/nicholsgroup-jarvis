@@ -35,7 +35,7 @@ export function FinanceTabs({ laneId, active }: { laneId: string; active: Financ
   );
 }
 
-export type ReportState = { state: "unavailable" | "no_access" | "not_connected" | "no_data" | "mapping_missing" | "ok"; lastSyncAt?: string | null; /** The last processing time (the view's as-of while ok): with lastSyncAt it says when the figures are behind (T-330). */ asOf?: string | null; connectionStatus?: string | null };
+export type ReportState = { state: "unavailable" | "no_access" | "not_connected" | "no_data" | "mapping_missing" | "ok"; lastSyncAt?: string | null; /** The last processing time (the view's as-of while ok): with lastSyncAt it says when the figures are behind (T-330); used only while a read time is missing. */ asOf?: string | null; /** T-332: the read time of the data and the start of QuickBooks' newest whole-connection read: with both known they decide "behind". */ dataReadAt?: string | null; lastReadAt?: string | null; connectionStatus?: string | null };
 
 /**
  * Header, tabs, connection note, and the state of the page: no access (no tabs, no figures), an outage, not connected, no data or no
@@ -52,7 +52,7 @@ export function ReportFrame({ laneId, laneName, accent, active, title, status, n
     );
   }
   const empty = emptyTextFor(status.state, status.lastSyncAt ?? null);
-  const notices = pageNotices({ connectionStatus: status.connectionStatus ?? null, lastSyncAt: status.lastSyncAt ?? null, processedAt: status.asOf ?? null }, now);
+  const notices = pageNotices({ connectionStatus: status.connectionStatus ?? null, lastSyncAt: status.lastSyncAt ?? null, lastReadAt: status.lastReadAt ?? null, dataReadAt: status.dataReadAt ?? null, processedAt: status.asOf ?? null }, now);
   const note = notices.connection;
   const behind = status.state === "ok" ? notices.line : null;
   return (

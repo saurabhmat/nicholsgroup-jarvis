@@ -1,14 +1,18 @@
--- T-330 item 1 and T-336 (a), database part: core.fin_qbo_normalize is fast and counts what the connector marked.
+-- T-330 item 1 and T-336 (a), database part; re-based by T-332: core.fin_qbo_normalize is fast, counts what the connector marked, and (T-332) stores when the data was read.
 -- THIS FILE HAS TWO KINDS OF SECTIONS. Cut along the markers "ONE-TIME PROOF" / "PERMANENT".
---   ONE-TIME PROOF (sections 1a, 1b): old-versus-new equivalence, pinned to the OLD body of commit 66b96f5 (helpers/normalizer_equivalence.psql holds it).
---     It proves THIS change (speed without a change of results). The next intended change to the function (T-332 as-of work, writing exclusion_marks, anything that
---     changes a stored figure or a count) makes the old body wrong as a reference: remove sections 1a and 1b and the old body from the helper, or re-base the old body
---     on the then-current function. The full-scale proof is a script: scripts/normalizer-bench/equivalence.sh (about 12 minutes).
+--   ONE-TIME PROOF (section 1b): old-versus-new equivalence. The REFERENCE ("old") is now the body of migration 20261211110000_fin_normalize_fast_followup.sql (the T-330
+--     function, the last one before T-332; helpers/normalizer_equivalence.psql holds it as git text). T-332 changes the function on purpose by ONE stored column
+--     (fin.normalize_runs.data_read_at): every other table and every returned count must be IDENTICAL in all eight states, and the read time of each state is asserted
+--     against a value written in this test. The five dead_* keys that T-336 (a) moved are compared like every other key: both bodies count marked tombstones the same way.
+--     The NEXT intended change to the function re-bases the reference (paste the then-current body into the helper) or removes this section.
+--   Section 1a (the three helpers against their old bodies) is gone: it proved T-330's helper change, T-332 does not touch fin.qbo_scan, and a re-based 1a would compare
+--     the helpers with themselves. Their grants stay asserted in section 4.
 --   PERMANENT (keep): 1c the harness's own mutation test (its MECHANISM stays: build a changed copy of the function in pg_temp, run the comparison, assert a
---     difference; re-point it at the new reference), 2 the counts of marked tombstones, 3 the gate (value check), 4 the run as the API role, grants, refusals, lane
---     isolation, safeupdate scan (315). exclusion_marks is NOT written (not decidable from the data); when it is, update section 2's "not written" assertion.
+--     difference; it is pointed at the CURRENT body, whatever it is), 2 the counts of marked tombstones, 3 the gate (value check), 4 the run as the API role, grants, refusals,
+--     lane isolation, safeupdate scan (315). exclusion_marks is NOT written (not decidable from the data); when it is, update section 2's "not written" assertion.
+--     The read time itself is tested in 347_fin_data_read_at.test.sql.
 begin;
-select plan(79);
+select plan(74);
 \ir helpers/lane_rls.psql
 \ir helpers/normalizer_equivalence.psql
 
@@ -35,15 +39,25 @@ create function pg_temp.cfg(p_mode text, p_payroll jsonb) returns void language 
                    '{entities,by_entity,PKG,qbo_class_ids}', '["class-a"]'),
                    '{finance}', jsonb_build_object('payroll', jsonb_build_object('account_ids', p_payroll, 'excluded_entity_ids', '["777"]'::jsonb)))
   from core.lane_config_current c where c.lane_id = 'PKG' $$;
-create table pg_temp.results (n serial, label text, same boolean, differences jsonb, old_counts jsonb, new_counts jsonb);
+create table pg_temp.results (n serial, label text, same boolean, differences jsonb, old_counts jsonb, new_counts jsonb, read_in_compare timestamptz, read_stored timestamptz);
 -- Compare OLD and NEW from the committed state, then advance by running the NEW function for real.
 create function pg_temp.step(p_label text) returns void language plpgsql as $$
 declare v jsonb;
 begin
   v := pg_temp.nz_compare('PKG', '00000000-0000-4000-8000-000000004601');
-  insert into results (label, same, differences, old_counts, new_counts) values (p_label, (v ->> 'same')::boolean, v -> 'differences', v -> 'old_counts', v -> 'new_counts');
   perform core.fin_qbo_normalize('PKG', '00000000-0000-4000-8000-000000004601');
+  insert into results (label, same, differences, old_counts, new_counts, read_in_compare, read_stored)
+  values (p_label, (v ->> 'same')::boolean, v -> 'differences', v -> 'old_counts', v -> 'new_counts', (v ->> 'new_data_read_at')::timestamptz,
+          (select r.data_read_at from fin.normalize_runs r where r.connection_id = '00000000-0000-4000-8000-000000004601' order by r.finished_at desc, r.created_at desc limit 1));
 end $$;
+
+-- A sync run of the connection (T-332): started_at fixed in the past; finished 3 minutes later unless it is running.
+create function pg_temp.sync(p_started text, p_status text default 'succeeded', p_trigger text default 'schedule', p_kind text default 'incremental', p_job text default 'sync',
+                             p_conn uuid default '00000000-0000-4000-8000-000000004601', p_lane text default 'PKG') returns void language sql as $$
+  insert into core.sync_runs (lane_id, connection_id, job, kind, trigger, status, started_at, finished_at, error)
+  values (p_lane, p_conn, p_job, p_kind, p_trigger, p_status, p_started::timestamptz, case when p_status = 'running' then null else p_started::timestamptz + interval '3 minutes' end,
+          case when p_status = 'failed' then '{"kind": "transient", "disposition": "retry", "message": "synthetic failure", "http_status": null, "provider_error_code": null, "provider_tid": null, "retry_after_seconds": null, "endpoint": null}'::jsonb end)
+$$;
 
 -- ---------------------------------------------------------------- connections
 insert into core.connections (id, lane_id, provider, external_account_id, status, features) values
@@ -106,32 +120,21 @@ select pg_temp.raw('Payment', 'P-eur', '{"Id": "P-eur", "TxnDate": "2026-10-16",
 select pg_temp.raw('Purchase', 'PU-eur', '{"Id": "PU-eur", "TxnDate": "2026-10-29", "TotalAmt": 10, "CurrencyRef": {"value": "EUR"}, "AccountRef": {"value": "10"}, "Line": [{"Id": "1", "Amount": 10, "AccountBasedExpenseLineDetail": {"AccountRef": {"value": "20"}}}]}');
 select pg_temp.raw('Invoice', 'X1', '{"Id": "X1", "TxnDate": "2026-10-01", "TotalAmt": 1, "Balance": 1}', false, '2026-11-06T10:00:00Z', '00000000-0000-4000-8000-000000004602', 'APK');
 
--- ================================================================ ONE-TIME PROOF 1a: the three helpers against their old bodies (pinned to 66b96f5)
--- ---------------------------------------------------------------- the reference helpers: the three new wrappers against the three old bodies
-create temp table payloads on commit drop as
-select payload as p from raw.source_records where connection_id = '00000000-0000-4000-8000-000000004601'
-union all select v::jsonb from unnest(array[
-  '{}', '[]', 'null', '1', '"AccountRef"', '{"AccountRef": {"value": "5"}}', '{"accountref": {"value": "6"}, "XACCOUNTREF": {"value": "7"}}',
-  '{"AccountRef": {"value": 5}}', '{"AccountRef": "5"}', '{"AccountRef": {"value": "5"}, "n": [{"AccountRef": {"value": "5"}}, {"a": {"b": {"AccountRef": {"value": "4"}}}}]}',
-  '{"EntityRef": {"value": "9", "type": "Employee"}}', '{"EntityRef": {"value": "9", "type": "Vendor"}}', '{"EntityRef": {"value": "9", "type": "CUSTOMER"}}', '{"EntityRef": {"value": "9"}}',
-  '{"Entity": {"Type": "employee"}}', '{"Entity": {"Type": "Other"}}', '{"type": "EMPLOYEE"}', '{"Type": "employee"}', '{"x": [{"type": "Employee"}]}', '{"type": ["employee"]}',
-  '{"EmployeeRef": {"value": "1"}}', '{"employeex": 1}', '{"Employe": 1}', '{"XEmployee": 1}', '{"EMPLOYEE_ID": 1}', '{"VendorRef": {"value": "v"}, "CustomerRef": {"value": "c"}, "EntityRef": {"value": "e"}}',
-  '{"vendorref": {"value": "v"}}', '{"VendorRef": {"value": "v"}, "Other": {"VendorRef": {"value": "w"}}}', '{"VendorRefs": {"value": "v"}}', '{"CustomerRef": null}',
-  '{"a": [[{"AccountRef": {"value": "deep"}}]]}', '{"AccountRef": {"value": "é"}, "ACCOUNTREF": {"value": "É"}}']) v;
-select is((select count(*)::int from pg_temp.payloads where fin.qbo_account_refs(p) is distinct from pg_temp.o_account_refs(p)), 0, 'helpers: fin.qbo_account_refs equals its old body on every fixture payload and 30 adversarial ones');
-select is((select count(*)::int from pg_temp.payloads where fin.qbo_entity_refs(p) is distinct from pg_temp.o_entity_refs(p)), 0, 'helpers: fin.qbo_entity_refs equals its old body');
-select is((select count(*)::int from pg_temp.payloads where fin.qbo_is_employee(p) is distinct from pg_temp.o_is_employee(p)), 0, 'helpers: fin.qbo_is_employee equals its old body');
-select ok((select count(*) from pg_temp.payloads where fin.qbo_is_employee(p)) >= 8 and (select count(*) from pg_temp.payloads where cardinality(fin.qbo_account_refs(p)) > 0) >= 8
-          and (select count(*) from pg_temp.payloads where cardinality(fin.qbo_entity_refs(p)) > 0) >= 6, 'helpers, positive control: the payloads include hits for each rule (the comparison is not of empty results)');
-select is((select string_agg(x, ',') from unnest(fin.qbo_account_refs('{"a": {"AccountRef": {"value": "5"}}, "b": {"AccountRef": {"value": "4"}}}')) x), '4,5', 'helpers: account references are distinct and sorted');
-select ok(not has_function_privilege('authenticated', 'fin.qbo_scan(jsonb)', 'execute') and not has_function_privilege('anon', 'fin.qbo_scan(jsonb)', 'execute'), 'fin.qbo_scan is not executable by an API role');
-select is((select count(*)::int from pg_proc p where p.pronamespace = 'fin'::regnamespace and p.proname = 'qbo_scan'), 1, 'one fin.qbo_scan');
-
--- ================================================================ ONE-TIME PROOF 1b: old versus new over eight states (pinned to 66b96f5)
+-- ================================================================ ONE-TIME PROOF 1b: old (the body of 20261211110000) versus new over eight states
 -- ---------------------------------------------------------------- equivalence over eight states
 select pg_temp.step('E0 first run');
+-- T-332: the sync rows of the fixture. E0 ran with none (read time null). Before E1: one succeeded scheduled sync at 08:00, and rows the lookup must skip (a failed, a webhook, a
+-- reports, a normalize and a cancelled run, all LATER), and a succeeded sync of the other lane's connection (later still).
+select pg_temp.sync('2026-11-06T08:00:00Z');
+select pg_temp.sync('2026-11-06T09:00:00Z', 'failed');
+select pg_temp.sync('2026-11-06T10:00:00Z', 'succeeded', 'webhook');
+select pg_temp.sync('2026-11-06T11:00:00Z', 'succeeded', 'schedule', 'snapshot', 'reports');
+select pg_temp.sync('2026-11-06T11:30:00Z', 'succeeded', 'schedule', 'snapshot', 'normalize');
+select pg_temp.sync('2026-11-06T12:00:00Z', 'cancelled');
+select pg_temp.sync('2026-11-20T08:00:00Z', 'succeeded', 'schedule', 'incremental', 'sync', '00000000-0000-4000-8000-000000004602', 'APK');
 select pg_temp.step('E1 second run, nothing to change');
--- records edited and added
+-- records edited and added (and a newer manual sync that succeeded)
+select pg_temp.sync('2026-11-07T08:00:00Z', 'succeeded', 'manual');
 update raw.source_records set payload = jsonb_set(payload, '{TotalAmt}', '1111') where external_id = 'I2' and object_type = 'Invoice' and connection_id = '00000000-0000-4000-8000-000000004601';
 update raw.source_records set payload = jsonb_set(payload, '{Line,0,LinkedTxn,0,TxnId}', '"I2"') where external_id = 'P1' and connection_id = '00000000-0000-4000-8000-000000004601';
 update raw.source_records set payload = jsonb_set(payload, '{Line}', '[]') where external_id = 'PU1' and connection_id = '00000000-0000-4000-8000-000000004601';
@@ -144,7 +147,8 @@ select pg_temp.raw('Invoice', 'I2', '{"Id": "I2", "Excluded": "payroll"}', true)
 select pg_temp.raw('Bill', 'B1', '{"Id": "B1"}', true);
 select pg_temp.raw('Purchase', 'PU-cr', '{"Id": "PU-cr", "Excluded": "entity"}', true);
 select pg_temp.step('E3 removed, marked, a live invoice becomes a marked tombstone');
--- a payroll account reclassified through config: account 20 becomes payroll
+-- a payroll account reclassified through config: account 20 becomes payroll (and a newer sync is still running: not counted)
+select pg_temp.sync('2026-11-08T08:00:00Z', 'running');
 select pg_temp.cfg('file', '["900", "20"]'::jsonb);
 select pg_temp.step('E4 payroll account reclassified');
 -- a full reload: only the records read again after the cutoff stay seen
@@ -152,13 +156,16 @@ update raw.source_records set synced_at = '2026-11-30T12:00:00Z' where connectio
 insert into core.sync_runs (lane_id, connection_id, kind, trigger, status, started_at, finished_at)
 values ('PKG', '00000000-0000-4000-8000-000000004601', 'full', 'manual', 'succeeded', '2026-11-30T10:30:00Z', '2026-11-30T11:00:00Z');
 select pg_temp.step('E5 full-reload cutoff, I1 and P1 unseen');
+select pg_temp.sync('2026-11-30T12:00:00Z', 'failed');
 select pg_temp.cfg('file_class', '["900", "20"]'::jsonb);
 select pg_temp.step('E6 mapping mode file_class, class tracking on');
 update core.connections set features = '{"class_tracking": false}' where id = '00000000-0000-4000-8000-000000004601';
+select pg_temp.sync('2026-11-30T13:00:00Z', 'succeeded', 'webhook');
+select pg_temp.sync('2026-11-30T14:00:00Z', 'succeeded', 'schedule', 'snapshot', 'reports');
 select pg_temp.step('E7 file_class, class tracking off');
 
 select is((select count(*)::int from pg_temp.results), 8, 'eight states were compared');
-select is((select jsonb_agg(label) from pg_temp.results where not same), null, 'equivalence: no state differs (rows of the six tables and every returned count equal; the moved dead_* keys as expected)');
+select is((select jsonb_agg(label) from pg_temp.results where not same), null, 'equivalence: no state differs (rows of the six tables and every returned count equal, the dead_* keys included; only data_read_at is new)');
 select is((select differences from pg_temp.results where label like 'E0%'), '[]'::jsonb, 'equivalence E0 (first run, empty fin.*): no difference');
 select is((select differences from pg_temp.results where label like 'E1%'), '[]'::jsonb, 'equivalence E1 (nothing to change): no difference');
 select is((select differences from pg_temp.results where label like 'E2%'), '[]'::jsonb, 'equivalence E2 (edited and added): no difference');
@@ -167,6 +174,11 @@ select is((select differences from pg_temp.results where label like 'E4%'), '[]'
 select is((select differences from pg_temp.results where label like 'E5%'), '[]'::jsonb, 'equivalence E5 (full-reload cutoff): no difference');
 select is((select differences from pg_temp.results where label like 'E6%'), '[]'::jsonb, 'equivalence E6 (file_class, tracking on): no difference');
 select is((select differences from pg_temp.results where label like 'E7%'), '[]'::jsonb, 'equivalence E7 (file_class, tracking off): no difference');
+-- The read time of each state, against values WRITTEN HERE (not computed by the function under test).
+select is((select jsonb_agg(coalesce(to_char(read_stored at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI'), 'null') order by n) from pg_temp.results),
+          '["null", "2026-11-06T08:00", "2026-11-07T08:00", "2026-11-07T08:00", "2026-11-07T08:00", "2026-11-30T10:30", "2026-11-30T10:30", "2026-11-30T10:30"]'::jsonb,
+          'read time per state: E0 none (null), E1 the 08:00 sync (later failed, webhook, reports, normalize and cancelled rows and the other lane skipped), E2 the newer manual sync, E3 and E4 carried (a running sync is not counted), E5 the full reload, E6 and E7 carried (a failed sync, a webhook and a reports run are not counted)');
+select is((select count(*)::int from pg_temp.results where read_in_compare is distinct from read_stored), 0, 'read time: the run the harness compared stored the same time as the real run of the same state');
 -- The comparison compared something: each state wrote rows, and the later states changed things.
 select ok((select (new_counts -> 'invoices' ->> 'inserted')::int > 0 and (new_counts -> 'payments' ->> 'inserted')::int > 3 and (new_counts -> 'transactions' ->> 'inserted')::int > 10 and (new_counts -> 'accounts' ->> 'inserted')::int >= 4 and (new_counts -> 'bills' ->> 'inserted')::int > 0
                   from pg_temp.results where label like 'E0%'), 'control E0: the first run inserted invoices, bills, accounts, payments and transactions');

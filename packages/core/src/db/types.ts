@@ -829,7 +829,7 @@ isOneToOne: false
                            },
 "finance_cash":
 { Args: { "p_lane": string,"p_weeks"?: number }; Returns: {
-              "accounts": Json,"as_of": string,"business_date": string,"columns": Json,"connection_status": string,"history_enabled": boolean,"last_sync_at": string,"reason": string,"state": string,"totals": Json,"weeks": number
+              "accounts": Json,"as_of": string,"business_date": string,"columns": Json,"connection_status": string,"data_read_at": string,"history_enabled": boolean,"last_read_at": string,"last_sync_at": string,"reason": string,"state": string,"totals": Json,"weeks": number
             }[]
                            },
 "finance_default_basis":
@@ -840,7 +840,7 @@ isOneToOne: false
                            },
 "finance_overview":
 { Args: { "p_lane": string }; Returns: {
-              "ar_account_as_of": string,"ar_account_balance": number,"ar_account_difference": number,"ar_account_reason": string,"ar_invoices": number,"ar_total": number,"as_of": string,"connection_status": string,"last_normalized_at": string,"last_sync_at": string,"reports": Json,"state": string,"unmapped_bills_open": number
+              "ar_account_as_of": string,"ar_account_balance": number,"ar_account_difference": number,"ar_account_reason": string,"ar_invoices": number,"ar_total": number,"as_of": string,"connection_status": string,"data_read_at": string,"last_normalized_at": string,"last_read_at": string,"last_sync_at": string,"reports": Json,"state": string,"unmapped_bills_open": number
             }[]
                            },
 "finance_pnl":
@@ -855,7 +855,7 @@ isOneToOne: false
                            },
 "finance_receivables":
 { Args: { "p_lane": string }; Returns: {
-              "as_of": string,"buckets": Json,"business_date": string,"check_difference": number,"check_reason": string,"check_report_date": string,"check_total": number,"connection_status": string,"customer_cap": number,"customer_count": number,"customers": Json,"customers_shown": number,"invoice_cap": number,"invoice_count": number,"last_sync_at": string,"state": string,"total": number
+              "as_of": string,"buckets": Json,"business_date": string,"check_difference": number,"check_reason": string,"check_report_date": string,"check_total": number,"connection_status": string,"customer_cap": number,"customer_count": number,"customers": Json,"customers_shown": number,"data_read_at": string,"invoice_cap": number,"invoice_count": number,"last_read_at": string,"last_sync_at": string,"state": string,"total": number
             }[]
                            },
 "finance_report_weeks":
@@ -868,7 +868,7 @@ isOneToOne: false
                            },
 "finance_weekly":
 { Args: { "p_lane": string,"p_weeks"?: number }; Returns: {
-              "as_of": string,"business_date": string,"connection_status": string,"last_sync_at": string,"state": string,"weeks": Json
+              "as_of": string,"business_date": string,"connection_status": string,"data_read_at": string,"last_read_at": string,"last_sync_at": string,"state": string,"weeks": Json
             }[]
                            },
 "has_lane_role":
@@ -879,17 +879,17 @@ isOneToOne: false
                            },
 "home_finance":
 { Args: { "p_lane": string }; Returns: {
-              "ar_invoices": number,"ar_over_30": number,"ar_reason": string,"ar_unmapped": number,"as_of": string,"business_date": string,"cash_accounts": Json,"cash_as_of": string,"cash_left_out": number,"cash_left_out_names": Json,"cash_reason": string,"cash_total": number,"cash_unmapped": number,"cash_unmapped_names": Json,"connection_status": string,"last_sync_at": string,"pnl_as_of": string,"pnl_end": string,"pnl_expenses": number,"pnl_income": number,"pnl_method": string,"pnl_net": number,"pnl_partial": boolean,"pnl_reason": string,"pnl_start": string,"state": string
+              "ar_invoices": number,"ar_over_30": number,"ar_reason": string,"ar_unmapped": number,"as_of": string,"business_date": string,"cash_accounts": Json,"cash_as_of": string,"cash_left_out": number,"cash_left_out_names": Json,"cash_reason": string,"cash_total": number,"cash_unmapped": number,"cash_unmapped_names": Json,"connection_status": string,"data_read_at": string,"last_read_at": string,"last_sync_at": string,"pnl_as_of": string,"pnl_end": string,"pnl_expenses": number,"pnl_income": number,"pnl_method": string,"pnl_net": number,"pnl_partial": boolean,"pnl_reason": string,"pnl_start": string,"state": string
             }[]
                            },
 "home_finance_context":
 { Args: { "p_lane": string }; Returns: {
-              "allowed": boolean,"bank_accounts": Json,"bank_accounts_left_out": Json,"connected": boolean,"connection_status": string,"last_normalized_at": string,"last_sync_at": string,"mapping_mode": string,"own_entity": string,"qbo_connections": (string)[]
+              "allowed": boolean,"bank_accounts": Json,"bank_accounts_left_out": Json,"connected": boolean,"connection_status": string,"data_read_at": string,"last_normalized_at": string,"last_read_at": string,"last_sync_at": string,"mapping_mode": string,"own_entity": string,"qbo_connections": (string)[]
             }[]
                            },
 "home_finance_detail":
 { Args: { "p_lane": string }; Returns: {
-              "aging": Json,"as_of": string,"bills_due_14_count": number,"bills_due_14_total": number,"oldest": Json,"state": string,"unmapped_bills": number,"unmapped_invoices": number
+              "aging": Json,"as_of": string,"bills_due_14_count": number,"bills_due_14_total": number,"data_read_at": string,"last_read_at": string,"oldest": Json,"state": string,"unmapped_bills": number,"unmapped_invoices": number
             }[]
                            },
 "home_mail_attention":
@@ -1177,14 +1177,14 @@ isOneToOne: false
                   ]
                 },"normalize_runs": {
                   Row: {
-                    "class_fallback": boolean,"class_tracking": boolean,"connection_id": string,"counts": NonNullable<Json>,"created_at": string,"finished_at": string,"id": string,"lane_id": string,"mapping_mode": string | null,"reallocation_count": number,"reallocations": NonNullable<Json>,"started_at": string,"unseen_cutoff": string | null
+                    "class_fallback": boolean,"class_tracking": boolean,"connection_id": string,"counts": NonNullable<Json>,"created_at": string,"data_read_at": string | null,"finished_at": string,"id": string,"lane_id": string,"mapping_mode": string | null,"reallocation_count": number,"reallocations": NonNullable<Json>,"started_at": string,"unseen_cutoff": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "class_fallback": boolean,"class_tracking": boolean,"connection_id": string,"counts": NonNullable<Json>,"created_at"?: string,"finished_at": string,"id"?: string,"lane_id": string,"mapping_mode"?: string | null,"reallocation_count"?: number,"reallocations"?: NonNullable<Json>,"started_at": string,"unseen_cutoff"?: string | null
+                    "class_fallback": boolean,"class_tracking": boolean,"connection_id": string,"counts": NonNullable<Json>,"created_at"?: string,"data_read_at"?: string | null,"finished_at": string,"id"?: string,"lane_id": string,"mapping_mode"?: string | null,"reallocation_count"?: number,"reallocations"?: NonNullable<Json>,"started_at": string,"unseen_cutoff"?: string | null
                   }
                   Update: {
-                    "class_fallback"?: boolean,"class_tracking"?: boolean,"connection_id"?: string,"counts"?: NonNullable<Json>,"created_at"?: string,"finished_at"?: string,"id"?: string,"lane_id"?: string,"mapping_mode"?: string | null,"reallocation_count"?: number,"reallocations"?: NonNullable<Json>,"started_at"?: string,"unseen_cutoff"?: string | null
+                    "class_fallback"?: boolean,"class_tracking"?: boolean,"connection_id"?: string,"counts"?: NonNullable<Json>,"created_at"?: string,"data_read_at"?: string | null,"finished_at"?: string,"id"?: string,"lane_id"?: string,"mapping_mode"?: string | null,"reallocation_count"?: number,"reallocations"?: NonNullable<Json>,"started_at"?: string,"unseen_cutoff"?: string | null
                   }
                   Relationships: [
                     

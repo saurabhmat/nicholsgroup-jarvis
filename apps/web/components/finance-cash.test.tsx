@@ -57,7 +57,7 @@ describe("Cash tab", () => {
     draw();
     const heads = [...screen.getByTestId("finance-cash-table").querySelectorAll("[role='columnheader']")].map((h) => flat(h));
     expect(heads[0]).toBe("Bank account");
-    expect(heads[1]).toBe("TodayBooks synced Nov 27, 9:55 AM ET");
+    expect(heads[1]).toBe("TodayAs of Nov 27, 9:50 AM ET"); // T-332: the read time, not the old "Books synced" mix
     expect(heads[2]).toBe("Fri Nov 20, 2026Read Nov 27, 2:00 AM ET");
     expect(heads[4]).toBe("Fri Nov 6, 2026Not read yet");
     expect(screen.getByTestId("finance-cash-unread").textContent).toContain("1 week end has not been read from QuickBooks yet");
@@ -104,7 +104,7 @@ describe("Cash tab", () => {
     cleanup();
     const ok = cash();
     if (ok.state !== "ok") throw new Error("fixture");
-    draw({ ...ok, lastSyncAt: "2026-11-27T14:00:00Z", asOf: "2026-11-27T07:00:00Z" });
+    draw({ ...ok, lastSyncAt: "2026-11-27T14:00:00Z", asOf: "2026-11-27T07:00:00Z", dataReadAt: null, lastReadAt: null }); // no read times: today's rule and texts
     expect(screen.getByTestId("finance-behind").textContent).toBe("QuickBooks was last read Nov 27, 9:00 AM ET. These figures were last updated Nov 27, 2:00 AM ET. Newer changes are not shown yet.");
     expect(screen.getByTestId("finance-behind").getAttribute("role")).toBe("status");
   });
@@ -181,5 +181,33 @@ describe("formatChange", () => {
     expect(formatChange(99.5)).toBe("+$99.50");
     expect(formatChange(-20)).toBe("-$20.00");
     expect(formatChange(0)).toBe("No change");
+  });
+});
+
+describe("T-332: the Today column and the behind line use the read time", () => {
+  const headOf = (i: number) => flat([...screen.getByTestId("finance-cash-table").querySelectorAll("[role='columnheader']")][i] as Element);
+  it("Today: 'As of {read time}' (never the old column time 9:55 AM, the processing time or the sync time); Friday columns unchanged", () => {
+    draw();
+    expect(headOf(1)).toBe("TodayAs of Nov 27, 9:50 AM ET");
+    expect(document.body.textContent).not.toContain("Books synced");
+    expect(headOf(2)).toBe("Fri Nov 20, 2026Read Nov 27, 2:00 AM ET");
+    expect(headOf(4)).toBe("Fri Nov 6, 2026Not read yet");
+  });
+  it("Today without a read time: 'Read time not recorded yet' and no other time", () => {
+    const ok = cash();
+    if (ok.state !== "ok") throw new Error("fixture");
+    draw({ ...ok, dataReadAt: null, lastReadAt: null });
+    expect(headOf(1)).toBe("TodayRead time not recorded yet");
+    expect(headOf(1)).not.toContain("9:55");
+    expect(headOf(2)).toBe("Fri Nov 20, 2026Read Nov 27, 2:00 AM ET");
+  });
+  it("behind with read times: the new sentence; a webhook-only gap (last sync 7 hours after, last read equal) is not behind", () => {
+    const ok = cash();
+    if (ok.state !== "ok") throw new Error("fixture");
+    draw({ ...ok, dataReadAt: "2026-11-27T07:00:00Z", lastReadAt: "2026-11-27T14:00:00Z", lastSyncAt: "2026-11-27T14:00:00Z" });
+    expect(screen.getByTestId("finance-behind").textContent).toBe("QuickBooks was last read Nov 27, 9:00 AM ET. These figures are as of Nov 27, 2:00 AM ET. Newer changes are not shown yet.");
+    cleanup();
+    draw({ ...ok, dataReadAt: "2026-11-27T07:00:00Z", lastReadAt: "2026-11-27T07:00:00Z", lastSyncAt: "2026-11-27T14:30:00Z" });
+    expect(screen.queryByTestId("finance-behind")).toBeNull();
   });
 });

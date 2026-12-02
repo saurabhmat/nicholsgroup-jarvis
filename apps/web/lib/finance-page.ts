@@ -4,7 +4,7 @@
 // words for empty states. It never adds, subtracts or estimates a figure, and never shows a sample number.
 import type { Guards } from "@nichols/core/auth";
 import type { LaneClient } from "@nichols/core/lane-router";
-import { behindLine, count, formatAsOf, formatMoney, instant, nameList, notReadLine, num, text, type FinanceState } from "./home-finance";
+import { FIGURES_READ_LABEL, FIGURES_READ_MISSING, behindLine, count, formatAsOf, formatMoney, instant, nameList, notReadLine, num, text, type FinanceState } from "./home-finance";
 
 export const PERIOD_KEYS = ["week", "mtd", "last_month", "ytd"] as const;
 export type FinancePeriod = (typeof PERIOD_KEYS)[number];
@@ -152,6 +152,9 @@ export type FinanceOverview =
       asOf: string | null;
       lastSyncAt: string | null;
       lastNormalizedAt: string | null;
+      /** T-332: when the processed figures (AR total) were read from QuickBooks, and the start of QuickBooks' newest whole-connection read; null = not recorded (also the SQL before part 46). */
+      dataReadAt: string | null;
+      lastReadAt: string | null;
       connectionStatus: string | null;
       /** Open AR of the own entity: equals the sum of the aging buckets (SQL). */
       arTotal: number | null;
@@ -190,6 +193,8 @@ export function toFinanceOverview(data: unknown): FinanceOverview {
     asOf: instant(row.as_of),
     lastSyncAt: instant(row.last_sync_at),
     lastNormalizedAt: instant(row.last_normalized_at),
+    dataReadAt: instant(row.data_read_at),
+    lastReadAt: instant(row.last_read_at),
     connectionStatus: text(row.connection_status),
     arTotal: num(row.ar_total),
     arInvoices: count(row.ar_invoices),
@@ -277,6 +282,9 @@ export function controlRows(input: {
   connectionStatus: string | null;
   lastSyncAt: string | null;
   lastNormalizedAt: string | null;
+  /** T-332: the read time of the processed figures and the start of QuickBooks' newest whole-connection read (null = not recorded). */
+  dataReadAt: string | null;
+  lastReadAt: string | null;
   unmappedBankAccounts: number;
   /** T-331: names of the unmapped accounts (at most 20 from SQL) and the accounts left out on purpose (count and names). Optional: the older SQL returns none. */
   unmappedNames?: string[];
@@ -293,8 +301,8 @@ export function controlRows(input: {
   now: Date;
 }): ControlRow[] {
   const status = input.connectionStatus;
-  const behind = behindLine(input.lastSyncAt, input.lastNormalizedAt);
-  const notRead = notReadLine(input.lastSyncAt, input.now);
+  const behind = behindLine({ lastSyncAt: input.lastSyncAt, lastReadAt: input.lastReadAt, dataReadAt: input.dataReadAt, processedAt: input.lastNormalizedAt });
+  const notRead = notReadLine({ lastSyncAt: input.lastSyncAt, lastReadAt: input.lastReadAt }, input.now);
   const connected = status === "active";
   const conn: ControlRow = {
     key: "quickbooks_connection",
@@ -308,6 +316,8 @@ export function controlRows(input: {
     { key: "last_sync", label: "Last QuickBooks sync", status: input.lastSyncAt && !notRead ? "ok" : "warn", text: input.lastSyncAt ? (notRead ? `Behind: ${notRead}` : formatAsOf(input.lastSyncAt)) : "Not synced yet" },
     // T-330: red, starting with "Behind:", carrying the one full sentence, when processing trails the last read by more than one poll; a time alone is not green.
     { key: "last_processed", label: "Last data processing", status: input.lastNormalizedAt && !behind ? "ok" : "warn", text: input.lastNormalizedAt ? (behind ? `Behind: ${behind}` : formatAsOf(input.lastNormalizedAt)) : "Not processed yet" },
+    // T-332: the time every processed figure carries. Not recorded is a warning (the figures then say so), never a time in its place.
+    { key: "figures_read", label: FIGURES_READ_LABEL, status: input.dataReadAt ? "ok" : "warn", text: input.dataReadAt ? formatAsOf(input.dataReadAt) : FIGURES_READ_MISSING },
     {
       key: "unmapped_bank_accounts",
       label: "Bank accounts not mapped to a company",

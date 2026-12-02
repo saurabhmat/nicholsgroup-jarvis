@@ -10,7 +10,7 @@ import { loadLane } from "@/lib/lane-page";
 import { CardBoundary } from "./card-boundary";
 import { FinanceTabs } from "./finance-report-frame";
 import { timed } from "@/lib/timed";
-import { BANK_FEED_NOTE, CONNECT_TEXT, NET_INCOME_LABEL, PAYROLL_NOT_INCLUDED, emptyStateText, financeCards, formatAsOf, formatMoney, hasFinanceView, homeFinanceFor, incomeExpensesLine, nameList, pageNotices, pnlLabel, staleness, type HomeFinanceView } from "@/lib/home-finance";
+import { BANK_FEED_NOTE, CONNECT_TEXT, NET_INCOME_LABEL, PAYROLL_NOT_INCLUDED, emptyStateText, financeCards, formatAsOf, formatMoney, hasFinanceView, homeFinanceFor, incomeExpensesLine, nameList, pageNotices, pnlLabel, readAsOfLine, staleness, bookBalanceAsOfLine, type HomeFinanceView } from "@/lib/home-finance";
 import { AGING_LABEL, barWidths, homeFinanceDetailFor, type HomeFinanceDetail } from "@/lib/home-finance-detail";
 import {
   BASES,
@@ -177,9 +177,9 @@ function ArCard({ laneId, laneName, data, now, level = "h2" }: CardProps) {
   const lines = present([
     overview.state === "ok" ? invoicesOnlyLine(laneName) : null,
     overview.state === "ok" ? arAccountLine(overview.arAccount) : null,
-    asOfLine(overview.state === "ok" ? overview.asOf : null),
+    overview.state === "ok" ? readAsOfLine(overview.dataReadAt) : null,
     detail.state === "ok" && detail.unmappedInvoices > 0 ? `Excludes ${plural(detail.unmappedInvoices, "invoice", "invoices")} with no company` : null,
-    overview.state === "ok" ? (staleness(overview.lastSyncAt, overview.asOf, now)?.flag ?? null) : null,
+    overview.state === "ok" ? (staleness({ lastSyncAt: overview.lastSyncAt, lastReadAt: overview.lastReadAt, dataReadAt: overview.dataReadAt, processedAt: overview.asOf }, now)?.flag ?? null) : null,
   ]);
   const value = overview.state === "ok" && overview.arTotal !== null ? { value: formatMoney(overview.arTotal) } : { statusText: overview.state === "unavailable" ? UNAVAILABLE : "No invoices synced yet" };
   return <KpiCard {...head} {...value} footer={<Footer lines={lines} laneId={laneId} />} />;
@@ -192,9 +192,9 @@ function BillsCard({ laneId, data, now, level = "h2" }: CardProps) {
   if (e) return <KpiCard {...head} {...emptyProps(e, laneId)} />;
   const lines = present([
     detail.state === "ok" ? plural(detail.bills.count, "bill", "bills") : null,
-    asOfLine(detail.state === "ok" ? detail.asOf : null),
+    detail.state === "ok" ? readAsOfLine(detail.dataReadAt) : null,
     detail.state === "ok" && detail.unmappedBills > 0 ? `Excludes ${plural(detail.unmappedBills, "bill", "bills")} with no company` : null,
-    detail.state === "ok" && data.finance.state === "ok" ? (staleness(data.finance.lastSyncAt, detail.asOf, now)?.flag ?? null) : null,
+    detail.state === "ok" && data.finance.state === "ok" ? (staleness({ lastSyncAt: data.finance.lastSyncAt, lastReadAt: detail.lastReadAt, dataReadAt: detail.dataReadAt, processedAt: detail.asOf }, now)?.flag ?? null) : null,
   ]);
   const value = detail.state === "ok" && detail.bills.total !== null ? { value: formatMoney(detail.bills.total) } : { statusText: detail.state === "unavailable" ? UNAVAILABLE : "Not available yet" };
   return <KpiCard {...head} {...value} footer={<Footer lines={lines} laneId={laneId} />} />;
@@ -279,9 +279,8 @@ function CashSection({ finance, now }: { finance: HomeFinanceView; now: Date }) 
   if (finance.state !== "ok") return null;
   const cash = financeCards(finance, now).find((c) => c.key === "cash");
   if (finance.cash.reason !== null || finance.cash.total === null) return emptySection("Cash by account", note, cash?.statusText ?? "Not available yet");
-  // The balance's own time (the one the Cash card shows), never the connection's last sync (T-330): a stale balance cannot sit beside a fresh time.
-  const balanceAt = finance.cash.asOf ?? finance.asOf;
-  const asOf = balanceAt ? `Book balance as of ${formatAsOf(balanceAt)}` : "No time recorded";
+  // The balance's own time: when QuickBooks was read (T-332), the same for every account and the one the Cash card shows. Never a processing or sync time: with none recorded, it says so.
+  const asOf = bookBalanceAsOfLine(finance.dataReadAt);
   return (
     <PageSection title="Cash by account" note={note}>
       <ul data-testid="finance-cash-accounts" className="flex flex-col divide-y divide-border">
@@ -314,6 +313,8 @@ function ControlsSection({ data, now }: { data: FinanceData; now: Date }) {
     connectionStatus: finance.connectionStatus,
     lastSyncAt: finance.lastSyncAt,
     lastNormalizedAt: overview.state === "ok" ? overview.lastNormalizedAt : null,
+    dataReadAt: finance.dataReadAt,
+    lastReadAt: finance.lastReadAt,
     unmappedBankAccounts: finance.cash.unmapped,
     unmappedNames: finance.cash.unmappedNames,
     leftOutBankAccounts: finance.cash.leftOut,
@@ -398,7 +399,7 @@ export function FinanceView({ laneId, laneName, period, data, now, basis = null 
     );
   }
   // The notices are said ONCE here, under the header (T-330 review fix 1, 3): cards carry only a short flag. One notice when the connection note already says it.
-  const notices = data.finance.state === "unavailable" ? { connection: null, line: null } : pageNotices({ connectionStatus: data.finance.connectionStatus, lastSyncAt: data.finance.lastSyncAt, processedAt: data.finance.asOf }, now);
+  const notices = data.finance.state === "unavailable" ? { connection: null, line: null } : pageNotices({ connectionStatus: data.finance.connectionStatus, lastSyncAt: data.finance.lastSyncAt, lastReadAt: data.finance.lastReadAt, dataReadAt: data.finance.dataReadAt, processedAt: data.finance.asOf }, now);
   const note = notices.connection;
   const behind = data.finance.state === "ok" ? notices.line : null;
   return (

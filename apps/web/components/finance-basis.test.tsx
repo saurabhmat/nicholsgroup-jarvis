@@ -110,7 +110,7 @@ describe("the receivables line (T-336 b)", () => {
   it("'{Company} invoices only' from the lane name, then the QuickBooks balance and difference, then the as-of line", () => {
     draw(data(), { name: "Alpha Co" });
     const lines = [...card("Accounts receivable").querySelectorAll("p")].map((p) => p.textContent);
-    expect(lines.slice(1, 4)).toEqual(["Alpha Co invoices only", "QuickBooks A/R account balance $800.00 · Difference $50.00 · as of Nov 14, 6:58 AM ET", "As of Nov 14, 7:00 AM ET"]);
+    expect(lines.slice(1, 4)).toEqual(["Alpha Co invoices only", "QuickBooks A/R account balance $800.00 · Difference $50.00 · as of Nov 14, 6:58 AM ET", "As of Nov 14, 6:50 AM ET"]);
     cleanup();
     draw(data(), { name: "Beta Co" });
     expect(card("Accounts receivable").textContent).toContain("Beta Co invoices only");

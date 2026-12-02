@@ -18,9 +18,13 @@ export type HomeFinanceView =
       state: Exclude<FinanceState, "no_access">;
       asOf: string | null;
       lastSyncAt: string | null;
+      /** T-332: when the processed figures (cash, AR over 30 days) were read from QuickBooks, or null (not recorded; also the SQL before part 46). Never another time in its place. */
+      dataReadAt: string | null;
+      /** T-332: the start of QuickBooks' newest whole-connection read, or null. With `dataReadAt` it says whether the figures are behind. */
+      lastReadAt: string | null;
       /** core.connections.status of the QuickBooks connection (reconnect_required, degraded...), or null. */
       connectionStatus: string | null;
-      cash: { reason: string | null; total: number | null; /** exact decimal text of `total` (T-317), or null when it cannot be known exactly */ totalText: string | null; asOf: string | null; accounts: CashAccount[]; unmapped: number; /** T-331: bank accounts left out on purpose (config), their names (at most 20), and the names of the unmapped ones (same cap). */ leftOut: number; leftOutNames: string[]; unmappedNames: string[] };
+      cash: { reason: string | null; total: number | null; /** exact decimal text of `total` (T-317), or null when it cannot be known exactly */ totalText: string | null; accounts: CashAccount[]; unmapped: number; /** T-331: bank accounts left out on purpose (config), their names (at most 20), and the names of the unmapped ones (same cap). */ leftOut: number; leftOutNames: string[]; unmappedNames: string[] };
       ar: { reason: string | null; over30: number | null; over30Text: string | null; invoices: number; unmapped: number };
       pnl: { reason: string | null; income: number | null; expenses: number | null; net: number | null; netText: string | null; start: string | null; end: string | null; method: string | null; partial: boolean; asOf: string | null };
     };
@@ -81,8 +85,10 @@ export function toHomeFinance(data: unknown): HomeFinanceView {
     state: row.state as Exclude<FinanceState, "no_access">,
     asOf: instant(row.as_of),
     lastSyncAt: instant(row.last_sync_at),
+    dataReadAt: instant(row.data_read_at),
+    lastReadAt: instant(row.last_read_at),
     connectionStatus: text(row.connection_status),
-    cash: { reason: text(row.cash_reason), total: num(row.cash_total), totalText: exactText(row.cash_total), asOf: instant(row.cash_as_of), accounts: toAccounts(row.cash_accounts), unmapped: count(row.cash_unmapped), leftOut: count(row.cash_left_out), leftOutNames: toNames(row.cash_left_out_names), unmappedNames: toNames(row.cash_unmapped_names) },
+    cash: { reason: text(row.cash_reason), total: num(row.cash_total), totalText: exactText(row.cash_total), accounts: toAccounts(row.cash_accounts), unmapped: count(row.cash_unmapped), leftOut: count(row.cash_left_out), leftOutNames: toNames(row.cash_left_out_names), unmappedNames: toNames(row.cash_unmapped_names) },
     ar: { reason: text(row.ar_reason), over30: num(row.ar_over_30), over30Text: exactText(row.ar_over_30), invoices: count(row.ar_invoices), unmapped: count(row.ar_unmapped) },
     pnl: {
       reason: text(row.pnl_reason),
@@ -114,6 +120,38 @@ export const formatMonth = (ymd: string): string => MONTH.format(new Date(`${ymd
 
 // ---------------------------------------------------------------------------------------------------------- honest wording (T-330, T-335, T-337)
 
+const asTime = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : Number.NaN);
+
+/**
+ * The one place for the words in front of a read time (decision D-101, T-332). Default (a): "As of {t}". Option (b) is "Read from QuickBooks {t}": change
+ * AS_OF_WORDS to "Read from QuickBooks" and every line below follows (the lines that continue a sentence use it with a lower-case first letter).
+ */
+export const AS_OF_WORDS = "As of";
+/** What a processed figure says when the SQL has no read time for it (never another time in its place: a processing time or a sync time would claim to be the data's time). */
+export const READ_TIME_MISSING = "Read time not recorded yet";
+const lower = (s: string): string => (s === "" ? s : `${s.charAt(0).toLowerCase()}${s.slice(1)}`);
+const validTime = (iso: string | null | undefined): iso is string => !Number.isNaN(asTime(iso));
+
+/** The time line of a processed figure: "As of Dec 1, 8:00 AM ET", or "Read time not recorded yet". Only the SQL read time is ever drawn here. */
+export function readAsOfLine(dataReadAt: string | null | undefined): string {
+  return validTime(dataReadAt) ? `${AS_OF_WORDS} ${formatAsOf(dataReadAt)}` : READ_TIME_MISSING;
+}
+/** Under each cash account: "Book balance as of {t}" or "Book balance: read time not recorded yet". */
+export function bookBalanceAsOfLine(dataReadAt: string | null | undefined): string {
+  return validTime(dataReadAt) ? `Book balance ${lower(AS_OF_WORDS)} ${formatAsOf(dataReadAt)}` : `Book balance: ${lower(READ_TIME_MISSING)}`;
+}
+/** The Home Finance section note: "QuickBooks, book figures as of {t}" or "QuickBooks book figures; read time not recorded yet". */
+export function homeSectionAsOfLine(dataReadAt: string | null | undefined): string {
+  return validTime(dataReadAt) ? `QuickBooks, book figures ${lower(AS_OF_WORDS)} ${formatAsOf(dataReadAt)}` : `QuickBooks book figures; ${lower(READ_TIME_MISSING)}`;
+}
+/** The part of a report note after the business date (Receivables, Weekly): " · data from {t}" or " · read time not recorded yet". */
+export function dataFromNote(dataReadAt: string | null | undefined): string {
+  return validTime(dataReadAt) ? ` \u00b7 data from ${formatAsOf(dataReadAt)}` : ` \u00b7 ${lower(READ_TIME_MISSING)}`;
+}
+/** The Controls row "Figures are as of" (T-332): ok with the time, or warn with the words that say the next processing records it. */
+export const FIGURES_READ_LABEL = "Figures are as of";
+export const FIGURES_READ_MISSING = "Not recorded yet. The next data processing records it.";
+
 /**
  * How far the processed figures may trail the last QuickBooks read before the page says so (T-330). The sync interval of a company
  * (lane_config finance.qbo_sync.interval_hours, default 4) is not among the fields the page reads, so this is one fixed 6 hours:
@@ -123,53 +161,83 @@ export const BEHIND_AFTER_MS = 6 * 60 * 60 * 1000;
 /** How long QuickBooks itself may go unread (three missed 4-hourly reads) before the page says so (T-330 review fix 3). */
 export const NOT_READ_AFTER_MS = 12 * 60 * 60 * 1000;
 
-const asTime = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : Number.NaN);
+/** The four times the behind rule may use. All come from SQL; a missing one is null. */
+export type ReadTimes = {
+  /** The end of the last successful sync of any kind (today's rule, and "not read lately"). */
+  lastSyncAt: string | null | undefined;
+  /** T-332: the start of the newest whole-connection read. */
+  lastReadAt: string | null | undefined;
+  /** T-332: the read time of the processed figures. */
+  dataReadAt: string | null | undefined;
+  /** The processing time (the view's `as_of`): the old input, used only while a read time is missing. */
+  processedAt: string | null | undefined;
+};
+
+/** Whether the new rule applies: both read times are real times (the SQL before part 46, or a lane with no recorded read time, has not). */
+const usesReadTimes = (t: ReadTimes): boolean => validTime(t.dataReadAt) && validTime(t.lastReadAt);
 
 /**
- * THE rule for "behind" (the only copy): the last successful QuickBooks read is newer than the last successful processing by more than
- * BEHIND_AFTER_MS. False when either time is missing or not a time.
+ * THE rule for "behind" (the only copy). When both `dataReadAt` and `lastReadAt` are known: QuickBooks was read more than BEHIND_AFTER_MS after the
+ * data the figures describe (both are starts of whole-connection reads, so a webhook run cannot make a lane look behind). Otherwise (the window after
+ * the deploy, or the SQL before part 46) today's rule: the last sync is newer than the processing by more than BEHIND_AFTER_MS. False when a time is missing.
  */
-export function isBehind(lastSyncAt: string | null | undefined, processedAt: string | null | undefined): boolean {
-  const sync = asTime(lastSyncAt);
-  const done = asTime(processedAt);
+export function isBehind(t: ReadTimes): boolean {
+  if (usesReadTimes(t)) return asTime(t.lastReadAt) - asTime(t.dataReadAt) > BEHIND_AFTER_MS;
+  const sync = asTime(t.lastSyncAt);
+  const done = asTime(t.processedAt);
   return !Number.isNaN(sync) && !Number.isNaN(done) && sync - done > BEHIND_AFTER_MS;
 }
 
+/** The inputs of "not read lately": the whole read's start when known, else the old sync end. */
+type ReadAnchor = { lastSyncAt: string | null | undefined; lastReadAt?: string | null | undefined };
 /**
- * THE rule for "QuickBooks has not been read lately" (the only copy): the last successful read is older than NOT_READ_AFTER_MS at `now`
- * (passed in: no clock is read here). False when the time is missing or not a time, or `now` is not a valid date.
+ * The time "QuickBooks was last read" means for the not-read-lately notice (T-332 review ruling): the start of the newest WHOLE read (`lastReadAt`) when it is a known time,
+ * because `lastSyncAt` is the end of ANY successful sync and a webhook run (a subset of record types) refreshes it; with no whole read recorded (the SQL before part 46) today's `lastSyncAt`.
  */
-export function isNotReadLately(lastSyncAt: string | null | undefined, now: Date): boolean {
-  const sync = asTime(lastSyncAt);
-  return !Number.isNaN(sync) && !Number.isNaN(now.getTime()) && now.getTime() - sync > NOT_READ_AFTER_MS;
+export function lastReadTime(t: ReadAnchor): string | null {
+  if (validTime(t.lastReadAt)) return t.lastReadAt;
+  return validTime(t.lastSyncAt) ? t.lastSyncAt : null;
+}
+const anchorOf = (a: string | null | undefined | ReadAnchor): string | null => (typeof a === "object" && a !== null ? lastReadTime(a) : validTime(a) ? a : null);
+
+/**
+ * THE rule for "QuickBooks has not been read lately" (the only copy): the last read (`lastReadTime`) is older than NOT_READ_AFTER_MS at `now` (passed in: no clock is read here).
+ * A plain time is read as the old sync end. False when there is no time, or `now` is not a valid date.
+ */
+export function isNotReadLately(from: string | null | undefined | ReadAnchor, now: Date): boolean {
+  const at = anchorOf(from);
+  return at !== null && !Number.isNaN(now.getTime()) && now.getTime() - Date.parse(at) > NOT_READ_AFTER_MS;
 }
 
 /** The full sentence for "behind" (shown once on a page), or null when not behind. */
-export function behindLine(lastSyncAt: string | null | undefined, processedAt: string | null | undefined): string | null {
-  if (!isBehind(lastSyncAt, processedAt)) return null;
-  return `QuickBooks was last read ${formatAsOf(lastSyncAt as string)}. These figures were last updated ${formatAsOf(processedAt as string)}. Newer changes are not shown yet.`;
+export function behindLine(t: ReadTimes): string | null {
+  if (!isBehind(t)) return null;
+  if (usesReadTimes(t)) return `QuickBooks was last read ${formatAsOf(t.lastReadAt as string)}. These figures are ${lower(AS_OF_WORDS)} ${formatAsOf(t.dataReadAt as string)}. Newer changes are not shown yet.`;
+  return `QuickBooks was last read ${formatAsOf(t.lastSyncAt as string)}. These figures were last updated ${formatAsOf(t.processedAt as string)}. Newer changes are not shown yet.`;
 }
-/** The full sentence for "QuickBooks not read lately", or null. */
-export function notReadLine(lastSyncAt: string | null | undefined, now: Date): string | null {
-  return isNotReadLately(lastSyncAt, now) ? `QuickBooks was last read ${formatAsOf(lastSyncAt as string)}. Figures may be out of date.` : null;
+/** The full sentence for "QuickBooks not read lately", or null; it prints the time the rule tested. */
+export function notReadLine(from: string | null | undefined | ReadAnchor, now: Date): string | null {
+  return isNotReadLately(from, now) ? `QuickBooks was last read ${formatAsOf(anchorOf(from) as string)}. Figures may be out of date.` : null;
 }
 
 export type Staleness = { kind: "not_read" | "behind"; /** The one full sentence for the page. */ line: string; /** The short flag for a card, tile or table cell. */ flag: string };
+/** The short flag for "behind" with a read time (the time is already on the as-of line beside the figure). */
+export const BEHIND_FLAG_READ = "Newer QuickBooks data is not shown yet";
 /**
  * What a figure drawn from processed data must say, or null. "Not read lately" wins over "behind" when both apply: if QuickBooks itself
  * has not been read for a long time, that is the truer and more useful statement (the processing time is then old as well).
  */
-export function staleness(lastSyncAt: string | null | undefined, processedAt: string | null | undefined, now: Date): Staleness | null {
-  const notRead = notReadLine(lastSyncAt, now);
-  if (notRead) return { kind: "not_read", line: notRead, flag: `Last read ${formatAsOf(lastSyncAt as string)}` };
-  const behind = behindLine(lastSyncAt, processedAt);
-  if (behind) return { kind: "behind", line: behind, flag: `Not updated since ${formatAsOf(processedAt as string)}` };
+export function staleness(t: ReadTimes, now: Date): Staleness | null {
+  const notRead = notReadLine(t, now);
+  if (notRead) return { kind: "not_read", line: notRead, flag: `Last read ${formatAsOf(lastReadTime(t) as string)}` };
+  const behind = behindLine(t);
+  if (behind) return { kind: "behind", line: behind, flag: usesReadTimes(t) ? BEHIND_FLAG_READ : `Not updated since ${formatAsOf(t.processedAt as string)}` };
   return null;
 }
 
-/** `staleness` for a view that carries both times (`asOf` is the last processing time while the state is ok). */
+/** `staleness` for a view that carries the times (`asOf` is the last processing time while the state is ok). */
 export function viewStaleness(view: HomeFinanceView, now: Date): Staleness | null {
-  return view.state === "ok" ? staleness(view.lastSyncAt, view.asOf, now) : null;
+  return view.state === "ok" ? staleness({ lastSyncAt: view.lastSyncAt, lastReadAt: view.lastReadAt, dataReadAt: view.dataReadAt, processedAt: view.asOf }, now) : null;
 }
 
 /**
@@ -177,10 +245,10 @@ export function viewStaleness(view: HomeFinanceView, now: Date): Staleness | nul
  * connection note already says the figures may be out of date and QuickBooks was not read lately, there is ONE notice (the connection
  * note with the read time added), never two for the same thing.
  */
-export function pageNotices(input: { connectionStatus: string | null; lastSyncAt: string | null; processedAt: string | null }, now: Date): { connection: string | null; line: string | null } {
+export function pageNotices(input: ReadTimes & { connectionStatus: string | null }, now: Date): { connection: string | null; line: string | null } {
   const conn = connectionNoteFor(input.connectionStatus);
-  const s = staleness(input.lastSyncAt, input.processedAt, now);
-  if (s?.kind === "not_read" && conn) return { connection: `${conn} QuickBooks was last read ${formatAsOf(input.lastSyncAt as string)}.`, line: null };
+  const s = staleness(input, now);
+  if (s?.kind === "not_read" && conn) return { connection: `${conn} QuickBooks was last read ${formatAsOf(lastReadTime(input) as string)}.`, line: null };
   return { connection: conn, line: s?.line ?? null };
 }
 
@@ -223,7 +291,7 @@ export type FinanceCard = {
   value?: string;
   /** Shown instead of a figure. */
   statusText?: string;
-  /** "As of ..." line for the figure, or null. */
+  /** The time line of the figure: "As of ..." (the read time for cash and AR, the report's own time for the P&L), "Read time not recorded yet", or null. */
   asOf: string | null;
   /** Show the link to Settings -> Connections. */
   connectLink: boolean;
@@ -285,7 +353,8 @@ export function financeCards(view: HomeFinanceView, now: Date): FinanceCard[] {
   }
   if (view.state !== "ok") return [];
 
-  const asOfFor = (iso: string | null) => {
+  // The P&L keeps the report's own time (T-332): the line is the report's `asOf`, as before. Cash and AR draw the read time (readAsOfLine), never the processing time.
+  const pnlAsOf = (iso: string | null) => {
     const at = iso ?? view.asOf;
     return at ? `As of ${formatAsOf(at)}` : null;
   };
@@ -297,7 +366,7 @@ export function financeCards(view: HomeFinanceView, now: Date): FinanceCard[] {
       ? base("cash", "Cash", {
           bookBalance: true,
           value: formatMoney(c.total),
-          asOf: asOfFor(c.asOf),
+          asOf: readAsOfLine(view.dataReadAt),
           flags: [...(c.unmapped > 0 ? [`Excludes ${String(c.unmapped)} unmapped ${c.unmapped === 1 ? "account" : "accounts"}`] : []), ...(behind ? [behind] : [])],
         })
       : base("cash", "Cash", { bookBalance: true, statusText: reasonText(CASH_REASONS, c.reason ?? "") });
@@ -307,7 +376,7 @@ export function financeCards(view: HomeFinanceView, now: Date): FinanceCard[] {
     a.reason === null && a.over30 !== null
       ? base("ar30", "AR > 30 days", {
           value: formatMoney(a.over30),
-          asOf: asOfFor(view.asOf),
+          asOf: readAsOfLine(view.dataReadAt),
           qualifier: "more than 30 days past due",
           flags: [...(a.unmapped > 0 ? [`Excludes ${String(a.unmapped)} ${a.unmapped === 1 ? "invoice" : "invoices"} with no company`] : []), ...(behind ? [behind] : [])],
         })
@@ -319,7 +388,7 @@ export function financeCards(view: HomeFinanceView, now: Date): FinanceCard[] {
       ? base("pnl", "P&L month to date", {
           qualifier: `${p.partial ? "Before payroll" : "Net"}, ${p.start ? formatMonth(p.start) : "this month"}`,
           value: formatMoney(p.net),
-          asOf: asOfFor(p.asOf),
+          asOf: pnlAsOf(p.asOf),
           flags: p.partial ? [PAYROLL_NOT_INCLUDED] : [],
         })
       : base("pnl", "P&L month to date", { statusText: reasonText(PNL_REASONS, p.reason ?? "") });

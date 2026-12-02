@@ -1,7 +1,7 @@
 // T-300, T-301: mapping of core.finance_receivables, core.finance_weekly and core.finance_week_detail, the loaders' guards and the
 // `?week=` parameter. Synthetic figures only (rule 10). The mappers copy SQL's figures; nothing is added here.
 import { describe, expect, it, vi } from "vitest";
-import { FINANCE_TABS, financeWeeklyFor, loadFinanceWeekly, loadReceivables, loadWeekDetail, parseWeek, receivablesFor, toFinanceWeekly, toReceivables, toWeekDetail, weekDetailFor } from "./finance-reports";
+import { FINANCE_TABS, financeWeeklyFor, toFinanceCash, loadFinanceWeekly, loadReceivables, loadWeekDetail, parseWeek, receivablesFor, toFinanceWeekly, toReceivables, toWeekDetail, weekDetailFor } from "./finance-reports";
 
 const buckets = [
   { bucket: "current", total: 51.06, count: 2 }, { bucket: "1_30", total: 0, count: 0 }, { bucket: "31_60", total: "210.20", count: 2 }, { bucket: "61_90", total: 0, count: 0 }, { bucket: "90_plus", total: 100.1, count: 1 },
@@ -147,5 +147,29 @@ describe("loaders", () => {
     } finally {
       quiet.mockRestore();
     }
+  });
+});
+
+describe("T-332 U-1: the report mappers read the two keys", () => {
+  const base = { state: "ok", as_of: "2026-11-27T15:00:00Z", last_sync_at: "2026-11-27T14:55:00Z", connection_status: "active", business_date: "2026-11-27" };
+  const keys = { data_read_at: "2026-11-27T14:50:00+00:00", last_read_at: "2026-11-27T14:55:00Z" };
+  const want = { dataReadAt: "2026-11-27T14:50:00.000Z", lastReadAt: "2026-11-27T14:55:00.000Z" };
+  const shapes: [string, (row: Record<string, unknown>) => unknown][] = [
+    ["receivables", (r) => toReceivables([r])],
+    ["receivables (not ok)", (r) => toReceivables([{ ...r, state: "no_data" }])],
+    ["weekly", (r) => toFinanceWeekly([r])],
+    ["cash", (r) => toFinanceCash([r])],
+    ["cash (not ok)", (r) => toFinanceCash([{ ...r, state: "not_connected" }])],
+  ];
+  for (const [name, map] of shapes) {
+    it(`${name}: both keys are read; missing columns, null and a non-time string give null`, () => {
+      expect(map({ ...base, ...keys })).toMatchObject(want);
+      for (const over of [{}, { data_read_at: null, last_read_at: null }, { data_read_at: "later", last_read_at: 9 }]) {
+        expect(map({ ...base, ...over })).toMatchObject({ dataReadAt: null, lastReadAt: null });
+      }
+    });
+  }
+  it("the old keys keep their meaning: as_of stays the processing time", () => {
+    expect(toReceivables([{ ...base, ...keys }])).toMatchObject({ asOf: "2026-11-27T15:00:00.000Z", lastSyncAt: "2026-11-27T14:55:00.000Z" });
   });
 });

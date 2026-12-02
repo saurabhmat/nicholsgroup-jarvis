@@ -13,7 +13,7 @@ const beta = { name: "Beta Co", current: 50.05, "1_30": 0, "31_60": 10, "61_90":
 const nobody = { name: null, current: 1.01, "1_30": 0, "31_60": 0, "61_90": 0, "90_plus": 0, total: 1.01, invoices: 1, detail_shown: 1, detail: [{ issue_date: "2026-11-24", due_date: "2026-11-27", days_overdue: 0, balance: 1.01 }] };
 
 const arOk = {
-  state: "ok", as_of: "2026-11-27T15:00:00Z", last_sync_at: "2026-11-27T14:55:00Z", connection_status: "active", business_date: "2026-11-27", buckets, total: 361.36, invoice_count: 5,
+  state: "ok", as_of: "2026-11-27T15:00:00Z", last_sync_at: "2026-11-27T14:55:00Z", connection_status: "active", data_read_at: "2026-11-27T14:50:00Z", last_read_at: "2026-11-27T14:50:00Z", business_date: "2026-11-27", buckets, total: 361.36, invoice_count: 5,
   customers: [alpha, beta, nobody], customer_count: 3, customers_shown: 3, customer_cap: 50, invoice_cap: 25,
   check_reason: null, check_total: 360, check_report_date: "2026-11-27", check_difference: 1.36,
 };
@@ -25,7 +25,7 @@ export const receivables = (over: Record<string, unknown> = {}) => toReceivables
 const w = (start: string, end: string, through: string, cur: boolean, ic: number, ia: number, rc: number, ra: number) =>
   ({ start, end, through, is_current: cur, invoiced_count: ic, invoiced_amount: ia, received_count: rc, received_amount: ra });
 const weeksRow = {
-  state: "ok", as_of: "2026-11-27T15:00:00Z", last_sync_at: "2026-11-27T14:55:00Z", connection_status: "active", business_date: "2026-11-27",
+  state: "ok", as_of: "2026-11-27T15:00:00Z", last_sync_at: "2026-11-27T14:55:00Z", connection_status: "active", data_read_at: "2026-11-27T14:50:00Z", last_read_at: "2026-11-27T14:50:00Z", business_date: "2026-11-27",
   weeks: [
     w("2026-11-21", "2026-11-27", "2026-11-27", true, 2, 1000.5, 1, 100),
     w("2026-11-14", "2026-11-20", "2026-11-20", false, 2, 500, 3, 100.01),
@@ -58,7 +58,7 @@ const cashCols = [
 ];
 const cc = (book_balance: number | null, change: number | null = null) => ({ book_balance, change });
 const cashRow = {
-  state: "ok", as_of: "2026-11-27T15:00:00Z", last_sync_at: "2026-11-27T14:55:00Z", connection_status: "active", business_date: "2026-11-27", reason: null, weeks: 3, history_enabled: true, columns: cashCols,
+  state: "ok", as_of: "2026-11-27T15:00:00Z", last_sync_at: "2026-11-27T14:55:00Z", connection_status: "active", data_read_at: "2026-11-27T14:50:00Z", last_read_at: "2026-11-27T14:50:00Z", business_date: "2026-11-27", reason: null, weeks: 3, history_enabled: true, columns: cashCols,
   accounts: [
     { name: "Operating Checking", shared: false, cells: [cc(1000.5, 99.5), cc(901, 101), cc(800), cc(null)] },
     { name: "Savings", shared: true, cells: [cc(2000.25, -100), cc(2100.25, 0), cc(null), cc(null)] },

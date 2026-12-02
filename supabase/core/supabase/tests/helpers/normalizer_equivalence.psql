@@ -1,43 +1,17 @@
--- T-330: old-versus-new equivalence harness for core.fin_qbo_normalize. Include with \ir after `begin;` (pgTAP) or from a psql script.
+-- T-330, re-based by T-332: old-versus-new equivalence harness for core.fin_qbo_normalize. Include with \ir after `begin;` (pgTAP) or from a psql script.
 -- Everything is created in pg_temp. Contents:
---   pg_temp.o_account_refs / o_entity_refs / o_is_employee   the three reference helpers exactly as 20261106100000 defined them (three walks)
---   pg_temp.old_qbo_normalize(lane, connection)             the processing function exactly as 20261207100000 defined it (commit 66b96f5),
---                                                           with only its name and the three helper names changed; it is the reference
---   pg_temp.nz_digest(connection)                           an ordered digest of every table the function writes (ids, created_at and
---                                                           updated_at left out; foreign keys by the source ids they point to)
---   pg_temp.nz_compare(lane, connection)                    runs the OLD and then the NEW function from the same starting state, each in a
---                                                           sub-transaction that is rolled back, and returns the differences (empty = identical)
--- The generated part (the old body) is the git text of 66b96f5; do not edit it: the point is that it does not change.
-create function pg_temp.o_account_refs(p jsonb) returns text[]
-language sql immutable parallel safe set search_path = ''
-as $$
-  select coalesce(array_agg(distinct e.value #>> '{value}'), '{}'::text[])
-  from jsonb_path_query(p, 'lax $.**') n
-  cross join lateral jsonb_each(case when jsonb_typeof(n) = 'object' then n else '{}'::jsonb end) e
-  where e.key ~* 'AccountRef$' and jsonb_typeof(e.value) = 'object' and jsonb_typeof(e.value -> 'value') = 'string'
-$$;
-create function pg_temp.o_entity_refs(p jsonb) returns text[]
-language sql immutable parallel safe set search_path = ''
-as $$
-  select coalesce(array_agg(distinct e.value #>> '{value}'), '{}'::text[])
-  from jsonb_path_query(p, 'lax $.**') n
-  cross join lateral jsonb_each(case when jsonb_typeof(n) = 'object' then n else '{}'::jsonb end) e
-  where e.key ~ '^(Entity|Vendor|Customer)Ref$' and jsonb_typeof(e.value) = 'object' and jsonb_typeof(e.value -> 'value') = 'string'
-$$;
-create function pg_temp.o_is_employee(p jsonb) returns boolean
-language sql immutable parallel safe set search_path = ''
-as $$
-  select exists (
-    select 1
-    from jsonb_path_query(p, 'lax $.**') n
-    cross join lateral jsonb_each(case when jsonb_typeof(n) = 'object' then n else '{}'::jsonb end) e
-    where (e.key in ('type', 'Type') and jsonb_typeof(e.value) = 'string' and lower(e.value #>> '{}') = 'employee')
-       or e.key ~* '^employee'
-       or (e.key in ('Entity', 'EntityRef') and jsonb_typeof(e.value) = 'object'
-           and jsonb_typeof(coalesce(e.value -> 'type', e.value -> 'Type')) = 'string'
-           and lower(coalesce(e.value -> 'type', e.value -> 'Type') #>> '{}') not in ('customer', 'vendor'))
-  )
-$$;
+--   pg_temp.old_qbo_normalize(lane, connection)   the processing function EXACTLY as migration 20261211110000_fin_normalize_fast_followup.sql defines it (the T-330
+--                                                 body, the last one before T-332), with only its name changed; it is the REFERENCE ("old")
+--   pg_temp.nz_digest(connection)                 an ordered digest of every table the function writes (ids, created_at and updated_at left out; foreign keys by
+--                                                 the source ids they point to; of the run row also the clock columns and data_read_at left out)
+--   pg_temp.nz_compare(lane, connection, new)     runs the OLD and then the NEW function from the same starting state, each in a sub-transaction that is rolled
+--                                                 back, and returns the differences (empty = identical) and the data_read_at the new run stored
+-- WHAT THIS PROVES, AND UNTIL WHEN: T-332 changes the function on purpose by ONE stored column (fin.normalize_runs.data_read_at); every other table and every
+-- returned count must be identical to the reference. That is a one-time proof for T-332. The next intended change to the function re-bases the reference on the
+-- then-current body (replace the generated part below with the new "old" text) or removes the comparison; the harness mechanism and its mutation test stay.
+-- The three helper wrappers (fin.qbo_account_refs, fin.qbo_entity_refs, fin.qbo_is_employee) are not compared any more: T-332 does not touch fin.qbo_scan, and the
+-- reference calls the same ones.
+-- The generated part (the reference body) is the git text of 20261211110000; do not edit it: the point is that it does not change.
 create or replace function pg_temp.old_qbo_normalize(p_lane text, p_connection_id uuid)
 returns jsonb
 language plpgsql
@@ -72,6 +46,7 @@ declare
   v_dead_unseen integer;
   v_dead_payroll integer;
   v_dead_entity integer;
+  v_dead_employee integer;
   v_dead_linked integer;
   v_dead_inv_sensitive integer;
   v_refused_voided integer;
@@ -179,19 +154,23 @@ begin
   create temp table pg_temp.q_eff on commit drop as
   select r.id as raw_id, r.object_type, r.external_id, r.payload, r.source_updated_at,
          case
-           when r.deleted then 'deleted'
+           when r.deleted then case when r.payload ->> 'Excluded' in ('payroll', 'employee', 'entity') then r.payload ->> 'Excluded' else 'deleted' end
            when v_cutoff is not null and r.synced_at < v_cutoff then 'unseen'
            when r.object_type = 'Account' and r.external_id in (select id from pg_temp.q_payroll) then 'payroll'
            when r.object_type in ('Customer', 'Vendor') and r.external_id = any (v_excl) then 'entity'
            when r.object_type <> all (array['Account', 'Customer', 'Vendor'])
-                and pg_temp.o_account_refs(r.payload) && (select coalesce(array_agg(id), '{}') from pg_temp.q_payroll) then 'payroll'
-           when r.object_type <> all (array['Account', 'Customer', 'Vendor']) and pg_temp.o_is_employee(r.payload) then 'employee'
+                and s.account_refs && (select coalesce(array_agg(id), '{}') from pg_temp.q_payroll) then 'payroll'
+           when r.object_type <> all (array['Account', 'Customer', 'Vendor']) and s.is_employee then 'employee'
            when r.object_type <> all (array['Account', 'Customer', 'Vendor'])
-                and pg_temp.o_entity_refs(r.payload) && v_excl then 'entity'
+                and s.entity_refs && v_excl then 'entity'
          end as why
   from raw.source_records r
+  -- One walk of the payload, and only for a record that can still reach the reference rules (live, seen, not an account, customer or vendor).
+  left join lateral fin.qbo_scan(case when not r.deleted and not (v_cutoff is not null and r.synced_at < v_cutoff)
+                                      and r.object_type <> all (array['Account', 'Customer', 'Vendor']) then r.payload end) s on true
   where r.connection_id = p_connection_id and r.lane_id = p_lane and r.provider = 'quickbooks' and r.object_type = any (v_entity_types);
   create unique index on pg_temp.q_eff (object_type, external_id);
+  analyze pg_temp.q_eff (object_type, external_id, why);
 
   -- T-051 re-review M2: a payment of a dead (deleted, unseen or excluded) invoice or bill gets no ledger rows.
   update pg_temp.q_eff p set why = 'linked'
@@ -202,13 +181,14 @@ begin
       cross join lateral jsonb_array_elements(case when jsonb_typeof(l -> 'LinkedTxn') = 'array' then l -> 'LinkedTxn' else '[]'::jsonb end) lt
       join pg_temp.q_eff t on t.object_type = lt ->> 'TxnType' and t.external_id = lt ->> 'TxnId'
       where (lt ->> 'TxnType') in ('Invoice', 'Bill') and t.why is not null);
+  analyze pg_temp.q_eff (object_type, external_id, why);
 
   select count(*) filter (where why = 'deleted'), count(*) filter (where why = 'unseen'), count(*) filter (where why = 'payroll'),
-         count(*) filter (where why = 'entity'), count(*) filter (where why = 'linked')
-    into v_dead_deleted, v_dead_unseen, v_dead_payroll, v_dead_entity, v_dead_linked
+         count(*) filter (where why = 'entity'), count(*) filter (where why = 'linked'), count(*) filter (where why = 'employee')
+    into v_dead_deleted, v_dead_unseen, v_dead_payroll, v_dead_entity, v_dead_linked, v_dead_employee
   from pg_temp.q_eff;
   v_counts := v_counts || jsonb_build_object('dead_deleted', v_dead_deleted, 'dead_unseen', v_dead_unseen, 'dead_payroll', v_dead_payroll,
-                                            'dead_entity', v_dead_entity, 'dead_linked', v_dead_linked);
+                                            'dead_entity', v_dead_entity, 'dead_linked', v_dead_linked, 'dead_employee', v_dead_employee);
   -- T-300: Invoice records dropped for a payroll, employee or excluded-entity reason are absent from fin.invoices but inside QuickBooks' own
   -- AgedReceivables total. core.finance_receivables shows that total only when the latest run of every current connection has this key at 0.
   select count(*) filter (where object_type = 'Invoice' and why in ('payroll', 'employee', 'entity')) into v_dead_inv_sensitive from pg_temp.q_eff;
@@ -221,6 +201,12 @@ begin
   create temp table pg_temp.q_vend on commit drop as
   select e.external_id as id, left(fin.mask_digit_runs(e.payload ->> 'DisplayName'), 200) as name
   from pg_temp.q_eff e where e.object_type = 'Vendor' and e.why is null and nullif(e.payload ->> 'DisplayName', '') is not null;
+  -- Index: the invoice, bill and payment inserts look a customer or vendor name up by id once per row.
+  create index on pg_temp.q_cust (id);
+  create index on pg_temp.q_vend (id);
+  -- Statistics on the key only: the name column is content and must not land in the shared statistics catalog.
+  analyze pg_temp.q_cust (id);
+  analyze pg_temp.q_vend (id);
 
   v_step := 'accounts';
   -- ============================================================ accounts
@@ -360,6 +346,9 @@ begin
   from pg_temp.q_eff e where e.object_type = 'Payment' and e.why is null;
   select count(*) into v_invalid from pg_temp.q_pay where txn_date is null or total is null or currency !~ '^[A-Z]{3}$' or not fin.qbo_ids_ok(array[coalesce(cust, 'x')]);
   delete from pg_temp.q_pay where txn_date is null or total is null or currency !~ '^[A-Z]{3}$' or not fin.qbo_ids_ok(array[coalesce(cust, 'x')]);
+  -- Index: q_alloc, q_prow and the transaction upsert join payments by id. Statistics on the key only (the payload is content).
+  create index on pg_temp.q_pay (id);
+  analyze pg_temp.q_pay (id);
 
   -- One row per allocation to an invoice, in line order. invoice_id: null when the invoice is not in fin (not in raw yet, or
   -- skipped as invalid: unapplied, linked later in place) or is voided (link refused). A dead invoice never gets here: the payment is dead ('linked').
@@ -379,6 +368,9 @@ begin
   left join pg_temp.q_eff ie on ie.object_type = 'Invoice' and ie.external_id = l.inv_src
   left join fin.invoices fi on fi.connection_id = p_connection_id and fi.source_id = l.inv_src
   where l.inv_src is not null and l.amount is not null;
+  -- Index: the payment entity update and q_prow ask for the allocations of one payment (they scanned the table once per payment).
+  create index on pg_temp.q_alloc (pay_id);
+  analyze pg_temp.q_alloc (pay_id);
 
   update pg_temp.q_pay p set ent = coalesce(
     (select case when count(distinct a.inv_entity) = 1 then min(a.inv_entity) end from pg_temp.q_alloc a
@@ -399,6 +391,9 @@ begin
   from pg_temp.q_pay p
   cross join lateral (select count(*)::integer as c from pg_temp.q_alloc a where a.pay_id = p.id) n
   where n.c = 0 or coalesce(p.unapplied, 0) > 0;
+  -- Index: the stale-allocation update and the reallocation log match payment rows by (payment, allocation).
+  create index on pg_temp.q_prow (pay_id, alloc_no);
+  analyze pg_temp.q_prow (pay_id, alloc_no);
 
   -- T-242: one row per (payment, allocation) is what the upsert needs (by construction it is; a duplicate would be a bug). Checked
   -- with a hash aggregate (cheap) and refused with 21000 under its own step, never silently dropped (rule 7: no lost money rows).
@@ -505,6 +500,9 @@ begin
   where x.sign is not null;
   select count(*) into v_invalid from pg_temp.q_txn where txn_date is null or amount is null or currency !~ '^[A-Z]{3}$' or not fin.qbo_ids_ok(array[coalesce(class_id, 'x'), coalesce(cust, 'x')]);
   delete from pg_temp.q_txn where txn_date is null or amount is null or currency !~ '^[A-Z]{3}$' or not fin.qbo_ids_ok(array[coalesce(class_id, 'x'), coalesce(cust, 'x')]);
+  -- Index: the stale-lines update asks whether a stored ledger line is still in the built set (it scanned the set once per ledger row: 38 of 50 seconds).
+  create index on pg_temp.q_txn (txn_type, source_id, line_no);
+  analyze pg_temp.q_txn (txn_type, source_id, line_no);
   -- T-242: one row per (txn_type, source_id, line_no), as the upsert needs (by construction; checked, refused under its own step).
   v_step := 'transaction_keys';
   if exists (select 1 from pg_temp.q_txn group by txn_type, source_id, line_no having count(*) > 1) then
@@ -521,6 +519,9 @@ begin
           join fin.bills b on b.connection_id = p_connection_id and b.source_id = lt ->> 'TxnId' and not b.deleted and not b.voided
           where lt ->> 'TxnType' = 'Bill') as ent
   from pg_temp.q_eff e where e.object_type = 'BillPayment' and e.why is null;
+  -- Index: the transaction upsert joins bill-payment entities by id.
+  create index on pg_temp.q_bpent (id);
+  analyze pg_temp.q_bpent (id);
 
   with w as (
     insert into fin.transactions as t (lane_id, connection_id, source_id, raw_record_id, source_updated_at, txn_type, line_no, txn_date,
@@ -615,7 +616,7 @@ language sql as $$
                    ((to_jsonb(t) - 'id' - 'created_at' - 'updated_at' - 'account_id') || jsonb_build_object('account_src', (select a.source_id from fin.accounts a where a.id = t.account_id)))::text,
                    '|' order by t.txn_type, t.source_id, t.line_no), '')))
                  from fin.transactions t where t.connection_id = p_conn),
-    'run', (select (to_jsonb(r) - 'id' - 'created_at' - 'started_at' - 'finished_at' - 'counts' - 'reallocations')
+    'run', (select (to_jsonb(r) - 'id' - 'created_at' - 'started_at' - 'finished_at' - 'data_read_at' - 'counts' - 'reallocations')
                    || jsonb_build_object('reallocations', (select coalesce(jsonb_agg(jsonb_build_object(
                         'payment', (select f.source_id || '/' || f.alloc_no from fin.payments f where f.id = (x ->> 'payment_row')::uuid),
                         'from', (select i.source_id from fin.invoices i where i.id = (x ->> 'from_invoice')::uuid),
@@ -626,28 +627,19 @@ language sql as $$
 $$;
 
 -- ---------------------------------------------------------------- the comparison
--- Returns an object {same: boolean, differences: [...], old_counts, new_counts}. The returned counts are compared key by key; the keys the
--- T-336 (a) change moves on purpose (dead_deleted, dead_payroll, dead_entity, dead_employee, dead_invoices_sensitive) are compared against
--- the marked tombstones of the connection (a third argument names the function to compare against the old one, default the real one; the mutation test passes a changed copy): with none, the old keys are equal and only dead_employee is new; with some, the old key plus
--- the marked ones of that reason equals the new key (dead_deleted: minus), and the four reasons together keep their total.
+-- Returns an object {same: boolean, differences: [...], old_counts, new_counts, new_data_read_at}. Every returned count key is compared, key by key, with NO
+-- exception (T-332 removed the special handling of the five dead_* keys that T-336 (a) moved on purpose: the reference already counts marked tombstones like the
+-- new body). The third argument names the function to compare against the reference (default the real one; the mutation test passes a changed copy).
+-- new_data_read_at is the read time the NEW run stored (read before its sub-transaction is rolled back); the digest leaves it out, so a test asserts it against values written in the test.
 create function pg_temp.nz_compare(p_lane text, p_conn uuid, p_new text default 'core.fin_qbo_normalize') returns jsonb
 language plpgsql as $$
 declare
   v_old jsonb; v_new jsonb; v_old_d jsonb; v_new_d jsonb;
   v_diff jsonb := '[]'::jsonb;
-  v_m_payroll integer; v_m_employee integer; v_m_entity integer; v_m_inv integer; v_m integer;
   v_k text;
   v_stored jsonb;
-  v_moved text[] := array['dead_deleted', 'dead_payroll', 'dead_entity', 'dead_employee', 'dead_invoices_sensitive'];
+  v_read timestamptz;
 begin
-  select count(*) filter (where r.payload ->> 'Excluded' = 'payroll'), count(*) filter (where r.payload ->> 'Excluded' = 'employee'),
-         count(*) filter (where r.payload ->> 'Excluded' = 'entity'),
-         count(*) filter (where r.object_type = 'Invoice' and r.payload ->> 'Excluded' in ('payroll', 'employee', 'entity')),
-         count(*) filter (where r.payload ->> 'Excluded' in ('payroll', 'employee', 'entity'))
-    into v_m_payroll, v_m_employee, v_m_entity, v_m_inv, v_m
-  from raw.source_records r
-  where r.connection_id = p_conn and r.deleted and r.provider = 'quickbooks'
-    and r.object_type = any (array['Account', 'Customer', 'Vendor', 'Invoice', 'Bill', 'Payment', 'BillPayment', 'Purchase', 'Deposit', 'JournalEntry']);
   begin
     v_old := pg_temp.old_qbo_normalize(p_lane, p_conn);
     v_old_d := pg_temp.nz_digest(p_conn);
@@ -657,7 +649,7 @@ begin
   begin
     execute format('select %s($1, $2)', p_new) into v_new using p_lane, p_conn;
     v_new_d := pg_temp.nz_digest(p_conn);
-    select r.counts into v_stored from fin.normalize_runs r where r.connection_id = p_conn order by r.finished_at desc, r.created_at desc limit 1;
+    select r.counts, r.data_read_at into v_stored, v_read from fin.normalize_runs r where r.connection_id = p_conn order by r.finished_at desc, r.created_at desc limit 1;
     if v_stored is distinct from (v_new - 'class_tracking' - 'class_fallback') then v_diff := v_diff || to_jsonb('stored counts differ from the returned counts'::text); end if;
     raise exception 'rollback new' using errcode = 'P0099';
   exception when sqlstate 'P0099' then null;
@@ -667,26 +659,13 @@ begin
       if v_old_d -> v_k is distinct from v_new_d -> v_k then v_diff := v_diff || to_jsonb('table ' || v_k); end if;
     end loop;
   end if;
-  for v_k in select k from jsonb_object_keys(v_old) k where k <> all (v_moved) loop
+  -- the two class flags are the only keys the real function adds to its return value; both bodies add them
+  for v_k in select k from jsonb_object_keys(v_old) k loop
     if v_old -> v_k is distinct from v_new -> v_k then v_diff := v_diff || to_jsonb('count ' || v_k); end if;
   end loop;
-  for v_k in select k from jsonb_object_keys(v_new) k where k <> all (v_moved) and not (v_old ? k) loop
+  for v_k in select k from jsonb_object_keys(v_new) k where not (v_old ? k) loop
     v_diff := v_diff || to_jsonb('new count key ' || v_k);
   end loop;
-  if (v_old ->> 'dead_deleted')::int - v_m is distinct from (v_new ->> 'dead_deleted')::int then v_diff := v_diff || to_jsonb('dead_deleted'::text); end if;
-  if (v_old ->> 'dead_payroll')::int + v_m_payroll is distinct from (v_new ->> 'dead_payroll')::int then v_diff := v_diff || to_jsonb('dead_payroll'::text); end if;
-  if (v_old ->> 'dead_entity')::int + v_m_entity is distinct from (v_new ->> 'dead_entity')::int then v_diff := v_diff || to_jsonb('dead_entity'::text); end if;
-  if (v_old ->> 'dead_invoices_sensitive')::int + v_m_inv is distinct from (v_new ->> 'dead_invoices_sensitive')::int then v_diff := v_diff || to_jsonb('dead_invoices_sensitive'::text); end if;
-  if (v_new ->> 'dead_employee')::int < v_m_employee then v_diff := v_diff || to_jsonb('dead_employee'::text); end if;
-  -- The identity of the dropped-record counts (checked for every compared state). Literal form "old deleted + payroll + entity = new deleted + payroll + entity +
-  -- employee" is false whenever a LIVE record names an employee (the old function counted none of those under any key), so the identity is: the new four-key total
-  -- equals the old three-key total plus the live employee records (new dead_employee minus the marked employee tombstones); and that number is never negative.
-  if ((v_new ->> 'dead_deleted')::int + (v_new ->> 'dead_payroll')::int + (v_new ->> 'dead_entity')::int + (v_new ->> 'dead_employee')::int)
-     is distinct from ((v_old ->> 'dead_deleted')::int + (v_old ->> 'dead_payroll')::int + (v_old ->> 'dead_entity')::int + (v_new ->> 'dead_employee')::int - v_m_employee)
-     or (v_new ->> 'dead_employee')::int - v_m_employee < 0 then
-    v_diff := v_diff || to_jsonb('dead_* total identity'::text);
-  end if;
-  -- the stored run counts must be the returned counts (minus the two class flags the function adds to its return value)
-  return jsonb_build_object('same', jsonb_array_length(v_diff) = 0, 'differences', v_diff, 'old_digest', v_old_d, 'new_digest', v_new_d, 'old_counts', v_old, 'new_counts', v_new);
+  return jsonb_build_object('same', jsonb_array_length(v_diff) = 0, 'differences', v_diff, 'old_digest', v_old_d, 'new_digest', v_new_d, 'old_counts', v_old, 'new_counts', v_new, 'new_data_read_at', v_read);
 end;
 $$;

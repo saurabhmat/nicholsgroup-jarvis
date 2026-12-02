@@ -34,6 +34,15 @@ $cfg$::jsonb);
 -- One succeeded full run long ago: no 'unseen' records until a test moves the cutoff.
 insert into core.sync_runs (lane_id, connection_id, kind, trigger, status, started_at, finished_at)
 values ('BNCH', '00000000-0000-4000-8000-0000000b0001', 'full', 'schedule', 'succeeded', '2026-01-01T00:00:00Z', '2026-01-01T00:10:00Z');
+-- T-332: rows the read-time lookup of core.fin_qbo_normalize must skip (all later than the run above, so a wrong filter would change the stored time):
+-- a failed sync, a webhook sync, a reports row and a normalize row (job reports / normalize have kind snapshot).
+insert into core.sync_runs (lane_id, connection_id, kind, trigger, status, started_at, finished_at, error)
+values ('BNCH', '00000000-0000-4000-8000-0000000b0001', 'incremental', 'schedule', 'failed', '2026-01-02T00:00:00Z', '2026-01-02T00:01:00Z', '{"kind": "transient", "disposition": "retry", "message": "synthetic failure", "http_status": null, "provider_error_code": null, "provider_tid": null, "retry_after_seconds": null, "endpoint": null}');
+insert into core.sync_runs (lane_id, connection_id, kind, trigger, status, started_at, finished_at)
+values ('BNCH', '00000000-0000-4000-8000-0000000b0001', 'incremental', 'webhook', 'succeeded', '2026-01-03T00:00:00Z', '2026-01-03T00:01:00Z');
+insert into core.sync_runs (lane_id, connection_id, job, kind, trigger, status, started_at, finished_at)
+values ('BNCH', '00000000-0000-4000-8000-0000000b0001', 'reports', 'snapshot', 'schedule', 'succeeded', '2026-01-04T00:00:00Z', '2026-01-04T00:01:00Z'),
+       ('BNCH', '00000000-0000-4000-8000-0000000b0001', 'normalize', 'snapshot', 'schedule', 'succeeded', '2026-01-05T00:00:00Z', '2026-01-05T00:01:00Z');
 
 create function pg_temp.r(p_type text, p_id text, p_payload jsonb, p_deleted boolean default false) returns void language sql as $$
   insert into raw.source_records (lane_id, connection_id, provider, object_type, external_id, payload, payload_hash, source_updated_at, deleted, synced_at)

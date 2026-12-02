@@ -8,7 +8,7 @@ import { PageSection } from "@nichols/ui";
 import { guards } from "@/lib/guards";
 import { loadLane } from "@/lib/lane-page";
 import { timed } from "@/lib/timed";
-import { BANK_FEED_DIFFERS, formatAsOf, formatMoney, hasFinanceView } from "@/lib/home-finance";
+import { BANK_FEED_DIFFERS, formatAsOf, formatMoney, hasFinanceView, readAsOfLine } from "@/lib/home-finance";
 import { formatDay } from "@/lib/finance-page";
 import { CASH_MISSING_NOTE, CASH_NOTE, CASH_REASON_TEXT, HISTORY_OFF_TEXT, financeCashFor, type CashCell, type CashColumn, type FinanceCash, type FinanceCashData } from "@/lib/finance-reports";
 import { CardBoundary } from "./card-boundary";
@@ -23,8 +23,9 @@ const LABEL = "text-small text-muted-foreground md:hidden";
 export const formatChange = (n: number): string => (n === 0 ? "No change" : n > 0 ? `+${formatMoney(n)}` : formatMoney(n));
 
 const columnLabel = (c: CashColumn): string => (c.kind === "today" ? "Today" : `Fri ${formatDay(c.date)}`);
-const columnSub = (c: CashColumn): string => {
-  if (c.kind === "today") return c.asOf ? `Books synced ${formatAsOf(c.asOf)}` : "Not synced yet";
+/** Today: the SQL read time of the figures (T-332), never the column's old `asOf`; a Friday column: its own stored report time, unchanged. */
+const columnSub = (c: CashColumn, dataReadAt: string | null): string => {
+  if (c.kind === "today") return readAsOfLine(dataReadAt);
   return c.read === 0 || c.asOf === null ? "Not read yet" : `Read ${formatAsOf(c.asOf)}`;
 };
 
@@ -71,7 +72,7 @@ function CashBody({ cash }: { cash: FinanceCashData }) {
             {cash.columns.map((c) => (
               <span key={c.date + c.kind} role="columnheader" data-column={c.date} className="flex flex-col text-right">
                 <span>{columnLabel(c)}</span>
-                <span className="text-small font-normal">{columnSub(c)}</span>
+                <span className="text-small font-normal">{columnSub(c, cash.dataReadAt)}</span>
               </span>
             ))}
           </div>
@@ -105,7 +106,7 @@ function CashBody({ cash }: { cash: FinanceCashData }) {
 }
 
 export function CashView({ laneId, laneName, data, now }: { laneId: string; laneName: string; now: Date; data: FinanceCash }) {
-  const status = data.state === "unavailable" || data.state === "no_access" ? { state: data.state } : { state: data.state, lastSyncAt: data.lastSyncAt, asOf: data.asOf, connectionStatus: data.connectionStatus };
+  const status = data.state === "unavailable" || data.state === "no_access" ? { state: data.state } : { state: data.state, lastSyncAt: data.lastSyncAt, lastReadAt: data.lastReadAt, dataReadAt: data.dataReadAt, asOf: data.asOf, connectionStatus: data.connectionStatus };
   return (
     <ReportFrame laneId={laneId} laneName={laneName} accent="cash" active="cash" title="Cash: book balance by account" status={status} now={now}>
       {data.state === "ok" ? (
