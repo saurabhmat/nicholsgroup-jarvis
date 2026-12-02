@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { FINANCE_CAPTION, GroupFinanceBody } from "./group-finance-page";
 import { MONEY_CAPTION } from "./group-home-money";
-import { data } from "./finance-page.fixtures";
+import { NOW, data } from "./finance-page.fixtures";
 import type { FinanceOverviewRead, FinancePageRead, LaneResult } from "@/lib/group-home";
 import type { FinancePeriod } from "@/lib/finance-page";
 
@@ -18,7 +18,7 @@ const ok = (laneId: string, laneName: string, v: FinanceOverviewRead = data() as
 const st = (laneId: string, laneName: string, s: "unavailable" | "hidden" | "no_access"): Promise<LaneResult<FinanceOverviewRead>> => Promise.resolve({ laneId, laneName, state: s });
 async function draw(results: Promise<LaneResult<FinanceOverviewRead>>[], period: FinancePeriod = "mtd") {
   const read: FinancePageRead = { period, results };
-  return render(await GroupFinanceBody({ read }));
+  return render(await GroupFinanceBody({ read, now: NOW }));
 }
 const columns = () => screen.queryAllByTestId("group-finance-company");
 
@@ -36,6 +36,20 @@ describe("group Finance (test 25)", () => {
     expect(screen.getByTestId("money-caption").textContent).toBe("By company. Not a group total. Only companies whose finance you can see are listed.");
     expect(container.textContent).not.toMatch(/Alpha Co|sum of|total of the companies|group total.*\$/i);
     expect(container.textContent).not.toMatch(/Sum of the companies/i);
+  });
+
+  it("T-330: a company that is behind QuickBooks carries the short flag on its Cash, Accounts receivable and Bills cards; no full sentence anywhere; the other company is untouched", async () => {
+    const behind = data({
+      finance: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", cash_as_of: "2026-11-13T11:00:00Z" },
+      detail: { as_of: "2026-11-13T11:00:00Z" },
+      overview: { as_of: "2026-11-13T11:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", last_normalized_at: "2026-11-13T11:00:00Z" },
+    }) as FinanceOverviewRead;
+    await draw([ok("AA", "Alpha Co", behind), ok("BB", "Beta Co")]);
+    const [a, b] = columns() as [HTMLElement, HTMLElement];
+    expect((a.textContent?.match(/Not updated since Nov 13, 6:00 AM ET/g) ?? []).length).toBe(3);
+    expect(b.textContent).not.toContain("Not updated since");
+    expect(document.body.textContent).not.toContain("QuickBooks was last read");
+    expect(document.body.textContent).not.toContain("Newer changes are not shown yet");
   });
 
   it("the caption is the Home table's, word for word", () => {

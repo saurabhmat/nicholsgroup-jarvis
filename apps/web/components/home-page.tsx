@@ -211,7 +211,7 @@ async function HomeSections({ laneId, now }: { laneId: string; now: Date }) {
       <div data-testid="home-kpi-slot" className={`${GRID_FULL} order-3 min-w-0 empty:hidden md:order-none md:row-start-2 md:mb-5`}>
         {gate.visible("finance") ? (
           <Suspense fallback={<KpiStripSkeleton />}>
-            <KpiSection laneId={laneId} feeds={view.feeds} canConnect={isAdmin} />
+            <KpiSection laneId={laneId} feeds={view.feeds} canConnect={isAdmin} now={now} />
           </Suspense>
         ) : null}
       </div>
@@ -246,7 +246,7 @@ async function HomeSections({ laneId, now }: { laneId: string; now: Date }) {
       <div data-testid="home-finance-slot" className={`${GRID_FULL} hidden min-w-0 empty:hidden md:row-start-6 md:mb-5 md:block`}>
         {gate.visible("finance") ? (
           <Suspense fallback={null}>
-            <FinanceSlot laneId={laneId} />
+            <FinanceSlot laneId={laneId} now={now} />
           </Suspense>
         ) : null}
       </div>
@@ -285,12 +285,12 @@ function startFinance(laneId: string): void {
     .catch(() => undefined);
 }
 
-async function KpiSection({ laneId, feeds, canConnect }: { laneId: string; feeds: HomeView["feeds"]; canConnect: boolean }) {
+async function KpiSection({ laneId, feeds, canConnect, now }: { laneId: string; feeds: HomeView["feeds"]; canConnect: boolean; now: Date }) {
   const [finance, detail] = await loadFinance(laneId);
-  return <KpiStrip laneId={laneId} tiles={kpiTiles(finance, detail, feeds)} strip={quickbooksStrip(finance, canConnect)} />;
+  return <KpiStrip laneId={laneId} tiles={kpiTiles(finance, detail, feeds, now)} strip={quickbooksStrip(finance, canConnect)} />;
 }
 
-async function FinanceSlot({ laneId }: { laneId: string }) {
+async function FinanceSlot({ laneId, now }: { laneId: string; now: Date }) {
   const [finance, detail] = await loadFinance(laneId);
-  return <HomeFinanceSection laneId={laneId} finance={finance} detail={detail} />;
+  return <HomeFinanceSection laneId={laneId} finance={finance} detail={detail} now={now} />;
 }

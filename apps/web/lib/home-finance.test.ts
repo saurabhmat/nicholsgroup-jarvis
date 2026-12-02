@@ -1,7 +1,10 @@
 // T-233: mapping, formatting and empty states of the Home finance cards. Figures are only formatted here (rule 7); the
 // numbers below are synthetic (rule 10). Never a sample number for an empty state.
 import { describe, expect, it, vi } from "vitest";
-import { connectionNote, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, hasFinanceView, homeFinanceFor, loadHomeFinance, toHomeFinance, type HomeFinanceView } from "./home-finance";
+import { BANK_FEED_DIFFERS, BANK_FEED_NOTE, BEHIND_AFTER_MS, NOT_READ_AFTER_MS, behindLine, connectionNote, isBehind, isNotReadLately, pageNotices, staleness, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, hasFinanceView, homeFinanceFor, loadHomeFinance, toHomeFinance, type HomeFinanceView } from "./home-finance";
+
+// The request time of these tests: shortly after the sync time of the fixture row.
+const NOW = new Date("2026-11-11T20:30:00Z");
 
 const okRow = {
   state: "ok",
@@ -80,7 +83,7 @@ describe("toHomeFinance", () => {
 
 describe("empty states", () => {
   it("not connected: Connect QuickBooks in Settings, on all three cards, with the link", () => {
-    const cards = financeCards(empty("not_connected"));
+    const cards = financeCards(empty("not_connected"), NOW);
     expect(cards.map((c) => c.label)).toEqual(["Cash", "AR > 30 days", "P&L month to date"]);
     expect(cards.every((c) => c.statusText === "Connect QuickBooks in Settings" && c.connectLink && c.value === undefined)).toBe(true);
     expect(cards[0]?.bookBalance).toBe(true);
@@ -88,26 +91,26 @@ describe("empty states", () => {
   it("connected but no data: says so with the last sync time, or 'not synced yet'", () => {
     expect(emptyStateText(empty("no_data", { last_sync_at: "2026-11-11T20:00:00Z" }) as Shown)).toBe("No QuickBooks data yet (last sync Nov 11, 3:00 PM ET)");
     expect(emptyStateText(empty("no_data") as Shown)).toBe("No QuickBooks data yet (not synced yet)");
-    expect(financeCards(empty("no_data")).every((c) => c.value === undefined && !c.connectLink)).toBe(true);
+    expect(financeCards(empty("no_data"), NOW).every((c) => c.value === undefined && !c.connectLink)).toBe(true);
   });
   it("mapping missing says so", () => {
-    expect(financeCards(empty("mapping_missing"))[0]?.statusText).toMatch(/entity mapping is missing/);
+    expect(financeCards(empty("mapping_missing"), NOW)[0]?.statusText).toMatch(/entity mapping is missing/);
   });
   it("no access: no cards at all", () => {
-    expect(financeCards({ state: "no_access" })).toEqual([]);
+    expect(financeCards({ state: "no_access" }, NOW)).toEqual([]);
   });
   it("unavailable: its own text, and no figures", () => {
     expect(emptyStateText({ state: "unavailable" })).toMatch(/Could not load QuickBooks figures/);
   });
   it("an empty state never carries a number", () => {
     for (const s of ["not_connected", "no_data", "mapping_missing"]) {
-      for (const c of financeCards(empty(s))) expect(c.value).toBeUndefined();
+      for (const c of financeCards(empty(s), NOW)) expect(c.value).toBeUndefined();
     }
   });
 });
 
 describe("cards with figures", () => {
-  const cards = financeCards(ok());
+  const cards = financeCards(ok(), NOW);
   const [cash, ar, pnl] = cards;
 
   it("Cash: Book balance label, total, unmapped caveat, its own as-of", () => {
@@ -119,21 +122,26 @@ describe("cards with figures", () => {
   it("AR > 30: figure, no caveat when all invoices have a company, as-of is the sync's", () => {
     expect(ar?.value).toBe("$160.25");
     expect(ar?.flags).toEqual([]);
-    expect(financeCards(ok({ ar_unmapped: 2 }))[1]?.flags).toEqual(["Excludes 2 invoices with no company"]);
+    expect(financeCards(ok({ ar_unmapped: 2 }), NOW)[1]?.flags).toEqual(["Excludes 2 invoices with no company"]);
     expect(ar?.asOf).toBe("As of Nov 11, 3:00 PM ET");
   });
   it("P&L: net with the month and the payroll caveat", () => {
     expect(pnl?.value).toBe("$755.25");
-    expect(pnl?.qualifier).toBe("Net, November 2026");
-    expect(pnl?.flags).toEqual(["Excludes payroll accounts"]);
+    expect(pnl?.qualifier).toBe("Before payroll, November 2026");
+    expect(pnl?.flags).toEqual(["Payroll accounts are not included."]);
+  });
+  it("T-335: no payroll row removed: 'Net', no line", () => {
+    const p = financeCards(ok({ pnl_partial: false }), NOW)[2];
+    expect(p?.qualifier).toBe("Net, November 2026");
+    expect(p?.flags).toEqual([]);
   });
   it("a zero AR is a real figure, not an empty state", () => {
     const v = ok({ ar_over_30: 0, ar_invoices: 0 });
-    expect(financeCards(v)[1]?.value).toBe("$0.00");
+    expect(financeCards(v, NOW)[1]?.value).toBe("$0.00");
   });
   it("a figure with a reason shows the reason, not the number (other cards unaffected)", () => {
     const v = ok({ cash_reason: "balance_unreadable", cash_total: null, pnl_reason: "month_report_not_cached", pnl_net: null, pnl_income: null, pnl_expenses: null });
-    const [c, a, p] = financeCards(v);
+    const [c, a, p] = financeCards(v, NOW);
     expect(c?.value).toBeUndefined();
     expect(c?.statusText).toBe("A bank account has no balance yet. It fills in the next time QuickBooks data is re-processed");
     expect(c?.bookBalance).toBe(true);
@@ -141,7 +149,7 @@ describe("cards with figures", () => {
     expect(p?.statusText).toBe("The month-to-date report is not synced yet");
   });
   it("T-243: every cash reason has its own text, none mentions the balance sheet, a re-normalize is named for an unreadable balance", () => {
-    const texts = ["balance_unreadable", "bank_mapping_missing", "no_own_bank_accounts"].map((r) => financeCards(ok({ cash_reason: r, cash_total: null }))[0]?.statusText ?? "");
+    const texts = ["balance_unreadable", "bank_mapping_missing", "no_own_bank_accounts"].map((r) => financeCards(ok({ cash_reason: r, cash_total: null }), NOW)[0]?.statusText ?? "");
     expect(new Set(texts).size).toBe(3);
     for (const t of texts) {
       expect(t.toLowerCase()).not.toContain("balance sheet");
@@ -149,13 +157,13 @@ describe("cards with figures", () => {
     }
     expect(texts[0]).toContain("re-processed");
     // The retired balance-sheet reasons fall back to the generic text and never show a figure.
-    const old = financeCards(ok({ cash_reason: "balance_sheet_not_cached", cash_total: 5 }))[0];
+    const old = financeCards(ok({ cash_reason: "balance_sheet_not_cached", cash_total: 5 }), NOW)[0];
     expect(old?.statusText).toBe("Not available yet");
     expect(old?.value).toBeUndefined();
   });
   it("an unknown reason still shows a text and never a figure", () => {
     const v = ok({ ar_reason: "something_new", ar_over_30: 5 });
-    const ar = financeCards(v)[1];
+    const ar = financeCards(v, NOW)[1];
     expect(ar?.statusText).toBe("Not available yet");
     expect(ar?.value).toBeUndefined();
   });
@@ -210,5 +218,68 @@ describe("hasFinanceView (T-237 review: outage shown only to the finance view)",
   it("fails closed on an error or a throw", async () => {
     expect(await hasFinanceView(g(["PKG"], { message: "x" }), "PKG")).toBe(false);
     expect(await hasFinanceView({ requireLane: async () => { throw new Error("x"); } } as never, "PKG")).toBe(false);
+  });
+});
+
+describe("T-330: figures behind the QuickBooks read", () => {
+  const SYNC = "2026-11-14T11:55:00Z";
+  it("says when the read is newer than the processing by more than 6 hours, in New York time", () => {
+    expect(BEHIND_AFTER_MS).toBe(6 * 3600 * 1000);
+    expect(behindLine(SYNC, "2026-11-13T11:00:00Z")).toBe("QuickBooks was last read Nov 14, 6:55 AM ET. These figures were last updated Nov 13, 6:00 AM ET. Newer changes are not shown yet.");
+  });
+  it("is silent at exactly 6 hours, when processing is newer, and when a time is missing or not a time", () => {
+    expect(behindLine("2026-11-14T12:00:00Z", "2026-11-14T06:00:00Z")).toBeNull();
+    expect(behindLine("2026-11-14T12:00:01Z", "2026-11-14T06:00:00Z")).not.toBeNull();
+    expect(behindLine("2026-11-13T00:00:00Z", SYNC)).toBeNull();
+    expect(behindLine(null, SYNC)).toBeNull();
+    expect(behindLine(SYNC, null)).toBeNull();
+    expect(behindLine(SYNC, "not a time")).toBeNull();
+  });
+  it("Cash and AR cards carry only the SHORT flag after their other caveats; the P&L card never does", () => {
+    const [cash, ar, pnl] = financeCards(ok({ as_of: "2026-11-13T11:00:00Z", last_sync_at: SYNC, cash_unmapped: 1 }), new Date("2026-11-14T12:30:00Z"));
+    expect(cash?.flags).toEqual(["Excludes 1 unmapped account", "Not updated since Nov 13, 6:00 AM ET"]);
+    expect(ar?.flags).toEqual(["Not updated since Nov 13, 6:00 AM ET"]);
+    expect(pnl?.flags.join(" ")).not.toContain("Not updated since");
+    expect(JSON.stringify([cash, ar, pnl])).not.toContain("Newer changes are not shown yet");
+  });
+  it("one place decides: isBehind and isNotReadLately, with the 6-hour and 12-hour boundaries", () => {
+    expect(NOT_READ_AFTER_MS).toBe(12 * 3600 * 1000);
+    expect(isBehind("2026-11-14T12:00:00Z", "2026-11-14T06:00:00Z")).toBe(false);
+    expect(isBehind("2026-11-14T12:00:01Z", "2026-11-14T06:00:00Z")).toBe(true);
+    expect(isBehind(null, SYNC)).toBe(false);
+    expect(isNotReadLately(SYNC, new Date("2026-11-14T23:55:00Z"))).toBe(false);
+    expect(isNotReadLately(SYNC, new Date("2026-11-14T23:55:01Z"))).toBe(true);
+    expect(isNotReadLately(null, NOW)).toBe(false);
+    expect(isNotReadLately("not a time", NOW)).toBe(false);
+  });
+  it("T-330 fix 3: not read lately wins over behind, with its own sentence and flag; exactly the same time gives one or the other, never both", () => {
+    const late = new Date("2026-11-15T12:00:00Z"); // 24 h after SYNC
+    const both = staleness(SYNC, "2026-11-13T11:00:00Z", late);
+    expect(both).toEqual({ kind: "not_read", line: "QuickBooks was last read Nov 14, 6:55 AM ET. Figures may be out of date.", flag: "Last read Nov 14, 6:55 AM ET" });
+    expect(staleness(SYNC, "2026-11-13T11:00:00Z", new Date("2026-11-14T12:30:00Z"))).toMatchObject({ kind: "behind", flag: "Not updated since Nov 13, 6:00 AM ET" });
+    expect(staleness(SYNC, SYNC, new Date("2026-11-14T12:30:00Z"))).toBeNull();
+    // Cards: Cash and AR say "Last read", nothing else changes.
+    const [cash, ar, pnl] = financeCards(ok({ as_of: SYNC, last_sync_at: SYNC, cash_unmapped: 0 }), late);
+    expect(cash?.flags).toEqual(["Last read Nov 14, 6:55 AM ET"]);
+    expect(ar?.flags).toEqual(["Last read Nov 14, 6:55 AM ET"]);
+    expect(pnl?.flags).toEqual(["Payroll accounts are not included."]);
+  });
+  it("a missing sync time or processing time: no line, no flag, no crash", () => {
+    expect(staleness(null, "2026-11-13T11:00:00Z", NOW)).toBeNull();
+    expect(staleness(SYNC, null, new Date("2026-11-14T12:30:00Z"))).toBeNull();
+    const [cash, ar] = financeCards(ok({ as_of: null, last_sync_at: null }), NOW);
+    expect(cash?.flags).toEqual(["Excludes 1 unmapped account"]);
+    expect(ar?.flags).toEqual([]);
+  });
+  it("pageNotices: one notice when the connection note already says it, with the read time added; otherwise the connection note and the line", () => {
+    const late = new Date("2026-11-15T12:00:00Z");
+    expect(pageNotices({ connectionStatus: "reconnect_required", lastSyncAt: SYNC, processedAt: SYNC }, late)).toEqual({ connection: "QuickBooks needs reconnecting. These figures may be out of date. QuickBooks was last read Nov 14, 6:55 AM ET.", line: null });
+    expect(pageNotices({ connectionStatus: "active", lastSyncAt: SYNC, processedAt: SYNC }, late)).toEqual({ connection: null, line: "QuickBooks was last read Nov 14, 6:55 AM ET. Figures may be out of date." });
+    expect(pageNotices({ connectionStatus: "degraded", lastSyncAt: SYNC, processedAt: "2026-11-13T11:00:00Z" }, new Date("2026-11-14T12:30:00Z"))).toMatchObject({ connection: "The QuickBooks connection has problems. These figures may be out of date.", line: expect.stringContaining("Newer changes are not shown yet.") });
+    expect(pageNotices({ connectionStatus: null, lastSyncAt: SYNC, processedAt: SYNC }, new Date("2026-11-14T12:30:00Z"))).toEqual({ connection: null, line: null });
+  });
+  it("the bank-feed note is the agreed plain sentence pair", () => {
+    expect(BANK_FEED_DIFFERS).toBe("QuickBooks' own total bank balance counts bank-feed balances and can differ.");
+    expect(BANK_FEED_NOTE).toBe(`QuickBooks book balance. ${BANK_FEED_DIFFERS}`);
   });
 });

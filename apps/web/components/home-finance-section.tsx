@@ -4,7 +4,7 @@
 // not connected or the role has no finance view; an unavailable read is one muted line. Every bar has its figure as text.
 import Link from "next/link";
 import { laneHref } from "@nichols/ui";
-import { connectionNote, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, type HomeFinanceView } from "@/lib/home-finance";
+import { PAYROLL_NOT_INCLUDED, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, pageNotices, pnlLabel, type HomeFinanceView } from "@/lib/home-finance";
 import { AGING_LABEL, barWidths, type HomeFinanceDetail } from "@/lib/home-finance-detail";
 
 const AGING_BAR = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-danger", "bg-chart-4"] as const;
@@ -36,7 +36,7 @@ function Shell({ children, note, laneId }: { children: React.ReactNode; note?: s
   );
 }
 
-export function HomeFinanceSection({ laneId, finance, detail }: { laneId: string; finance: HomeFinanceView; detail: HomeFinanceDetail }) {
+export function HomeFinanceSection({ laneId, finance, detail, now }: { laneId: string; finance: HomeFinanceView; detail: HomeFinanceDetail; now: Date }) {
   if (finance.state === "no_access" || finance.state === "not_connected") return null;
   if (finance.state === "unavailable") {
     return (
@@ -54,8 +54,11 @@ export function HomeFinanceSection({ laneId, finance, detail }: { laneId: string
     );
   }
   const asOf = finance.asOf ?? (detail.state === "ok" ? detail.asOf : null);
-  const stale = connectionNote(finance);
-  const pnlCard = financeCards(finance).find((c) => c.key === "pnl");
+  // One full line at the top of the section (T-330 review fix 1); the tiles above carry the short flag.
+  const notices = pageNotices({ connectionStatus: finance.connectionStatus, lastSyncAt: finance.lastSyncAt, processedAt: finance.asOf }, now);
+  const stale = notices.connection;
+  const behind = notices.line;
+  const pnlCard = financeCards(finance, now).find((c) => c.key === "pnl");
   const p = finance.pnl;
   const pnlOk = p.reason === null && p.income !== null && p.expenses !== null && p.net !== null;
   const widths = pnlOk ? barWidths([p.income as number, p.expenses as number]) : [0, 0];
@@ -66,6 +69,7 @@ export function HomeFinanceSection({ laneId, finance, detail }: { laneId: string
   return (
     <Shell laneId={laneId} {...(asOf ? { note: `QuickBooks, book figures as of ${formatAsOf(asOf)}` } : {})}>
       {stale ? <p className="text-small text-muted-foreground">{stale}</p> : null}
+      {behind ? <p data-testid="finance-behind" role="status" className="text-small text-muted-foreground">{behind}</p> : null}
       <div className="grid gap-6 md:grid-cols-3">
         <div data-testid="finance-mtd" className="flex min-w-0 flex-col gap-3">
           <h3 className={COL_TITLE}>{month ? `${month} to date` : "Month to date"}</h3>
@@ -80,10 +84,10 @@ export function HomeFinanceSection({ laneId, finance, detail }: { laneId: string
                 <Bar pct={widths[1] ?? 0} className="bg-chart-3" />
               </div>
               <div className="flex items-baseline justify-between gap-2 border-t border-border pt-3 text-body">
-                <span className="font-medium">Net income</span>
+                <span className="font-medium">{pnlLabel(p.partial)}</span>
                 <span data-testid="finance-net" className={`font-semibold tabular-nums ${(p.net as number) > 0 ? "text-success" : (p.net as number) < 0 ? "text-danger" : "text-foreground"}`}>{formatMoney(p.net as number)}</span>
               </div>
-              {p.partial ? <p className="text-small text-muted-foreground">Excludes payroll accounts</p> : null}
+              {p.partial ? <p className="text-small text-muted-foreground">{PAYROLL_NOT_INCLUDED}</p> : null}
             </>
           ) : (
             <p className="text-small text-muted-foreground">{pnlCard?.statusText ?? "Not available yet"}</p>

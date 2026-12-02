@@ -197,3 +197,75 @@ describe("conn.sync runs started by the schedule", () => {
     expect([...m.rows.keys()].sort()).toEqual([`APK|conn-sync.mail|00000000-0000-4000-8000-0000000000b2`, `PKG|conn-sync.mail|${CONN}`]);
   });
 });
+
+describe("finance processing runs (fin-qbo-normalize-connection, T-330)", () => {
+  const ev = (over: Record<string, unknown> = {}) => ({ laneId: "PKG", connectionId: CONN, trigger: "sync", ...over });
+  const OTHER = "00000000-0000-4000-8000-0000000000b2";
+  const setup = (lanes?: string[]) => {
+    const { client, registered } = fakeClient();
+    const m = memoryTracker(lanes);
+    const tracked = withFailureTracking(client, m.tracker);
+    tracked.createFunction({ id: "fin-qbo-normalize-connection", triggers: [{ event: "fin/qbo-normalize.requested" }] } as never, (async (ctx: { event: { data: { connectionId: string } } }) => (ctx.event.data.connectionId === OTHER ? { ok: true, skipped: "connection_not_usable" } : { ok: true, skipped: null })) as never);
+    tracked.createFunction({ id: "fin-sync-quickbooks", triggers: [{ cron: "0 * * * *" }] } as never, (async () => ({ ok: true })) as never);
+    const norm = registered[0] as Registered;
+    const tick = registered[1] as Registered;
+    const fail = (orig: unknown, e: unknown = new Error("fin.qbo_normalize failed: transient: Normalizer unavailable: statement timeout")) => (norm.options.onFailure as (c: unknown) => Promise<void>)(failureCtx(orig, e));
+    return { m, norm, tick, fail };
+  };
+
+  it("is tracked: three failed runs reach the banner threshold (alert once), with a short code only", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { m, norm, fail } = setup();
+    expect(typeof norm.options.onFailure).toBe("function");
+    await fail(ev());
+    await fail(ev({ trigger: "schedule" }));
+    expect(err).not.toHaveBeenCalled();
+    await fail(ev());
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(m.rows.get(m.key("PKG", "fin-qbo-normalize-connection", CONN))).toMatchObject({ n: 3, alerted: true, code: "failed" });
+    expect(JSON.stringify(err.mock.calls)).not.toMatch(/statement timeout|Normalizer/);
+    err.mockRestore();
+  });
+
+  it("a run that fails after its retries is ONE failure: only onFailure counts, an attempt that throws does not", async () => {
+    const { client, registered } = fakeClient();
+    const m = memoryTracker();
+    const failures = vi.spyOn(m.tracker, "recordFailure");
+    withFailureTracking(client, m.tracker).createFunction({ id: "fin-qbo-normalize-connection", triggers: [{ event: "x" }], retries: 3 } as never, (async () => { throw new Error("attempt failed"); }) as never);
+    const { handler } = registered[0] as Registered;
+    for (let attempt = 0; attempt < 4; attempt += 1) await expect(handler({ event: { data: ev() } })).rejects.toThrow("attempt failed");
+    expect(failures).not.toHaveBeenCalled();
+    expect(m.rows.size).toBe(0);
+  });
+
+  it("a success clears the streak; a skipped run (connection not usable) neither counts nor clears", async () => {
+    const { m, norm, fail } = setup();
+    await fail(ev());
+    await fail(ev());
+    await fail(ev({ connectionId: OTHER })); // other connection: its own row
+    await norm.handler({ event: { data: ev({ connectionId: OTHER }) } }); // skipped: does not clear OTHER
+    expect(m.rows.get(m.key("PKG", "fin-qbo-normalize-connection", OTHER))).toMatchObject({ n: 1 });
+    await norm.handler({ event: { data: ev({ trigger: "manual" }) } });
+    expect(m.rows.get(m.key("PKG", "fin-qbo-normalize-connection", CONN))).toMatchObject({ n: 0, alerted: false });
+  });
+
+  it("another function's failures do not mix in: the fan-out cron and conn.sync have their own counts", async () => {
+    const { m, tick, fail } = setup();
+    await (tick.options.onFailure as (c: unknown) => Promise<void>)(failureCtx({}, new Error("x")));
+    await (tick.options.onFailure as (c: unknown) => Promise<void>)(failureCtx({}, new Error("x")));
+    await fail(ev());
+    await tick.handler({ event: { data: {} } }); // the tick succeeding does not clear the processing streak
+    expect(m.rows.get(m.key("PKG", "fin-qbo-normalize-connection", CONN))).toMatchObject({ n: 1 });
+    expect(m.rows.get(m.key("PKG", "fin-sync-quickbooks", ""))).toMatchObject({ n: 0 });
+    expect([...m.rows.keys()].sort()).toEqual([`PKG|fin-qbo-normalize-connection|${CONN}`, "PKG|fin-sync-quickbooks|"]);
+  });
+
+  it("a lane this deployment does not serve, a bad lane or a bad connection id, and missing data are not recorded", async () => {
+    const { m, fail } = setup();
+    await fail(ev({ laneId: "APK" }));
+    await fail(ev({ laneId: "pkg" }));
+    await fail(ev({ connectionId: "not-a-uuid" }));
+    await fail(undefined);
+    expect(m.rows.size).toBe(0);
+  });
+});

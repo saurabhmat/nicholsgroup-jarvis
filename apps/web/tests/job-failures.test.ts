@@ -48,6 +48,11 @@ describe("toJobFailureItems", () => {
     expect([a?.detail, b?.detail, c?.detail]).toEqual([null, null, null]);
     expect(functionName("__proto__")).toBe("A scheduled job");
     expect(Object.keys(FUNCTION_NAMES)).toContain("conn-sync.mail");
+    expect(FUNCTION_NAMES["fin-qbo-normalize-connection"]).toBe("Finance data processing");
+  });
+  it("a finance processing streak of 3 shows in the banner under its plain name (T-330)", () => {
+    const items = toJobFailureItems([row({ function_id: "fin-qbo-normalize-connection", last_error_code: "failed" })]);
+    expect(items.map((i) => [i.name, i.failures])).toEqual([["Finance data processing", 3]]);
   });
   it("ignores malformed input", () => {
     expect(toJobFailureItems(null)).toEqual([]);

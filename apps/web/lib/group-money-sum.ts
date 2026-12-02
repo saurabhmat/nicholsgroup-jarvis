@@ -1,9 +1,9 @@
 // Group Home, "Money by company": the row "Sum of the companies shown" (docs/specs/group-view.md 9.7.1).
-// Pure: no I/O, no clock, no log, nothing stored. It adds the figures the section already shows, each company's own SQL figure, in WHOLE CENTS with BigInt from the exact decimal text
+// Pure: no I/O, no clock read (the request time is passed in), no log, nothing stored. It adds the figures the section already shows, each company's own SQL figure, in WHOLE CENTS with BigInt from the exact decimal text
 // `toHomeFinance` kept (`totalText`, `over30Text`, `netText`). No floating point anywhere on a figure. Each column is decided on its own: either the exact sum, or "Sum not shown: {reason}" for
 // the FIRST failing condition, in the order of the spec's table. It is a sum of what is shown, not a consolidation. It is given only the companies that are drawn.
 import { localDate } from "@nichols/briefing/domain";
-import { financeCards, formatAsOf, formatMonth, type FinanceCardKey, type HomeFinanceView } from "./home-finance";
+import { financeCards, formatAsOf, formatMonth, isBehind, type FinanceCardKey, type HomeFinanceView } from "./home-finance";
 
 export type SumRow = { laneId: string; laneName: string; finance: Exclude<HomeFinanceView, { state: "no_access" }> };
 export type SumColumn = "cash" | "ar30" | "pnl";
@@ -50,9 +50,9 @@ const instantOrNull = (t: string | null): string | null => (t !== null && !Numbe
 /** Whether a caveat applies is read from the DATA (never from the card's wording); the text is the card's own line, with this fixed one if the card has none. */
 const CAVEAT_WITHOUT_TEXT = "Has a caveat on this figure";
 
-function partOf(row: SumRow, col: SumColumn): Part {
+function partOf(row: SumRow, col: SumColumn, now: Date): Part {
   const v = row.finance;
-  const cardOf = (key: FinanceCardKey) => financeCards(v).find((c) => c.key === key);
+  const cardOf = (key: FinanceCardKey) => financeCards(v, now).find((c) => c.key === key);
   if (v.state !== "ok") return { row, text: null, hasFigure: false, asOf: null, caveat: null };
   // "Has a figure" is the card's own rule: the sum adds what the row above it shows.
   if (col === "cash") {
@@ -68,8 +68,8 @@ function partOf(row: SumRow, col: SumColumn): Part {
 }
 
 /** The reason a column's sum is not shown (the first failing condition of 9.7.1, in its order), or the exact sum. */
-function decide(rows: readonly SumRow[], col: SumColumn): ColumnSum {
-  const parts = rows.map((r) => partOf(r, col));
+function decide(rows: readonly SumRow[], col: SumColumn, now: Date): ColumnSum {
+  const parts = rows.map((r) => partOf(r, col, now));
   const no = (reason: string): ColumnSum => ({ notShown: `${NOT_SHOWN}${reason}` });
   const names = (ps: readonly Part[]) => ps.map((p) => p.row.laneName);
 
@@ -98,10 +98,17 @@ function decide(rows: readonly SumRow[], col: SumColumn): ColumnSum {
   if (col === "cash" && rows.some((r) => r.finance.state === "ok" && r.finance.cash.accounts.some((a) => a.shared))) return no("a bank account is shared between companies");
   // 7. a caveat on the figure
   const caveated = parts.filter((p) => p.caveat !== null);
-  if (caveated.length > 0) return no(caveated.map((p) => `${p.row.laneName} ${lowerFirst(p.caveat ?? "")}`).join(" and "));
+  // The only caveat on the P&L figure is "payroll accounts are not included" (T-335): said once for the companies concerned, so one or two companies read grammatically.
+  if (col === "pnl" && caveated.length > 0) return no(`${possessive(names(caveated))} payroll accounts are not included`);
+  if (caveated.length > 0) return no(caveated.map((p) => `${p.row.laneName} ${lowerFirst(p.caveat ?? "").replace(/\.$/, "")}`).join(" and "));
   // 8. the QuickBooks connection needs attention
   const stale = rows.filter((r) => r.finance.state === "ok" && (r.finance.connectionStatus === "reconnect_required" || r.finance.connectionStatus === "degraded"));
   if (stale.length > 0) return no(`${possessive(stale.map((r) => r.laneName))} QuickBooks figures may be out of date`);
+  // 9. a company's figures are behind QuickBooks (T-330): after the connection reason (8) and before the sum. The same test as the card flag (`isBehind`); the P&L sum is not affected.
+  if (col !== "pnl") {
+    const behind = rows.filter((r) => r.finance.state === "ok" && isBehind(r.finance.lastSyncAt, r.finance.asOf));
+    if (behind.length > 0) return no(`${possessive(behind.map((r) => r.laneName))} figures are behind QuickBooks`);
+  }
 
   let total = ZERO;
   for (const p of parts) total += centsOf(p.text) ?? ZERO;
@@ -115,6 +122,6 @@ function decide(rows: readonly SumRow[], col: SumColumn): ColumnSum {
  * The sum of the companies shown, per column. `rows` are exactly the companies drawn in the section, in drawn order (the caller draws the row only for two or more). The result is built
  * from the view each company's own SQL gave; it is never stored, logged or given to a model.
  */
-export function sumShown(rows: readonly SumRow[]): MoneySum {
-  return { cash: decide(rows, "cash"), ar30: decide(rows, "ar30"), pnl: decide(rows, "pnl") };
+export function sumShown(rows: readonly SumRow[], now: Date): MoneySum {
+  return { cash: decide(rows, "cash", now), ar30: decide(rows, "ar30", now), pnl: decide(rows, "pnl", now) };
 }

@@ -121,10 +121,10 @@ function ReceivablesBody({ data }: { data: ReceivablesData }) {
   );
 }
 
-export function ReceivablesView({ laneId, laneName, data }: { laneId: string; laneName: string; data: Receivables }) {
-  const status = data.state === "unavailable" || data.state === "no_access" ? { state: data.state } : { state: data.state, lastSyncAt: data.lastSyncAt, connectionStatus: data.connectionStatus };
+export function ReceivablesView({ laneId, laneName, data, now }: { laneId: string; laneName: string; now: Date; data: Receivables }) {
+  const status = data.state === "unavailable" || data.state === "no_access" ? { state: data.state } : { state: data.state, lastSyncAt: data.lastSyncAt, asOf: data.asOf, connectionStatus: data.connectionStatus };
   return (
-    <ReportFrame laneId={laneId} laneName={laneName} accent="receivables" active="receivables" title="Aged receivables by customer" status={status}>
+    <ReportFrame laneId={laneId} laneName={laneName} accent="receivables" active="receivables" title="Aged receivables by customer" status={status} now={now}>
       {data.state === "ok" ? (
         <CardBoundary label="Aged receivables" kind="section">
           <ReceivablesBody data={data} />
@@ -154,5 +154,5 @@ export function startReceivables(params: Promise<{ laneId: string }>): void {
 export async function ReceivablesPage({ params }: { params: Promise<{ laneId: string }> }) {
   const lane = await loadLane((await params).laneId);
   const data = await receivablesData(lane.laneId);
-  return <ReceivablesView laneId={lane.laneId} laneName={lane.name} data={data} />;
+  return <ReceivablesView laneId={lane.laneId} laneName={lane.name} data={data} now={new Date()} />;
 }

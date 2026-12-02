@@ -107,6 +107,89 @@ const MONTH = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric",
 /** "November 2026" for a YYYY-MM-DD date string (no time zone shift: it is a calendar date). */
 export const formatMonth = (ymd: string): string => MONTH.format(new Date(`${ymd}T00:00:00Z`));
 
+// ---------------------------------------------------------------------------------------------------------- honest wording (T-330, T-335, T-337)
+
+/**
+ * How far the processed figures may trail the last QuickBooks read before the page says so (T-330). The sync interval of a company
+ * (lane_config finance.qbo_sync.interval_hours, default 4) is not among the fields the page reads, so this is one fixed 6 hours:
+ * the default interval plus a margin. Only two times the view already carries are compared; nothing is computed from a figure.
+ */
+export const BEHIND_AFTER_MS = 6 * 60 * 60 * 1000;
+/** How long QuickBooks itself may go unread (three missed 4-hourly reads) before the page says so (T-330 review fix 3). */
+export const NOT_READ_AFTER_MS = 12 * 60 * 60 * 1000;
+
+const asTime = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : Number.NaN);
+
+/**
+ * THE rule for "behind" (the only copy): the last successful QuickBooks read is newer than the last successful processing by more than
+ * BEHIND_AFTER_MS. False when either time is missing or not a time.
+ */
+export function isBehind(lastSyncAt: string | null | undefined, processedAt: string | null | undefined): boolean {
+  const sync = asTime(lastSyncAt);
+  const done = asTime(processedAt);
+  return !Number.isNaN(sync) && !Number.isNaN(done) && sync - done > BEHIND_AFTER_MS;
+}
+
+/**
+ * THE rule for "QuickBooks has not been read lately" (the only copy): the last successful read is older than NOT_READ_AFTER_MS at `now`
+ * (passed in: no clock is read here). False when the time is missing or not a time, or `now` is not a valid date.
+ */
+export function isNotReadLately(lastSyncAt: string | null | undefined, now: Date): boolean {
+  const sync = asTime(lastSyncAt);
+  return !Number.isNaN(sync) && !Number.isNaN(now.getTime()) && now.getTime() - sync > NOT_READ_AFTER_MS;
+}
+
+/** The full sentence for "behind" (shown once on a page), or null when not behind. */
+export function behindLine(lastSyncAt: string | null | undefined, processedAt: string | null | undefined): string | null {
+  if (!isBehind(lastSyncAt, processedAt)) return null;
+  return `QuickBooks was last read ${formatAsOf(lastSyncAt as string)}. These figures were last updated ${formatAsOf(processedAt as string)}. Newer changes are not shown yet.`;
+}
+/** The full sentence for "QuickBooks not read lately", or null. */
+export function notReadLine(lastSyncAt: string | null | undefined, now: Date): string | null {
+  return isNotReadLately(lastSyncAt, now) ? `QuickBooks was last read ${formatAsOf(lastSyncAt as string)}. Figures may be out of date.` : null;
+}
+
+export type Staleness = { kind: "not_read" | "behind"; /** The one full sentence for the page. */ line: string; /** The short flag for a card, tile or table cell. */ flag: string };
+/**
+ * What a figure drawn from processed data must say, or null. "Not read lately" wins over "behind" when both apply: if QuickBooks itself
+ * has not been read for a long time, that is the truer and more useful statement (the processing time is then old as well).
+ */
+export function staleness(lastSyncAt: string | null | undefined, processedAt: string | null | undefined, now: Date): Staleness | null {
+  const notRead = notReadLine(lastSyncAt, now);
+  if (notRead) return { kind: "not_read", line: notRead, flag: `Last read ${formatAsOf(lastSyncAt as string)}` };
+  const behind = behindLine(lastSyncAt, processedAt);
+  if (behind) return { kind: "behind", line: behind, flag: `Not updated since ${formatAsOf(processedAt as string)}` };
+  return null;
+}
+
+/** `staleness` for a view that carries both times (`asOf` is the last processing time while the state is ok). */
+export function viewStaleness(view: HomeFinanceView, now: Date): Staleness | null {
+  return view.state === "ok" ? staleness(view.lastSyncAt, view.asOf, now) : null;
+}
+
+/**
+ * The notices under a Finance page header, said once (T-330 review fix 1, 3): the connection note and the staleness line. When the
+ * connection note already says the figures may be out of date and QuickBooks was not read lately, there is ONE notice (the connection
+ * note with the read time added), never two for the same thing.
+ */
+export function pageNotices(input: { connectionStatus: string | null; lastSyncAt: string | null; processedAt: string | null }, now: Date): { connection: string | null; line: string | null } {
+  const conn = connectionNoteFor(input.connectionStatus);
+  const s = staleness(input.lastSyncAt, input.processedAt, now);
+  if (s?.kind === "not_read" && conn) return { connection: `${conn} QuickBooks was last read ${formatAsOf(input.lastSyncAt as string)}.`, line: null };
+  return { connection: conn, line: s?.line ?? null };
+}
+
+/** The profit-and-loss figure is net income only while no payroll row was removed from the report (D-25, D-89 a). */
+export const NET_INCOME_LABEL = "Net income";
+export const BEFORE_PAYROLL_LABEL = "Net income before payroll";
+export const PAYROLL_NOT_INCLUDED = "Payroll accounts are not included.";
+export const pnlLabel = (partial: boolean): string => (partial ? BEFORE_PAYROLL_LABEL : NET_INCOME_LABEL);
+
+/** Under "Cash by account" and in the Cash tab (T-337, D-90 a): plain text, no number. */
+export const BANK_FEED_DIFFERS = "QuickBooks' own total bank balance counts bank-feed balances and can differ.";
+/** Under "Cash by account" on the Finance page. The Cash tab already says the figures are book balances, so it prints only BANK_FEED_DIFFERS. */
+export const BANK_FEED_NOTE = `QuickBooks book balance. ${BANK_FEED_DIFFERS}`;
+
 // ---------------------------------------------------------------------------------------------------------- cards
 
 export const CONNECT_TEXT = "Connect QuickBooks in Settings";
@@ -167,7 +250,7 @@ export function emptyStateText(view: Exclude<HomeFinanceView, { state: "no_acces
 }
 
 /** The three cards for a view. [] for a role that may not see finance. */
-export function financeCards(view: HomeFinanceView): FinanceCard[] {
+export function financeCards(view: HomeFinanceView, now: Date): FinanceCard[] {
   if (view.state === "no_access") return [];
   const base = (key: FinanceCardKey, label: string, extra: Partial<FinanceCard> = {}): FinanceCard => ({ key, label, asOf: null, connectLink: false, flags: [], ...extra });
   const empty = emptyStateText(view);
@@ -186,6 +269,7 @@ export function financeCards(view: HomeFinanceView): FinanceCard[] {
     return at ? `As of ${formatAsOf(at)}` : null;
   };
 
+  const behind = viewStaleness(view, now)?.flag ?? null;
   const c = view.cash;
   const cash =
     c.reason === null && c.total !== null
@@ -193,7 +277,7 @@ export function financeCards(view: HomeFinanceView): FinanceCard[] {
           bookBalance: true,
           value: formatMoney(c.total),
           asOf: asOfFor(c.asOf),
-          flags: c.unmapped > 0 ? [`Excludes ${String(c.unmapped)} unmapped ${c.unmapped === 1 ? "account" : "accounts"}`] : [],
+          flags: [...(c.unmapped > 0 ? [`Excludes ${String(c.unmapped)} unmapped ${c.unmapped === 1 ? "account" : "accounts"}`] : []), ...(behind ? [behind] : [])],
         })
       : base("cash", "Cash", { bookBalance: true, statusText: reasonText(CASH_REASONS, c.reason ?? "") });
 
@@ -204,7 +288,7 @@ export function financeCards(view: HomeFinanceView): FinanceCard[] {
           value: formatMoney(a.over30),
           asOf: asOfFor(view.asOf),
           qualifier: "more than 30 days past due",
-          flags: a.unmapped > 0 ? [`Excludes ${String(a.unmapped)} ${a.unmapped === 1 ? "invoice" : "invoices"} with no company`] : [],
+          flags: [...(a.unmapped > 0 ? [`Excludes ${String(a.unmapped)} ${a.unmapped === 1 ? "invoice" : "invoices"} with no company`] : []), ...(behind ? [behind] : [])],
         })
       : base("ar30", "AR > 30 days", { statusText: reasonText(AR_REASONS, a.reason ?? "") });
 
@@ -212,10 +296,10 @@ export function financeCards(view: HomeFinanceView): FinanceCard[] {
   const pnl =
     p.reason === null && p.net !== null && p.income !== null && p.expenses !== null
       ? base("pnl", "P&L month to date", {
-          qualifier: `Net, ${p.start ? formatMonth(p.start) : "this month"}`,
+          qualifier: `${p.partial ? "Before payroll" : "Net"}, ${p.start ? formatMonth(p.start) : "this month"}`,
           value: formatMoney(p.net),
           asOf: asOfFor(p.asOf),
-          flags: p.partial ? ["Excludes payroll accounts"] : [],
+          flags: p.partial ? [PAYROLL_NOT_INCLUDED] : [],
         })
       : base("pnl", "P&L month to date", { statusText: reasonText(PNL_REASONS, p.reason ?? "") });
 

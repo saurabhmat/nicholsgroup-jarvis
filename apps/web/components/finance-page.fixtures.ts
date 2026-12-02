@@ -20,12 +20,15 @@ const aging = [
 const detailRow = { state: "ok", as_of: "2026-11-14T12:00:00Z", bills_due_14_total: 410.5, bills_due_14_count: 2, aging, oldest: [], unmapped_invoices: 2, unmapped_bills: 0 };
 const pnlRow = {
   state: "ok", as_of: "2026-11-14T12:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", connection_status: "active", period: "mtd", window_start: "2026-11-01", window_end: "2026-11-14",
-  pnl_reason: null, pnl_income: 1000, pnl_expenses: 400, pnl_net: 600, pnl_start: "2026-11-01", pnl_end: "2026-11-14", pnl_method: "accrual", pnl_partial: true, pnl_as_of: "2026-11-14T11:00:00Z",
+  pnl_reason: null, pnl_income: 1000, pnl_expenses: 400, pnl_net: 600, pnl_start: "2026-11-01", pnl_end: "2026-11-14", pnl_method: "accrual", pnl_partial: false, pnl_as_of: "2026-11-14T11:00:00Z",
 };
 const overviewRow = {
   state: "ok", as_of: "2026-11-14T12:00:00Z", last_sync_at: "2026-11-14T11:55:00Z", last_normalized_at: "2026-11-14T11:58:00Z", connection_status: "active", ar_total: 750, ar_invoices: 5, unmapped_bills_open: 1,
   reports: [{ report: "pnl", start_date: "2026-11-01", end_date: "2026-11-14", report_date: null, method: "accrual", class_filtered: false, as_of: "2026-11-14T11:00:00Z" }],
 };
+
+/** The request time the view tests use: shortly after the fixture times (nothing is behind or unread). */
+export const NOW = new Date("2026-11-14T12:30:00Z");
 
 export function data(over: { finance?: Record<string, unknown>; detail?: Record<string, unknown>; pnl?: Record<string, unknown>; overview?: Record<string, unknown> } = {}, period: FinancePeriod = "mtd"): FinanceData {
   return {

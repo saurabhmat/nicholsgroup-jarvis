@@ -22,6 +22,7 @@ export const FUNCTION_NAMES: Readonly<Record<string, string>> = {
   "briefing-daily": "Daily summary",
   "news-daily": "GovCon news",
   "fin-sync-quickbooks": "QuickBooks sync",
+  "fin-qbo-normalize-connection": "Finance data processing",
   "fin-qbo-reports-schedule": "QuickBooks reports",
   "retention-purge-schedule": "Data cleanup",
   "action-expire": "Approval expiry",

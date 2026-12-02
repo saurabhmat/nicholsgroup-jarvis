@@ -128,11 +128,11 @@ function WeeklyBody({ laneId, weekly, detail, week }: { laneId: string; weekly: 
   );
 }
 
-export function WeeklyView({ laneId, laneName, data }: { laneId: string; laneName: string; data: WeeklyData }) {
+export function WeeklyView({ laneId, laneName, data, now }: { laneId: string; laneName: string; now: Date; data: WeeklyData }) {
   const { weekly } = data;
-  const status = weekly.state === "unavailable" || weekly.state === "no_access" ? { state: weekly.state } : { state: weekly.state, lastSyncAt: weekly.lastSyncAt, connectionStatus: weekly.connectionStatus };
+  const status = weekly.state === "unavailable" || weekly.state === "no_access" ? { state: weekly.state } : { state: weekly.state, lastSyncAt: weekly.lastSyncAt, asOf: weekly.asOf, connectionStatus: weekly.connectionStatus };
   return (
-    <ReportFrame laneId={laneId} laneName={laneName} accent="invoices and payments" active="weekly" title="Invoices and payments by week" status={status}>
+    <ReportFrame laneId={laneId} laneName={laneName} accent="invoices and payments" active="weekly" title="Invoices and payments by week" status={status} now={now}>
       {weekly.state === "ok" ? (
         <CardBoundary label="Invoices and payments by week" kind="section">
           <WeeklyBody laneId={laneId} weekly={weekly} detail={data.detail} week={data.week} />
@@ -170,5 +170,5 @@ export function startWeekly(params: Promise<{ laneId: string }>, searchParams: S
 export async function WeeklyPage({ params, searchParams }: { params: Promise<{ laneId: string }>; searchParams?: SearchParams }) {
   const lane = await loadLane((await params).laneId);
   const data = await weeklyData(lane.laneId, searchParams);
-  return <WeeklyView laneId={lane.laneId} laneName={lane.name} data={data} />;
+  return <WeeklyView laneId={lane.laneId} laneName={lane.name} data={data} now={new Date()} />;
 }

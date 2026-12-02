@@ -69,7 +69,7 @@ export default async function Page() {
         </div>
         <div data-testid="group-money-slot" className="order-4 min-w-0 empty:hidden md:order-none md:col-span-3">
           <Suspense fallback={null}>
-            <GroupMoney results={money} />
+            <GroupMoney results={money} now={now} />
           </Suspense>
         </div>
       </div>

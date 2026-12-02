@@ -4,7 +4,7 @@
 // words for empty states. It never adds, subtracts or estimates a figure, and never shows a sample number.
 import type { Guards } from "@nichols/core/auth";
 import type { LaneClient } from "@nichols/core/lane-router";
-import { count, formatAsOf, instant, num, text, type FinanceState } from "./home-finance";
+import { behindLine, count, formatAsOf, instant, notReadLine, num, text, type FinanceState } from "./home-finance";
 
 export const PERIOD_KEYS = ["week", "mtd", "ytd"] as const;
 export type FinancePeriod = (typeof PERIOD_KEYS)[number];
@@ -200,8 +200,14 @@ export function controlRows(input: {
   unmappedInvoices: number | null;
   unmappedBills: number | null;
   sharedAccountNames: string[];
+  /** The accounts the page lists as cash (T-331): named in one row. No row when the list is empty or not given. */
+  cashAccountNames?: string[];
+  /** The request time (passed in: no clock is read here). */
+  now: Date;
 }): ControlRow[] {
   const status = input.connectionStatus;
+  const behind = behindLine(input.lastSyncAt, input.lastNormalizedAt);
+  const notRead = notReadLine(input.lastSyncAt, input.now);
   const connected = status === "active";
   const conn: ControlRow = {
     key: "quickbooks_connection",
@@ -211,8 +217,10 @@ export function controlRows(input: {
   };
   const rows: ControlRow[] = [
     conn,
-    { key: "last_sync", label: "Last QuickBooks sync", status: input.lastSyncAt ? "ok" : "warn", text: input.lastSyncAt ? formatAsOf(input.lastSyncAt) : "Not synced yet" },
-    { key: "last_processed", label: "Last data processing", status: input.lastNormalizedAt ? "ok" : "warn", text: input.lastNormalizedAt ? formatAsOf(input.lastNormalizedAt) : "Not processed yet" },
+    // T-330: red and starting with "Behind:" (colour is not the only signal) when QuickBooks was not read for over 12 hours.
+    { key: "last_sync", label: "Last QuickBooks sync", status: input.lastSyncAt && !notRead ? "ok" : "warn", text: input.lastSyncAt ? (notRead ? `Behind: ${notRead}` : formatAsOf(input.lastSyncAt)) : "Not synced yet" },
+    // T-330: red, starting with "Behind:", carrying the one full sentence, when processing trails the last read by more than one poll; a time alone is not green.
+    { key: "last_processed", label: "Last data processing", status: input.lastNormalizedAt && !behind ? "ok" : "warn", text: input.lastNormalizedAt ? (behind ? `Behind: ${behind}` : formatAsOf(input.lastNormalizedAt)) : "Not processed yet" },
     {
       key: "unmapped_bank_accounts",
       label: "Bank accounts not mapped to a company",
@@ -220,6 +228,9 @@ export function controlRows(input: {
       text: input.bankMappingMissing ? "Mapping missing" : input.unmappedBankAccounts === 0 ? "None" : plural(input.unmappedBankAccounts, "account", "accounts"),
     },
   ];
+  if (input.cashAccountNames && input.cashAccountNames.length > 0) {
+    rows.push({ key: "cash_accounts_counted", label: "Cash accounts counted", status: "ok", text: input.cashAccountNames.join(", ") });
+  }
   if (input.unmappedInvoices !== null) {
     rows.push({ key: "unmapped_invoices", label: "Open invoices with no company", status: input.unmappedInvoices === 0 ? "ok" : "warn", text: input.unmappedInvoices === 0 ? "None" : plural(input.unmappedInvoices, "invoice", "invoices") });
   }
