@@ -2122,23 +2122,27 @@ Combined summary (D-73 answered Nov 29, 2026: "yes when we select Nichola Group.
 Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the interface"). He is giving the list in one go; this phase collects it. Nothing here is approved to build until the list is complete and the open questions below are answered. Items are in the order he gave them.
 
 ### T-345 Home: remove the QuickBooks financials
-- status: proposed
+- status: approved
 - depends: none
+- approved: Saurabh, Dec 2, 2026, by answering D-102: "D-102 --correct...financials leave the home pages but stay in Finance page". So: default (a), both Home pages (company and group); the Finance page is untouched.
 - note: Saurabh, Dec 2, 2026, verbatim: "First on the home page, we need to remnove the financials from quickbooks."
 - today: company Home shows QuickBooks figures in two places: the figure row at the top (Cash, AR over 30 days, Bills due in 14 days, Net income MTD, plus the "QuickBooks is not connected / needs to be reconnected" strip) and the Finance section lower down (desktop only). Group Home shows "Money by company" and, where D-72 allows, the sum row; those figures are QuickBooks figures too. The assistant's daily briefing on Home is separate.
 - proposed default (until he says otherwise): remove the figure row, its QuickBooks strip and the Finance section from company Home, and "Money by company" with the sum row from group Home. The Finance page itself is untouched and stays the one place for figures. The reads behind them are no longer started from Home (Home gets faster). Nothing is deleted from the database.
 - open questions: D-102.
 
-### T-346 Menu: "Inbox" becomes "Messages", with Mail, Teams and WhatsApp under it
-- status: proposed
+### T-346 Menu: "Inbox" becomes "Messages", with Mail, Teams and Messages (WhatsApp) under it
+- status: approved
+- approved: Saurabh, Dec 2, 2026, by answering D-103: "D-103 - whatsapp messages will be under messages". Read as option (b): the three entries under "Messages" are "Mail", "Teams" and "Messages"; WhatsApp lives inside the third one (SMS could join it later). The label is one line of navigation data if he meant "WhatsApp" after all. Until T-348 exists the third entry is a "not set up yet" page.
 - depends: none (the WhatsApp entry shows "not set up yet" until T-348)
 - note: Saurabh, Dec 2, 2026, verbatim: "We need to rename Inbox on left side as Messages and it will have subcateroies like Mails, Teams, Messages...in these subcatergories mails, teams, messages will be displayed...we also need to integrate whatsapp to this app to get the whatsapp messages ion the app."
 - today: the side menu has two separate entries: "Inbox" (second, mail) and "Messages" (ninth, Microsoft Teams chats and channels). iPhone: "Inbox" is a bottom tab, "Messages" is under More. The group view has the same two entries.
 - proposed default: one menu entry "Messages" in the place where Inbox is now, with three entries under it: "Mail" (today's Inbox page), "Teams" (today's Messages page) and "WhatsApp" (new, T-348). The old "Messages" entry after Contacts goes away. Addresses stay as they are (`/inbox`, `/messages`) so saved links and notification links keep working; WhatsApp gets a new one. iPhone: the "Inbox" tab is renamed "Messages" and shows the three as a switch at the top of the page. Same change in the group view. One menu for every company, as decided in T-271; a company that does not use Teams or WhatsApp does not see that entry.
 - open questions: D-103.
 
-### T-347 Mail: reading pane on the right, like Outlook (preview and reply)
-- status: proposed
+### T-347 Mail: reading pane on the right, like Outlook (preview, Reply, Reply all, Forward)
+- status: approved
+- approved: Saurabh, Dec 2, 2026, by answering D-104: "D-104 Reply all and forward". So: Reply, Reply all and Forward in the first version, each sent only through an approval (Send is the approval of the exact text and the exact recipients). Not answered: marking the mail as read in the mailbox; the default stands (the portal does not mark).
+- spec first: Reply all and Forward are new kinds of outgoing mail (more recipients; a forward carries the original text and possibly attachments to a new address), so the planner writes the approval payloads, the recipient checks and the tests before code.
 - depends: T-346 for the final menu wording only; can be built before it
 - note: Saurabh, Dec 2, 2026, verbatim: "also when we click on mail...it shud open the mail on the right side for preview and responding. just like outlook"
 - today: clicking a mail in the list leaves the list and opens the mail on its own page (`/inbox/<id>`), read live from the mailbox as plain text, with a link to open it in Gmail or Outlook. There is no Reply on that page; Reply exists only on the "Needs your attention" rows of Home, through an approval.
@@ -2152,7 +2156,9 @@ Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the inte
 - note: Saurabh, Dec 2, 2026, verbatim: "we also need to integrate whatsapp to this app to get the whatsapp messages ion the app."
 - today: nothing for WhatsApp exists (no connector, no setting, no page). It is a new outside system, so it needs: a connector under `packages/connectors`, tokens in the Vault, per-company settings in `lane_config`, tables with `lane_id`, RLS and pgTAP, and replies only through approvals.
 - what decides the design (D-105): WhatsApp has an official interface only for business numbers (the WhatsApp Business Platform from Meta). A personal WhatsApp account has no official interface; the unofficial ways (driving WhatsApp Web) break WhatsApp's terms, can get the number banned, and will not be built. With the official interface the portal receives messages from the day the number is connected, not the older history, and a free-text reply is allowed only within 24 hours of the customer's last message.
-- needs human (after D-105): a Meta Business account that owns the number, the number itself, and the access the spec will name (written as an H- item with exact steps when the spec exists).
+- answers (Saurabh, Dec 2, 2026), verbatim: "D-105 - 1) Roberts personal number will be connected...reply from portal too...only Robert will have access". So: one number, Robert's own; read and reply; visible to Robert alone (a per-person connection, like a person's own Teams account). Not answered: which kind of WhatsApp the number is on (question 2). That decides whether it can be connected at all: D-106.
+- found Dec 2, 2026 (web search; provider write-ups and WhatsApp's help page, NOT yet checked against Meta's developer documentation, which the spec must do): (1) a normal personal WhatsApp account has no official interface, and WhatsApp's help page treats linking an account to a non-approved client as a breach that can end in a ban; (2) a number on the free WhatsApp Business app can be connected to the official platform while the phone app keeps working ("coexistence"): one-to-one chats only, no group chats, about six months of history if chosen at connection, the phone app must be opened regularly, some app features are lost (broadcast lists, disappearing and view-once messages); country availability is reported inconsistently; onboarding goes through a provider or an own Meta app with that access; (3) the platform pushes each message once and offers no way to fetch a chat later, so unlike mail and Teams the portal would have to STORE the message text to show it (rule 6: the company's policy must allow it; stored for Robert alone).
+- needs human (after D-106): a Meta Business account that owns the number, the number itself, and the access the spec will name (written as an H- item with exact steps when the spec exists).
 
 ## Open decisions of Phase B15 (asked Dec 2, 2026)
 
@@ -2161,18 +2167,30 @@ Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the inte
 - (b) only the Finance section lower down goes; the figure row at the top stays.
 - (c) company Home only; the group Home keeps "Money by company".
 - Until answered: nothing is removed.
+- ANSWERED (Saurabh, Dec 2, 2026): (a). "correct...financials leave the home pages but stay in Finance page".
 
 ### D-103 The third entry under Messages
 - He named the entries "Mails, Teams, Messages". Read as: the third one is WhatsApp. (a) default: call it "WhatsApp". (b) call it "Messages" and put WhatsApp (and later SMS) inside it.
 - Also: where do Approvals and Assistant stay? Default: unchanged, under Settings (decided after T-271).
+- ANSWERED (Saurabh, Dec 2, 2026): "whatsapp messages will be under messages". Read as (b).
 
 ### D-104 Mail reading pane: what "responding" covers in the first version
 - (a) default: Reply only (to the sender), plain text, sent on Send (Send is the approval).
 - (b) Reply, Reply all and Forward.
 - Also: mark the mail as read in Gmail or Outlook when it is opened in the portal? Default: no (the portal reads only; marking is a write to the mailbox).
+- ANSWERED (Saurabh, Dec 2, 2026): (b). "Reply all and forward". The read-mark question was not answered; the default stands.
 
 ### D-105 WhatsApp: whose number and what kind
 1. Whose WhatsApp should appear: a company number (which company, which number) or a person's own phone?
 2. Is that number on the WhatsApp Business app, on the WhatsApp Business Platform already (for example through GoHighLevel), or a normal personal WhatsApp?
 3. Read only, or reply from the portal too?
 4. Who may see it in the portal: only the person whose number it is, or everyone with access to the company's messages?
+- ANSWERED in part (Saurabh, Dec 2, 2026): 1: Robert's personal number. 3: reply from the portal too. 4: only Robert. 2 (which kind of WhatsApp) is open and continues as D-106.
+
+### D-106 WhatsApp: how Robert's personal number can be connected (asked Dec 2, 2026)
+A personal WhatsApp account cannot be connected officially, and the unofficial ways are not built (ban risk for his number; rule 4 and the terms of WhatsApp).
+- (a) recommended: Robert moves the same number to the free WhatsApp Business app on his phone (number and chats stay; contacts see a business account), and the portal connects to it officially ("coexistence"). One-to-one chats only, no groups. Needs a Meta Business account in his or the group's name.
+- (b) a separate business number for the portal; his personal WhatsApp stays untouched and does not appear in the portal.
+- (c) no WhatsApp in the portal for now; the third entry under Messages stays "not set up yet".
+- With (a) or (b), also: may the portal store the text of his WhatsApp messages (encrypted in the database, readable by Robert alone)? Without storing, nothing can be shown, because WhatsApp delivers each message once.
+- Until answered: T-348 stays `proposed`; no spec is written.
