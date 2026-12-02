@@ -45,6 +45,7 @@ vi.mock("react", async (orig) => ({
 vi.mock("next/server", () => ({ connection: async () => undefined }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ getAll: () => [], get: () => undefined }), headers: async () => new Headers({ "user-agent": "test" }) }));
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/PKG/inbox", // T-349: the company list rows are SelectableRowLink (a client link that reads the path)
   notFound: () => {
     throw new Error("NOT_FOUND");
   },

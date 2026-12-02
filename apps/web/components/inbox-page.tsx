@@ -3,12 +3,13 @@
 // T-260: a viewer with a Microsoft mailbox sees Google and Microsoft mail together, each row with its provider and account and "Open in Gmail" / "Open in Outlook".
 import Link from "next/link";
 import { cache, Suspense } from "react";
-import { Alert, AlertDescription, AlertTitle, cn, EmptyState, laneHref, PageHeader } from "@nichols/ui";
+import { Alert, AlertDescription, AlertTitle, cn, EmptyState, laneHref } from "@nichols/ui";
 import { guards } from "@/lib/guards";
 import { inboxFor, INBOX_FILTERS, isWaitingView, waitingFor, type InboxFilter, type InboxView, type WaitingView } from "@/lib/inbox";
 import { loadLane } from "@/lib/lane-page";
 import { freshWindowText } from "@/lib/fresh-window";
 import { InboxListRow as Row, inboxWhen as when } from "./inbox-row";
+import { SelectableRowLink } from "./selectable-row-link";
 import { CardSkeleton } from "./page-skeleton";
 import { timed } from "@/lib/timed";
 
@@ -38,10 +39,9 @@ export function startInbox(params: Promise<{ laneId: string }>, searchParams: Se
 
 export async function InboxPage({ params, searchParams }: { params: Promise<{ laneId: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const lane = await loadLane((await params).laneId);
-  // T-230 A: the header shows as soon as the lane is verified; the mail list streams in behind it.
+  // T-349: the header ("Mail") is the layout's; this is the list only. The lane is still verified here (a refused lane is a 404).
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader eyebrow={lane.name} title="Mail" />
+    <div className="flex flex-col gap-4">
       <Suspense fallback={<CardSkeleton />}>
         <InboxList laneId={lane.laneId} searchParams={searchParams} />
       </Suspense>
@@ -52,6 +52,8 @@ export async function InboxPage({ params, searchParams }: { params: Promise<{ la
 async function InboxList({ laneId, searchParams }: { laneId: string; searchParams: SearchParams }) {
   const { now, waiting, view } = await inboxData(laneId, searchParams);
   const base = laneHref(laneId, "inbox");
+  // T-349: a row opens its mail beside the list and keeps the list's query (filter, mailbox, view); the cursor is not kept.
+  const rowHref = (id: string, query: string) => `${base}/${encodeURIComponent(id)}${query === "" ? "" : `?${query}`}`;
   if (waiting) {
     return (
       <>
@@ -71,7 +73,7 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
           <section aria-label="Mail" className="overflow-hidden rounded-card border border-border bg-card">
             <ul data-testid="inbox-list" className="divide-y divide-border">
               {waiting.rows.map((r) => (
-                <Row key={r.messageId} row={r} href={`${base}/${encodeURIComponent(r.messageId)}`} when={when(r.receivedAt, now)} />
+                <Row key={r.messageId} row={r} href={rowHref(r.messageId, "view=waiting")} when={when(r.receivedAt, now)} Anchor={SelectableRowLink} />
               ))}
             </ul>
           </section>
@@ -86,6 +88,7 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
     const q = new URLSearchParams({ ...(f === "all" ? {} : { filter: f }), ...(box ? { mailbox: box } : {}), ...extra }).toString();
     return q === "" ? base : `${base}?${q}`;
   };
+  const listQuery = new URLSearchParams({ ...(view.filter === "all" ? {} : { filter: view.filter }), ...(mailbox ? { mailbox } : {}) }).toString();
   return (
     <>
       <nav aria-label="Filter mail" className="flex flex-wrap gap-2">
@@ -136,7 +139,7 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
         <section aria-label="Mail" className="overflow-hidden rounded-card border border-border bg-card">
           <ul data-testid="inbox-list" className="divide-y divide-border">
             {view.rows.map((r) => (
-              <Row key={r.messageId} row={r} href={`${base}/${encodeURIComponent(r.messageId)}`} when={when(r.receivedAt, now)} />
+              <Row key={r.messageId} row={r} href={rowHref(r.messageId, listQuery)} when={when(r.receivedAt, now)} Anchor={SelectableRowLink} />
             ))}
           </ul>
         </section>
