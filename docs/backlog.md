@@ -2116,3 +2116,63 @@ Combined summary (D-73 answered Nov 29, 2026: "yes when we select Nichola Group.
 - spec: `docs/specs/group-summary.md` §6, §8, §10 tests 7 – 14
 - acceptance: (1) Playwright against local Supabase with the synthetic seed and the mock model provider (users: owner of NC and PKG; owner of NC and viewer of PKG; owner of both with no mail view in one; member of PKG only), desktop and 375 px: §10 tests 7 – 14 pass, including the injection case end to end and "policy `none` hides the paragraph on the next render". (2) The whole Part B diff (T-320 – T-323) reviewed together: full security and code review; every BLOCKER and HIGH fixed; the rest in `docs/plan-review.md`. (3) Token counts of five local runs recorded in the PR (input and output per run) to replace the estimate in spec §6.6; no price computed. **(Nov 30, 2026: (1) and (3) cannot be met as written, see D-84; built to its default (a): Playwright for everything on the page that needs no model call, with seeded synthetic paragraphs; the run proven by unit tests; token counts from the first real runs after H-091.)** (4) The PR body lists H-091 as the production step and says Part B shows nothing in production until it is run.
 
+
+## Phase B15 — Interface changes, round 2 (Saurabh, Dec 2, 2026)
+
+Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the interface"). He is giving the list in one go; this phase collects it. Nothing here is approved to build until the list is complete and the open questions below are answered. Items are in the order he gave them.
+
+### T-345 Home: remove the QuickBooks financials
+- status: proposed
+- depends: none
+- note: Saurabh, Dec 2, 2026, verbatim: "First on the home page, we need to remnove the financials from quickbooks."
+- today: company Home shows QuickBooks figures in two places: the figure row at the top (Cash, AR over 30 days, Bills due in 14 days, Net income MTD, plus the "QuickBooks is not connected / needs to be reconnected" strip) and the Finance section lower down (desktop only). Group Home shows "Money by company" and, where D-72 allows, the sum row; those figures are QuickBooks figures too. The assistant's daily briefing on Home is separate.
+- proposed default (until he says otherwise): remove the figure row, its QuickBooks strip and the Finance section from company Home, and "Money by company" with the sum row from group Home. The Finance page itself is untouched and stays the one place for figures. The reads behind them are no longer started from Home (Home gets faster). Nothing is deleted from the database.
+- open questions: D-102.
+
+### T-346 Menu: "Inbox" becomes "Messages", with Mail, Teams and WhatsApp under it
+- status: proposed
+- depends: none (the WhatsApp entry shows "not set up yet" until T-348)
+- note: Saurabh, Dec 2, 2026, verbatim: "We need to rename Inbox on left side as Messages and it will have subcateroies like Mails, Teams, Messages...in these subcatergories mails, teams, messages will be displayed...we also need to integrate whatsapp to this app to get the whatsapp messages ion the app."
+- today: the side menu has two separate entries: "Inbox" (second, mail) and "Messages" (ninth, Microsoft Teams chats and channels). iPhone: "Inbox" is a bottom tab, "Messages" is under More. The group view has the same two entries.
+- proposed default: one menu entry "Messages" in the place where Inbox is now, with three entries under it: "Mail" (today's Inbox page), "Teams" (today's Messages page) and "WhatsApp" (new, T-348). The old "Messages" entry after Contacts goes away. Addresses stay as they are (`/inbox`, `/messages`) so saved links and notification links keep working; WhatsApp gets a new one. iPhone: the "Inbox" tab is renamed "Messages" and shows the three as a switch at the top of the page. Same change in the group view. One menu for every company, as decided in T-271; a company that does not use Teams or WhatsApp does not see that entry.
+- open questions: D-103.
+
+### T-347 Mail: reading pane on the right, like Outlook (preview and reply)
+- status: proposed
+- depends: T-346 for the final menu wording only; can be built before it
+- note: Saurabh, Dec 2, 2026, verbatim: "also when we click on mail...it shud open the mail on the right side for preview and responding. just like outlook"
+- today: clicking a mail in the list leaves the list and opens the mail on its own page (`/inbox/<id>`), read live from the mailbox as plain text, with a link to open it in Gmail or Outlook. There is no Reply on that page; Reply exists only on the "Needs your attention" rows of Home, through an approval.
+- proposed default: desktop: the list stays on the left and the clicked mail opens on the right (the same two-pane pattern the Teams page uses); the first mail is not opened by itself; the address still changes, so Back and a shared link work. A Reply box under the mail: writing and pressing Send is the approval of exactly that text (rule 5: the same approval path Teams Send uses, one user step, audit entry), sent from the mailbox the mail arrived in. Reply all and Forward are not in the first version unless he asks. iPhone: no room for two panes, so the mail opens full screen with a back arrow, and the Reply box is the same. The mail body is still read live and not stored (rule 6). Mail content stays untrusted data (rule 9): shown as text, remote images not loaded.
+- gate: replies leave the company, so they work only where approvals are live for the company (`approvals_live`; live for PKG since Nov 24, decision D-71). Never flipped by the agents.
+- open questions: D-104.
+
+### T-348 WhatsApp in the portal (spec first)
+- status: proposed
+- depends: D-105 answered; then a spec `docs/specs/whatsapp.md` (planner) before any code
+- note: Saurabh, Dec 2, 2026, verbatim: "we also need to integrate whatsapp to this app to get the whatsapp messages ion the app."
+- today: nothing for WhatsApp exists (no connector, no setting, no page). It is a new outside system, so it needs: a connector under `packages/connectors`, tokens in the Vault, per-company settings in `lane_config`, tables with `lane_id`, RLS and pgTAP, and replies only through approvals.
+- what decides the design (D-105): WhatsApp has an official interface only for business numbers (the WhatsApp Business Platform from Meta). A personal WhatsApp account has no official interface; the unofficial ways (driving WhatsApp Web) break WhatsApp's terms, can get the number banned, and will not be built. With the official interface the portal receives messages from the day the number is connected, not the older history, and a free-text reply is allowed only within 24 hours of the customer's last message.
+- needs human (after D-105): a Meta Business account that owns the number, the number itself, and the access the spec will name (written as an H- item with exact steps when the spec exists).
+
+## Open decisions of Phase B15 (asked Dec 2, 2026)
+
+### D-102 Home without QuickBooks figures: how much goes
+- (a) default: everything from QuickBooks leaves Home: the figure row at the top, the Finance section, and on the group Home "Money by company" with the sum row.
+- (b) only the Finance section lower down goes; the figure row at the top stays.
+- (c) company Home only; the group Home keeps "Money by company".
+- Until answered: nothing is removed.
+
+### D-103 The third entry under Messages
+- He named the entries "Mails, Teams, Messages". Read as: the third one is WhatsApp. (a) default: call it "WhatsApp". (b) call it "Messages" and put WhatsApp (and later SMS) inside it.
+- Also: where do Approvals and Assistant stay? Default: unchanged, under Settings (decided after T-271).
+
+### D-104 Mail reading pane: what "responding" covers in the first version
+- (a) default: Reply only (to the sender), plain text, sent on Send (Send is the approval).
+- (b) Reply, Reply all and Forward.
+- Also: mark the mail as read in Gmail or Outlook when it is opened in the portal? Default: no (the portal reads only; marking is a write to the mailbox).
+
+### D-105 WhatsApp: whose number and what kind
+1. Whose WhatsApp should appear: a company number (which company, which number) or a person's own phone?
+2. Is that number on the WhatsApp Business app, on the WhatsApp Business Platform already (for example through GoHighLevel), or a normal personal WhatsApp?
+3. Read only, or reply from the portal too?
+4. Who may see it in the portal: only the person whose number it is, or everyone with access to the company's messages?
