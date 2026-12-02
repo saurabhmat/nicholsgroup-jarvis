@@ -2741,3 +2741,24 @@ Diff `39f3e9f..b2972c5` on `agent/T-345`; fixes in `e1ed287` and `2e4e61f`. UI o
 - Unreliable on this server, NOT a regression: `shell.spec` "a sidebar click shows the skeleton within 300 ms". On this branch: one pass, then 346, 359 and 390 ms alone, about 610 ms inside the long run. On the code before the change (`39f3e9f`, built for the comparison): one pass, then 692, 704 and 1,023 ms. Task T-356.
 - Not run: `perf-measure.spec` and `group-perf.spec` (measurement specs; edited only to open the menu group before clicking Mail).
 
+## T-349 (mail reading pane, read side): spike, subagent reviews and browser run (Dec 2, 2026)
+
+Diff `8ffbab3..171cc83` on `agent/T-349`; fixes in `1a9a4fc`. App code that reads mail (RLS proof, live body read): full security and code review.
+
+**Spike (the lead, browser, desktop): the design holds.** With the parallel-route shape of spec 3.3 a row click and browser Back keep the list's own element and its scroll; a hard load of a mail address draws list and mail; `default.tsx` receives the address's query on a hard load, so the list keeps its filter there. Two findings went into stage 2: "a mail is open" must come from the address (`useSelectedLayoutSegment` still said "open" after Back), and Next 16 with cacheComponents keeps the previous route's slot in the DOM, hidden, so tests and code must not rely on a pane element being absent or unique.
+
+**Security review: no BLOCKER, no HIGH; one MEDIUM (fixed), three LOW.**
+- MEDIUM, fixed, older than this task: sign-out was a soft navigation, so with the hidden previous routes an opened mail's text (or any page, Finance included) could stay in the tab's DOM after sign-out until a reload (a shared device). Sign-out now ends the session on the server and then loads `/sign-in` as a full page; a failed sign-out does not navigate. All sign-out buttons use it. Not changed: the proxy's own redirects for an expired session or MFA (server redirects).
+- LOW, accepted: the company switch stays a soft navigation (navigation speed, T-325), so the earlier company's mail can remain in the DOM, hidden, for the same signed-in person, who may open both companies. No exposure across people.
+- LOW, fixed: the back-arrow note was kept in `sessionStorage` past sign-out; it is now in memory only. LOW, fixed: a diagnostic log line in the spec.
+- LOW, accepted: `default.tsx` starts the list reads before the module gate, as `page.tsx` has done since T-276 (lane-checked under RLS; nothing is drawn for a hidden module).
+- Found sound: the RLS proof always comes before the provider call, with the route's lane, on hard loads, soft opens and the streamed body; the body read is keyed to exactly the proven message and connection and stays on the server; another company's id, no mail view, unknown and malformed ids end in the same in-pane text with no provider call; the `comms` gate is on the layout, both slots and both defaults; no cache directive around the new reads; the body is React text in a `pre`; list queries are whitelisted and encoded; the group Inbox imports nothing from the pane.
+
+**Code review: no BLOCKER, no HIGH; two MEDIUM (fixed), LOW (fixed or stated).**
+- MEDIUM 1, fixed: a stale back-arrow note could send "← Mail" to the wrong page (tap a row, leave through the menu, come back through Home's Open). The note now lives only while the mail it opened is on screen, in memory.
+- MEDIUM 2, fixed: the list's loading file drew a whole-page skeleton with its own header under the real header.
+- LOW, fixed: phone scroll restore only on the mail-to-list transition the person just made, keyed by company; sender, To and Cc now pass through `displayText` like subject and body (spec 3.3); the pane's read levels are pinned.
+- LOW, stated in the PR note: a hard load of a mail address draws the list through `default.tsx`; Close then loads the list page again from the top.
+
+**Browser run (the lead, desktop project, group seed), before the fixes:** 8 cases passed (spike a, a2, b, c, d; acceptance 3, 1 and 4, 2 at desktop). One failed on a wrong expectation (an address with a broken escape sequence is refused by the server before the page renders); because that block is serial, the phone-width cases, the cross-company case, the group Inbox case, the company switch and Close did not run. **After the fixes: not run yet** (the server's swap was at 1.6 of 2.0 GB again; no build was started).
+

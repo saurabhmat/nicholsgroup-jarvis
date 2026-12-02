@@ -2160,6 +2160,7 @@ Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the inte
 
 ### T-349 Mail reading pane, read side: list on the left, mail on the right, full screen on the phone
 - status: approved
+- built: Dec 2, 2026 on `agent/T-349` (stacked on `agent/T-345`): the spike passed; typecheck, lint and unit tests pass; security and code review: no BLOCKER or HIGH, all MEDIUM fixed (`docs/plan-review.md`), including sign-out as a full page load. NOT done yet: the browser run after the review fixes (8 cases passed before them; the phone-width, cross-company, group Inbox, company switch, Close and sign-out cases have not run). Stays `approved` until that run has passed.
 - approved: part of T-347, approved by Saurabh on Dec 2, 2026 (D-104)
 - depends: none (T-346 only for the final menu wording; can be built before it)
 - needs: none to build
