@@ -7,12 +7,13 @@ import { PageSkeleton } from "./page-skeleton";
 afterEach(cleanup);
 
 describe("PageSkeleton", () => {
-  it("defaults to the Home grid: a 2/3 + 1/3 row, one slim KPI bar, then two slim (h-12) blocks", () => {
+  it("defaults to the Home grid: a 2/3 + 1/3 row, no KPI bar (T-345), then two slim (h-12) blocks", () => {
     render(<PageSkeleton />);
     const s = screen.getByTestId("page-skeleton");
     expect(s.dataset.variant).toBe("home");
     expect(s.querySelector(".lg\\:grid-cols-5")).toBeNull();
-    expect(screen.getByTestId("kpi-skeleton").className).toMatch(/\bh-10\b/);
+    expect(screen.queryByTestId("kpi-skeleton")).toBeNull();
+    expect(s.querySelector(".h-10")).toBeNull();
     expect(s.querySelector(".lg\\:col-span-2")).not.toBeNull();
     const row3 = screen.getByTestId("news-skeleton-row");
     expect(row3.className).toMatch(/\bmd:grid-cols-2\b/);

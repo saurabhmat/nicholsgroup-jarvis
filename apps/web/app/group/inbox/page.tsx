@@ -11,7 +11,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const read = readInbox(group, await searchParams);
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader eyebrow={group.name} title="Inbox" />
+      <PageHeader eyebrow={group.name} title="Mail" />
       <GroupInbox read={read} />
     </div>
   );

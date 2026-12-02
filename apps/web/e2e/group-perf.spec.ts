@@ -3,7 +3,7 @@
 // Per load: the Server-Timing header of the document response (the proxy's spans), TTFB, the end of the response stream, and when each section heading first appears in the DOM (a MutationObserver
 // installed before the page script runs). The server's page spans are `[timing]` lines in the run output. LOCAL stack, synthetic data, one core: for comparison only, no target.
 import { writeFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { OWNER, makeSignIn } from "./group-session";
 
 const GROUP_ON = process.env.E2E_GROUP_VIEW === "1";
@@ -69,9 +69,15 @@ const SCOPES = [
 const NAV_PAGES = [
   { key: "home", segment: "", heading: /^(Good (morning|afternoon|evening)|Home)/ },
   { key: "calendar", segment: "calendar", heading: /^Calendar/ },
-  { key: "inbox", segment: "inbox", heading: /^Inbox/ },
+  { key: "inbox", segment: "inbox", heading: /^Mail/ },
   { key: "finance", segment: "finance", heading: /^Finance/ },
 ] as const;
+
+/** T-346: Mail sits under the "Messages" disclosure, closed on every other page; open it first (before a measurement is armed: the opening click must not count). */
+async function openMessagesGroup(menu: Locator): Promise<void> {
+  const details = menu.locator("details[data-slot=nav-group]");
+  if ((await details.count()) > 0 && !(await details.evaluate((e) => (e as HTMLDetailsElement).open))) await details.locator("summary").click();
+}
 
 test("measure client navigation: menu click to heading and to the last section (group and one company)", async ({ page, context }) => {
   await signInAs(context, OWNER);
@@ -81,6 +87,7 @@ test("measure client navigation: menu click to heading and to the last section (
 
   /** Clicks the menu entry for `to` and returns when its heading and its last section appeared, in ms from the click (measured in the page). */
   async function click(base: string, to: (typeof NAV_PAGES)[number]) {
+    if (to.key === "inbox") await openMessagesGroup(menu());
     await page.evaluate(
       ({ heading }) => {
         const w = window as unknown as { __nav: { t0: number; heading: number | null; last: number | null; stop: () => void } };

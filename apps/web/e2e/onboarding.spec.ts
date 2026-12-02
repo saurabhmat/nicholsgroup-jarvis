@@ -137,7 +137,7 @@ test("owner, iPhone width: Home banner, Step N of 10 and a sticky Save above the
 
   // No new tab; Home banner while incomplete.
   const tabs = page.getByRole("navigation", { name: "Tabs" });
-  await expect(tabs.getByRole("link")).toHaveText(["Home", "Inbox", "Calendar", "Claude", "More"]); // T-271
+  await expect(tabs.getByRole("link")).toHaveText(["Home", "Messages", "Calendar", "Claude", "More"]); // T-271, T-346
   const banner = page.getByTestId("onboarding-banner");
   await expect(banner).toContainText("Finish setting up Jarvis (0 of 10)");
   expect(await noHorizontalScroll(page)).toBe(true);

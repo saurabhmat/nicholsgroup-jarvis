@@ -1,6 +1,6 @@
 import { Suspense, use, type ReactNode } from "react";
 import { cn } from "../lib/utils";
-import { activeKeyFor, GROUP_BASE, GROUP_PAGES, menuKeyFor, MOBILE_TABS, NAV_ITEMS, navItem, pageHeading, scopeHref, SIDE_MENU, type NavKey, type NavScope } from "../lib/nav";
+import { activeKeyFor, GROUP_BASE, GROUP_PAGES, menuEntries, menuGroupOf, menuKeyFor, MOBILE_TABS, NAV_ITEMS, navItem, pageHeading, scopeHref, type MenuGroupId, type NavKey, type NavScope } from "../lib/nav";
 import { TabIcon } from "./tab-icon";
 import { LaneSwitcher, type ShellGroupEntry, type ShellLane, type ShellLink } from "./lane-switcher";
 
@@ -32,10 +32,11 @@ export type AppShellProps = {
   /** Optional control above Sign out in the side menu (the theme toggle). */
   menuExtra?: ReactNode;
   /**
-   * A small mark the app draws at the end of a menu entry (T-290: the "new messages" dot on Messages), asked for each visible side menu entry and for the iPhone "More" tab (key "more"). The shell stays
+   * A small mark the app draws at the end of a menu entry (T-290: the "new messages" dot on Teams), asked for each visible side menu entry, for the side menu group's summary (the group id; drawn only while the
+   * group is closed) and for the iPhone tab of that group (T-346). `surface` says where the mark is drawn: the navy side menu ("menu") or the light tab bar ("tab"). The shell stays
    * presentational and static: it reads nothing and has no timer; what the app returns is a client component that fetches after the shell rendered.
    */
-  navAccessory?: (key: NavKey | "more") => ReactNode;
+  navAccessory?: (key: NavKey | "more" | MenuGroupId, surface?: "menu" | "tab") => ReactNode;
   /**
    * T-325, group scope only: the pages that need a company module (Inbox, Calendar, Finance, Messages), still being worked out. The shell is drawn at once with `scope.pages` (the fixed entries) and the
    * menu and tabs add the entries of the settled list (in their usual place) when it arrives; nothing else waits for it. The list must never reject.
@@ -86,6 +87,31 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
       render(shown, () => false)
     );
   const menuActive = menuKeyFor(active);
+  // One side menu entry: a link, or (until the late list has settled) the placeholder of a page that may not be shown. Under a group it is indented one step (T-346).
+  const leaf = (key: NavKey, pending: (key: NavKey) => boolean, nested: boolean): ReactNode => {
+    if (pending(key)) return <div key={key} aria-hidden="true" data-slot="nav-placeholder" className={cn("rounded-control border-l-[3px] border-transparent px-3 py-2", nested && "pl-6")}><div className="h-5 w-2/3 animate-pulse rounded bg-sidebar-switcher" /></div>;
+    const item = navItem(key);
+    const selected = key === menuActive;
+    return (
+      <Link
+        key={key}
+        href={scopeHref(scope, item.segment)}
+        aria-current={selected ? "page" : undefined}
+        className={cn(
+          "flex items-center gap-2 rounded-control border-l-[3px] px-3 py-2 text-sm hover:bg-sidebar-switcher",
+          nested && "pl-6",
+          selected ? "border-sidebar-active-edge bg-sidebar-active font-semibold text-sidebar-strong" : "border-transparent",
+        )}
+      >
+        {item.label}
+        {navAccessory?.(key, "menu")}
+      </Link>
+    );
+  };
+  // T-346, phone: on the list pages of a group (exactly /inbox, /messages, /texts; not /inbox/<id>) a switch at the top of the page moves between the group's pages.
+  const base = scope.kind === "lane" ? `/${scope.laneId}` : GROUP_BASE;
+  const pathParts = pathname.slice(base.length).split("/").filter(Boolean);
+  const switchGroup = pathParts.length === 1 ? menuGroupOf(active) : null;
   const heading = pageHeading(active, firstName, now);
   const segment = NAV_ITEMS.find((i) => i.key === active)?.segment ?? "";
   return (
@@ -110,25 +136,26 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
         </div>
         <LaneSwitcher lanes={lanes} currentLaneId={switcherLaneId} segment={segment} Link={Link} {...(switcherGroup ? { group: switcherGroup } : {})} />
         <nav aria-label="Main" className="flex flex-1 flex-col gap-1">
-          {withLate((sh, pending) => SIDE_MENU.filter(sh).map((key) => {
-            if (pending(key)) return <div key={key} aria-hidden="true" data-slot="nav-placeholder" className="rounded-control border-l-[3px] border-transparent px-3 py-2"><div className="h-5 w-2/3 animate-pulse rounded bg-sidebar-switcher" /></div>;
-            const item = navItem(key);
-            const selected = key === menuActive;
-            return (
-              <Link
-                key={key}
-                href={scopeHref(scope, item.segment)}
-                aria-current={selected ? "page" : undefined}
-                className={cn(
-                  "flex items-center gap-2 rounded-control border-l-[3px] px-3 py-2 text-sm hover:bg-sidebar-switcher",
-                  selected ? "border-sidebar-active-edge bg-sidebar-active font-semibold text-sidebar-strong" : "border-transparent",
-                )}
-              >
-                {item.label}
-                {navAccessory?.(key)}
-              </Link>
-            );
-          }))}
+          {withLate((sh, pending) =>
+            menuEntries(sh).map((entry) => {
+              if (entry.kind === "item") return leaf(entry.key, pending, false);
+              // T-346: a native disclosure; open while one of its pages is the active page (the person can open or close it, nothing is stored).
+              return (
+                <details key={entry.group.id} data-slot="nav-group" open={menuGroupOf(menuActive)?.id === entry.group.id || undefined} className="group">
+                  <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-control border-l-[3px] border-transparent px-3 py-2 text-sm hover:bg-sidebar-switcher [&::-webkit-details-marker]:hidden">
+                    <span className="flex-1">{entry.group.label}</span>
+                    <span className="flex group-open:hidden">{navAccessory?.(entry.group.id, "menu")}</span>
+                    <Chevron className="size-4 shrink-0 transition-transform group-open:rotate-90" />
+                  </summary>
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {entry.children.map((key) => (
+                      <li key={key}>{leaf(key, pending, true)}</li>
+                    ))}
+                  </ul>
+                </details>
+              );
+            }),
+          )}
         </nav>
         {inGroup ? <p data-slot="group-menu-note" className="text-xs leading-snug text-sidebar-section">{GROUP_MENU_NOTE}</p> : null}
         {menuExtra}
@@ -158,6 +185,34 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
       </header>
 
       <main id="content" className="w-full min-w-0 max-w-content flex-1 p-4 pb-24 md:px-8 md:py-8">
+        {switchGroup
+          ? withLate((sh, pending) => {
+              const kids = switchGroup.children.filter(sh);
+              if (kids.length < 2) return null;
+              return (
+                <nav aria-label={switchGroup.label} data-slot="group-switch" className="mb-4 flex flex-wrap gap-2 md:hidden">
+                  {kids.map((key) => {
+                    if (pending(key)) return <div key={key} aria-hidden="true" data-slot="switch-placeholder" className="min-h-11 w-20 animate-pulse rounded-control bg-muted" />;
+                    const selected = key === active;
+                    return (
+                      <Link
+                        key={key}
+                        href={scopeHref(scope, navItem(key).segment)}
+                        aria-current={selected ? "page" : undefined}
+                        className={cn(
+                          "inline-flex min-h-11 items-center justify-center rounded-control border-2 bg-card px-4 text-sm",
+                          // (the navy-surface rule in tokens.test.ts keeps the primary text colour pair out of this file: the selected page is told by a primary border, bold text and aria-current)
+                          selected ? "border-primary font-semibold text-primary" : "border-border text-foreground hover:bg-accent",
+                        )}
+                      >
+                        {navItem(key).label}
+                      </Link>
+                    );
+                  })}
+                </nav>
+              );
+            })
+          : null}
         {children}
       </main>
 
@@ -167,8 +222,8 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
         data-slot="tab-bar"
         className="fixed inset-x-0 bottom-0 z-10 flex border-t border-border bg-card pb-[env(safe-area-inset-bottom)] md:hidden"
       >
-        {withLate((sh, pending) => MOBILE_TABS.filter((tab) => tab.key === "more" || sh(tab.key)).map((tab) => {
-          if (tab.key !== "more" && pending(tab.key)) {
+        {withLate((sh, pending) => MOBILE_TABS.filter((tab) => tab.key === "more" || (tab.group ? tab.covers.some(sh) : sh(tab.key))).map((tab) => {
+          if (tab.key !== "more" && !tab.group && pending(tab.key)) {
             return (
               <div key={tab.key} aria-hidden="true" data-slot="tab-placeholder" className="relative flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 border-t-[3px] border-transparent py-2">
                 <div className="size-5 animate-pulse rounded bg-muted" />
@@ -177,10 +232,12 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
             );
           }
           const selected = active === tab.key || (active !== null && active !== "more" && tab.covers.includes(active)) || (tab.key === "more" && active === "more");
+          // A group tab opens the first of its pages that is shown (Mail when the company shows it).
+          const target = tab.group ? navItem(tab.covers.find(sh) ?? (tab.key as NavKey)).segment : tab.segment;
           return (
             <Link
               key={tab.key}
-              href={scopeHref(scope, tab.segment)}
+              href={scopeHref(scope, target)}
               aria-current={selected ? "page" : undefined}
               className={cn(
                 "relative flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 border-t-[3px] py-2 text-xs",
@@ -189,12 +246,20 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
             >
               <TabIcon name={tab.icon} />
               {tab.label}
-              {tab.key === "more" ? <span className="absolute right-[28%] top-1.5 flex">{navAccessory?.("more")}</span> : null}
+              {tab.group ? <span className="absolute right-[28%] top-1.5 flex">{navAccessory?.(tab.group, "tab")}</span> : null}
             </Link>
           );
         }))}
       </nav>
     </div>
+  );
+}
+
+function Chevron({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M9 6l6 6-6 6" />
+    </svg>
   );
 }
 

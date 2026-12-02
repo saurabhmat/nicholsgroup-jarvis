@@ -5,15 +5,15 @@ import { SignOutForm } from "@/components/sign-out-form";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { offeredGroupPages, readGroupModules } from "@/lib/group-home";
 import { loadGroup } from "@/lib/group-page";
-import { Button, GROUP_PAGES, groupScope, laneHref, MOBILE_TABS, navItem, PageHeader, scopeHref } from "@nichols/ui";
+import { Button, coveredByTab, GROUP_PAGES, groupScope, laneHref, navItem, PageHeader, scopeHref } from "@nichols/ui";
 import { signOut } from "../../sign-in/actions";
 
 export default async function Page() {
   const group = await loadGroup();
-  const tabKeys = new Set(MOBILE_TABS.map((t) => t.key));
   const shown = await readGroupModules(group);
   const offered = offeredGroupPages(GROUP_PAGES, shown);
-  const pages = offered.filter((key) => !tabKeys.has(key));
+  // T-346: a tab can cover several pages (Messages: Mail, Teams, Messages), so "has a tab" is the tabs' `covers` lists.
+  const pages = offered.filter((key) => !coveredByTab(key));
   const scope = groupScope(group.name, offered);
   const row = "flex items-center gap-2 px-4 py-3 text-body min-h-11";
   return (

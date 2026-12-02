@@ -41,7 +41,7 @@ type SearchParams = Record<string, string | string[] | undefined>;
 export function MessagesLayoutShell({ params, children }: { params: Promise<{ laneId: string }>; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-4 lg:h-[calc(100dvh-4rem)] lg:min-h-[44rem]" data-testid="messages-page">
-      <PageHeader eyebrow={<LaneEyebrow params={params} />} title="Messages" />
+      <PageHeader eyebrow={<LaneEyebrow params={params} />} title="Teams" />
       <Suspense fallback={<CardSkeleton />}>
         <MessagesFrame params={params}>{children}</MessagesFrame>
       </Suspense>

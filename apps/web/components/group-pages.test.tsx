@@ -170,7 +170,7 @@ describe("group Contacts", () => {
 });
 
 describe("group More (iPhone)", () => {
-  it("lists Finance, Contacts and Messages (Inbox and Calendar have a tab), then 'Open a company' with one link per member, then theme and sign-out", async () => {
+  it("lists Finance and Contacts (Mail, Teams, Messages and Calendar are covered by a tab), then 'Open a company' with one link per member, then theme and sign-out", async () => {
     const { default: Page } = await import("../app/group/more/page");
     const { container } = render(await Page());
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("More");
@@ -178,7 +178,6 @@ describe("group More (iPhone)", () => {
     expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
       ["Finance", "/group/finance"],
       ["Contacts", "/group/contacts"],
-      ["Messages", "/group/messages"],
       ["Alpha Co", "/AA"],
       ["Beta Co", "/BB"],
     ]);
@@ -189,7 +188,7 @@ describe("group More (iPhone)", () => {
     expect(screen.getByTestId("sign-out")).toBeTruthy();
   });
 
-  it("Messages is listed only when a member shows it (T-315)", async () => {
+  it("Teams is never a More row (T-346: the Messages tab covers Mail, Teams and Messages), whether or not a member shows it", async () => {
     readGroupModules.mockResolvedValue({ inbox: true, calendar: true, finance: true, messages: false });
     const { default: Page } = await import("../app/group/more/page");
     render(await Page());
@@ -218,6 +217,20 @@ describe("group Calendar page (T-312)", () => {
   });
 });
 
+describe("group Messages placeholder (T-346, D-109 (a))", () => {
+  it("is the same placeholder every company shows: the header, the 'not set up yet' card, no company read, access re-checked", async () => {
+    const { default: Page } = await import("../app/group/texts/page");
+    const { container } = render(await Page());
+    expect(loadGroup).toHaveBeenCalled();
+    expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Messages");
+    expect(container.textContent).toContain("Messages are not set up yet");
+    expect(container.textContent).toContain("Messages from a phone number, such as WhatsApp, will appear here once one is connected.");
+    expect(readMessages).not.toHaveBeenCalled();
+    expect(readBriefings).not.toHaveBeenCalled();
+  });
+});
+
 describe("group Messages page (T-315)", () => {
   it("starts one read per verified group, takes no address, and draws the header and the list", async () => {
     const { default: Page } = await import("../app/group/messages/page");
@@ -226,7 +239,7 @@ describe("group Messages page (T-315)", () => {
     expect(readMessages).toHaveBeenCalledTimes(1);
     expect(readMessages.mock.calls[0]).toEqual([GROUP]);
     expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Messages");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Teams");
     expect(messagesProps).toHaveBeenCalledTimes(1);
   });
 });
@@ -241,7 +254,7 @@ describe("group Inbox page (T-313)", () => {
     expect(readInbox.mock.calls[0]?.[0]).toBe(GROUP);
     expect(readInbox.mock.calls[0]).toHaveLength(2);
     expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Inbox");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Mail");
     expect(inboxProps).toHaveBeenCalledTimes(1);
   });
 });

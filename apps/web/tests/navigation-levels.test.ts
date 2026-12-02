@@ -197,6 +197,7 @@ const PAGES: Record<string, () => Promise<{ default: (p: never) => unknown }>> =
   claude: () => import("@/app/[laneId]/claude/page"),
   chatgpt: () => import("@/app/[laneId]/chatgpt/page"),
   contacts: () => import("@/app/[laneId]/contacts/page"),
+  texts: () => import("@/app/[laneId]/texts/page"),
   messages: () => import("@/app/[laneId]/messages/page"),
 };
 const params = () => Promise.resolve({ laneId: "PKG" });
@@ -287,6 +288,7 @@ describe("round trips and sequential levels per menu page (T-276)", () => {
     ["claude", "claude"],
     ["chatgpt", "chatgpt"],
     ["contacts", "contacts"],
+    ["texts", "texts"], // T-346: the Messages placeholder reads nothing beyond the lane check, like Contacts
   ])("%s: no gate, the lane check and the list in one level (audit: 2 reads in 1 level; unchanged), and the heading is drawn without any read", async (_n, dir) => {
     const { default: Page } = await (PAGES[dir] as NonNullable<(typeof PAGES)[string]>)();
     const tree = Page({ params: params() } as never) as ReactNode;
@@ -608,11 +610,11 @@ describe("the Messages dot adds no server read and no level (T-290)", () => {
     expect(t.reader.calls.map((c) => c.fn).sort()).toEqual(["listChats", "listMessages", "openChat"]); // the page's own three reads; nothing for notices
   });
 
-  it("More: the dot is IN the server tree and reads nothing there (its fetch is in the browser); the page asks what it always asked", async () => {
+  it("More: no dot any more (T-346: Teams is not a More row); the page asks what it always asked", async () => {
     t.answers["from:connections"] = { data: [TEAMS_ROW], error: null };
     const { default: More } = await import("@/app/[laneId]/more/page");
     await resolve(More({ params: params() } as never) as ReactNode);
-    expect(t.rendered).toContain("MessagesDot");
+    expect(t.rendered).not.toContain("MessagesDot");
     expect(activityCalls()).toEqual([]);
     expect(t.calls.map((c) => c.name).sort()).toEqual(["from:lane_config_current", "lane.check", "lane.list"]);
     expect(maxLevel()).toBeLessThanOrEqual(2);
@@ -651,7 +653,7 @@ describe("the gate stays in charge (T-276)", () => {
 
   it("a refused lane is a 404 on every page, and nothing but the lane check is asked of the database", async () => {
     t.laneError = new AuthError("forbidden");
-    for (const dir of ["inbox", "calendar", "finance", "projects", "claude", "contacts"]) {
+    for (const dir of ["inbox", "calendar", "finance", "projects", "claude", "contacts", "texts"]) {
       for (const r of t.roots) r.clear();
       t.calls = [];
       guardsObj = makeGuards();

@@ -8,7 +8,7 @@
 // (the no-external-fetch rule), so a re-measurement counts the page spans instead.
 // LOCAL stack only, synthetic persona.
 import { writeFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { completeMfa, nextTotpWindow, signInWithEmailCode } from "./helpers";
 import { clearMailbox } from "./mailpit";
 import { personas } from "./personas";
@@ -18,7 +18,7 @@ test.setTimeout(600_000);
 
 const ROUTES = [
   { key: "home", path: "/PKG", link: "Home", heading: /^Good (morning|afternoon|evening)/ },
-  { key: "inbox", path: "/PKG/inbox", link: "Inbox", heading: /^Inbox/ },
+  { key: "inbox", path: "/PKG/inbox", link: "Mail", heading: /^Mail/ },
   { key: "calendar", path: "/PKG/calendar", link: "Calendar", heading: /^Calendar/ },
   { key: "settings", path: "/PKG/settings", link: "Settings", heading: /^Settings/ },
   { key: "claude", path: "/PKG/claude", link: "Claude", heading: /^Claude/ }, // T-271: Get started left the menu; a light page takes its place in the measurement
@@ -27,6 +27,12 @@ const RUNS = Number(process.env.PERF_RUNS ?? 7);
 
 type Soft = { route: string; run: number; startEpoch: number; endEpoch: number; skeletonMs: number | null; contentMs: number | null; rscSendMs: number | null; rscFirstByteMs: number | null; rscEndMs: number | null; serverTiming: string[] };
 type Hard = { route: string; run: number; startEpoch: number; endEpoch: number; ttfbMs: number; fcpMs: number | null; endMs: number; serverTiming: string };
+
+/** T-346: Mail sits under the "Messages" disclosure, closed on every other page; open it first (before a measurement is armed: the opening click must not count). */
+async function openMessagesGroup(menu: Locator): Promise<void> {
+  const details = menu.locator("details[data-slot=nav-group]");
+  if ((await details.count()) > 0 && !(await details.evaluate((e) => (e as HTMLDetailsElement).open))) await details.locator("summary").click();
+}
 
 async function armSoft(page: Page, heading: RegExp): Promise<void> {
   await page.evaluate((src) => {
@@ -100,6 +106,7 @@ test("measure route timings", async ({ page }, info) => {
       await page.waitForTimeout(1200); // idle: let prefetches and the previous page settle
       serverTiming.length = 0;
       await page.evaluate(() => performance.clearResourceTimings());
+      if (r.key === "inbox") await openMessagesGroup(menu);
       await armSoft(page, r.heading);
       const startEpoch = Date.now();
       await menu.getByRole("link", { name: r.link }).click();

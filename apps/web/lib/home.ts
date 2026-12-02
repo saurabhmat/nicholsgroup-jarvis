@@ -253,7 +253,7 @@ export function toAttention(input: { connections: ConnectionRow[]; meetings: Hom
     items.push({
       key: "mail-important",
       label: `${n} unread important ${n === 1 ? "email" : "emails"} in the last 24 hours`,
-      source: "Inbox",
+      source: "Mail",
       segment: "inbox?filter=important",
       count: n,
     });
@@ -263,7 +263,7 @@ export function toAttention(input: { connections: ConnectionRow[]; meetings: Hom
     items.push({
       key: "mail-priority",
       label: `${n} unread from priority senders`,
-      source: "Inbox",
+      source: "Mail",
       segment: "inbox",
       count: n,
     });

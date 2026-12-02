@@ -69,7 +69,7 @@ test("owner: today's calendar, Next 7 days, the rule-based attention list (no KP
   await expect(attention.getByTestId("attention-company").first()).toContainText("example.test");
   await expect(attention.getByTestId("attention-mailbox")).toHaveCount(0);
   await expect(attention.getByRole("region", { name: "Today at a glance" })).toBeVisible();
-  await expect(attention.getByTestId("attention-view-all")).toContainText(/^View all in Inbox · \d+ need attention/);
+  await expect(attention.getByTestId("attention-view-all")).toContainText(/^View all in Mail · \d+ need attention/);
   // T-234 part 2: each item has Reply and Open; Open goes to the thread in Jarvis (never a Google page).
   const firstItem = attention.getByTestId("attention-item").first();
   await expect(firstItem.getByTestId("attention-reply")).toBeVisible(); // the owner's Reply is a drawer button (T-235 part 3)

@@ -281,13 +281,22 @@ describe("group pages: the heading and the skeleton come before any company's da
     expect(text).toMatch(/PageHeader|page-header|"title"/);
   });
 
-  it("every group page has a loading.tsx (the skeleton a click shows at once), and Contacts and More read nothing", async () => {
+  it("every group page has a loading.tsx (the skeleton a click shows at once), and Contacts, Messages (texts) and More read nothing", async () => {
     const { existsSync } = await import("node:fs");
     const { join } = await import("node:path");
-    for (const dir of ["", "calendar", "inbox", "finance", "messages", "contacts", "more"]) expect(existsSync(join(__dirname, "..", "app/group", dir, "loading.tsx")) || dir === "", dir).toBe(true);
+    for (const dir of ["", "calendar", "inbox", "finance", "messages", "texts", "contacts", "more"]) expect(existsSync(join(__dirname, "..", "app/group", dir, "loading.tsx")) || dir === "", dir).toBe(true);
     expect(existsSync(join(__dirname, "..", "app/group/loading.tsx"))).toBe(true);
     const { default: Contacts } = await import("@/app/group/contacts/page");
     await resolve(await Contacts());
+    expect(t.calls.map((c) => c.name)).toEqual(["lane.list"]);
+    expect(maxLevel()).toBe(1);
+    // T-346: the Messages placeholder (texts) reads nothing either, like Contacts
+    t.calls = [];
+    t.done = 0;
+    for (const r of t.roots) r.clear();
+    guardsObj = makeGuards();
+    const { default: Texts } = await import("@/app/group/texts/page");
+    await resolve(await Texts());
     expect(t.calls.map((c) => c.name)).toEqual(["lane.list"]);
     expect(maxLevel()).toBe(1);
   });
@@ -304,8 +313,8 @@ describe("group layout: the shell does not wait for the optional menu entries (T
     const shell = (await (suspense.type as (p: unknown) => Promise<ReactElement<{ latePages: Promise<string[]>; scope: { pages: string[] } }>>)(suspense.props));
     expect(performance.now() - started).toBeLessThan(100); // it did not wait the 120 ms the module list takes
     expect(t.finished).not.toContain("from:lane_config_current");
-    expect(shell.props.scope.pages).toEqual(["home", "contacts"]); // the fixed entries, at once
-    expect(await shell.props.latePages).toEqual(["home", "inbox", "finance", "contacts"]); // then the companies' own lists decide the rest (the one helper offeredGroupPages: the pages offered, in menu order)
+    expect(shell.props.scope.pages).toEqual(["home", "texts", "contacts"]); // the fixed entries, at once
+    expect(await shell.props.latePages).toEqual(["home", "inbox", "texts", "finance", "contacts"]); // then the companies' own lists decide the rest (the one helper offeredGroupPages: the pages offered, in menu order)
   });
 
   it("the layout reads the module list ONCE per company, shared with the page's own read in the same request", async () => {

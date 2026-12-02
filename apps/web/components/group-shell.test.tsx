@@ -33,7 +33,7 @@ describe("Shell, group scope", () => {
       </Shell>,
     );
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Inbox", "Calendar", "Finance", "Contacts", "Messages"]);
+    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Mail", "Teams", "Messages", "Calendar", "Finance", "Contacts"]);
     expect(refreshDot).not.toHaveBeenCalled();
     expect(screen.getAllByText("Settings, approvals and the assistant are in each company.")).toHaveLength(1);
   });

@@ -35,11 +35,12 @@ export function Shell(props: {
     clearAllDrafts();
     await props.signOut(formData);
   };
-  // T-290: the "new" dot of Messages (side menu, and the iPhone More tab that holds Messages). Only when the company shows Messages; fetched by the dot itself after this renders.
-  // The dot is per company (T-307): the group view has none.
+  // T-290: the "new" dot of Teams (T-346: in the side menu under "Messages", on that group's summary while it is closed, and on the iPhone "Messages" tab). Only when the company shows Teams; fetched by the dot itself
+  // after this renders. The dot is per company (T-307): the group view has none. The More tab no longer carries it (Teams is not a More row any more).
   const dotLaneId = props.scope.kind === "lane" ? props.scope.laneId : null;
   const messagesShown = dotLaneId !== null && !(props.hiddenKeys ?? []).includes("messages");
-  const navAccessory = (key: NavKey | "more") => (messagesShown && dotLaneId !== null && (key === "messages" || key === "more") ? <MessagesDot laneId={dotLaneId} onDark={key === "messages"} /> : null);
+  const navAccessory: NonNullable<AppShellProps["navAccessory"]> = (key, surface) =>
+    messagesShown && dotLaneId !== null && (key === "messages" || key === "conversations") ? <MessagesDot laneId={dotLaneId} onDark={surface !== "tab"} /> : null;
   return (
     <>
       {/* T-304: closes the company list and the calendar's floating panels on a choice, an outside click, Escape and a page change. */}
