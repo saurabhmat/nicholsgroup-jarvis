@@ -676,13 +676,37 @@ describe("the gate stays in charge (T-276)", () => {
 });
 
 describe("Home with a refused lane (T-276 review)", () => {
-  it("is a 404 and the early Finance start asks the database for nothing beyond the lane check (real loaders, recording client)", async () => {
+  it("is a 404 and Home asks the database for nothing beyond the lane check (real loaders, recording client)", async () => {
     t.laneError = new AuthError("forbidden");
     const { HomePage } = await import("@/components/home-page");
     await expect(resolve(HomePage({ params: params() }) as unknown as ReactNode)).rejects.toThrow("NOT_FOUND");
-    await new Promise((r) => setTimeout(r, 40)); // let the early finance start run to its end
+    await new Promise((r) => setTimeout(r, 40)); // anything Home had started in the background would have run to its end by now
     const other = t.calls.filter((c) => c.name !== "lane.check" && c.name !== "lane.list");
     expect(other).toEqual([]);
     expect(t.rendered).not.toContain("HomeSections");
+  });
+
+  it("T-345: a normal Home render records no finance read (no rpc:home_finance, no rpc:home_finance_detail, no allowed_lanes with the finance view), even when the answers say an outage", async () => {
+    t.answers["rpc:home_finance"] = { data: null, error: { message: "down" } };
+    t.answers["rpc:home_finance_detail"] = { data: null, error: { message: "down" } };
+    t.answers["rpc:home_calendar_status"] = { data: "connected", error: null };
+    t.answers["rpc:calendar_events"] = { data: [], error: null };
+    t.answers["rpc:inbox_messages"] = { data: [], error: null };
+    t.answers["rpc:briefing_coverage"] = { data: [], error: null };
+    const { HomePage } = await import("@/components/home-page");
+    // The page's tree holds client components (hooks) that this node harness cannot run: find the data-bearing async section in it and resolve that.
+    const find = (n: ReactNode): ReactElement | null => {
+      if (Array.isArray(n)) return n.map(find).find(Boolean) ?? null;
+      if (!isValidElement(n)) return null;
+      if ((n.type as { name?: string }).name === "HomeSections") return n;
+      return find((n.props as { children?: ReactNode }).children);
+    };
+    const sections = find((await HomePage({ params: params() })) as ReactNode);
+    expect(sections).not.toBeNull();
+    await (sections?.type as (p: unknown) => Promise<ReactNode>)(sections?.props); // every Home read starts in this body (the nested parts are client components or boundaries)
+    await new Promise((r) => setTimeout(r, 40));
+    expect(t.calls.some((c) => c.name === "rpc:briefing_coverage" || c.name === "rpc:home_calendar_status"), "Home did read its own data").toBe(true);
+    const names = t.calls.map((c) => c.name);
+    expect(names.filter((n) => /home_finance|allowed_lanes/.test(n))).toEqual([]);
   });
 });

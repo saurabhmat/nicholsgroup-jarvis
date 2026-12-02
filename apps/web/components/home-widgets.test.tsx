@@ -108,13 +108,3 @@ describe("News and Projects slots", () => {
     expect(screen.getByRole("link", { name: "Connect in Settings" }).getAttribute("href")).toBe("/PKG/settings#connections");
   });
 });
-
-describe("KPI loading skeleton", () => {
-  it("is one slim bar (h-10), not five tall tiles", async () => {
-    const { KpiStripSkeleton } = await import("./page-skeleton");
-    render(<KpiStripSkeleton />);
-    const bar = screen.getByTestId("kpi-skeleton");
-    expect(bar.className).toMatch(/\bh-10\b/);
-    expect(bar.children).toHaveLength(0);
-  });
-});

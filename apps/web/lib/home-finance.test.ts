@@ -1,7 +1,7 @@
 // T-233: mapping, formatting and empty states of the Home finance cards. Figures are only formatted here (rule 7); the
 // numbers below are synthetic (rule 10). Never a sample number for an empty state.
 import { describe, expect, it, vi } from "vitest";
-import { AS_OF_WORDS, BANK_FEED_DIFFERS, READ_TIME_MISSING, bookBalanceAsOfLine, dataFromNote, homeSectionAsOfLine, readAsOfLine, BANK_FEED_NOTE, BEHIND_AFTER_MS, NOT_READ_AFTER_MS, behindLine, connectionNote, isBehind, isNotReadLately, pageNotices, staleness, viewStaleness, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, hasFinanceView, homeFinanceFor, loadHomeFinance, toHomeFinance, type HomeFinanceView } from "./home-finance";
+import { AS_OF_WORDS, BANK_FEED_DIFFERS, READ_TIME_MISSING, bookBalanceAsOfLine, dataFromNote, readAsOfLine, BANK_FEED_NOTE, BEHIND_AFTER_MS, NOT_READ_AFTER_MS, behindLine, connectionNote, isBehind, isNotReadLately, pageNotices, staleness, viewStaleness, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, hasFinanceView, homeFinanceFor, loadHomeFinance, toHomeFinance, type HomeFinanceView } from "./home-finance";
 
 // The request time of these tests: shortly after the sync time of the fixture row.
 const NOW = new Date("2026-11-11T20:30:00Z");
@@ -315,11 +315,9 @@ describe("T-332 U-2: readAsOfLine and the lines built on the one wording", () =>
     expect(readAsOfLine(undefined)).toBe(READ_TIME_MISSING);
     expect(readAsOfLine("not a time")).toBe(READ_TIME_MISSING);
   });
-  it("the cash-account line, the Home section note and the report note", () => {
+  it("the cash-account line and the report note", () => {
     expect(bookBalanceAsOfLine("2026-12-01T13:00:00Z")).toBe("Book balance as of Dec 1, 8:00 AM ET");
     expect(bookBalanceAsOfLine(null)).toBe("Book balance: read time not recorded yet");
-    expect(homeSectionAsOfLine("2026-12-01T13:00:00Z")).toBe("QuickBooks, book figures as of Dec 1, 8:00 AM ET");
-    expect(homeSectionAsOfLine(null)).toBe("QuickBooks book figures; read time not recorded yet");
     expect(dataFromNote("2026-12-01T13:00:00Z")).toBe(" \u00b7 data from Dec 1, 8:00 AM ET");
     expect(dataFromNote(null)).toBe(" \u00b7 read time not recorded yet");
   });

@@ -212,25 +212,7 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
     });
   });
 
-  // ---- 16 test 14
-  test("14: Money by company has one row (Pub K Group) with Cash labelled 'book balance', an 'As of' per figure, the caption, and no total row", async ({ page }) => {
-    await openGroup(page);
-    const money = page.getByTestId("group-money");
-    await expect(money).toBeVisible();
-    const rows = money.getByTestId("money-row");
-    await expect(rows).toHaveCount(1);
-    await expect(rows).toHaveAttribute("data-lane", "PKG");
-    await expect(rows).toContainText("Pub K Group");
-    await expect(money.getByRole("columnheader", { name: "Cash (book balance)" })).toBeVisible();
-    const cash = rows.getByTestId("money-cash");
-    await expect(cash).toContainText("$48,250.00");
-    await expect(cash).toContainText(/As of /);
-    await expect(rows.getByTestId("money-ar30")).toContainText(/As of /);
-    await expect(money.getByTestId("money-caption")).toHaveText("By company. Not a group total. Only companies whose finance you can see are listed.");
-    expect(await money.locator("tbody").innerText(), "no total row").not.toMatch(/total/i);
-    expect(await money.locator("tbody tr").count()).toBe(1);
-    expect(await money.innerText()).not.toContain("Nichols Capital"); // NC has no QuickBooks and hides finance: nothing is drawn for it
-  });
+  // ---- 16 test 14: deleted by T-345 (D-102 (a)): group Home has no "Money by company"; group Finance (e2e/group-finance*.spec.ts, finance-read-time.spec.ts) keeps its own cases.
 
   // ---- 16 test 16
   test("16: Open on a PKG row goes to /PKG/inbox/{id}; with the PKG membership removed meanwhile the same URL answers the 404 page", async ({ page }) => {
@@ -318,7 +300,14 @@ test.describe("one person, one company (viewer@) and a person whose NC role has 
   });
 
   // ---- 16 test 15
-  test("15: a person without the finance view in PKG (and none in NC) sees no Money by company and no text that says finance exists", async ({ page, context }) => {
+  test("15: group Home shows no Money by company for anyone: not the owner, and a person without the finance view in PKG (and none in NC) sees no text that says finance exists", async ({ page, context }) => {
+    // T-345: the owner (who holds the finance view) sees none of it either.
+    await signInAs(context, OWNER);
+    await openGroup(page);
+    await expect(page.getByTestId("group-money")).toHaveCount(0);
+    await expect(page.getByTestId("money-row")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: /money/i })).toHaveCount(0);
+    expect(await page.locator("main").innerText()).not.toMatch(/money|finance|quickbooks|book balance|cash/i);
     // viewer@ is seeded with the `finance` view in PKG. For this test only it loses it and also becomes a viewer in NC (no finance view there either): a member of both companies with no finance view.
     // (admin-technical@ cannot be used: its NC role holds the finance view, and a role that cannot read lane_config sees NC's modules as unlimited, so NC would be drawn as "Connect QuickBooks".)
     try {
@@ -340,23 +329,23 @@ update core.memberships set views = '{finance}' where lane_id = 'PKG' and user_i
 // ---------------------------------------------------------------------------------------------------- 16 test 18 and the layout at 375 px (desktop and iphone projects)
 test.describe("phone layout at 375 px", () => {
   test.use({ viewport: { width: 375, height: 812 } });
-  test("18: order approvals, the combined card, attention, Today, Next 7 days, money; every chip inside the screen and not cut; no sideways scroll", async ({ page, context }) => {
+  test("18: order approvals, the combined card, attention, Today, Next 7 days (no money); every chip inside the screen and not cut; no sideways scroll", async ({ page, context }) => {
     await signInAs(context, OWNER);
     await openGroup(page);
     const top = async (testid: string) => (await page.getByTestId(testid).first().boundingBox())?.y ?? Number.NaN;
-    const order = ["group-approvals-line", "group-combined-summary", "group-attention", "group-today", "group-ahead", "group-money"];
+    const order = ["group-approvals-line", "group-combined-summary", "group-attention", "group-today", "group-ahead"];
     const ys = [];
     for (const id of order) ys.push(await top(id));
     for (const y of ys) expect(Number.isNaN(y)).toBe(false);
     expect([...ys].sort((a, b) => a - b), `visual order of ${order.join(", ")}: ${ys.join(", ")}`).toEqual(ys);
-    // DOM order agrees with the visual order (CSS order): the approvals line, the combined card, the attention card, Today, Next 7 days, Money
+    // DOM order agrees with the visual order (CSS order): the approvals line, the combined card, the attention card, Today, Next 7 days (T-345: no money block)
     const domOrder = await page.evaluate(() => {
       const q = (id: string) => document.querySelector(`[data-testid="${id}"]`);
-      const els = ["group-approvals-line", "group-combined-summary", "group-attention", "group-today", "group-ahead", "group-money"].map(q);
+      const els = ["group-approvals-line", "group-combined-summary", "group-attention", "group-today", "group-ahead"].map(q);
       return els.map((e) => (e ? Array.prototype.indexOf.call(document.querySelectorAll("*"), e) : -1));
     });
     expect(domOrder.every((i) => i > -1), `every block exists: ${domOrder.join(", ")}`).toBe(true);
-    expect([...domOrder].sort((a, b) => a - b), `DOM order is the phone order (approvals, the combined card, attention, Today, Next 7 days, money): ${domOrder.join(", ")}`).toEqual(domOrder);
+    expect([...domOrder].sort((a, b) => a - b), `DOM order is the phone order (approvals, the combined card, attention, Today, Next 7 days): ${domOrder.join(", ")}`).toEqual(domOrder);
     // chips fully inside the viewport and not clipped
     const boxes = await page.evaluate(() =>
       [...document.querySelectorAll("[data-testid=attention-lane-chip], [data-testid=event-company-chip], [data-testid=attention-chip]")].map((e) => {
@@ -417,7 +406,8 @@ test.describe("accessibility of /group (spec 14)", () => {
     expect(levels[0]?.level).toBe(1);
     for (let i = 1; i < levels.length; i++) expect((levels[i] as { level: number }).level - (levels[i - 1] as { level: number }).level, `${levels[i - 1]?.text} -> ${levels[i]?.text}`).toBeLessThanOrEqual(1);
     const h2 = levels.filter((l) => l.level === 2).map((l) => l.text);
-    for (const want of ["Needs your attention", "Today", "Next 7 days", "Today at a glance", "Money by company"]) expect(h2, want).toContain(want);
+    for (const want of ["Needs your attention", "Today", "Next 7 days", "Today at a glance"]) expect(h2, want).toContain(want);
+    expect(h2, "T-345: no Money by company").not.toContain("Money by company");
   });
 
   test("every company chip has text; every Open link is named 'Open in {Company}...'", async ({ page }) => {

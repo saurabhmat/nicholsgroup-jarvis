@@ -125,7 +125,7 @@ const COMMON: Allow = { react: "*", "next/link": "*", "@nichols/ui": "*" };
  * VALUE imports a group file may make, per kind of file, by package name or by path (relative to apps/web, no extension) with the names allowed (`"*"` = any). Imports of other GROUP files, and
  * type-only imports, are free. A new import needs a visible edit here. Only the fan-out kind may import a per-company loader.
  */
-export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "sections" | "access" | "component" | "page" | "action" | "client", Allow>> = {
+export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sections" | "access" | "component" | "page" | "action" | "client", Allow>> = {
   fanout: {
     "@nichols/core/auth": ["AuthError"],
     "lib/approvals-count": ["waitingCount"],
@@ -154,8 +154,7 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
   },
   // T-318: mergeSummaries is pure; it takes the display rules and the time wording company Home's summary uses (home-text, news-time) and the stale-data line.
   merge: { "@nichols/briefing/domain": ["attentionBand", "formatDateTimeIn", "sameInvitation", "staleDataLine"], "lib/home-text": ["fieldText", "sentencesText"], "lib/news-time": ["newsTime"] },
-  // T-317: the money sum (lib/group-money-sum.ts) is pure: one date helper, and the formatting and card wording of the finance view it adds up (no loader).
-  sum: { "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth", "isBehind"] },
+  // T-345: the `sum` kind (lib/group-money-sum.ts, T-317) is gone with the file: group Home no longer draws money.
   sections: {},
   // T-323: the ONE server action file (ACTION_FILE). Nothing else: the session's own lane list, the group setting, the run's two entry functions, the auth error and `after`. A new import is a visible edit of this list.
   action: {
@@ -180,7 +179,7 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sum" | "section
     "@nichols/briefing/domain": ["aheadSummaryText", "formatDayIn"],
     "lib/home-tz": ["HOME_TZ"],
     "lib/fresh-window": ["freshWindowText"],
-    "lib/home-finance": ["connectionNote", "financeCards"],
+    "lib/home-finance": ["connectionNote"],
     "components/attention-rows": ["AttentionRow", "LookAheadRow", "TodayEventRow"],
     "components/home-ai-briefing": ["notesByMessage"],
     // T-312: the company Calendar page's toolbar, views and colours (one drawing, no copy). T-315: the one function that builds a chat's address in a company's Messages page.
@@ -223,9 +222,9 @@ export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = {
  * The ONLY names a group file other than lib/group-home.ts may import (as values) from lib/group-home, with how many arguments each may be called with (A2, review M1). `realDeps` and `perLane` stay
  * inside the fan-out file; a deps override or the wider `group.lanes` cannot be passed from outside. Adding a name is a decision, not an edit.
  */
-export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1 };
+export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1 };
 /** Identifiers no group file but the fan-out file may use at all. */
-export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith"];
+export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith"];
 const FANOUT_FILE = "lib/group-home.ts";
 const isGroupHomeModule = (p: string) => p.replace(/\.(?:[cm]?[jt]sx?)$/, "") === "lib/group-home";
 
@@ -236,7 +235,6 @@ export function kindOf(rel: string): GroupKind {
   if (EXTRA_GROUP_FILES.includes(rel)) return "client";
   if (rel === "lib/group-home.ts") return "fanout";
   if (rel === "lib/group-merge.ts") return "merge";
-  if (rel === "lib/group-money-sum.ts") return "sum";
   if (rel === "lib/group-sections.ts") return "sections";
   if (rel.startsWith("lib/")) return "access";
   if (rel.startsWith("components/")) return "component";
@@ -738,28 +736,27 @@ describe("the scanner catches each known evasion", () => {
     ["importing perLane from lib/group-home", "components/group-x.tsx", 'import { perLane } from "@/lib/group-home";\nexport const f = (group: any) => perLane({ members: group.lanes }, "s", async () => ({ state: "hidden" }));', "perLane outside the fan-out file"],
     ["a third argument (deps override) to readBriefings", "app/group/page.tsx", 'import { readBriefings } from "@/lib/group-home";\nexport default async function P() { return readBriefings(g, new Date(), { laneGate: async () => ({}) } as any); }', "readBriefings called with more than 2 argument(s)"],
     ["a deps argument to readApprovals", "app/group/page.tsx", 'import { readApprovals } from "@/lib/group-home";\nexport default async function P() { return readApprovals(g, d); }', "readApprovals called with more than 1 argument(s)"],
-    ["a deps argument to readFinance through an alias", "app/group/page.tsx", 'import { readFinance as rf } from "@/lib/group-home";\nexport default async function P() { return rf(g, d); }', "readFinance called with more than 1 argument(s)"],
+    ["a deps argument to readApprovals through an alias", "app/group/page.tsx", 'import { readApprovals as rf } from "@/lib/group-home";\nexport default async function P() { return rf(g, d); }', "readApprovals called with more than 1 argument(s)"],
     ["a second argument to groupFirstName", "components/group-greeting.tsx", 'import { groupFirstName } from "@/lib/group-home";\nexport const f = (m: any, d: any) => groupFirstName({ members: m }, d);', "groupFirstName called with more than 1 argument(s)"],
     ["an import * of lib/group-home", "components/group-x.tsx", 'import * as home from "@/lib/group-home";\nexport const f = home;'],
     ["the identifier realDeps used from a relative import", "lib/group-x.ts", 'import { realDeps } from "./group-home";\nexport const f = realDeps;', "realDeps outside the fan-out file"],
     // T-311 review fixes. S1: a public reader is only ever the callee of a direct call, with no spread, and is never re-exported (what it is GIVEN is checked at run time: lib/group-home.test.ts).
-    ["an alias of a public reader", "app/group/page.tsx", 'import { readFinance } from "@/lib/group-home";\nconst rf = readFinance;\nexport default async function P() { return rf(g, d); }', "a public group-home reader (readFinance) used other than as the callee of a direct call"],
-    ["readFinance.call", "app/group/page.tsx", 'import { readFinance } from "@/lib/group-home";\nexport default async function P() { return readFinance.call(null, g, d); }', "a public group-home reader (readFinance) used other than as the callee of a direct call"],
+    ["an alias of a public reader", "app/group/page.tsx", 'import { readApprovals } from "@/lib/group-home";\nconst rf = readApprovals;\nexport default async function P() { return rf(g, d); }', "a public group-home reader (readApprovals) used other than as the callee of a direct call"],
+    ["readApprovals.call", "app/group/page.tsx", 'import { readApprovals } from "@/lib/group-home";\nexport default async function P() { return readApprovals.call(null, g, d); }', "a public group-home reader (readApprovals) used other than as the callee of a direct call"],
     ["readBriefings.apply", "app/group/page.tsx", 'import { readBriefings } from "@/lib/group-home";\nexport default async function P() { return readBriefings.apply(null, [g, new Date(), d]); }', "a public group-home reader (readBriefings) used other than as the callee of a direct call"],
     ["readApprovals.bind", "app/group/page.tsx", 'import { readApprovals } from "@/lib/group-home";\nexport default async function P() { return readApprovals.bind(null, g)(); }', "a public group-home reader (readApprovals) used other than as the callee of a direct call"],
-    ["a public reader passed on", "app/group/page.tsx", 'import { readFinance } from "@/lib/group-home";\nexport default async function P() { return [g].map(readFinance); }', "a public group-home reader (readFinance) used other than as the callee of a direct call"],
+    ["a public reader passed on", "app/group/page.tsx", 'import { readApprovals } from "@/lib/group-home";\nexport default async function P() { return [g].map(readApprovals); }', "a public group-home reader (readApprovals) used other than as the callee of a direct call"],
     ["a public reader passed on under an alias", "app/group/page.tsx", 'import { groupFirstName as first } from "@/lib/group-home";\nexport default async function P() { return [g].map(first); }', "a public group-home reader (groupFirstName) used other than as the callee of a direct call"],
-    ["a spread argument in a call of readFinance", "app/group/page.tsx", 'import { readFinance } from "@/lib/group-home";\nexport default async function P() { return readFinance(...a); }', "readFinance called with a spread argument"],
+    ["a spread argument in a call of readApprovals", "app/group/page.tsx", 'import { readApprovals } from "@/lib/group-home";\nexport default async function P() { return readApprovals(...a); }', "readApprovals called with a spread argument"],
     ["a spread argument in a call of readBriefings through an alias", "app/group/page.tsx", 'import { readBriefings as rb } from "@/lib/group-home";\nexport default async function P() { return rb(...a); }', "readBriefings called with a spread argument"],
-    ["export { x as y } from lib/group-home", "components/group-x.tsx", 'export { readFinance as rf } from "@/lib/group-home";', "re-export from lib/group-home"],
+    ["export { x as y } from lib/group-home", "components/group-x.tsx", 'export { readApprovals as rf } from "@/lib/group-home";', "re-export from lib/group-home"],
     ["export * from lib/group-home", "components/group-x.tsx", 'export * from "@/lib/group-home";', "re-export from lib/group-home"],
     ["export * from a relative lib/group-home", "lib/group-x.ts", 'export * from "./group-home";', "re-export from lib/group-home"],
-    ["import then export a public reader", "components/group-x.tsx", 'import { readFinance } from "@/lib/group-home";\nexport { readFinance as rf };', "re-export of an import from lib/group-home"],
+    ["import then export a public reader", "components/group-x.tsx", 'import { readApprovals } from "@/lib/group-home";\nexport { readApprovals as rf };', "re-export of an import from lib/group-home"],
     ["import then export a public reader by name", "components/group-x.tsx", 'import { readApprovals } from "@/lib/group-home";\nexport { readApprovals };', "re-export of an import from lib/group-home"],
     ["the internal form readBriefingsWith", "components/group-x.tsx", 'import { readBriefingsWith } from "@/lib/group-home";\nexport const f = (g: any, d: any) => readBriefingsWith(g, new Date(), d);', "readBriefingsWith outside the fan-out file"],
     ["the internal form groupFirstNameWith", "components/group-x.tsx", 'import { groupFirstNameWith } from "@/lib/group-home";\nexport const f = (g: any, d: any) => groupFirstNameWith(g, d);', "groupFirstNameWith outside the fan-out file"],
     ["the internal form readApprovalsWith", "lib/group-x.ts", 'import { readApprovalsWith } from "./group-home";\nexport const f = readApprovalsWith;', "readApprovalsWith outside the fan-out file"],
-    ["the internal form readFinanceWith", "lib/group-x.ts", 'import { readFinanceWith } from "./group-home";\nexport const f = readFinanceWith;', "readFinanceWith outside the fan-out file"],
     // S2.
     ["a lookalike owner of .from (name ending in Array)", "lib/group-x.ts", 'export const f = (dbArray: any) => dbArray.from("messages");', "direct database access (.rpc/.from/.schema)"],
     ["a lookalike owner of .from (a typed array that is not a built-in)", "lib/group-x.ts", 'export const f = (RowArray: any) => RowArray.from("messages");', "direct database access (.rpc/.from/.schema)"],
@@ -861,7 +858,7 @@ describe("the scanner catches each known evasion", () => {
 
   it("a page that takes nothing, or only children, passes by every spelling of the default export; the public readers with their own arguments are clean", () => {
     for (const src of ["export default async function P() { return null; }", "export default function L({ children }: { children: unknown }) { return children; }", "async function P() { return null; }\nexport default P;", "const P = ({ children }: any) => children;\nexport default P;", "async function P() { return null; }\nexport { P as default };"]) expect(scanGroupSource("app/group/page.tsx", src), src).toEqual([]);
-    const ok = 'import { readApprovals, readBriefings, readFinance, groupFirstName, settled } from "@/lib/group-home";\nexport default async function P() { const g = await load(); readBriefings(g, new Date()); readApprovals(g); readFinance(g); await groupFirstName(g); return settled([]); }';
+    const ok = 'import { readApprovals, readBriefings, groupFirstName, settled } from "@/lib/group-home";\nexport default async function P() { const g = await load(); readBriefings(g, new Date()); readApprovals(g); await groupFirstName(g); return settled([]); }';
     expect(scanGroupSource("app/group/page.tsx", ok)).toEqual([]);
     // the fan-out file itself may name realDeps and perLane
     expect(scanGroupSource("lib/group-home.ts", "export const realDeps = {};\nexport const perLane = () => [];\nexport const x = realDeps;")).toEqual([]);
@@ -1038,9 +1035,6 @@ describe("the scanner catches each known evasion", () => {
     expect(bad("lib/group-merge.ts", 'import { rankAttention } from "@nichols/briefing/domain";')).toHaveLength(1);
     expect(bad("lib/group-merge.ts", 'import { guards } from "./guards";')).toHaveLength(1);
     expect(bad("lib/group-sections.ts", 'import { guards } from "./guards";')).toHaveLength(1);
-    expect(bad("lib/group-money-sum.ts", 'import { homeFinanceFor } from "./home-finance";')).toHaveLength(1);
-    expect(bad("lib/group-money-sum.ts", 'import { rankAttention } from "@nichols/briefing/domain";')).toHaveLength(1);
-    expect(bad("lib/group-money-sum.ts", 'import { localDate } from "@nichols/briefing/domain";\nimport { financeCards, formatAsOf, formatMonth, isBehind } from "./home-finance";')).toEqual([]);
     // T-313: the fan-out file takes the company Inbox's list loaders and its parser, and never the message reader (no body is read on a group page)
     expect(bad("lib/group-home.ts", 'import { inboxFor, waitingFor, isWaitingView, parseInboxQuery, PAGE_SIZE } from "./inbox";')).toEqual([]);
     expect(bad("lib/group-home.ts", 'import { mailboxesFor, mailboxIdOf } from "./inbox";')).toEqual([]);
@@ -1051,9 +1045,8 @@ describe("the scanner catches each known evasion", () => {
     expect(bad("lib/group-home.ts", 'import { openMessage } from "./inbox";')).toHaveLength(1);
     expect(bad("lib/group-home.ts", 'import { financeOverviewFor, financePnlFor, parsePeriod } from "./finance-page";\nimport { homeFinanceDetailFor } from "./home-finance-detail";')).toEqual([]);
     expect(bad("lib/group-home.ts", 'import { loadFinancePnl } from "./finance-page";')).toHaveLength(1);
-    // T-314: the group Finance page does not import the sum module
-    expect(bad("components/group-finance-page.tsx", 'import { sumShown } from "@/lib/group-money-sum";')).toEqual([]); // a group-local import is free here...
-    expect(readFileSync(join(WEB, "components/group-finance-page.tsx"), "utf8")).not.toMatch(/group-money-sum|sumShown|group-home-money/); // ...so the file itself is checked
+    // T-314: the group Finance page does not import the sum module or the Home money table (T-345: both files are gone; the source check stays, now trivially true)
+    expect(readFileSync(join(WEB, "components/group-finance-page.tsx"), "utf8")).not.toMatch(/group-money-sum|sumShown|group-home-money/); // the file itself is checked
     expect(bad("lib/group-home.ts", 'import { briefingFor, loadBriefing } from "./briefing";')).toHaveLength(1);
     // T-322: the fan-out file takes the two combined reads and nothing else of that module; the run is never importable from a group file
     expect(bad("lib/group-home.ts", 'import { combinedEligible, latestCombined } from "./combined-summary";')).toEqual([]);
@@ -1090,7 +1083,6 @@ describe("the scanner catches each known evasion", () => {
       "lib/combined-summary": ["combinedEligible", "latestCombined"],
     });
     expect(IMPORT_ALLOW.merge).toEqual({ "@nichols/briefing/domain": ["attentionBand", "formatDateTimeIn", "sameInvitation", "staleDataLine"], "lib/home-text": ["fieldText", "sentencesText"], "lib/news-time": ["newsTime"] });
-    expect(IMPORT_ALLOW.sum).toEqual({ "@nichols/briefing/domain": ["localDate"], "lib/home-finance": ["financeCards", "formatAsOf", "formatMonth", "isBehind"] });
     expect(IMPORT_ALLOW.sections).toEqual({});
     expect(IMPORT_ALLOW.component).toEqual({
       react: "*",
@@ -1099,7 +1091,7 @@ describe("the scanner catches each known evasion", () => {
       "@nichols/briefing/domain": ["aheadSummaryText", "formatDayIn"],
       "lib/home-tz": ["HOME_TZ"],
       "lib/fresh-window": ["freshWindowText"],
-      "lib/home-finance": ["connectionNote", "financeCards"],
+      "lib/home-finance": ["connectionNote"],
       "components/attention-rows": ["AttentionRow", "LookAheadRow", "TodayEventRow"],
       "components/home-ai-briefing": ["notesByMessage"],
       "components/calendar-page": ["MonthView", "TimeView", "Toolbar", "paint"],
@@ -1134,12 +1126,12 @@ describe("the scanner catches each known evasion", () => {
       "components/theme-toggle": ["ThemeToggle"],
       "app/sign-in/actions": ["signOut"],
     });
-    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, readFinance: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1 });
-    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readFinanceWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith"]);
+    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1 });
+    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith"]);
     expect(Object.keys(IMPORT_ALLOW.page).sort()).toEqual(["@nichols/ui", "app/sign-in/actions", "components/home-auto-refresh", "components/page-skeleton", "components/shell", "components/shell-fallback", "components/sign-out-form", "components/theme-toggle", "lib/brand", "lib/format-date", "lib/home-tz", "next/link", "next/navigation", "react"]);
     // only the fan-out kind imports a loader; no other kind lists one
     const LOADERS = ["briefingFor", "latestBriefing", "loadBriefing", "waitingCount", "homeFinanceFor", "homeFinanceDetailFor", "hasFinanceView", "laneGate", "firstNameFor", "homeFor", "inboxFor", "calendarFor", "guards"];
-    for (const kind of ["merge", "sum", "sections", "component", "page"] as const) for (const names of Object.values(IMPORT_ALLOW[kind])) if (names !== "*") for (const n of names) expect(LOADERS, `${kind}: ${n}`).not.toContain(n);
+    for (const kind of ["merge", "sections", "component", "page"] as const) for (const names of Object.values(IMPORT_ALLOW[kind])) if (names !== "*") for (const n of names) expect(LOADERS, `${kind}: ${n}`).not.toContain(n);
     // T-323: the sign-out, and the ONE action file under app/group (pinned by exact path; its own tests are in the describe "the only server action under app/group").
     expect(SERVER_ACTION_REACH_ALLOW).toEqual(["app/sign-in/actions.ts", "app/group/combined-summary-actions.ts"]);
     expect(IMPORT_ALLOW.action).toEqual({
@@ -1557,9 +1549,9 @@ describe("the only server action under app/group is combined-summary-actions.ts 
     const card = "components/group-home-combined-summary.tsx";
     expect(importViolations(card, 'import { regenerateCombinedSummary } from "@/app/group/combined-summary-actions";').length).toBeGreaterThan(0);
     expect(importViolations("components/group-home-attention.tsx", 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";').length).toBeGreaterThan(0);
-    expect(importViolations("components/group-home-money.tsx", 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";').length).toBeGreaterThan(0);
+    expect(importViolations("components/group-home-calendar.tsx", 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";').length).toBeGreaterThan(0);
     // the BANNED `-actions` pattern still bans it for a file that may not import it
-    expect(scanGroupSource("components/group-home-money.tsx", 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";')).toContain("banned import @/app/group/combined-summary-actions");
+    expect(scanGroupSource("components/group-home-calendar.tsx", 'import { combinedSummaryState } from "@/app/group/combined-summary-actions";')).toContain("banned import @/app/group/combined-summary-actions");
     // the two client components are scanned as group files
     for (const rel of EXTRA_GROUP_FILES) expect(groupFiles, rel).toContain(rel);
   });

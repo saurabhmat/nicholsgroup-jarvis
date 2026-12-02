@@ -185,6 +185,15 @@ describe("group pages: levels of reads per open (T-325)", () => {
     expect(new Set(names).size, `duplicate: ${names.join(", ")}`).toBe(names.length);
   });
 
+  it("T-345: group Home makes no home_finance read for either company (it never reads finance; the Finance page does)", async () => {
+    t.answers["rpc:home_finance"] = { data: [], error: null };
+    const { default: Page } = await import("@/app/group/page");
+    await resolve(await (Page as (p: unknown) => Promise<ReactNode>)({ searchParams: sp() }));
+    expect(t.calls.filter((c) => c.name === "rpc:home_finance" || c.name === "rpc:home_finance_detail")).toEqual([]);
+    expect(t.calls.some((c) => c.lane === "AA" && c.name !== "lane.list"), "Home did read each company's own data").toBe(true);
+    expect(t.calls.some((c) => c.lane === "BB" && c.name !== "lane.list")).toBe(true);
+  });
+
   // The number of levels per page, as built (recorded here so a change shows up as a visible edit): the access check (1), the lane check (2), then ONE level (3) in which each company's module list and first reads start.
   // Home is 4 because the company's own briefing loader reads its coverage, events and threads after its first step, as company Home does. "Still waiting" is 4 for the same reason (it is the briefing's ranking).
   // Messages is 3 for a company that is not connected; a connected person adds the Microsoft Graph chat-list read, which starts only after the connect state and the module list have answered (nothing external is

@@ -169,47 +169,6 @@ function listNames(names: string[]): string {
   return `${unique.slice(0, -1).join(", ")} and ${unique[unique.length - 1] ?? ""}`;
 }
 
-// ---------------------------------------------------------------------------------------------------------- KPI tiles
-
-export type HomeKpi = {
-  key: string;
-  label: string;
-  bookBalance?: boolean;
-  statusText: string;
-  /** True when the source is not connected (or needs reconnecting): the tile offers a Connect link instead of waiting. */
-  connect: boolean;
-  /** A feed of this source exists (not disconnected): only then does Home show its tile (T-235 part 4). */
-  connected: boolean;
-};
-
-/**
- * The prototype's MRR and Paid subscribers tiles. No figures until the Stripe and GoHighLevel tasks land: each tile says why,
- * from the feeds the caller can see. Never sample numbers. Cash, AR > 30 and P&L come from QuickBooks (T-233, home-finance.ts).
- */
-export function homeKpis(feeds: HomeView["feeds"]): HomeKpi[] {
-  const of = (...p: string[]) => feeds.filter((f) => p.includes(f.provider) && f.status !== "disconnected");
-  const broken = (p: string[]) => of(...p).length > 0 && of(...p).every((f) => f.status === "reconnect_required" || f.status === "degraded");
-  const visible = feeds.length > 0;
-  const text = (p: string[], name: string, waiting: string, missing: string) =>
-    !visible ? "Not available yet" : broken(p) ? `Reconnect ${name} in Settings` : of(...p).length > 0 ? waiting : missing;
-  return [
-    {
-      key: "mrr",
-      label: "MRR",
-      statusText: text(["stripe"], "Stripe", "Waiting for the Stripe sync", "Stripe not connected yet"),
-      connect: visible && !(of("stripe").length > 0 && !broken(["stripe"])),
-      connected: of("stripe").length > 0,
-    },
-    {
-      key: "subscribers",
-      label: "Paid subscribers",
-      statusText: text(["ghl", "gohighlevel"], "GoHighLevel", "Waiting for the GoHighLevel sync", "GoHighLevel not connected yet"),
-      connect: visible && !(of("ghl", "gohighlevel").length > 0 && !broken(["ghl", "gohighlevel"])),
-      connected: of("ghl", "gohighlevel").length > 0,
-    },
-  ];
-}
-
 // ---------------------------------------------------------------------------------------------------------- mapping
 
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);

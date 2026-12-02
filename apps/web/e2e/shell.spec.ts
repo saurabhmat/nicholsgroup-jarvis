@@ -85,14 +85,9 @@ test("a member sees the shell, a switcher with only the allowed lane, and a 404 
   await expect(page.getByRole("region", { name: "GovCon news" })).toContainText("GovCon news is off");
   await expect(page.getByRole("region", { name: "Tasks at a glance" })).toContainText("No task board connected");
   await expect(page.getByRole("button", { name: /Next 7 days/ })).toHaveAttribute("aria-expanded", "false"); // T-234: collapsed by default
-  // T-237 part B: nothing connected -> one Connect QuickBooks tile, not empty tiles. The tile is for roles that can connect sources: the desktop
-  // member is the owner (sees it); the phone member is finance-operator (by design: no banner and no empty tiles).
-  if (isMobile) {
-    await expect(page.getByTestId("kpi-connect")).toHaveCount(0);
-    await expect(page.getByTestId("kpi-tile")).toHaveCount(0);
-  } else {
-    await expect(page.getByTestId("kpi-connect")).toBeVisible();
-  }
+  // T-345 (D-102 (a)): Home draws no QuickBooks figure row and no Connect QuickBooks tile, on either device.
+  await expect(page.getByTestId("kpi-tile")).toHaveCount(0);
+  await expect(page.getByTestId("kpi-connect")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Ask Jarvis" })).toHaveAttribute("href", "/PKG/assistant");
   if (isMobile) {
     const band = page.locator("[data-slot=mobile-header]");

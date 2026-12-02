@@ -149,7 +149,7 @@ export async function groupFirstNameWith(group: { readonly members: readonly Gro
   return result?.state === "ok" ? result.value : undefined;
 }
 
-// The public readers (`groupFirstName`, `readBriefings`, `readApprovals`, `readFinance`) take ONLY the object `loadGroup()` returned (this request's own access check) and no `deps`: any other
+// The public readers (`groupFirstName`, `readBriefings`, `readApprovals`) take ONLY the object `loadGroup()` returned (this request's own access check) and no `deps`: any other
 // value (a hand-built `{ members }`, a spread copy, `group.lanes`) is refused with an error that names no company. A throw, never an empty list: failing closed and loudly. The `...With`
 // forms take the dependencies and exist for the fake-loader test only (no other group file may name them: FANOUT_ONLY_IDENTIFIERS).
 const NOT_LOADED = "group readers take the object loadGroup() returned";
@@ -265,35 +265,6 @@ export function readApprovalsWith(group: { readonly members: readonly GroupMembe
 export function readApprovals(group: LoadedGroup): Promise<LaneResult<number>>[] {
   if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
   return readApprovalsWith(group, realDeps);
-}
-
-/** One company's finance read: its own figures view (never another company's) and whether the caller may open its Settings (owner or admin_technical there). */
-export type FinanceRead = { finance: Exclude<HomeFinanceView, { state: "no_access" }>; isAdmin: boolean };
-
-/**
- * Per company: its own `homeFinanceFor` (the read company Home's finance section makes: `core.home_finance` for THAT lane, from SQL), only when the company's module list shows Finance.
- * A company that hides Finance is `hidden`. A role without the company's finance view is `no_access` (never an outage line: only a holder of the view may be told finance is down, the same
- * `hasFinanceView` rule company Home applies). No figure is ever added across companies, and the group never calls the home_finance SQL for several lanes.
- */
-export function readFinanceWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<LaneResult<FinanceRead>>[] {
-  return perLane(group, "money", async (laneId) => {
-    const { gate, read } = beside(deps, laneId, async () => {
-      const g = await deps.guards();
-      const [finance, isAdmin] = await Promise.all([deps.homeFinanceFor(g, laneId), g.requireRole(laneId, ["owner", "admin_technical"]).then(() => true, () => false)]);
-      return { g, finance, isAdmin };
-    });
-    if (!(await shows(gate, "finance"))) return hiddenLane;
-    const { g, finance, isAdmin } = await read;
-    if (finance.state === "no_access") return noAccessLane;
-    if (finance.state === "unavailable" && !(await deps.hasFinanceView(g, laneId))) return noAccessLane;
-    return okLane<FinanceRead>({ finance, isAdmin });
-  });
-}
-
-/** Per company: its own finance read (see `readFinanceWith`), for the group `loadGroup()` returned. */
-export function readFinance(group: LoadedGroup): Promise<LaneResult<FinanceRead>>[] {
-  if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
-  return readFinanceWith(group, realDeps);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Calendar (T-312)

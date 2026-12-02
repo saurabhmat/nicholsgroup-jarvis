@@ -6,7 +6,6 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { FINANCE_CAPTION, GroupFinanceBody } from "./group-finance-page";
-import { MONEY_CAPTION } from "./group-home-money";
 import { NOW, data } from "./finance-page.fixtures";
 import type { FinanceOverviewRead, FinancePageRead, LaneResult } from "@/lib/group-home";
 import type { FinancePeriod } from "@/lib/finance-page";
@@ -67,8 +66,8 @@ describe("group Finance (test 25)", () => {
     expect(document.body.textContent).not.toContain("Newer changes are not shown yet");
   });
 
-  it("the caption is the Home table's, word for word", () => {
-    expect(FINANCE_CAPTION).toBe(MONEY_CAPTION);
+  it("the caption is the wording the Home table had, word for word (T-345: the Home table is gone, the literal stays)", () => {
+    expect(FINANCE_CAPTION).toBe("By company. Not a group total. Only companies whose finance you can see are listed.");
   });
 
   it("two companies side by side: each column has its own figures (never mixed), and still no total, sum row or sum text", async () => {

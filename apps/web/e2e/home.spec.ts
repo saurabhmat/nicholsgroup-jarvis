@@ -44,7 +44,7 @@ test.beforeEach(() => {
 });
 test.afterAll(cleanup);
 
-test("owner: today's calendar, Next 7 days, the KPI strip and the rule-based attention list", async ({ page }, info) => {
+test("owner: today's calendar, Next 7 days, the rule-based attention list (no KPI strip, T-345)", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "owner persona is the desktop project's member");
   test.setTimeout(150_000);
   // The timed meeting must still be today in New York when the page loads.
@@ -101,7 +101,7 @@ test("owner: today's calendar, Next 7 days, the KPI strip and the rule-based att
   const readItem = attention.getByTestId("attention-item").filter({ hasText: "Synthetic subject 4" });
   await expect(readItem).toHaveCount(1);
   await expect(readItem).toContainText("Waiting on you");
-  // T-234 part 1: Coverage is no longer on Home (Settings -> Connections); Next 7 days is collapsed until clicked; five KPI tiles.
+  // T-234 part 1: Coverage is no longer on Home (Settings -> Connections); Next 7 days is collapsed until clicked.
   await expect(page.getByTestId("coverage-line")).toHaveCount(0);
   const next7 = page.getByRole("button", { name: /Next 7 days/ });
   await expect(next7).toHaveAttribute("aria-expanded", "false");
@@ -127,12 +127,13 @@ test("owner: today's calendar, Next 7 days, the KPI strip and the rule-based att
   await page.reload();
   await expect(page.getByRole("button", { name: /Next 7 days/ })).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByTestId("home-updated")).toHaveText("Updated just now");
-  // T-237 part B, T-240 part 3f: QuickBooks is not connected in this fixture: no QuickBooks tiles, one slim strip line with the Connect action for the owner.
+  // T-345 (D-102 (a)): Home draws no QuickBooks figure, strip or Connect line, whatever the connection state; the Finance page has them.
   await expect(page.getByTestId("kpi-tile")).toHaveCount(0);
-  await expect(page.getByTestId("qb-strip")).toContainText("QuickBooks is not connected. Connect it to see cash, AR and bills.");
-  const connect = page.getByTestId("kpi-connect");
-  await expect(connect).toHaveAccessibleName("Connect QuickBooks in Settings");
-  await expect(connect).toHaveAttribute("href", "/PKG/settings#connections");
+  await expect(page.getByTestId("qb-strip")).toHaveCount(0);
+  await expect(page.getByTestId("kpi-connect")).toHaveCount(0);
+  await expect(page.getByTestId("home-kpi-slot")).toHaveCount(0);
+  await expect(page.getByTestId("home-finance-slot")).toHaveCount(0);
+  await expect(page.locator("main")).not.toContainText(/book balance/i);
 });
 
 test("a finance-only viewer sees no meetings and no mail counts", async ({ page }, info) => {
@@ -150,7 +151,7 @@ test("a finance-only viewer sees no meetings and no mail counts", async ({ page 
   await expect(body).not.toContainText("Synthetic subject");
 });
 
-test("phone: Home fits 390 px (no horizontal scroll), 44 px row targets, no empty KPI tiles", async ({ page }, info) => {
+test("phone: Home fits 390 px (no horizontal scroll), 44 px row targets, no figure row", async ({ page }, info) => {
   test.skip(info.project.name === "desktop", "phone viewport only");
   test.setTimeout(150_000);
   await signIn(page, personas(info).member);
@@ -167,10 +168,10 @@ test("phone: Home fits 390 px (no horizontal scroll), 44 px row targets, no empt
     }
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  // Nothing connected: never five empty tiles. The "Connect …" banner is only for roles that can connect sources AND see finance
-  // (the owner; covered on desktop and in kpi-strip tests); the phone member (finance_operator) cannot connect, so no banner.
+  // T-345: no figure row on Home at all (no tiles, no Connect line, no row slot).
   await expect(page.getByTestId("kpi-tile")).toHaveCount(0);
   await expect(page.getByTestId("kpi-connect")).toHaveCount(0);
+  await expect(page.getByTestId("home-kpi-slot")).toHaveCount(0);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 });

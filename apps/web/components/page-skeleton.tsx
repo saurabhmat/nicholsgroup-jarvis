@@ -1,6 +1,6 @@
 // T-230 A/B: the neutral placeholder every [laneId] page shows while its data loads (loading.tsx and Suspense fallbacks).
 // Deliberately plain (muted blocks with the design tokens' colours and radii, no copy and no data). Part B: each variant
-// has the SAME grid as its page (Home: attention + calendar, the KPI strip, news + projects; Settings: 200px sub-nav + sections;
+// has the SAME grid as its page (Home: attention + calendar, news + projects; Settings: 200px sub-nav + sections;
 // Get started: 280px step rail + panel; list: a column of cards), so the skeleton-to-content swap does not jump.
 // The shell and menu stay; only the content area is replaced.
 import { cn } from "@nichols/ui";
@@ -9,12 +9,7 @@ function Block({ className, ...rest }: { className?: string; "data-testid"?: str
   return <div aria-hidden {...rest} className={cn("rounded-control bg-muted motion-safe:animate-pulse", className)} />;
 }
 
-/** The KPI strip as one slim bar (its own Suspense fallback on Home). The strip is a banner or a row of tiles; a slim bar avoids a layout shift for the common "nothing connected" case. */
-export function KpiStripSkeleton() {
-  return <Block data-testid="kpi-skeleton" className="h-10 rounded-card" />;
-}
-
-/** The card grid of Home as muted blocks (T-234): attention 2/3 + calendar 1/3, the KPI strip, then news and projects as two slim blocks. */
+/** The card grid of Home as muted blocks (T-234): attention 2/3 + calendar 1/3, then news and projects as two slim blocks. */
 function Grid() {
   return (
     <>
@@ -22,7 +17,6 @@ function Grid() {
         <Block className="h-72 rounded-card lg:col-span-2" />
         <Block className="h-72 rounded-card" />
       </div>
-      <KpiStripSkeleton />
       {/* The common real shape: GovCon news and Projects both slim (one line each), side by side from md. */}
       <div data-testid="news-skeleton-row" className="grid gap-5 md:grid-cols-2">
         <Block className="h-12 rounded-card" />
