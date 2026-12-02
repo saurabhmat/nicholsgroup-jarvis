@@ -1,15 +1,17 @@
-// One message (T-202; T-260: Gmail or Outlook, by the row's own connection). Visibility is proved under RLS first (lib/inbox.ts); then the text is read live from the provider and
+// One message, drawn in the Mail page's right pane (T-349; before: a page of its own) (T-202; T-260: Gmail or Outlook, by the row's own connection). Visibility is proved under RLS first (lib/inbox.ts); then the text is read live from the provider and
 // rendered as plain text: never stored (rule 6), never interpreted (rule 9: untrusted data, no HTML, no links followed).
 // The page is per request (loadLane calls connection()) and nothing here is cached.
-import Link from "next/link";
-import { notFound } from "next/navigation";
+import { Suspense } from "react";
 import type { LaneId } from "@nichols/core";
 import { readBody as readMailBody } from "@nichols/connectors/facade";
-import { Alert, AlertDescription, AlertTitle, laneHref, PageHeader } from "@nichols/ui";
+import { Alert, AlertDescription, AlertTitle, laneHref } from "@nichols/ui";
 import { sourceName } from "@nichols/briefing/domain";
 import { guards } from "@/lib/guards";
 import { timed } from "@/lib/timed";
-import { messageFor, type ReadBody } from "@/lib/inbox";
+import { messageRefFor, readMessageBody, type MessageRef, type ReadBody } from "@/lib/inbox";
+import { listQueryOf } from "@/lib/inbox-links";
+import { MailPaneTop } from "./mail-pane-top";
+import { CardSkeleton } from "./page-skeleton";
 import { loadLane } from "@/lib/lane-page";
 
 const WHEN = new Intl.DateTimeFormat("en-US", {
@@ -19,35 +21,48 @@ const WHEN = new Intl.DateTimeFormat("en-US", {
 });
 
 
-export async function MessagePage({ params }: { params: Promise<{ laneId: string; messageId: string }> }) {
+export const MAIL_NOT_FOUND_TEXT = "This mail could not be found.";
+
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+export async function MessagePage({ params, searchParams }: { params: Promise<{ laneId: string; messageId: string }>; searchParams?: SearchParams }) {
   const { laneId, messageId } = await params;
   const lane = await loadLane(laneId);
-  // A malformed escape is an unknown message, not a server error; the id pattern in lib/inbox.ts rejects anything odd.
-  let id: string;
+  const query = listQueryOf((await searchParams) ?? {});
+  const listHref = `${laneHref(lane.laneId, "inbox")}${query === "" ? "" : `?${query}`}`;
+  const top = <MailPaneTop laneId={lane.laneId} listHref={listHref} />;
+  // A malformed escape is an unknown message, not a server error; the id pattern in lib/inbox.ts rejects anything odd. The answer is a normal render INSIDE the pane (never notFound(): in a slot that would 404 the whole page,
+  // list included). Every refusal (other lane, no mail view, AAL1, unknown or malformed id) ends in the same text, and none of them calls a provider.
+  let id: string | null;
   try {
     id = decodeURIComponent(messageId);
   } catch {
-    notFound();
+    id = null;
   }
   const g = await guards();
   // T-247: the connection must be the signed-in user's own (the message proof under RLS already says so; checked again before Google is called).
   const { session } = await g.requireLane(lane.laneId as Parameters<typeof g.requireLane>[0]);
-  const readBody: ReadBody = (l, c, m) => readMailBody(l as LaneId, c, m, session.userId);
-  const view = await timed("load.message", async () => messageFor(g, lane.laneId, id, readBody));
-  if (view.state === "not_found") notFound();
-  const m = view.meta;
+  const msg = id === null ? null : await timed("load.message", async () => messageRefFor(g, lane.laneId, id));
+  if (!msg) {
+    return (
+      <div data-testid="mail-pane" className="flex flex-col gap-4">
+        {top}
+        <p data-testid="mail-not-found" role="status" className="rounded-card border border-border bg-card p-5 text-body text-muted-foreground sm:p-6">
+          {MAIL_NOT_FOUND_TEXT}
+        </p>
+      </div>
+    );
+  }
+  const m = msg.meta;
   // The provider's names come from the row's own connection ("Gmail" / "Outlook"; "Google" / "Microsoft"), never fixed text for every row. Google rows read exactly as before.
   const provider = m.provider ?? "google";
   const openUrl = m.openUrl !== undefined ? m.openUrl : m.gmailUrl;
   const openLabel = m.openLabel ?? "Open in Gmail";
   const mailName = sourceName(provider, "mail") ?? "the mailbox";
-  const accountName = provider === "microsoft" ? "Microsoft" : "Google";
   return (
-    <div className="flex flex-col gap-6">
-      <Link href={laneHref(lane.laneId, "inbox")} className="text-body font-medium text-primary hover:underline">
-        ← Mail
-      </Link>
-      <PageHeader eyebrow={lane.name} title={m.subject ?? "(no subject)"} />
+    <div data-testid="mail-pane" className="flex flex-col gap-4">
+      {top}
+      <h2 className="font-heading text-xl font-semibold text-foreground [overflow-wrap:anywhere]">{m.subject ?? "(no subject)"}</h2>
       <article className="flex flex-col gap-4 rounded-card border border-border bg-card p-5 sm:p-6">
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-body">
           <dt className="text-muted-foreground">From</dt>
@@ -79,26 +94,43 @@ export async function MessagePage({ params }: { params: Promise<{ laneId: string
           </a>
         ) : null}
         <hr className="border-border" />
-        {view.state === "ok" ? (
-          <>
-            <pre data-testid="message-body" className="whitespace-pre-wrap break-words font-sans text-body leading-relaxed text-foreground">
-              {view.text}
-            </pre>
-            {view.truncated ? <p className="text-small text-muted-foreground">This message is long; open it in {mailName} to read the rest.</p> : null}
-          </>
-        ) : (
-          <Alert variant="alert">
-            <AlertTitle>{view.reason === "gone" ? `This message is no longer in ${mailName}` : "The message text could not be loaded"}</AlertTitle>
-            <AlertDescription>
-              {view.reason === "reconnect"
-                ? `${accountName} needs to be reconnected in Settings → Connections.`
-                : view.reason === "gone"
-                  ? "It may have been deleted or moved."
-                  : `Try again in a minute, or open it in ${mailName}.`}
-            </AlertDescription>
-          </Alert>
-        )}
+        {/* The body is the slow live read: it streams in its own boundary; the header above is already drawn. */}
+        <Suspense fallback={<CardSkeleton />}>
+          <MessageBody laneId={lane.laneId} msg={msg} userId={session.userId} />
+        </Suspense>
       </article>
+      {/* T-350 to T-354: the composer (Reply, Reply all, Forward) goes here. */}
     </div>
+  );
+}
+
+/** The body of one proved message, read live from its provider (never stored, never logged) and drawn as plain text: React escapes it, and nothing in it is a link, an image or markup (rule 9). */
+export async function MessageBody({ laneId, msg, userId }: { laneId: string; msg: MessageRef; userId: string }) {
+  const readBody: ReadBody = (l, c, mid) => readMailBody(l as LaneId, c, mid, userId);
+  const view = await readMessageBody(laneId, msg, readBody);
+  const provider = msg.meta.provider ?? "google";
+  const mailName = sourceName(provider, "mail") ?? "the mailbox";
+  const accountName = provider === "microsoft" ? "Microsoft" : "Google";
+  if (view.state === "ok") {
+    return (
+      <>
+        <pre data-testid="message-body" className="whitespace-pre-wrap break-words font-sans text-body leading-relaxed text-foreground">
+          {view.text}
+        </pre>
+        {view.truncated ? <p className="text-small text-muted-foreground">This message is long; open it in {mailName} to read the rest.</p> : null}
+      </>
+    );
+  }
+  return (
+    <Alert variant="alert">
+      <AlertTitle>{view.reason === "gone" ? `This message is no longer in ${mailName}` : "The message text could not be loaded"}</AlertTitle>
+      <AlertDescription>
+        {view.reason === "reconnect"
+          ? `${accountName} needs to be reconnected in Settings → Connections.`
+          : view.reason === "gone"
+            ? "It may have been deleted or moved."
+            : `Try again in a minute, or open it in ${mailName}.`}
+      </AlertDescription>
+    </Alert>
   );
 }

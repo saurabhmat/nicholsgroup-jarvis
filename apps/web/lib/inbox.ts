@@ -293,16 +293,22 @@ async function mailboxOf(client: Db, laneId: string, connectionId: string): Prom
   }
 }
 
+/** The proved part of an open mail: its metadata and the connection to read the body from. Never holds text. */
+export type MessageRef = { meta: MessageMeta; connectionId: string };
+
+/** The body part of an open mail (the same three outcomes as MessageView, without the metadata). */
+export type BodyView = { state: "ok"; text: string; truncated: boolean } | { state: "body_unavailable"; reason: "reconnect" | "gone" | "error" };
+
 /**
- * Proves visibility under RLS with the user's client, then reads the body live. A message the user may not see (other
- * lane, no comms view, AAL1, unknown or malformed id) is `not_found`, and Google is never called for it.
+ * Proves visibility under RLS with the user's client and returns the metadata (T-349: split from the body read so the pane can draw the header at once and stream the body). A message the user may not see
+ * (other lane, no comms view, AAL1, unknown or malformed id) is null, and no provider is called for it.
  */
-export async function openMessage(client: Db, laneId: string, messageId: string, readBody: ReadBody): Promise<MessageView> {
-  if (!isMessageId(messageId)) return { state: "not_found" };
+export async function openMessageRef(client: Db, laneId: string, messageId: string): Promise<MessageRef | null> {
+  if (!isMessageId(messageId)) return null;
   const { data, error } = await client.schema("core").rpc("inbox_message_ref", { p_lane: laneId, p_message_id: messageId });
   if (error) throw new Error("message unavailable");
   const row = Array.isArray(data) ? (data[0] as Record<string, unknown> | undefined) : undefined;
-  if (!row || typeof row.connection_id !== "string" || (row.provider !== "google" && row.provider !== "microsoft") || typeof row.received_at !== "string") return { state: "not_found" };
+  if (!row || typeof row.connection_id !== "string" || (row.provider !== "google" && row.provider !== "microsoft") || typeof row.received_at !== "string") return null;
   const mailbox = await mailboxOf(client, laneId, row.connection_id);
   const gmailUrl = row.provider === "google" ? gmailThreadUrl(mailbox, str(row.thread_id)) : null;
   const meta: MessageMeta = {
@@ -321,18 +327,37 @@ export async function openMessage(client: Db, laneId: string, messageId: string,
     openUrl: row.provider === "google" ? gmailUrl : httpsUrl(row.source_url),
     openLabel: openInText(row.provider, "mail") ?? "",
   };
+  return { meta, connectionId: row.connection_id };
+}
+
+/** The live body read of a proved message (the text is display-safe: control and bidi characters removed). A failure is a state, never a thrown error and never logged beyond its kind. */
+export async function readMessageBody(laneId: string, ref: MessageRef, readBody: ReadBody): Promise<BodyView> {
   try {
-    const body = await readBody(laneId, row.connection_id, messageId);
-    return { state: "ok", meta, text: displayText(body.text), truncated: body.truncated };
+    const body = await readBody(laneId, ref.connectionId, ref.meta.messageId);
+    return { state: "ok", text: displayText(body.text), truncated: body.truncated };
   } catch (e) {
     const kind = typeof e === "object" && e !== null && "info" in e ? (e as { info?: { kind?: unknown } }).info?.kind : undefined;
     // Kind only: never the message, never the body.
     console.error("[inbox] body unavailable", { laneId, kind: typeof kind === "string" ? kind : "unknown" });
-    return { state: "body_unavailable", meta, reason: kind === "reconnect_required" || kind === "forbidden" ? "reconnect" : kind === "not_found" ? "gone" : "error" };
+    return { state: "body_unavailable", reason: kind === "reconnect_required" || kind === "forbidden" ? "reconnect" : kind === "not_found" ? "gone" : "error" };
   }
+}
+
+/** Proves visibility, then reads the body live (the two steps above). Not visible: `not_found`, and the provider is never called. */
+export async function openMessage(client: Db, laneId: string, messageId: string, readBody: ReadBody): Promise<MessageView> {
+  const ref = await openMessageRef(client, laneId, messageId);
+  if (!ref) return { state: "not_found" };
+  const body = await readMessageBody(laneId, ref, readBody);
+  return body.state === "ok" ? { state: "ok", meta: ref.meta, text: body.text, truncated: body.truncated } : { state: "body_unavailable", meta: ref.meta, reason: body.reason };
 }
 
 export async function messageFor(g: Pick<Guards, "requireLane">, laneId: string, messageId: string, readBody: ReadBody): Promise<MessageView> {
   const { client } = await g.requireLane(laneId as Parameters<Guards["requireLane"]>[0]);
   return openMessage(client, laneId, messageId, readBody);
+}
+
+/** T-349: the pane's proof and metadata (lane-checked, RLS), without the body. */
+export async function messageRefFor(g: Pick<Guards, "requireLane">, laneId: string, messageId: string): Promise<MessageRef | null> {
+  const { client } = await g.requireLane(laneId as Parameters<Guards["requireLane"]>[0]);
+  return openMessageRef(client, laneId, messageId);
 }

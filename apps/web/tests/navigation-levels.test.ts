@@ -21,6 +21,8 @@ const t = vi.hoisted(() => ({
   teamsFeatures: ["chat_read"] as string[],
   /** The kind of the one fake channel (T-291 L1: a shared channel is never read). */
   channelKind: "standard" as string,
+  /** T-349: every live body read of the Mail pane (a provider call). */
+  bodyReads: [] as string[],
 }));
 
 // React cache() memoises per render; a test is one render, so this memo is identity-keyed and cleared before every test.
@@ -42,10 +44,13 @@ vi.mock("react", async (orig) => ({
     };
   },
 }));
+// T-349: the pane's live body read is a provider call: recorded, never made.
+vi.mock("@nichols/connectors/facade", async (orig) => ({ ...(await orig<typeof import("@nichols/connectors/facade")>()), readBody: async (_l: string, _c: string, mid: string) => (t.bodyReads.push(mid), { text: "Synthetic body", truncated: false }) }));
 vi.mock("next/server", () => ({ connection: async () => undefined }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ getAll: () => [], get: () => undefined }), headers: async () => new Headers({ "user-agent": "test" }) }));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/PKG/inbox", // T-349: the company list rows are SelectableRowLink (a client link that reads the path)
+  useRouter: () => ({ back: () => undefined }), // T-349: the pane's top line
   notFound: () => {
     throw new Error("NOT_FOUND");
   },
@@ -224,6 +229,7 @@ beforeEach(() => {
   t.done = 0;
   t.calls = [];
   t.rendered = [];
+  t.bodyReads = [];
   t.laneError = null;
   t.answers = { "from:lane_config_current": OPEN };
   t.reader.calls = [];
@@ -711,5 +717,97 @@ describe("Home with a refused lane (T-276 review)", () => {
     expect(t.calls.some((c) => c.name === "rpc:briefing_coverage" || c.name === "rpc:home_calendar_status"), "Home did read its own data").toBe(true);
     const names = t.calls.map((c) => c.name);
     expect(names.filter((n) => /home_finance|allowed_lanes/.test(n))).toEqual([]);
+  });
+});
+
+// T-349: the Mail page is a LAYOUT (header, the two panes: drawn once), the list (page.tsx, or default.tsx on a hard load) and the pane (@reader). A soft open of a mail renders only the pane's page again.
+describe("Mail pane (T-349)", () => {
+  const ref = (connection = "c1") => ({ data: [{ connection_id: connection, provider: "google", received_at: "2026-11-20T12:00:00Z", from_address: "ann@alpha.example.test", subject: "Alpha Co plan", thread_id: "18c2f0a1b2c3d4e5" }], error: null });
+  const mailParams = (id = "m1") => Promise.resolve({ laneId: "PKG", messageId: id });
+  const openPane = async (id = "m1", query: Record<string, string> = {}) => {
+    const { default: Pane } = await import("@/app/[laneId]/inbox/@reader/[messageId]/page");
+    return resolve(Pane({ params: mailParams(id), searchParams: sp(query) } as never) as ReactNode);
+  };
+
+  it("a soft open of a mail makes the pane's reads only: the mail proof, its mailbox label, the gate; NO inbox_messages (the list is not read again); the body is read once", async () => {
+    t.answers["rpc:inbox_message_ref"] = ref();
+    t.answers["rpc:briefing_coverage"] = { data: [], error: null };
+    await openPane("m1", { filter: "important" });
+    expect(t.calls.map((c) => c.name).sort()).toEqual(["from:lane_config_current", "lane.check", "lane.list", "rpc:briefing_coverage", "rpc:inbox_message_ref"]);
+    expect(count("rpc:inbox_messages")).toBe(0);
+    expect(t.bodyReads).toEqual(["m1"]);
+    expect(t.rendered).toContain("MessagePage");
+    expect(t.rendered).not.toContain("InboxPage");
+  });
+
+  it("a mail the person may not see (other lane, no mail view, AAL1, unknown id: the proof returns nothing) is the in-pane text with NO body read; the visible case reads once", async () => {
+    t.answers["rpc:inbox_message_ref"] = { data: [], error: null };
+    await openPane("someone-elses");
+    expect(count("rpc:inbox_message_ref")).toBe(1);
+    expect(count("rpc:briefing_coverage")).toBe(0);
+    expect(t.bodyReads).toEqual([]);
+    expect(t.rendered).toContain("MessagePage");
+    expect(t.rendered).not.toContain("MessageBody");
+    // a malformed id never reaches the database proof, and no body is read
+    t.calls = [];
+    t.done = 0;
+    for (const r of t.roots) r.clear();
+    guardsObj = makeGuards();
+    await openPane("a%2Fb");
+    expect(count("rpc:inbox_message_ref")).toBe(0);
+    expect(t.bodyReads).toEqual([]);
+    // control: the same page for a visible mail does read it
+    t.calls = [];
+    t.done = 0;
+    for (const r of t.roots) r.clear();
+    guardsObj = makeGuards();
+    t.answers["rpc:inbox_message_ref"] = ref();
+    t.answers["rpc:briefing_coverage"] = { data: [], error: null };
+    await openPane("m1");
+    expect(t.bodyReads).toEqual(["m1"]);
+  });
+
+  it("a hard load of /inbox/<id> draws the list with default.tsx (the address's query is used) beside the pane: the list loader runs once, with the gate's levels as on the list page", async () => {
+    t.answers["rpc:inbox_messages"] = { data: [{ message_id: "m1", received_at: "2026-11-20T12:00:00Z", connection_id: "c1" }], error: null };
+    t.answers["rpc:briefing_coverage"] = { data: [], error: null };
+    const { default: Default } = await import("@/app/[laneId]/inbox/default");
+    await resolve(Default({ params: params(), searchParams: sp({ filter: "important" }) } as never) as ReactNode);
+    expect(t.calls.map((c) => c.name).sort()).toEqual(["from:lane_config_current", "lane.check", "lane.list", "rpc:briefing_coverage", "rpc:inbox_messages"]);
+    expect(maxLevel()).toBe(2);
+    expect(t.rendered).toContain("InboxPage");
+    // Next may also give default.tsx no searchParams: the first page of "All" is read then
+    t.calls = [];
+    t.done = 0;
+    t.rendered = [];
+    for (const r of t.roots) r.clear();
+    guardsObj = makeGuards();
+    await resolve(Default({ params: params() } as never) as ReactNode);
+    expect(count("rpc:inbox_messages")).toBe(1);
+  });
+
+  it("a company that hides mail gets the redirect from the layout, the list default, the pane page and the pane default, and nothing of the mail is drawn or read", async () => {
+    t.answers["from:lane_config_current"] = HIDE("approvals");
+    const { default: Layout } = await import("@/app/[laneId]/inbox/layout");
+    const { default: Default } = await import("@/app/[laneId]/inbox/default");
+    const { default: ReaderPage } = await import("@/app/[laneId]/inbox/@reader/page");
+    const { default: ReaderDefault } = await import("@/app/[laneId]/inbox/@reader/default");
+    const { default: Pane } = await import("@/app/[laneId]/inbox/@reader/[messageId]/page");
+    const cases: Array<[string, () => ReactNode]> = [
+      ["layout", () => Layout({ params: params(), children: null, reader: null } as never) as ReactNode],
+      ["default", () => Default({ params: params() } as never) as ReactNode],
+      ["reader page", () => ReaderPage({ params: params() } as never) as ReactNode],
+      ["reader default", () => ReaderDefault({ params: params() } as never) as ReactNode],
+      ["reader mail", () => Pane({ params: mailParams(), searchParams: sp() } as never) as ReactNode],
+    ];
+    for (const [name, make] of cases) {
+      t.rendered = [];
+      await expect(resolve(make()), name).rejects.toThrow("REDIRECT /PKG");
+      expect(t.rendered, name).toEqual(["ModuleGate"]);
+      for (const r of t.roots) r.clear();
+      guardsObj = makeGuards();
+    }
+    expect(t.bodyReads).toEqual([]);
+    expect(count("rpc:inbox_message_ref")).toBe(0);
+    // (the list default STARTS its read beside the gate, like the list page since T-276; its output is never drawn: "rendered" above is the gate alone)
   });
 });
