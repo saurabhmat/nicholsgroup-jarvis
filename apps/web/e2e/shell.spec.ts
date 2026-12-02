@@ -78,13 +78,15 @@ test("a member sees the shell, a switcher with only the allowed lane, and a 404 
   // Page structure per the signed-off prototype (D-20): shared header, sections as empty states, no figures.
   await page.goto("/PKG/finance");
   await expect(page.getByRole("heading", { name: "Finance at a glance", level: 1 })).toBeVisible();
-  await expect(page.getByRole("group", { name: "Period" }).getByRole("button")).toHaveText(["This week (Sat–Fri)", "Month to date", "Year to date"]);
+  // The period choice is a navigation of four links since T-333 ("Last month" was added; each period has its own address).
+  const period = page.getByRole("navigation", { name: "Period" });
+  await expect(period.getByRole("link")).toHaveText(["This week (Sat–Fri)", "Month to date", "Last month", "Year to date"]);
   for (const title of ["Subscriptions", "Receivables aging", "Cash by account", "Controls", "Reports"]) {
     await expect(page.getByRole("heading", { name: title, level: 2 })).toBeVisible();
   }
   await expect(page.getByText("Book balance").first()).toBeVisible();
-  await page.getByRole("button", { name: "Year to date" }).click();
-  await expect(page.getByRole("button", { name: "Year to date" })).toHaveAttribute("aria-pressed", "true");
+  await period.getByRole("link", { name: "Year to date" }).click();
+  await expect(period.getByRole("link", { name: "Year to date" })).toHaveAttribute("aria-current", "page");
 
   await page.goto("/PKG/approvals");
   await expect(page.getByRole("heading", { name: "Approvals waiting for you", level: 1 })).toBeVisible();

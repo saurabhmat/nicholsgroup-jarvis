@@ -66,7 +66,9 @@ test("owner: today's calendar, Next 7 days, the rule-based attention list (no KP
   const attention = page.getByRole("region", { name: "Needs your attention" });
   await expect(attention.getByText("Synthetic subject 1")).toBeVisible();
   // T-235 part 2: the sender's name and domain (never the raw "to <mailbox>" with one mailbox), the glance panel on top.
-  await expect(attention.getByTestId("attention-company").first()).toContainText("example.test");
+  // The synthetic sender has no display name, so the name IS the address and no separate company part is drawn (stale line fixed with T-345).
+  await expect(attention.getByTestId("attention-sender").first()).toContainText("sender@example.test");
+  await expect(attention.getByTestId("attention-company")).toHaveCount(0);
   await expect(attention.getByTestId("attention-mailbox")).toHaveCount(0);
   await expect(attention.getByRole("region", { name: "Today at a glance" })).toBeVisible();
   await expect(attention.getByTestId("attention-view-all")).toContainText(/^View all in Mail · \d+ need attention/);
