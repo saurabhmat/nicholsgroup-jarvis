@@ -2125,8 +2125,8 @@ Combined summary (D-73 answered Nov 29, 2026: "yes when we select Nichola Group.
 Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the interface"). He is giving the list in one go; this phase collects it. Nothing here is approved to build until the list is complete and the open questions below are answered. Items are in the order he gave them.
 
 ### T-345 Home: remove the QuickBooks financials
-- status: approved
-- built: Dec 2, 2026 on `agent/T-345` (with T-346); typecheck, lint and unit tests pass; security and code review: no BLOCKER or HIGH, all MEDIUM and LOW fixed (`docs/plan-review.md`). NOT done yet: the edited and new browser specs are written and not run (the server's swap was full; see plan-review). Stays `approved` until that run has passed.
+- status: done (true on merge)
+- built: Dec 2, 2026 on `agent/T-345` (with T-346); typecheck, lint and unit tests pass; security and code review: no BLOCKER or HIGH, all MEDIUM and LOW fixed; browser tests run by the lead on Dec 2 (record in `docs/plan-review.md`; two older failures unrelated to this change are T-356).
 - depends: none
 - approved: Saurabh, Dec 2, 2026, by answering D-102: "D-102 --correct...financials leave the home pages but stay in Finance page". So: default (a), both Home pages (company and group); the Finance page is untouched.
 - note: Saurabh, Dec 2, 2026, verbatim: "First on the home page, we need to remnove the financials from quickbooks."
@@ -2136,8 +2136,8 @@ Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the inte
 - spec: `docs/specs/interface-round-2.md` Part 1 (§1.2 every place and its fate, §1.3 the layout after, §1.5 code and pinned lists, §1.7 build steps and tests; planner, Dec 2, 2026). One task, no SQL. D-107 does not block (defaults build).
 
 ### T-346 Menu: "Inbox" becomes "Messages", with Mail, Teams and Messages (WhatsApp) under it
-- status: approved
-- built: Dec 2, 2026 on `agent/T-345` (with T-345); typecheck, lint and unit tests pass; security and code review: no BLOCKER or HIGH, all MEDIUM and LOW fixed (`docs/plan-review.md`). NOT done yet: the edited and new browser specs are written and not run (the server's swap was full; see plan-review). Stays `approved` until that run has passed.
+- status: done (true on merge)
+- built: Dec 2, 2026 on `agent/T-345` (with T-345); typecheck, lint and unit tests pass; security and code review: no BLOCKER or HIGH, all MEDIUM and LOW fixed; browser tests run by the lead on Dec 2 (record in `docs/plan-review.md`; two older failures unrelated to this change are T-356).
 - approved: Saurabh, Dec 2, 2026, by answering D-103: "D-103 - whatsapp messages will be under messages". Read as option (b): the three entries under "Messages" are "Mail", "Teams" and "Messages"; WhatsApp lives inside the third one (SMS could join it later). The label is one line of navigation data if he meant "WhatsApp" after all. Until T-348 exists the third entry is a "not set up yet" page.
 - depends: none (the WhatsApp entry shows "not set up yet" until T-348)
 - note: Saurabh, Dec 2, 2026, verbatim: "We need to rename Inbox on left side as Messages and it will have subcateroies like Mails, Teams, Messages...in these subcatergories mails, teams, messages will be displayed...we also need to integrate whatsapp to this app to get the whatsapp messages ion the app."
@@ -2223,6 +2223,13 @@ Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the inte
 - answers (Saurabh, Dec 2, 2026), verbatim: "D-105 - 1) Roberts personal number will be connected...reply from portal too...only Robert will have access". So: one number, Robert's own; read and reply; visible to Robert alone (a per-person connection, like a person's own Teams account). Not answered: which kind of WhatsApp the number is on (question 2). That decides whether it can be connected at all: D-106.
 - found Dec 2, 2026 (web search; provider write-ups and WhatsApp's help page, NOT yet checked against Meta's developer documentation, which the spec must do): (1) a normal personal WhatsApp account has no official interface, and WhatsApp's help page treats linking an account to a non-approved client as a breach that can end in a ban; (2) a number on the free WhatsApp Business app can be connected to the official platform while the phone app keeps working ("coexistence"): one-to-one chats only, no group chats, about six months of history if chosen at connection, the phone app must be opened regularly, some app features are lost (broadcast lists, disappearing and view-once messages); country availability is reported inconsistently; onboarding goes through a provider or an own Meta app with that access; (3) the platform pushes each message once and offers no way to fetch a chat later, so unlike mail and Teams the portal would have to STORE the message text to show it (rule 6: the company's policy must allow it; stored for Robert alone).
 - needs human (after D-106): a Meta Business account that owns the number, the number itself, and the access the spec will name (written as an H- item with exact steps when the spec exists).
+
+### T-356 Browser specs: the view-only person's calendar wording on Home, and the 300 ms skeleton check
+- status: proposed
+- depends: none
+- note: found by the lead on Dec 2, 2026 while running the browser tests for T-345 and T-346; both are older than that change (`docs/plan-review.md`).
+- today: (1) `e2e/home.spec.ts` "a finance-only viewer sees no meetings and no mail counts" expects "No calendar to show" for the view-only person; the page says "Nothing scheduled today." and shows no meeting and no mail subject. Decide which is right (did the calendar become each person's own with T-274, so that everyone has a calendar on Home?), then fix the page or the expectation; the checks that no meeting and no mail of others is shown stay. (2) `e2e/shell.spec.ts` "a sidebar click shows the skeleton within 300 ms" passes about one run in four on the build server (measured 346 to 1,023 ms on Dec 2, the same before and after the menu change). Decide: a limit that fits this server, a measurement that does not depend on the machine's load, or a real slowdown to find (T-276 promised a fast click).
+- acceptance: both cases pass three runs in a row on the build server, or are replaced by checks that do, with the reason written in the spec file; no assertion about other people's meetings or mail is weakened.
 
 ## Open decisions of Phase B15 (asked Dec 2, 2026)
 
