@@ -2126,6 +2126,7 @@ Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the inte
 
 ### T-345 Home: remove the QuickBooks financials
 - status: approved
+- built: Dec 2, 2026 on `agent/T-345` (with T-346); typecheck, lint and unit tests pass; security and code review: no BLOCKER or HIGH, all MEDIUM and LOW fixed (`docs/plan-review.md`). NOT done yet: the edited and new browser specs are written and not run (the server's swap was full; see plan-review). Stays `approved` until that run has passed.
 - depends: none
 - approved: Saurabh, Dec 2, 2026, by answering D-102: "D-102 --correct...financials leave the home pages but stay in Finance page". So: default (a), both Home pages (company and group); the Finance page is untouched.
 - note: Saurabh, Dec 2, 2026, verbatim: "First on the home page, we need to remnove the financials from quickbooks."
@@ -2136,6 +2137,7 @@ Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the inte
 
 ### T-346 Menu: "Inbox" becomes "Messages", with Mail, Teams and Messages (WhatsApp) under it
 - status: approved
+- built: Dec 2, 2026 on `agent/T-345` (with T-345); typecheck, lint and unit tests pass; security and code review: no BLOCKER or HIGH, all MEDIUM and LOW fixed (`docs/plan-review.md`). NOT done yet: the edited and new browser specs are written and not run (the server's swap was full; see plan-review). Stays `approved` until that run has passed.
 - approved: Saurabh, Dec 2, 2026, by answering D-103: "D-103 - whatsapp messages will be under messages". Read as option (b): the three entries under "Messages" are "Mail", "Teams" and "Messages"; WhatsApp lives inside the third one (SMS could join it later). The label is one line of navigation data if he meant "WhatsApp" after all. Until T-348 exists the third entry is a "not set up yet" page.
 - depends: none (the WhatsApp entry shows "not set up yet" until T-348)
 - note: Saurabh, Dec 2, 2026, verbatim: "We need to rename Inbox on left side as Messages and it will have subcateroies like Mails, Teams, Messages...in these subcatergories mails, teams, messages will be displayed...we also need to integrate whatsapp to this app to get the whatsapp messages ion the app."
