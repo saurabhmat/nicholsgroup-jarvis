@@ -77,7 +77,21 @@ test("(a) a row click opens the mail in the pane; the list node, its scroll and 
   const after = await listPane(page).evaluate((el) => el.scrollTop);
   expect(Math.abs(after - before), `scrollTop ${String(before)} -> ${String(after)}`).toBeLessThanOrEqual(2);
   await expect(rowLink(page, OPEN_N)).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("inbox-reader-empty")).toHaveCount(0);
+  // Next 16 with cacheComponents keeps the previous route's slot in the DOM, hidden (React Activity), so the empty pane may still be an
+  // element; what matters is that a person does not see it. The lead's diagnostic line says how it is hidden.
+  const hiddenBy = await page.getByTestId("inbox-reader-empty").evaluateAll((els) =>
+    els.map((el) => {
+      let n: Element | null = el;
+      while (n) {
+        const d = getComputedStyle(n).display;
+        if (d === "none") return `display:none on <${n.tagName.toLowerCase()}${n.hasAttribute("hidden") ? " hidden" : ""}${n.id ? ` id=${n.id}` : ""}>`;
+        n = n.parentElement;
+      }
+      return "VISIBLE";
+    }),
+  );
+  console.log(`T-349 spike: empty pane after opening a mail: ${JSON.stringify(hiddenBy)}`);
+  await expect(page.getByTestId("inbox-reader-empty")).toBeHidden();
   await expect(page.getByTestId("inbox-frame")).toHaveAttribute("data-open", "true");
 });
 
