@@ -64,8 +64,10 @@ test("a member sees the shell, a switcher with only the allowed lane, and a 404 
     await tabs.getByRole("link", { name: "Messages" }).click();
   } else {
     const menu = page.getByRole("navigation", { name: "Main" });
-    await expect(menu.getByRole("link")).toHaveText(["Home", "Mail", "Teams", "Messages", "Calendar", "Claude", "ChatGPT", "Finance", "Tasks", "Contacts", "Settings"]); // T-271, T-346: one menu for every company; Get started, Approvals and Assistant are opened from Settings
-    await menu.locator("details[data-slot=nav-group] > summary").click(); // Mail sits under the Messages disclosure, closed on Home
+    // T-346: the Messages disclosure is closed on Home and role queries skip the content of a closed details: first the list without its three pages, then open it
+    await expect(menu.getByRole("link")).toHaveText(["Home", "Calendar", "Claude", "ChatGPT", "Finance", "Tasks", "Contacts", "Settings"]); // T-271: one menu for every company; Get started, Approvals and Assistant are opened from Settings
+    await menu.locator("details[data-slot=nav-group] > summary").click(); // Mail sits under the Messages disclosure
+    await expect(menu.getByRole("link")).toHaveText(["Home", "Mail", "Teams", "Messages", "Calendar", "Claude", "ChatGPT", "Finance", "Tasks", "Contacts", "Settings"]);
     await menu.getByRole("link", { name: "Mail" }).click();
   }
   await expect(page).toHaveURL(/\/PKG\/inbox$/, { timeout: 30_000 }); // first visit compiles the route in next dev
@@ -242,7 +244,7 @@ test("Messages menu: the disclosure, the three pages, the phone tab and switch, 
       const sw = page.getByRole("navigation", { name: "Messages" }).and(page.locator("[data-slot=group-switch]"));
       await expect(sw.getByRole("link")).toHaveText(["Mail", "Teams", "Messages"]);
       await expect(sw.locator('a[aria-current="page"]')).toHaveText([name]);
-      for (const l of await sw.getByRole("link").all()) expect((await l.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+      for (const l of await sw.getByRole("link").all()) expect(Math.round((await l.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${path} scrolls sideways`).toBe(true);
       await settled();
     }

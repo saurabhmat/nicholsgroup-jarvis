@@ -125,7 +125,7 @@ export function MessagesScreen({ laneId, state, workspace = null }: { laneId: st
   switch (state.kind) {
     case "no_access":
     case "not_enabled":
-      return <EmptyState title="Messages are not set up" description={TEAMS_NOT_SET_UP_TEXT} />;
+      return <EmptyState title="Teams is not set up" description={TEAMS_NOT_SET_UP_TEXT} />;
     case "paused":
       return <EmptyState title="Teams is paused" description={state.unsupportedCloud ? TEAMS_CLOUD_UNSUPPORTED_PAGE_TEXT : TEAMS_PAUSED_PAGE_TEXT} />;
     case "unavailable":

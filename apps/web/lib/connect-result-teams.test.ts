@@ -69,8 +69,8 @@ describe("Teams connect results", () => {
   it("the success text points to Messages only where the page is switched on (C4)", () => {
     const on = connectResultMessage({ connect: "ok", provider: "microsoft_teams" }, undefined, { messagesShown: true });
     const off = connectResultMessage({ connect: "ok", provider: "microsoft_teams" }, undefined, { messagesShown: false });
-    expect(on?.description).toContain("Open Messages to use it.");
-    expect(off?.description).not.toContain("Open Messages");
+    expect(on?.description).toContain("Open Teams to use it.");
+    expect(off?.description).not.toContain("Open Teams");
     expect(off?.description).toContain("Messages is not switched on for this company yet");
   });
   it("disconnected: a neutral Teams text that is not shown for another provider's code", () => {

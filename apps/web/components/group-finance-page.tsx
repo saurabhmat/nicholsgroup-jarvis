@@ -12,7 +12,7 @@ import { connectionNote } from "@/lib/home-finance";
 import { FINANCE_TABS } from "@/lib/finance-reports";
 import { KPI_CARDS, PeriodLinksAt } from "./finance-page";
 
-/** The caption of the Home "Money by company" table (version 1), word for word: a person without the finance view in some company must not learn it has finance. */
+/** The caption of the group Finance table, word for word (it was the Home "Money by company" caption until T-345 removed that table): a person without the finance view in some company must not learn it has finance. */
 export const FINANCE_CAPTION = "By company. Not a group total. Only companies whose finance you can see are listed.";
 
 const LINK = "text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center";

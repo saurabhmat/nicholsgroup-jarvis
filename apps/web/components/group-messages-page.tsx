@@ -21,18 +21,18 @@ export async function GroupMessages({ results }: { results: readonly Promise<Lan
   const notices: Notice[] = [];
   const add = (r: Company, text: string, link: string) => notices.push({ laneId: r.laneId, laneName: r.laneName, text, link });
   for (const r of all) {
-    if (r.state === "unavailable") add(r, "Teams could not be reached. Reload in a minute.", "Open its Messages");
+    if (r.state === "unavailable") add(r, "Teams could not be reached. Reload in a minute.", "Open its Teams");
     if (r.state !== "ok") continue; // hidden or refused: nothing is drawn for it, not even a line
     const v = r.value;
     if (v.kind === "chats") {
       lanes.push({ laneId: r.laneId, laneName: r.laneName, rows: v.rows });
-      for (const n of v.notes) add(r, n.kind === "reconnect" ? `${n.label}: your Teams sign-in expired.` : n.kind === "busy" ? `${n.label}: Teams is busy. Try again in a minute.` : `${n.label}: its chats could not be read just now.`, n.kind === "reconnect" ? "Reconnect in Messages" : "Open its Messages");
-      if (v.more) add(r, "There are more chats than are shown here.", "Open its Messages");
-    } else if (v.kind === "not_connected") add(r, "Teams is not connected.", "Sign in to Teams in Messages");
-    else if (v.kind === "reconnect") add(r, "Your Teams sign-in expired.", "Reconnect in Messages");
-    else if (v.kind === "paused") add(r, "Teams is paused for this company.", "Open its Messages");
-    else if (v.kind === "no_chats") add(r, "Chats are not available for your Teams account.", "Open its Messages");
-    else add(r, "Teams could not be reached. Reload in a minute.", "Open its Messages");
+      for (const n of v.notes) add(r, n.kind === "reconnect" ? `${n.label}: your Teams sign-in expired.` : n.kind === "busy" ? `${n.label}: Teams is busy. Try again in a minute.` : `${n.label}: its chats could not be read just now.`, n.kind === "reconnect" ? "Reconnect in Teams" : "Open its Teams");
+      if (v.more) add(r, "There are more chats than are shown here.", "Open its Teams");
+    } else if (v.kind === "not_connected") add(r, "Teams is not connected.", "Sign in to Teams");
+    else if (v.kind === "reconnect") add(r, "Your Teams sign-in expired.", "Reconnect in Teams");
+    else if (v.kind === "paused") add(r, "Teams is paused for this company.", "Open its Teams");
+    else if (v.kind === "no_chats") add(r, "Chats are not available for your Teams account.", "Open its Teams");
+    else add(r, "Teams could not be reached. Reload in a minute.", "Open its Teams");
   }
   const rows = mergeChats(lanes);
   if (all.every((r) => r.state === "hidden" || r.state === "no_access")) return <EmptyState title="No messages to show" description="No company shows Teams messages to you here." />;

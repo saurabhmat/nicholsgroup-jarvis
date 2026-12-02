@@ -58,7 +58,7 @@ export function CalendarSections({ view, now }: { view: BriefingView; now: Date 
   );
 }
 
-/** T-240: "Still waiting: N older threads", a link to the Inbox's waiting view; nothing at 0. */
+/** T-240: "Still waiting: N older threads", a link to the Mail waiting view; nothing at 0. */
 export function StillWaiting({ laneId, count }: { laneId: string; count: number }) {
   if (count <= 0) return null;
   return (
@@ -81,7 +81,7 @@ export function StillWaiting({ laneId, count }: { laneId: string; count: number 
  * <body>, so it is outside the row. Hover background on desktop only.
  *
  * Footer: "View all in Mail · N need attention ->" where N = the items the rules ranked (the rows shown plus `mail.more`), i.e.
- * the threads that currently need attention, not the Inbox size. It links to the plain Inbox: the Inbox filters are
+ * the threads that currently need attention, not the Mail size. It links to the plain Mail page: the Mail filters are
  * All / Unread / Priority, none of which is "needs attention", so a filtered link would show a different list than N.
  *
  * Tooltips: the row is covered by the Open link's ::after, so a `title` on the subject or the age is never reached by the

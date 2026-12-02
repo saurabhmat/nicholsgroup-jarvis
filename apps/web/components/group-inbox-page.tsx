@@ -198,7 +198,7 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
             <LaneNotice key={n.laneId} company={chipLabel(n, companies)} testId="group-lane-notice">
               {older.has(n.laneId) ? "older mail could not be loaded." : "mail could not be loaded."} Reload in a minute.{" "}
               <Link href={laneHref(n.laneId, "inbox")} className={NOTICE_LINK}>
-                Open its Inbox
+                Open its Mail
               </Link>
             </LaneNotice>
           ))}
@@ -209,7 +209,7 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
           <EmptyState title={read.waiting ? "Nothing older is waiting" : read.filter === "all" ? "No mail to show" : `No ${read.filter} mail`} description={read.waiting ? "Older threads that need a reply show here." : "Mail appears here once a mailbox is connected and synced."} />
         ) : null
       ) : (
-        <section aria-label="Messages" className="overflow-hidden rounded-card border border-border bg-card">
+        <section aria-label="Mail" className="overflow-hidden rounded-card border border-border bg-card">
           <ul data-testid="group-inbox-list" className="divide-y divide-border">
             {rows.map(({ company, row }) => (
               <InboxListRow

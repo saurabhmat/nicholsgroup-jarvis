@@ -57,7 +57,7 @@ function SetupGrid() {
   );
 }
 
-/** Inbox, Calendar, Approvals and the other list pages: a column of full-width cards. */
+/** Mail, Calendar, Approvals and the other list pages: a column of full-width cards. */
 function ListGrid() {
   return (
     <>

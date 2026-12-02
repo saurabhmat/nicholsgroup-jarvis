@@ -321,3 +321,39 @@ describe("LaneSwitcher", () => {
     expect(screen.queryByText(/all companies/i)).toBeNull();
   });
 });
+
+describe("the disclosure follows navigation (T-346 review)", () => {
+  const withPath = (pathname: string) => (
+    <AppShell brand={BRAND} lanes={ONE} scope={{ kind: "lane", laneId: "PKG" }} pathname={pathname} signOut={noop}>
+      <h1>Content</h1>
+    </AppShell>
+  );
+  const group = () => screen.getByRole("navigation", { name: "Main" }).querySelector("details[data-slot=nav-group]") as HTMLDetailsElement;
+
+  it("A: closed by hand on Mail, then a link to Teams: the group is open again (a child page is active)", () => {
+    const { rerender } = render(withPath("/PKG/inbox"));
+    group().open = false; // the person closes it
+    expect(group().open).toBe(false);
+    rerender(withPath("/PKG/messages"));
+    expect(group().open).toBe(true);
+  });
+
+  it("B: opened by hand on Home, then Calendar: the group is closed again", () => {
+    const { rerender } = render(withPath("/PKG"));
+    group().open = true;
+    rerender(withPath("/PKG/calendar"));
+    expect(group().open).toBe(false);
+  });
+
+  it("a query-only change (same page, the pathname does not change) and the same page with a mail id keep the person's toggle", () => {
+    const { rerender } = render(withPath("/PKG/messages"));
+    group().open = false;
+    rerender(withPath("/PKG/messages")); // ?chat=... changes the query only: the pathname is the same
+    expect(group().open).toBe(false);
+    rerender(withPath("/PKG/inbox"));
+    expect(group().open).toBe(true); // another page of the group: default again
+    group().open = false;
+    rerender(withPath("/PKG/inbox/abc123")); // the same page (Mail)
+    expect(group().open).toBe(false);
+  });
+});

@@ -33,12 +33,12 @@ vi.mock("@/lib/group-home", async (importActual) => ({
 const calendarProps = vi.fn();
 const messagesProps = vi.fn();
 vi.mock("@/components/group-calendar-page", () => ({ GroupCalendar: (p: { read: unknown }) => (calendarProps(p), <section data-testid="stub-calendar" aria-label="Calendar" />) }));
-vi.mock("@/components/group-messages-page", () => ({ GroupMessages: (p: { results: unknown }) => (messagesProps(p), <section data-testid="stub-messages" aria-label="Messages" />) }));
+vi.mock("@/components/group-messages-page", () => ({ GroupMessages: (p: { results: unknown }) => (messagesProps(p), <section data-testid="stub-messages" aria-label="Mail" />) }));
 // The sections are async server components; here a stub records what each was given (each is tested on its own: group-home-*.test.tsx).
 // T-313 / T-314: the Inbox and Finance bodies are async server components, tested on their own (group-inbox-page.test.tsx, group-finance-page.test.tsx); here a stub records what each was given.
 const inboxProps = vi.fn();
 const financeProps = vi.fn();
-vi.mock("@/components/group-inbox-page", () => ({ GroupInbox: (p: { read: unknown }) => (inboxProps(p), <section data-testid="stub-inbox" aria-label="Messages" />) }));
+vi.mock("@/components/group-inbox-page", () => ({ GroupInbox: (p: { read: unknown }) => (inboxProps(p), <section data-testid="stub-inbox" aria-label="Mail" />) }));
 vi.mock("@/components/group-finance-page", () => ({ GroupFinanceBody: (p: { read: unknown }) => (financeProps(p), <section data-testid="stub-finance" aria-label="Finance by company" />) }));
 const attentionProps = vi.fn();
 vi.mock("@/components/group-home-attention", () => ({ GroupAttention: (p: { results: unknown[] }) => (attentionProps(p), <section data-testid="stub-attention" aria-label="Needs your attention" />) }));
