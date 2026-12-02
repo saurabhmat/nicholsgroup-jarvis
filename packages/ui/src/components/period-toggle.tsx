@@ -9,7 +9,7 @@ export type PeriodToggleProps = {
   onChange?: (period: PeriodKey) => void;
 };
 
-/** Finance period toggle: This week (Sat–Fri) / Month to date / Year to date. */
+/** Finance period toggle: This week (Sat–Fri) / Month to date / Last month / Year to date. */
 export function PeriodToggle({ defaultPeriod = "mtd", onChange }: PeriodToggleProps) {
   const [period, setPeriod] = useState<PeriodKey>(defaultPeriod);
   return (

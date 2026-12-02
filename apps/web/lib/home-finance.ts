@@ -20,7 +20,7 @@ export type HomeFinanceView =
       lastSyncAt: string | null;
       /** core.connections.status of the QuickBooks connection (reconnect_required, degraded...), or null. */
       connectionStatus: string | null;
-      cash: { reason: string | null; total: number | null; /** exact decimal text of `total` (T-317), or null when it cannot be known exactly */ totalText: string | null; asOf: string | null; accounts: CashAccount[]; unmapped: number };
+      cash: { reason: string | null; total: number | null; /** exact decimal text of `total` (T-317), or null when it cannot be known exactly */ totalText: string | null; asOf: string | null; accounts: CashAccount[]; unmapped: number; /** T-331: bank accounts left out on purpose (config), their names (at most 20), and the names of the unmapped ones (same cap). */ leftOut: number; leftOutNames: string[]; unmappedNames: string[] };
       ar: { reason: string | null; over30: number | null; over30Text: string | null; invoices: number; unmapped: number };
       pnl: { reason: string | null; income: number | null; expenses: number | null; net: number | null; netText: string | null; start: string | null; end: string | null; method: string | null; partial: boolean; asOf: string | null };
     };
@@ -57,6 +57,11 @@ export const instant = (v: unknown): string | null => {
   return Number.isNaN(t) ? null : new Date(t).toISOString();
 };
 
+/** A list of names from SQL (jsonb array of strings): anything else is an empty list (the old SQL has no such column). Text only. */
+function toNames(v: unknown): string[] {
+  return Array.isArray(v) ? v.flatMap((x: unknown) => (typeof x === "string" && x.trim() !== "" ? [x] : [])) : [];
+}
+
 function toAccounts(v: unknown): CashAccount[] {
   if (!Array.isArray(v)) return [];
   return v.flatMap((a: unknown) => {
@@ -77,7 +82,7 @@ export function toHomeFinance(data: unknown): HomeFinanceView {
     asOf: instant(row.as_of),
     lastSyncAt: instant(row.last_sync_at),
     connectionStatus: text(row.connection_status),
-    cash: { reason: text(row.cash_reason), total: num(row.cash_total), totalText: exactText(row.cash_total), asOf: instant(row.cash_as_of), accounts: toAccounts(row.cash_accounts), unmapped: count(row.cash_unmapped) },
+    cash: { reason: text(row.cash_reason), total: num(row.cash_total), totalText: exactText(row.cash_total), asOf: instant(row.cash_as_of), accounts: toAccounts(row.cash_accounts), unmapped: count(row.cash_unmapped), leftOut: count(row.cash_left_out), leftOutNames: toNames(row.cash_left_out_names), unmappedNames: toNames(row.cash_unmapped_names) },
     ar: { reason: text(row.ar_reason), over30: num(row.ar_over_30), over30Text: exactText(row.ar_over_30), invoices: count(row.ar_invoices), unmapped: count(row.ar_unmapped) },
     pnl: {
       reason: text(row.pnl_reason),
@@ -185,6 +190,20 @@ export const BEFORE_PAYROLL_LABEL = "Net income before payroll";
 export const PAYROLL_NOT_INCLUDED = "Payroll accounts are not included.";
 export const pnlLabel = (partial: boolean): string => (partial ? BEFORE_PAYROLL_LABEL : NET_INCOME_LABEL);
 
+/**
+ * The accounting-basis wording and the income / expenses words (T-333, T-334): ONE copy for the Finance page, Home and the group pages.
+ * The sums did not change (Income = Income + Other income; Expenses = Cost of goods sold + Expenses + Other expenses), the words do.
+ */
+export const INCOME_LABEL = "Income incl. other income";
+export const EXPENSES_LABEL = "Expenses incl. cost of goods sold and other expenses";
+export const incomeExpensesLine = (income: string, expenses: string): string => `${INCOME_LABEL} ${income} · ${EXPENSES_LABEL} ${expenses}`;
+
+/** "a, b and 3 more" when SQL says there are more accounts than the names it returned (it returns at most 20). Names are text from QuickBooks: rendered as text only. */
+export function nameList(names: readonly string[], total: number): string {
+  const list = names.join(", ");
+  return total > names.length && names.length > 0 ? `${list} and ${String(total - names.length)} more` : list;
+}
+
 /** Under "Cash by account" and in the Cash tab (T-337, D-90 a): plain text, no number. */
 export const BANK_FEED_DIFFERS = "QuickBooks' own total bank balance counts bank-feed balances and can differ.";
 /** Under "Cash by account" on the Finance page. The Cash tab already says the figures are book balances, so it prints only BANK_FEED_DIFFERS. */
@@ -224,6 +243,8 @@ const PNL_REASONS: Record<string, string> = {
   report_has_columns: "The report could not be read",
   figure_unreadable: "The report could not be read",
   report_empty: "No income or expense lines yet this month",
+  basis_mismatch: "The report is in another accounting basis than the one asked for, so it is not shown",
+  parent_figure_unverified: "The report has a parent account figure that could not be checked against QuickBooks' total",
 };
 
 const reasonText = (map: Record<string, string>, reason: string): string => map[reason] ?? "Not available yet";

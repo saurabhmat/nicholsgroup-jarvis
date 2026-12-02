@@ -84,8 +84,8 @@ describe("group Finance (test 25)", () => {
   it("the period toggle (links, group address) applies to every company: the P&L card names the period", async () => {
     await draw([ok("AA", "Alpha Co"), ok("BB", "Beta Co")], "ytd");
     const links = within(screen.getByTestId("finance-period")).getAllByRole("link");
-    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/group/finance?period=week", "/group/finance", "/group/finance?period=ytd"]);
-    expect(links.map((l) => l.getAttribute("aria-current"))).toEqual([null, null, "page"]);
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/group/finance?period=week", "/group/finance", "/group/finance?period=last_month", "/group/finance?period=ytd"]);
+    expect(links.map((l) => l.getAttribute("aria-current"))).toEqual([null, null, null, "page"]);
     for (const col of columns()) expect(col.textContent).toContain("Year to date");
   });
 

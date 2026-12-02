@@ -294,8 +294,15 @@ export const laneConfigSchema = z.strictObject({
       by_entity: z.record(laneCode, entityMappingSchema),
       // Bank accounts with the entity that legally owns them (D-18). Shared accounts are flagged, never allocated.
       bank_accounts: z.array(z.strictObject({ qbo_account_id: id, owner_entity: laneCode })).max(200).default([]),
+      // T-331: QuickBooks account ids of bank-type accounts that are deliberately NOT cash accounts of this company (payment processors, clearing
+      // accounts, closed accounts). Ids only, no free text. They are not counted as "unmapped". An id is either mapped or left out, never both.
+      bank_accounts_left_out: z.array(z.string().regex(/^\d{1,20}$/)).max(200).default([]),
     })
     .refine((e) => Object.hasOwn(e.by_entity, e.own_entity), { message: "own_entity needs a mapping", path: ["own_entity"] })
+    .refine((e) => !e.bank_accounts_left_out.some((left) => e.bank_accounts.some((b) => b.qbo_account_id === left)), {
+      message: "an account is either mapped or left out",
+      path: ["bank_accounts_left_out"],
+    })
     .optional(),
   // Retired (T-197): `connection_test_enabled` used to show the temporary connection-test section (T-198). Nothing reads it any
   // more (Check connection is part of Settings -> Connections for the connect roles). The key stays only so a stored config that
@@ -452,6 +459,9 @@ export const laneConfigSchema = z.strictObject({
           // change (rule 13, D-25), so a person looks at the accounts first (pkg-cash-accounts-list.sql) and then switches it on. While false nothing is
           // read, stored history is removed, and the Cash tab shows today's balances only.
           cash_history: z.boolean().default(false),
+          // T-334 (D-92): the report of LAST month is fetched every night on the first this-many days of a month (New York), so back-dated
+          // month-end entries are picked up; after that it is fetched once when the cache holds none. 0 = only when the cache holds none.
+          last_month_refresh_days: z.int().min(0).max(28).default(10),
         })
         .prefault({}),
       // QuickBooks backup poll (T-090): webhooks are the fast path; this CDC poll catches missed ones. Hours between polls.

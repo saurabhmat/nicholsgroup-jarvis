@@ -48,17 +48,17 @@ describe("PageSection", () => {
 });
 
 describe("PeriodToggle", () => {
-  it("offers the three periods, defaults to month to date and switches as UI state", () => {
+  it("offers the four periods, defaults to month to date and switches as UI state", () => {
     const onChange = vi.fn();
     render(<PeriodToggle onChange={onChange} />);
     const group = screen.getByRole("group", { name: "Period" });
     const buttons = within(group).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual(["This week (Sat–Fri)", "Month to date", "Year to date"]);
-    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true", "false"]);
+    expect(buttons.map((b) => b.textContent)).toEqual(["This week (Sat–Fri)", "Month to date", "Last month", "Year to date"]);
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true", "false", "false"]);
     const first = buttons[0];
     if (!first) throw new Error("no period buttons");
     fireEvent.click(first);
-    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false", "false", "false"]);
     expect(onChange).toHaveBeenCalledWith("week");
   });
 });

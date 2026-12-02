@@ -4,7 +4,7 @@
 // The fake's rotation rule: every refresh issues a new access and refresh token; every refresh token it has issued
 // stays usable until it is replaced twice over (Intuit keeps the previous refresh token valid for a grace period).
 import { delay, http, HttpResponse, type RequestHandler } from "msw";
-import { type FakeData, type FakeObject, type FakeReports, syntheticPreferences, syntheticReports } from "./fixtures";
+import { type FakeData, type FakeObject, type FakeReports, syntheticPreferences, syntheticCashProfitAndLoss, syntheticReports } from "./fixtures";
 
 export const API_SANDBOX = "https://sandbox-quickbooks.api.intuit.com";
 export const API_PRODUCTION = "https://quickbooks.api.intuit.com";
@@ -91,6 +91,8 @@ export type FakeIntuit = {
     preferencesRequests: number;
     /** T-052: report answers by Intuit's report name, and what was asked (query strings as sent). */
     reports: FakeReports;
+    /** T-333: the answer to a P&L asked with `accounting_method=Cash` (the accrual one is `reports.ProfitAndLoss`, also the answer when no method is sent). Its header says Cash. */
+    cashProfitAndLoss: unknown;
     reportRequests: { name: string; query: Record<string, string> }[];
     /** T-302: a BalanceSheet answer per end_date (YYYY-MM-DD); a date without an entry gets `reports.BalanceSheet`. */
     balanceSheetByDate: Record<string, unknown>;
@@ -132,6 +134,7 @@ export function createFakeIntuit(options: FakeIntuitOptions = {}): FakeIntuit {
     cdcRequests: [],
     preferencesRequests: 0,
     reports: syntheticReports(),
+    cashProfitAndLoss: syntheticCashProfitAndLoss(),
     reportRequests: [],
     balanceSheetByDate: {},
     unexpected: [],
@@ -228,7 +231,8 @@ export function createFakeIntuit(options: FakeIntuitOptions = {}): FakeIntuit {
       const name = String(params.name);
       state.reportRequests.push({ name, query: Object.fromEntries(new URL(request.url).searchParams) });
       const end = new URL(request.url).searchParams.get("end_date") ?? "";
-      let report: unknown = (name === "BalanceSheet" ? state.balanceSheetByDate[end] : undefined) ?? state.reports[name];
+      const cashAsked = new URL(request.url).searchParams.get("accounting_method")?.toLowerCase() === "cash";
+      let report: unknown = (name === "BalanceSheet" ? state.balanceSheetByDate[end] : undefined) ?? (name === "ProfitAndLoss" && cashAsked ? state.cashProfitAndLoss : state.reports[name]);
       // Like Intuit, the default Balance Sheet echoes the requested period in its header (an explicit per-date answer is returned as given).
       if (report && name === "BalanceSheet" && !state.balanceSheetByDate[end] && end) {
         const base = report as { Header?: Record<string, unknown> };

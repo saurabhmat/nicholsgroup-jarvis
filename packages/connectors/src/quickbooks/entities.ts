@@ -299,9 +299,16 @@ export function exclusionReason(entity: QboEntity, raw: unknown, policy: Exclusi
   return found;
 }
 
-/** An excluded object becomes a tombstone (`deleted`, Id only, its own update time) so an earlier stored version cannot stay live. */
-export function projectTombstone(entity: QboEntity, raw: unknown): ProjectedRecord | null {
-  return projectDeleted(entity, raw);
+/**
+ * An excluded object becomes a tombstone (`deleted`, its own update time) so an earlier stored version cannot stay live. T-336 (a): the payload holds
+ * the Id and ONE of three fixed words saying why (`Excluded`: payroll, employee or entity): never an amount, a name, a reference or an account.
+ * A real CDC deletion (`projectDeleted`) stays `{ Id }` only.
+ */
+export function projectTombstone(entity: QboEntity, raw: unknown, reason: ExclusionReason): ProjectedRecord | null {
+  const t = projectDeleted(entity, raw);
+  if (!t) return null;
+  const word: ExclusionReason = reason === "payroll" || reason === "employee" ? reason : "entity";
+  return { ...t, payload: { Id: t.externalId, Excluded: word } };
 }
 
 /** Projects one object to its allowlist, or returns null when it has no usable Id or does not fit (never stored half-checked). */

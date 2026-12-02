@@ -10,20 +10,28 @@ import { loadLane } from "@/lib/lane-page";
 import { CardBoundary } from "./card-boundary";
 import { FinanceTabs } from "./finance-report-frame";
 import { timed } from "@/lib/timed";
-import { BANK_FEED_NOTE, CONNECT_TEXT, NET_INCOME_LABEL, PAYROLL_NOT_INCLUDED, emptyStateText, financeCards, formatAsOf, formatMoney, hasFinanceView, homeFinanceFor, pageNotices, pnlLabel, staleness, type HomeFinanceView } from "@/lib/home-finance";
+import { BANK_FEED_NOTE, CONNECT_TEXT, NET_INCOME_LABEL, PAYROLL_NOT_INCLUDED, emptyStateText, financeCards, formatAsOf, formatMoney, hasFinanceView, homeFinanceFor, incomeExpensesLine, nameList, pageNotices, pnlLabel, staleness, type HomeFinanceView } from "@/lib/home-finance";
 import { AGING_LABEL, barWidths, homeFinanceDetailFor, type HomeFinanceDetail } from "@/lib/home-finance-detail";
 import {
+  BASES,
+  BASIS_LABEL,
   CONTROLS_MISSING,
-  DEFAULT_PERIOD,
   PERIOD_LABEL,
   REPORTS_MISSING,
+  arAccountLine,
+  basisLine,
   controlRows,
+  financeHref,
   financeOverviewFor,
   financePnlFor,
   formatRange,
+  invoicesOnlyLine,
+  loadFinancePnl,
+  parseBasis,
   parsePeriod,
   pnlReasonText,
   reportLine,
+  type FinanceBasis,
   type FinanceOverview,
   type FinancePeriod,
   type FinancePnl,
@@ -35,12 +43,12 @@ const plural = (n: number, one: string, many: string) => `${String(n)} ${n === 1
 
 export type FinanceData = { finance: HomeFinanceView; detail: HomeFinanceDetail; pnl: FinancePnl; overview: FinanceOverview };
 
-async function loadData(laneId: string, period: FinancePeriod): Promise<FinanceData> {
+async function loadData(laneId: string, period: FinancePeriod, basis: FinanceBasis | null): Promise<FinanceData> {
   const g = await guards();
   const [finance, detail, pnl, overview] = await Promise.all([
     timed("load.finance.home_finance", async () => homeFinanceFor(g, laneId)),
     timed("load.finance.detail", async () => homeFinanceDetailFor(g, laneId)),
-    timed("load.finance.pnl", async () => financePnlFor(g, laneId, period)),
+    timed("load.finance.pnl", async () => financePnlFor(g, laneId, period, loadFinancePnl, basis)),
     timed("load.finance.overview", async () => financeOverviewFor(g, laneId)),
   ]);
   // An outage is shown only to a caller who holds the lane's finance view; anyone else sees no figures (the check runs only during an outage).
@@ -51,18 +59,56 @@ async function loadData(laneId: string, period: FinancePeriod): Promise<FinanceD
   return { finance, detail, pnl, overview };
 }
 
-function PeriodLinks({ laneId, period }: { laneId: string; period: FinancePeriod }) {
-  return <PeriodLinksAt base={laneHref(laneId, "finance")} period={period} />;
+/**
+ * What the toggles know about the basis (T-333): the basis in force and the company's default, both from SQL when the P&L answered; before that, the one the address asked for
+ * (a whitelisted word, never the raw text). `keep` is the basis a link must carry: null when it is the default (the default has no key in the address).
+ */
+function basisState(read: () => FinancePnl, asked: FinanceBasis | null): { current: FinanceBasis | null; defaultBasis: FinanceBasis | null; keep: FinanceBasis | null } {
+  // The header must not fail with the P&L card: the read is of a data field that a card's own failure can make throw (card-boundary tests do exactly that), and the toggle then falls back to what the address asked for.
+  let pnl: FinancePnl;
+  try {
+    pnl = read();
+  } catch {
+    pnl = { state: "unavailable" };
+  }
+  const ok = pnl.state === "ok" ? pnl : null;
+  const defaultBasis = ok?.defaultBasis ?? null;
+  const current = ok?.basis ?? asked;
+  return { current, defaultBasis, keep: current !== null && current !== defaultBasis ? current : null };
 }
 
-/** The period toggle for a Finance page at `base` (the company's, or the group's). */
-export function PeriodLinksAt({ base, period }: { base: string; period: FinancePeriod }) {
+function PeriodLinks({ laneId, period, keep }: { laneId: string; period: FinancePeriod; keep: FinanceBasis | null }) {
+  return <PeriodLinksAt base={laneHref(laneId, "finance")} period={period} basis={keep} />;
+}
+
+/** Accrual · Cash: two server-rendered links beside the period links. The basis in force is `aria-current`; the company's default says so; the default's link has no `basis` key; the period is kept. */
+function BasisLinks({ laneId, period, current, defaultBasis }: { laneId: string; period: FinancePeriod; current: FinanceBasis | null; defaultBasis: FinanceBasis | null }) {
+  const base = laneHref(laneId, "finance");
+  return (
+    <nav aria-label="Accounting basis" data-testid="finance-basis" className="inline-flex max-w-full flex-wrap overflow-hidden rounded-control border border-border bg-card">
+      {BASES.map((b) => (
+        <Link
+          key={b}
+          href={financeHref(base, { period, basis: b === defaultBasis ? null : b })}
+          aria-current={current === b ? "page" : undefined}
+          data-basis={b}
+          className={`px-3 py-2 text-body ${current === b ? "bg-primary font-semibold text-primary-foreground" : "text-foreground hover:bg-accent"}`}
+        >
+          {b === defaultBasis ? `${BASIS_LABEL[b]} (default)` : BASIS_LABEL[b]}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+/** The period toggle for a Finance page at `base` (the company's, or the group's). `basis` is the non-default basis the links keep (the company page only; the group page passes none). */
+export function PeriodLinksAt({ base, period, basis = null }: { base: string; period: FinancePeriod; basis?: FinanceBasis | null }) {
   return (
     <nav aria-label="Period" data-testid="finance-period" className="inline-flex max-w-full flex-wrap overflow-hidden rounded-control border border-border bg-card">
       {PERIODS.map((p) => (
         <Link
           key={p.key}
-          href={p.key === DEFAULT_PERIOD ? base : `${base}?period=${p.key}`}
+          href={financeHref(base, { period: p.key, basis })}
           aria-current={period === p.key ? "page" : undefined}
           data-period={p.key}
           className={`px-3 py-2 text-body ${period === p.key ? "bg-primary font-semibold text-primary-foreground" : "text-foreground hover:bg-accent"}`}
@@ -98,7 +144,7 @@ function Footer({ lines, connectLink, laneId }: { lines: string[]; connectLink?:
 
 /** `level` is the heading level of the card's title: h2 on the company page (the default); the group Finance page puts a company name above and uses h3. */
 /** `now` is the request time, passed in (no clock is read here): the short "Not updated since" / "Last read" flag depends on it. */
-type CardProps = { laneId: string; period: FinancePeriod; data: FinanceData; now: Date; level?: "h2" | "h3" };
+type CardProps = { laneId: string; /** The company's name from the lane record (T-336 b: "{Company} invoices only"); never a literal. */ laneName: string; period: FinancePeriod; data: FinanceData; now: Date; level?: "h2" | "h3" };
 const asOfLine = (iso: string | null) => (iso ? `As of ${formatAsOf(iso)}` : null);
 const present = (xs: (string | null)[]) => xs.filter((x): x is string => x !== null);
 
@@ -123,13 +169,14 @@ function CashCard({ laneId, data, now, level = "h2" }: CardProps) {
   return <KpiCard {...head} {...(cash?.value ? { value: cash.value } : { statusText: cash?.statusText ?? UNAVAILABLE })} footer={<Footer lines={lines} laneId={laneId} />} />;
 }
 
-function ArCard({ laneId, data, now, level = "h2" }: CardProps) {
+function ArCard({ laneId, laneName, data, now, level = "h2" }: CardProps) {
   const { detail, overview } = data;
   const head = { label: "Accounts receivable", headingLevel: level, qualifier: "Open invoices" } as const;
   const e = pageEmpty(data.finance);
   if (e) return <KpiCard label={head.label} headingLevel={level} {...emptyProps(e, laneId)} />;
   const lines = present([
-    overview.state === "ok" ? "All open invoices; equals the receivables aging total" : null,
+    overview.state === "ok" ? invoicesOnlyLine(laneName) : null,
+    overview.state === "ok" ? arAccountLine(overview.arAccount) : null,
     asOfLine(overview.state === "ok" ? overview.asOf : null),
     detail.state === "ok" && detail.unmappedInvoices > 0 ? `Excludes ${plural(detail.unmappedInvoices, "invoice", "invoices")} with no company` : null,
     overview.state === "ok" ? (staleness(overview.lastSyncAt, overview.asOf, now)?.flag ?? null) : null,
@@ -160,15 +207,18 @@ function NetIncomeCard({ laneId, period, data, level = "h2" }: CardProps) {
   const window = pnl.state === "ok" && pnl.windowStart && pnl.windowEnd ? formatRange(pnl.windowStart, pnl.windowEnd) : null;
   const qualifier = window ? `${PERIOD_LABEL[period]} · ${window}` : PERIOD_LABEL[period];
   if (pnl.state === "ok" && pnl.reason === null && pnl.net !== null && pnl.income !== null && pnl.expenses !== null) {
+    // A closed month keeps the time its report was read (a later back-dated entry then shows as "read before"): "Read Dec 10, 2:04 AM ET".
+    const readLine = pnl.reportAsOf ? (period === "last_month" ? `Read ${formatAsOf(pnl.reportAsOf)}` : asOfLine(pnl.reportAsOf)) : null;
     const lines = present([
-      `Income ${formatMoney(pnl.income)} · Expenses ${formatMoney(pnl.expenses)}`,
-      pnl.start && pnl.end ? `Report covers ${formatRange(pnl.start, pnl.end)}${pnl.method ? ` · ${pnl.method === "cash" ? "Cash" : "Accrual"} basis` : ""}` : null,
-      asOfLine(pnl.reportAsOf),
+      incomeExpensesLine(formatMoney(pnl.income), formatMoney(pnl.expenses)),
+      pnl.start && pnl.end ? `Report covers ${formatRange(pnl.start, pnl.end)}` : null,
+      basisLine(pnl),
+      readLine,
       pnl.partial ? PAYROLL_NOT_INCLUDED : null,
     ]);
     return <KpiCard label={pnlLabel(pnl.partial)} headingLevel={level} qualifier={qualifier} value={formatMoney(pnl.net)} footer={<Footer lines={lines} laneId={laneId} />} />;
   }
-  const statusText = pnl.state === "unavailable" ? UNAVAILABLE : pnl.state === "ok" && pnl.reason ? pnlReasonText(pnl.reason) : "Not available yet";
+  const statusText = pnl.state === "unavailable" ? UNAVAILABLE : pnl.state === "ok" && pnl.reason ? pnlReasonText(pnl.reason, pnl.basis ?? pnl.basisRequested) : "Not available yet";
   return <KpiCard label={NET_INCOME_LABEL} headingLevel={level} qualifier={qualifier} statusText={statusText} footer={<Footer lines={[]} laneId={laneId} />} />;
 }
 
@@ -208,7 +258,10 @@ function AgingSection({ finance, detail, overview }: Pick<FinanceData, "finance"
         </ul>
         {overview.state === "ok" && overview.arTotal !== null ? (
           <div className="flex items-baseline justify-between gap-2 border-t border-border pt-3 text-body">
-            <span className="font-medium">Total open receivables</span>
+            <span className="flex flex-col">
+              <span className="font-medium">Total open receivables</span>
+              <span className="text-small font-normal text-muted-foreground">All open invoices; equals the receivables aging total</span>
+            </span>
             <span data-testid="finance-aging-total" className="font-semibold tabular-nums">{formatMoney(overview.arTotal)}</span>
           </div>
         ) : null}
@@ -246,7 +299,8 @@ function CashSection({ finance, now }: { finance: HomeFinanceView; now: Date }) 
         ))}
       </ul>
       <Small testId="finance-bank-feed-note">{BANK_FEED_NOTE}</Small>
-      {finance.cash.unmapped > 0 ? <Small>{`${plural(finance.cash.unmapped, "bank account is", "bank accounts are")} not mapped to a company. ${finance.cash.unmapped === 1 ? "It is" : "They are"} not listed or counted in cash.`}</Small> : null}
+      {finance.cash.leftOut > 0 ? <Small testId="finance-left-out">{`${plural(finance.cash.leftOut, "bank account", "bank accounts")} left out on purpose${finance.cash.leftOutNames.length > 0 ? `: ${nameList(finance.cash.leftOutNames, finance.cash.leftOut)}` : ""}.`}</Small> : null}
+      {finance.cash.unmapped > 0 ? <Small testId="finance-unmapped">{`${plural(finance.cash.unmapped, "bank account", "bank accounts")} not mapped to a company${finance.cash.unmappedNames.length > 0 ? `: ${nameList(finance.cash.unmappedNames, finance.cash.unmapped)}` : ""}. ${finance.cash.unmapped === 1 ? "It is" : "They are"} not listed or counted in cash.`}</Small> : null}
     </PageSection>
   );
 }
@@ -261,6 +315,9 @@ function ControlsSection({ data, now }: { data: FinanceData; now: Date }) {
     lastSyncAt: finance.lastSyncAt,
     lastNormalizedAt: overview.state === "ok" ? overview.lastNormalizedAt : null,
     unmappedBankAccounts: finance.cash.unmapped,
+    unmappedNames: finance.cash.unmappedNames,
+    leftOutBankAccounts: finance.cash.leftOut,
+    leftOutNames: finance.cash.leftOutNames,
     bankMappingMissing: finance.cash.reason === "bank_mapping_missing",
     unmappedInvoices: detail.state === "ok" ? detail.unmappedInvoices : null,
     unmappedBills: overview.state === "ok" ? overview.unmappedBillsOpen : null,
@@ -313,8 +370,25 @@ function ReportsSection({ data }: { data: FinanceData }) {
   );
 }
 
-export function FinanceView({ laneId, laneName, period, data, now }: { laneId: string; laneName: string; period: FinancePeriod; data: FinanceData; now: Date }) {
-  const header = <PageHeader eyebrow={laneName} title="Finance" accent="at a glance" {...(data.finance.state === "no_access" ? {} : { actions: <PeriodLinks laneId={laneId} period={period} /> })} />;
+export function FinanceView({ laneId, laneName, period, data, now, basis = null }: { laneId: string; laneName: string; period: FinancePeriod; data: FinanceData; now: Date; /** The basis the address asked for (already validated), or null for the default. */ basis?: FinanceBasis | null }) {
+  const b = basisState(() => data.pnl, basis);
+  const header = (
+    <PageHeader
+      eyebrow={laneName}
+      title="Finance"
+      accent="at a glance"
+      {...(data.finance.state === "no_access"
+        ? {}
+        : {
+            actions: (
+              <div className="flex flex-wrap items-center gap-2">
+                <PeriodLinks laneId={laneId} period={period} keep={b.keep} />
+                <BasisLinks laneId={laneId} period={period} current={b.current} defaultBasis={b.defaultBasis} />
+              </div>
+            ),
+          })}
+    />
+  );
   if (data.finance.state === "no_access") {
     return (
       <div className="flex flex-col gap-6">
@@ -336,8 +410,8 @@ export function FinanceView({ laneId, laneName, period, data, now }: { laneId: s
       {/* Keyed on the period: a card that failed gets a fresh boundary when the period link changes (soft navigation). */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {KPI_CARDS.map(({ key, label, Card }) => (
-          <CardBoundary key={`${key}-${period}`} label={label} kind="kpi">
-            <Card laneId={laneId} period={period} data={data} now={now} />
+          <CardBoundary key={`${key}-${period}-${b.current ?? "default"}`} label={label} kind="kpi">
+            <Card laneId={laneId} laneName={laneName} period={period} data={data} now={now} />
           </CardBoundary>
         ))}
       </div>
@@ -370,8 +444,11 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
  * loader calls the guards' lane check before any query; the figures are drawn only by FinancePage, after the gate and `loadLane`.
  */
 const financeData = cache(async (laneId: string, searchParams: SearchParams | undefined) => {
-  const period = parsePeriod(searchParams ? (await searchParams).period : undefined);
-  return { period, data: await loadData(laneId, period) };
+  const query = searchParams ? await searchParams : undefined;
+  const period = parsePeriod(query?.period);
+  // A repeated key, an array or any other text is no basis at all: the company's default (SQL says which). The raw value goes no further.
+  const basis = parseBasis(query?.basis);
+  return { period, basis, data: await loadData(laneId, period, basis) };
 });
 
 /** Called by the route page before it returns the gate: begins the reads. A failure is reported where the page awaits it; the no-op catch only prevents an unhandled rejection if the gate redirects first. */
@@ -381,7 +458,7 @@ export function startFinance(params: Promise<{ laneId: string }>, searchParams: 
 
 export async function FinancePage({ params, searchParams }: { params: Promise<{ laneId: string }>; searchParams?: SearchParams }) {
   const lane = await loadLane((await params).laneId);
-  const { period, data } = await financeData(lane.laneId, searchParams);
+  const { period, basis, data } = await financeData(lane.laneId, searchParams);
   // The one request time of the page (read at the page edge, passed down).
-  return <FinanceView laneId={lane.laneId} laneName={lane.name} period={period} data={data} now={new Date()} />;
+  return <FinanceView laneId={lane.laneId} laneName={lane.name} period={period} basis={basis} data={data} now={new Date()} />;
 }

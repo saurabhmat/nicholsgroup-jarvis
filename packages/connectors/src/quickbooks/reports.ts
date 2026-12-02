@@ -4,7 +4,8 @@
 //
 // Request (rule 2: nothing company-specific in code):
 //  - date range from `lane_config.finance.reports.period` (calendar year to date, or the last 12 months, in
-//    America/New_York); accounting method from `lane_config.finance.accounting_method`; class filter from the lane's own
+//    America/New_York); accounting method: the P&L is requested in BOTH bases (T-333), `lane_config.finance.accounting_method` only says which is
+//    asked first (the other kinds use it alone); class filter from the lane's own
 //    entity classes (`entities.by_entity[own_entity].qbo_class_ids`).
 //  - The class filter is sent only when the connection's class-tracking flag is on AND the report supports it (see
 //    REPORT_DEFS.classFilter). Otherwise the report is fetched unsplit and `params` has no `class` (plus `unsplit` saying
@@ -33,6 +34,8 @@
 //    the report (Net Income, Gross Profit, the aging TOTAL); `Header.TotalsWithheld` says so. Totals are then computed in
 //    SQL from the kept rows (rule 7). The AGGREGATE can still be recovered by someone who reads several cached
 //    reports (CashFlow keeps "Net Income", the BalanceSheet keeps Total Assets and Equity): decision D-27.
+//    A parent account's Header row can carry a figure that includes its children (the SQL reader READS it, spec 16.3), so with anything removed below
+//    a Header its figure cells are blanked (label and account id stay): the stored report never holds a figure that includes a removed row.
 // Records never appear in logs or errors; counts only.
 import { z } from "zod";
 import { ConnectorError } from "../contract/errors";
@@ -76,7 +79,12 @@ export type ReportSettings = {
   weeks: number;
   /** `finance.reports.cash_history`: also read cash-account book balances at those Fridays (T-302, ./cash-book-balances.ts). */
   cashHistory: boolean;
+  /** `finance.reports.last_month_refresh_days` (0 to 28, default 10): last month's P&L is fetched nightly on the first this-many days of a month (New York). */
+  lastMonthRefreshDays: number;
 };
+
+/** The two accounting bases a P&L is fetched in (T-333): the default basis first, then the other. */
+export type ReportBasisKey = "accrual" | "cash";
 
 export type ReportRequest = {
   kind: QboReportKind;
@@ -112,16 +120,54 @@ export function businessWeekStart(day: { y: number; m: number; d: number }): str
   return ymd(s.getUTCFullYear(), s.getUTCMonth() + 1, s.getUTCDate());
 }
 
+/** The first and last day (New York calendar, YYYY-MM-DD) of the month before the one containing `today`. Pure date arithmetic: January gives December of the year before. */
+export function lastMonthWindow(today: { y: number; m: number }): { start: string; end: string } {
+  const y = today.m === 1 ? today.y - 1 : today.y;
+  const m = today.m === 1 ? 12 : today.m - 1;
+  // Day 0 of the next month is the last day of this one (UTC fields of a UTC midnight: no time zone or DST can move it).
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { start: ymd(y, m, 1), end: ymd(y, m, last) };
+}
+
+/**
+ * The first instant (a UTC ISO string) of a New York calendar date. Midnight there is 04:00Z (summer time) or 05:00Z (winter time): the one of the two
+ * that is the first instant of that date is chosen, so no offset table is needed and a clock change (never at midnight) cannot move it.
+ */
+export function businessDayStart(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number) as [number, number, number];
+  for (const hour of [4, 5]) {
+    const t = Date.UTC(y, m - 1, d, hour);
+    if (businessDate(t).iso === iso && businessDate(t - 1).iso !== iso) return new Date(t).toISOString();
+  }
+  throw new Error("No New York midnight for the date");
+}
+
+/**
+ * The first instant after last month has ended (midnight New York of the day after its last day, from `lastMonthWindow`'s own bounds): a report read at
+ * or before it cannot hold the month's last day completely, so only a report read after it counts as "last month is cached".
+ */
+export function lastMonthClosedAt(today: { y: number; m: number }): string {
+  const end = lastMonthWindow(today).end;
+  const [y, m, d] = end.split("-").map(Number) as [number, number, number];
+  const next = new Date(Date.UTC(y, m - 1, d + 1));
+  return businessDayStart(ymd(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate()));
+}
+
 /**
  * The requests for a connection at an instant, for the configured kinds. Pure.
  *
  * The P&L is requested for the configured period (as before) AND, so the Finance page and Home can read it, for this business
- * week to date, this month to date and this calendar year to date (T-244): same end date (today, New York), same method and class
- * rules. Windows with the same start are one request (Saturday: week = today; the 1st: month = today; Jan 1; year-to-date
- * configured). The extras come after the configured kinds. Nothing is added to `params` for them: the date range is the key, and
- * a request of the same range is the same cached figure. Calendar year, not fiscal: no fiscal-year start exists in lane_config.
+ * week to date, this month to date and this calendar year to date (T-244): same end date (today, New York) and class rules.
+ * Windows with the same start are one request (Saturday: week = today; the 1st: month = today; Jan 1; year-to-date configured).
+ * Every P&L window is requested in BOTH bases, Accrual and Cash (T-333), the configured basis (`settings.method`) first; the
+ * basis is in `params.method`, so the two are different cache rows. The Balance Sheet (cash history only, never cached, D-27)
+ * and the other kinds keep `settings.method`; the aging summaries take no method and are fetched once.
+ * T-334 (D-92): the P&L of LAST month (first to last day of the previous month, New York) is added, in both bases, while the
+ * New York day of the month is at most `lastMonthRefreshDays`, so back-dated month-end entries are picked up; after those days
+ * only for a basis the caller says is not cached yet (`lastMonthCached` lists the bases that are). The extras come after the
+ * configured kinds. Calendar year, not fiscal: no fiscal-year start exists in lane_config.
  */
-export function planReports(settings: ReportSettings, classTracking: boolean, nowMs: number): ReportRequest[] {
+export function planReports(settings: ReportSettings, classTracking: boolean, nowMs: number, lastMonthCached: ReadonlySet<ReportBasisKey> = new Set()): ReportRequest[] {
   const today = businessDate(nowMs);
   let start: string;
   if (settings.period === "year_to_date") {
@@ -132,22 +178,22 @@ export function planReports(settings: ReportSettings, classTracking: boolean, no
     start = back >= 1 ? `${String(today.y)}-${two(back)}-01` : `${String(today.y - 1)}-${two(back + 12)}-01`;
   }
   const classIds = [...new Set(settings.classIds)].filter((c) => CLASS_ID.test(c)).sort();
-  const build = (kind: QboReportKind, from: string): ReportRequest => {
+  const build = (kind: QboReportKind, from: string, to: string, method: ReportBasisKey): ReportRequest => {
     const def = REPORT_DEFS[kind];
     const query: Record<string, string> = {};
     const params: Record<string, string> = {};
     if (def.window === "range") {
       query.start_date = from;
-      query.end_date = today.iso;
+      query.end_date = to;
       params.start_date = from;
-      params.end_date = today.iso;
+      params.end_date = to;
     } else {
       query.report_date = today.iso;
       params.report_date = today.iso;
     }
     if (def.method) {
-      query.accounting_method = settings.method === "cash" ? "Cash" : "Accrual";
-      params.method = settings.method;
+      query.accounting_method = method === "cash" ? "Cash" : "Accrual";
+      params.method = method;
     }
     if (classIds.length > 0) {
       if (classTracking && def.classFilter) {
@@ -159,16 +205,34 @@ export function planReports(settings: ReportSettings, classTracking: boolean, no
     }
     return { kind, path: `/v3/company/{realm}/reports/${def.name}`, query, params };
   };
-  const requests = QBO_REPORT_KINDS.filter((k) => settings.kinds.includes(k)).map((kind) => build(kind, start));
+  const bases: ReportBasisKey[] = settings.method === "cash" ? ["cash", "accrual"] : ["accrual", "cash"];
+  const requests: ReportRequest[] = [];
+  for (const kind of QBO_REPORT_KINDS.filter((k) => settings.kinds.includes(k))) {
+    // Only the P&L is fetched in both bases; the Balance Sheet keeps the configured one (bank book balances do not depend on the basis).
+    for (const method of kind === "pnl" ? bases : [settings.method]) requests.push(build(kind, start, today.iso, method));
+  }
   if (settings.kinds.includes("pnl")) {
     const seen = new Set([start]);
     for (const from of [businessWeekStart(today), ymd(today.y, today.m, 1), `${String(today.y)}-01-01`]) {
       if (seen.has(from)) continue;
       seen.add(from);
-      requests.push(build("pnl", from));
+      for (const method of bases) requests.push(build("pnl", from, today.iso, method));
+    }
+    const last = lastMonthWindow(today);
+    for (const method of bases) {
+      if (today.d <= settings.lastMonthRefreshDays || !lastMonthCached.has(method)) requests.push(build("pnl", last.start, last.end, method));
     }
   }
   return requests;
+}
+
+/** The P&L requests for last month (both bases) whatever the day: what the job asks the store about once the refresh days are over, with the instant a cached report must be newer than (the month's end). */
+export function planLastMonth(settings: ReportSettings, classTracking: boolean, nowMs: number): { method: ReportBasisKey; request: ReportRequest; asOfAfter: string }[] {
+  const all = planReports({ ...settings, kinds: ["pnl"], lastMonthRefreshDays: 28 }, classTracking, nowMs);
+  const today = businessDate(nowMs);
+  const last = lastMonthWindow(today);
+  const asOfAfter = lastMonthClosedAt(today);
+  return all.filter((r) => r.params.start_date === last.start && r.params.end_date === last.end).map((request) => ({ method: request.params.method as ReportBasisKey, request, asOfAfter }));
 }
 
 // ------------------------------------------------------------------------------------------------------ projection
@@ -310,12 +374,19 @@ export function projectReport(request: ReportRequest, raw: unknown, policy: Repo
       }
       const before = excluded;
       // Aging summaries: customer and vendor names are dropped on every row (section headers and "Total <name>" too).
+      const headerAt = out.length;
       if (node.Header) push("Header", level, node.group, node.Header.ColData, def.aging);
       if (node.ColData) {
         if (isExcluded(node.ColData)) excluded += 1;
         else push("Data", level, group, node.ColData, def.aging);
       }
       if (node.Rows) walk(node.Rows.Row, level + 1, group);
+      if (node.Header && excluded > before) {
+        // A parent header can carry a figure that includes its children: with anything below it removed, that figure would
+        // give the removed row back by subtraction (D-25), so its figure cells are blanked (label and account id stay).
+        const kept = out[headerAt];
+        if (kept) kept.ColData = kept.ColData.map((cell, i) => (i === 0 ? cell : { ...(cell.id !== undefined ? { id: cell.id } : {}), value: "" }));
+      }
       if (node.Summary) {
         if (isExcluded(node.Summary.ColData)) {
           excluded += 1;

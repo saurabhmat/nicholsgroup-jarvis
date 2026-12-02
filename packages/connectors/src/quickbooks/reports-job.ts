@@ -21,7 +21,7 @@ import type { QboApi } from "./api";
 import { assertQuickbooksConnection, type QboConnection } from "./guard";
 import { cashHistoryDates, planBalanceSheetAt, projectCashBookBalances } from "./cash-book-balances";
 import type { CashBookBalanceStore } from "./cash-book-balance-store";
-import { planReports, projectReport, reportPolicy, REPORT_MAX_BYTES, type ProjectedReport, type QboReportKind, type ReportSettings } from "./reports";
+import { businessDate, planLastMonth, planReports, projectReport, reportPolicy, REPORT_MAX_BYTES, type ProjectedReport, type QboReportKind, type ReportBasisKey, type ReportSettings } from "./reports";
 import type { JobRunResult } from "../sync/job-run";
 import { entityQuery, MAX_PAGES, PAGE_SIZE, type PayrollSettings } from "./sync";
 
@@ -67,6 +67,13 @@ export type ReportCacheEntry = {
 /** Writes one report to fin.report_cache with the lane's job client. Idempotent on (connection, report, params, as_of). */
 export interface ReportCacheStore {
   put(laneId: LaneId, conn: QboConnection, entry: ReportCacheEntry): Promise<void>;
+  /**
+   * T-334: is a report with exactly these `params` already cached for this connection, read strictly after `asOfAfter` (a report read before the month ended
+   * misses its last days, so it does not count)? Used only for the P&L of a closed month, once the refresh days
+   * of the month are over, so a deploy or a failed night still fills it. OPTIONAL: a store without it never fetches last month outside the refresh days.
+   * An answer that throws counts as "not cached" (one more request, never a wrong figure).
+   */
+  has?(laneId: LaneId, conn: QboConnection, report: QboReportKind, params: Record<string, string>, asOfAfter?: string): Promise<boolean>;
 }
 
 export type QboReportsJobDeps = {
@@ -204,7 +211,27 @@ export function createQboReportsJob(deps: QboReportsJobDeps) {
             cashFailure(e, child, { step: "purge" }, noteTransient);
           }
         }
-        const requests = planReports({ ...settings, kinds }, conn.features.class_tracking === true, startedMs);
+        const classTracking = conn.features.class_tracking === true;
+        // T-334: after the refresh days of the month, last month is fetched only for a basis the cache holds no report for (a closed period is not fetched again).
+        const lastMonthCached = new Set<ReportBasisKey>();
+        const has = deps.store.has?.bind(deps.store);
+        if (kinds.includes("pnl") && businessDate(startedMs).d > settings.lastMonthRefreshDays) {
+          for (const { method, request, asOfAfter } of planLastMonth({ ...settings, kinds }, classTracking, startedMs)) {
+            // Without a `has` the job does not fetch outside the refresh days: it is the store that says "not cached".
+            let cached = has === undefined;
+            if (has) {
+              try {
+                cached = await has(laneId, conn, request.kind, request.params, asOfAfter);
+              } catch {
+                // Any failure (a refusal, a timeout, "function not found") reads as "not cached": one more request, the write is idempotent. Fixed code, report name and basis word only.
+                cached = false;
+                child.warn("qbo.reports.has_failed", { report: request.kind, basis: method });
+              }
+            }
+            if (cached) lastMonthCached.add(method);
+          }
+        }
+        const requests = planReports({ ...settings, kinds }, classTracking, startedMs, lastMonthCached);
         const policy = reportPolicy(await accounts(laneId, conn), payroll);
 
         let excludedRows = 0;

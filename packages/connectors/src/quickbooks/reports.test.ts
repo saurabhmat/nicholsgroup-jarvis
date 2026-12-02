@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { RateLimiter } from "../http/rate-limit";
 import { useMockServer } from "../testing/msw/index";
 import { createFakeIntuit, type FakeIntuit } from "../testing/msw/quickbooks/handlers";
-import { REPORT_PAYROLL_ACCOUNT_IDS, syntheticData, syntheticReportAccounts, syntheticReports, type FakeObject } from "../testing/msw/quickbooks/fixtures";
+import { REPORT_PAYROLL_ACCOUNT_IDS, syntheticCashProfitAndLoss, syntheticData, syntheticReportAccounts, syntheticReports, type FakeObject } from "../testing/msw/quickbooks/fixtures";
 import { createQboHarness, type QboHarness } from "../testing/quickbooks-harness";
 import type { QboConnection } from "./guard";
 import { businessDate, maskLabel, planReports, projectReport, QBO_REPORT_KINDS, REPORT_DEFS, reportPolicy, type ReportPolicy, type ReportRequest, type ReportSettings } from "./reports";
@@ -36,20 +36,22 @@ const planned = (h: QboHarness) => planReports(h.reportState.settings, false, h.
 const entry = (h: QboHarness, kind: string) => h.reportState.stored.find((e) => e.report === kind)!;
 
 describe("what is asked for: date range, accounting method and class come from lane_config (acceptance)", () => {
-  const base: ReportSettings = { method: "accrual", period: "year_to_date", classIds: [], kinds: ALL, weeks: 4, cashHistory: false };
+  const base: ReportSettings = { method: "accrual", period: "year_to_date", classIds: [], kinds: ALL, weeks: 4, cashHistory: false, lastMonthRefreshDays: 10 };
   const NOW = Date.parse("2026-11-06T15:00:00Z");
   const by = (reqs: ReportRequest[], kind: string) => reqs.find((r) => r.kind === kind)!;
 
   it("plans only the listed kinds (the default list leaves out balance_sheet and cash_flow, D-27)", () => {
-    expect(planReports({ ...base, kinds: ["pnl", "ar_aging_summary", "ap_aging_summary"] }, false, NOW).map((r) => r.kind)).toEqual(["pnl", "ar_aging_summary", "ap_aging_summary", "pnl", "pnl"]);
+    // every P&L window in both bases (T-333): configured period, week, month, last month (day 6 is inside the refresh days)
+    expect(planReports({ ...base, kinds: ["pnl", "ar_aging_summary", "ap_aging_summary"] }, false, NOW).map((r) => r.kind)).toEqual(["pnl", "pnl", "ar_aging_summary", "ap_aging_summary", ...Array<string>(6).fill("pnl")]);
     expect(planReports({ ...base, kinds: ["ar_aging_summary", "balance_sheet"] }, false, NOW).map((r) => r.kind)).toEqual(["balance_sheet", "ar_aging_summary"]);
     expect(planReports({ ...base, kinds: [] }, false, NOW)).toEqual([]);
   });
 
   it("plans exactly the five summary reports, GET paths under /reports, with the cache report names", () => {
     const reqs = planReports(base, false, NOW);
-    expect(reqs.map((r) => r.kind)).toEqual([...QBO_REPORT_KINDS, "pnl", "pnl"]); // the extras: week to date (Fri Nov 6: since Sat Oct 31) and month to date
-    expect(reqs.map((r) => r.path.split("/").pop())).toEqual(["ProfitAndLoss", "BalanceSheet", "CashFlow", "AgedReceivables", "AgedPayables", "ProfitAndLoss", "ProfitAndLoss"]);
+    // The P&L twice (both bases); the extras: week to date (Fri Nov 6: since Sat Oct 31), month to date and last month, each twice.
+    expect(reqs.map((r) => r.kind)).toEqual(["pnl", "pnl", "balance_sheet", "cash_flow", "ar_aging_summary", "ap_aging_summary", ...Array<string>(6).fill("pnl")]);
+    expect(reqs.map((r) => r.path.split("/").pop())).toEqual(["ProfitAndLoss", "ProfitAndLoss", "BalanceSheet", "CashFlow", "AgedReceivables", "AgedPayables", ...Array<string>(6).fill("ProfitAndLoss")]);
     expect(QBO_REPORT_KINDS).toEqual(["pnl", "balance_sheet", "cash_flow", "ar_aging_summary", "ap_aging_summary"]);
   });
 
@@ -66,8 +68,9 @@ describe("what is asked for: date range, accounting method and class come from l
 
   it("the accounting method is sent (and in params) where the report takes one", () => {
     const cash = planReports({ ...base, method: "cash" }, false, NOW);
-    expect(by(cash, "pnl").query.accounting_method).toBe("Cash");
+    expect(by(cash, "pnl").query.accounting_method).toBe("Cash"); // the configured basis comes first
     expect(by(cash, "pnl").params.method).toBe("cash");
+    expect(by(planReports(base, false, NOW), "pnl").query.accounting_method).toBe("Accrual");
     expect(by(cash, "balance_sheet").params.method).toBe("cash");
     for (const k of ["cash_flow", "ar_aging_summary", "ap_aging_summary"]) {
       expect(by(cash, k).query.accounting_method).toBeUndefined();
@@ -108,9 +111,13 @@ describe("what is asked for: date range, accounting method and class come from l
 });
 
 describe("P&L windows for Finance and Home (T-244): week, month and year to date, America/New_York", () => {
-  const base: ReportSettings = { method: "accrual", period: "year_to_date", classIds: [], kinds: ALL, weeks: 4, cashHistory: false };
+  const base: ReportSettings = { method: "accrual", period: "year_to_date", classIds: [], kinds: ALL, weeks: 4, cashHistory: false, lastMonthRefreshDays: 10 };
   const t12: ReportSettings = { ...base, period: "trailing_12_months" };
-  const pnls = (settings: ReportSettings, at: string) => planReports(settings, false, Date.parse(at)).filter((r) => r.kind === "pnl").map((r) => `${r.params.start_date}..${r.params.end_date}`);
+  // One entry per window (the accrual request of it): each window is requested in both bases, covered in the T-333 block below. Last month is left out here (T-334 block).
+  const pnls = (settings: ReportSettings, at: string) =>
+    planReports({ ...settings, lastMonthRefreshDays: 0 }, false, Date.parse(at), new Set(["accrual", "cash"]))
+      .filter((r) => r.kind === "pnl" && r.params.method === "accrual")
+      .map((r) => `${r.params.start_date}..${r.params.end_date}`);
 
   it("a mid-week day: configured year to date (deduplicated), this week since Saturday, this month", () => {
     // Wed 2026-11-18 -> week starts Sat 2026-11-14
@@ -158,11 +165,12 @@ describe("P&L windows for Finance and Home (T-244): week, month and year to date
   it("the extra windows carry the same method and class rules, and no new params key", () => {
     const withClasses: ReportSettings = { ...base, method: "cash", classIds: ["7"], kinds: ["pnl"] };
     const on = planReports(withClasses, true, Date.parse("2026-11-18T15:00:00Z"));
-    expect(on).toHaveLength(3);
+    expect(on).toHaveLength(8); // three windows and last month, two bases each
+    expect(on.map((r) => r.params.method)).toEqual(["cash", "accrual", "cash", "accrual", "cash", "accrual", "cash", "accrual"]);
     for (const r of on) {
       expect(Object.keys(r.params).sort()).toEqual(["class", "end_date", "method", "start_date"]);
-      expect(r.params).toMatchObject({ method: "cash", class: "7" });
-      expect(r.query).toMatchObject({ accounting_method: "Cash", class: "7" });
+      expect(r.params).toMatchObject({ class: "7" });
+      expect(r.query).toMatchObject({ accounting_method: r.params.method === "cash" ? "Cash" : "Accrual", class: "7" });
     }
     const off = planReports(withClasses, false, Date.parse("2026-11-18T15:00:00Z"));
     for (const r of off) expect(r.params.unsplit).toBe("class_tracking_off");
@@ -171,9 +179,9 @@ describe("P&L windows for Finance and Home (T-244): week, month and year to date
   it("the job fetches and stores each window once (one QuickBooks call per window)", async () => {
     const { intuit, h, conn } = await setup();
     await h.reportsJob.run(LANE, conn.id);
-    const want = planned(h).filter((r) => r.kind === "pnl").map((r) => r.params.start_date);
+    const want = planned(h).filter((r) => r.kind === "pnl").map((r) => `${r.params.start_date}..${r.params.end_date}:${r.params.method}`);
     expect(new Set(want).size).toBe(want.length);
-    expect(h.reportState.stored.filter((e) => e.report === "pnl").map((e) => e.params.start_date)).toEqual(want);
+    expect(h.reportState.stored.filter((e) => e.report === "pnl").map((e) => `${e.params.start_date}..${e.params.end_date}:${e.params.method}`)).toEqual(want);
     expect(intuit.state.reportRequests.filter((r) => r.name === "ProfitAndLoss")).toHaveLength(want.length);
   });
 });
@@ -184,8 +192,8 @@ describe("a pull: five reports into the cache, GET only (acceptance: stored with
     const out = await h.reportsJob.run(LANE, conn.id);
     expect(out).toMatchObject({ ok: true, skipped: null });
     expect(h.reportState.stored.map((e) => e.report)).toEqual(planned(h).map((r) => r.kind));
-    expect(h.reportState.stored.slice(0, 5).map((e) => e.report)).toEqual([...QBO_REPORT_KINDS]);
-    expect(intuit.state.reportRequests.slice(0, 5).map((r) => r.name)).toEqual(["ProfitAndLoss", "BalanceSheet", "CashFlow", "AgedReceivables", "AgedPayables"]);
+    expect(h.reportState.stored.slice(0, 6).map((e) => e.report)).toEqual(["pnl", "pnl", "balance_sheet", "cash_flow", "ar_aging_summary", "ap_aging_summary"]);
+    expect(intuit.state.reportRequests.slice(0, 6).map((r) => r.name)).toEqual(["ProfitAndLoss", "ProfitAndLoss", "BalanceSheet", "CashFlow", "AgedReceivables", "AgedPayables"]);
     const today = businessDate(h.clock.t).iso;
     expect(entry(h, "pnl").params).toMatchObject({ method: "accrual", end_date: today });
     expect(intuit.state.reportRequests[0]?.query).toMatchObject({ accounting_method: "Accrual", end_date: today });
@@ -207,7 +215,9 @@ describe("a pull: five reports into the cache, GET only (acceptance: stored with
     const n = planned(h).length;
     expect(h.reportState.stored).toHaveLength(n);
     const first = h.reportState.stored.map((e) => e.asOf);
-    intuit.state.reports = syntheticReports(new Date(h.clock.t - 60_000).toISOString().replace(/\.\d{3}Z$/, "Z"));
+    const newer = new Date(h.clock.t - 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    intuit.state.reports = syntheticReports(newer);
+    intuit.state.cashProfitAndLoss = syntheticCashProfitAndLoss(newer);
     await h.reportsJob.run(LANE, conn.id);
     expect(h.reportState.stored).toHaveLength(2 * n);
     expect(h.reportState.stored.slice(0, n).map((e) => e.asOf)).toEqual(first);
@@ -227,7 +237,9 @@ describe("a pull: five reports into the cache, GET only (acceptance: stored with
   it("an implausible report time (ahead of our clock, or over an hour old) becomes the fetch time", async () => {
     for (const offset of [86_400_000, -2 * 3_600_000]) {
       const { intuit, h, conn } = await setup();
-      intuit.state.reports = syntheticReports(new Date(h.clock.t + offset).toISOString().replace(/\.\d{3}Z$/, "Z"));
+      const odd = new Date(h.clock.t + offset).toISOString().replace(/\.\d{3}Z$/, "Z");
+      intuit.state.reports = syntheticReports(odd);
+      intuit.state.cashProfitAndLoss = syntheticCashProfitAndLoss(odd);
       await h.reportsJob.run(LANE, conn.id);
       for (const e of h.reportState.stored) expect(e.asOf, String(offset)).toBe(e.fetchedAt);
     }
@@ -235,7 +247,7 @@ describe("a pull: five reports into the cache, GET only (acceptance: stored with
 
   it("the class filter reaches Intuit only when the connection's class-tracking flag is on (P&L and balance sheet)", async () => {
     const on = await setup({ classTracking: true });
-    on.h.reportState.settings = { method: "accrual", period: "year_to_date", classIds: ["2", "5"], kinds: ALL, weeks: 4, cashHistory: false };
+    on.h.reportState.settings = { method: "accrual", period: "year_to_date", classIds: ["2", "5"], kinds: ALL, weeks: 4, cashHistory: false, lastMonthRefreshDays: 10 };
     await on.h.reportsJob.run(LANE, on.conn.id);
     const asked = Object.fromEntries(on.intuit.state.reportRequests.map((r) => [r.name, r.query.class]));
     expect(asked).toEqual({ ProfitAndLoss: "2,5", BalanceSheet: "2,5", CashFlow: undefined, AgedReceivables: undefined, AgedPayables: undefined });
@@ -243,7 +255,7 @@ describe("a pull: five reports into the cache, GET only (acceptance: stored with
     expect(entry(on.h, "ar_aging_summary").params).toMatchObject({ unsplit: "report_not_class_aware" });
 
     const off = await setup({ classTracking: false });
-    off.h.reportState.settings = { method: "cash", period: "trailing_12_months", classIds: ["2"], kinds: ALL, weeks: 4, cashHistory: false };
+    off.h.reportState.settings = { method: "cash", period: "trailing_12_months", classIds: ["2"], kinds: ALL, weeks: 4, cashHistory: false, lastMonthRefreshDays: 10 };
     for (const name of ["ProfitAndLoss", "BalanceSheet"]) (off.intuit.state.reports[name] as { Header: Record<string, unknown> }).Header.ReportBasis = "Cash";
     await off.h.reportsJob.run(LANE, off.conn.id);
     expect(off.intuit.state.reportRequests.every((r) => r.query.class === undefined)).toBe(true);
@@ -257,9 +269,10 @@ describe("kinds (D-27): fail closed", () => {
   it("only listed kinds are fetched and cached; an empty list fetches nothing", async () => {
     const { intuit, h, conn } = await setup();
     h.reportState.settings = { ...h.reportState.settings, kinds: ["pnl", "ar_aging_summary", "ap_aging_summary"] };
-    const extra = planned(h).length - 3;
-    expect(await h.reportsJob.run(LANE, conn.id)).toMatchObject({ ok: true, stored: ["pnl", "ar_aging_summary", "ap_aging_summary", ...Array<string>(extra).fill("pnl")] });
-    expect(intuit.state.reportRequests.map((r) => r.name)).toEqual(["ProfitAndLoss", "AgedReceivables", "AgedPayables", ...Array<string>(extra).fill("ProfitAndLoss")]);
+    const kinds = planned(h).map((r) => r.kind);
+    expect(new Set(kinds)).toEqual(new Set(["pnl", "ar_aging_summary", "ap_aging_summary"]));
+    expect(await h.reportsJob.run(LANE, conn.id)).toMatchObject({ ok: true, stored: kinds });
+    expect(intuit.state.reportRequests.map((r) => r.name)).toEqual(kinds.map((k) => (k === "pnl" ? "ProfitAndLoss" : k === "ar_aging_summary" ? "AgedReceivables" : "AgedPayables")));
     expect(h.reportState.stored.map((e) => e.report)).not.toContain("balance_sheet");
     const none = await setup();
     none.h.reportState.settings = { ...none.h.reportState.settings, kinds: [] };
@@ -298,9 +311,9 @@ describe("default settings from an empty lane_config", () => {
     const { intuit, h, conn } = await setup();
     h.reportState.settings = await reader.reportSettings(LANE);
     await h.reportsJob.run(LANE, conn.id);
-    const extra = planned(h).length - 3;
     // T-302: the cash history is OFF by default (fail closed): no Balance Sheet request, and the switch-off purge ran.
-    expect(intuit.state.reportRequests.map((r) => r.name)).toEqual(["ProfitAndLoss", "AgedReceivables", "AgedPayables", ...Array<string>(extra).fill("ProfitAndLoss")]);
+    expect(planned(h).every((r) => r.kind === "pnl" || r.kind === "ar_aging_summary" || r.kind === "ap_aging_summary")).toBe(true);
+    expect(intuit.state.reportRequests.map((r) => r.name)).toEqual(planned(h).map((r) => (r.kind === "pnl" ? "ProfitAndLoss" : r.kind === "ar_aging_summary" ? "AgedReceivables" : "AgedPayables")));
     expect(h.cashState.purges).toEqual([true]);
     expect(h.reportState.stored.some((e) => e.report === "balance_sheet")).toBe(false);
   });
@@ -364,7 +377,7 @@ describe("the stored projection: strict allowlist, flat, Id kept (acceptance)", 
     const deep: unknown = Array.from({ length: 1 }, () => null).reduce<unknown>((acc) => acc, { type: "Data", ColData: [{ value: "x" }] });
     let node: unknown = deep;
     for (let i = 0; i < 12; i += 1) node = { type: "Section", Header: { ColData: [{ value: "s" }] }, Rows: { Row: [node] } };
-    const req = planReports({ method: "accrual", period: "year_to_date", classIds: [], kinds: ["pnl"], weeks: 4, cashHistory: false }, false, Date.now())[0]!;
+    const req = planReports({ method: "accrual", period: "year_to_date", classIds: [], kinds: ["pnl"], weeks: 4, cashHistory: false, lastMonthRefreshDays: 10 }, false, Date.now())[0]!;
     expect(() => projectReport(req, { Header: {}, Rows: { Row: [node] } }, { payrollAccountIds: new Set(), excludedEntityIds: new Set() })).toThrow(/nested too deeply/);
   });
 
@@ -415,8 +428,14 @@ describe("the stored projection: strict allowlist, flat, Id kept (acceptance)", 
     (intuit.state.reports.ProfitAndLoss as { Header: Record<string, unknown> }).Header.ReportBasis = "Cash";
     const out = await h.reportsJob.run(LANE, conn.id);
     expect(out).toMatchObject({ ok: false, errorKind: "provider_error" });
-    expect(h.reportState.stored.some((e) => e.report === "pnl")).toBe(false);
-    expect(h.reportState.stored).toHaveLength(4);
+    // Every accrual request is refused; the cash requests (answered with the cash report) are stored.
+    expect(h.reportState.stored.filter((e) => e.report === "pnl").every((e) => e.params.method === "cash")).toBe(true);
+    expect(h.reportState.stored.some((e) => e.report === "pnl" && e.params.method === "accrual")).toBe(false);
+    // And the other way: a cash request answered with an accrual header is refused (T-333).
+    const other = await setup();
+    (other.intuit.state.cashProfitAndLoss as { Header: Record<string, unknown> }).Header.ReportBasis = "Accrual";
+    expect(await other.h.reportsJob.run(LANE, other.conn.id)).toMatchObject({ ok: false, errorKind: "provider_error" });
+    expect(other.h.reportState.stored.filter((e) => e.report === "pnl").every((e) => e.params.method === "accrual")).toBe(true);
   });
 });
 
@@ -500,7 +519,7 @@ describe("payroll (D-25, default (b)): payroll account rows are not cached, and 
   });
 
   it("projection unit: an excluded id never survives, whatever the label", () => {
-    const req = planReports({ method: "accrual", period: "year_to_date", classIds: [], kinds: ["pnl"], weeks: 4, cashHistory: false }, false, Date.now())[0]!;
+    const req = planReports({ method: "accrual", period: "year_to_date", classIds: [], kinds: ["pnl"], weeks: 4, cashHistory: false, lastMonthRefreshDays: 10 }, false, Date.now())[0]!;
     const policy: ReportPolicy = reportPolicy([{ Id: "9", Name: "Misc", AccountSubType: "PayrollTaxPayable" }], { accountIds: [], accountSubtypes: ["PayrollTaxPayable"], excludedEntityIds: [] });
     const out = projectReport(req, { Header: {}, Rows: { Row: [{ type: "Data", ColData: [{ value: "Perfectly Normal", id: "9" }, { value: "12.00" }] }, { type: "Data", ColData: [{ value: "Fine", id: "10" }, { value: "1.00" }] }] } }, policy);
     expect(out.payload.Rows.Row.map((r) => r.ColData[0]?.id)).toEqual(["10"]);
@@ -550,7 +569,9 @@ describe("lane and connection safety", () => {
     h.reportState.failStore = { reports: ["ap_aging_summary"], kind: "transient" }; // transient, later
     const out = await h.reportsJob.run(LANE, conn.id);
     expect(out).toMatchObject({ ok: false, retryable: true, errorKind: "transient" });
-    expect(h.reportState.stored.map((e) => e.report)).toEqual(["balance_sheet", "cash_flow", "ar_aging_summary"]);
+    expect(h.reportState.stored.map((e) => e.report).filter((k) => k !== "pnl")).toEqual(["balance_sheet", "cash_flow", "ar_aging_summary"]);
+    // the cash-basis P&L requests are answered by their own (valid) report and are stored; only the accrual ones are refused
+    expect(h.reportState.stored.filter((e) => e.report === "pnl").every((e) => e.params.method === "cash")).toBe(true);
   });
 
   it("logs counts and report names only", async () => {

@@ -6,7 +6,7 @@
 -- required, group sums, payroll-partial flag, unreadable figure), the "book balance" key names, and denial: another lane
 -- (rows exist, caller is not a member), AAL1, admin_technical (no finance view), outsider, anon.
 begin;
-select plan(72);
+select plan(73);
 \ir helpers/lane_rls.psql
 
 update core.lanes set enabled = true where code in ('APK', 'NC');
@@ -183,8 +183,8 @@ select is((select pnl_net is null and pnl_income is null from core.home_finance(
 reset role;
 
 -- A year-to-date report is not month to date; a month report without the class split is refused (file_class mode).
-create function pg_temp.pl(p_rows jsonb, p_withheld text default 'false') returns jsonb language sql as $$
-  select jsonb_build_object('Header', jsonb_build_object('ReportName', 'ProfitAndLoss', 'TotalsWithheld', p_withheld),
+create function pg_temp.pl(p_rows jsonb, p_withheld text default 'false', p_basis text default 'Accrual') returns jsonb language sql as $$
+  select jsonb_build_object('Header', jsonb_build_object('ReportName', 'ProfitAndLoss', 'TotalsWithheld', p_withheld, 'ReportBasis', p_basis),
     'Columns', jsonb_build_object('Column', '[]'::jsonb), 'Rows', jsonb_build_object('Row', p_rows))
 $$;
 create function pg_temp.line(p_group text, p_type text, p_name text, p_value text) returns jsonb language sql as $$
@@ -228,15 +228,24 @@ reset role;
 
 insert into fin.report_cache (lane_id, connection_id, report, params, payload, as_of, fetched_at) values
   ('PKG', '00000000-0000-4000-8000-000000003001', 'pnl', jsonb_build_object('start_date', pg_temp.mstart(), 'end_date', pg_temp.today(), 'method', 'cash', 'class', 'class-synthetic-pkg'),
-   pg_temp.pl(jsonb_build_array(pg_temp.line('Income', 'Data', 'Subscriptions', '10.00')), 'true'), now() - interval '5 minutes', now() - interval '5 minutes');
+   pg_temp.pl(jsonb_build_array(pg_temp.line('Income', 'Data', 'Subscriptions', '10.00')), 'true', 'Cash'), now() - interval '5 minutes', now() - interval '5 minutes');
+-- T-333: a newer report in the OTHER basis is not read while the default basis (no finance.accounting_method in this config: accrual) is the asked one.
+select pg_temp.claims('owner@example.test', 'aal2');
+set local role authenticated;
+select is((select pnl_method || ':' || pnl_net::text || ':' || pnl_partial::text from core.home_finance('PKG')), 'accrual:755.25:false', 'P&L: a newer cash report does not replace the default (accrual) basis');
+reset role;
+insert into core.lane_config (lane_id, version, config)
+select lane_id, version + 1, jsonb_set(config, '{finance}', coalesce(config -> 'finance', '{}'::jsonb) || '{"accounting_method":"cash"}'::jsonb) from core.lane_config_current where lane_id = 'PKG';
 select pg_temp.claims('owner@example.test', 'aal2');
 set local role authenticated;
 select is((select pnl_partial from core.home_finance('PKG')), true, 'P&L: partial (payroll withheld, D-25) is flagged');
-select is((select pnl_method || ':' || pnl_net::text from core.home_finance('PKG')), 'cash:10.00', 'P&L: the newest month report wins');
+select is((select pnl_method || ':' || pnl_net::text from core.home_finance('PKG')), 'cash:10.00', 'P&L: with the default set to cash, the newest cash month report wins');
 reset role;
+insert into core.lane_config (lane_id, version, config)
+select lane_id, version + 1, jsonb_set(config, '{finance}', (config -> 'finance') - 'accounting_method') from core.lane_config_current where lane_id = 'PKG';
 
 insert into fin.report_cache (lane_id, connection_id, report, params, payload, as_of, fetched_at) values
-  ('PKG', '00000000-0000-4000-8000-000000003001', 'pnl', jsonb_build_object('start_date', pg_temp.mstart(), 'end_date', pg_temp.today(), 'method', 'cash', 'class', 'class-synthetic-pkg', 'x', '1'),
+  ('PKG', '00000000-0000-4000-8000-000000003001', 'pnl', jsonb_build_object('start_date', pg_temp.mstart(), 'end_date', pg_temp.today(), 'method', 'accrual', 'class', 'class-synthetic-pkg', 'x', '1'),
    pg_temp.pl(jsonb_build_array(pg_temp.line('Income', 'Data', 'Subscriptions', 'n/a'))), now() - interval '1 minute', now() - interval '1 minute');
 select pg_temp.claims('owner@example.test', 'aal2');
 set local role authenticated;

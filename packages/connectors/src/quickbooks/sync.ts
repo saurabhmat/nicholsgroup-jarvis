@@ -152,9 +152,10 @@ export function createQboSync(deps: QboSyncDeps) {
     let excluded = 0;
     /** Projects one live object; an excluded one (employee, payroll, excluded entity) becomes a tombstone. A shape problem throws. */
     const project = (entity: QboEntity, raw: unknown, tid: string | null): ProjectedRecord => {
-      if (exclusionReason(entity, raw, policy) !== null) {
+      const why = exclusionReason(entity, raw, policy);
+      if (why !== null) {
         excluded += 1;
-        const t = projectTombstone(entity, raw);
+        const t = projectTombstone(entity, raw, why);
         if (!t) throw providerError(`A ${entity} record does not match the expected shape`, tid);
         return t;
       }

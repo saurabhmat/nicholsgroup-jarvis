@@ -481,10 +481,11 @@ describe("no bank account numbers or personal data are stored (acceptance: field
     for (const [type, ids] of [["JournalEntry", ["1"]], ["Purchase", ["1"]], ["Deposit", ["1"]]] as const) {
       const dead = types[type]!.filter((r) => r.deleted).map((r) => r.external_id);
       expect(dead, type).toEqual(ids);
-      expect(types[type]!.find((r) => r.deleted)!.payload).toEqual({ Id: "1" });
+      // T-336 (a): the Id and one fixed word saying why (here the employee rule), nothing else
+      expect(types[type]!.find((r) => r.deleted)!.payload).toEqual({ Id: "1", Excluded: "employee" });
       expect(types[type]!.filter((r) => !r.deleted).map((r) => r.external_id)).toEqual(["2"]);
     }
-    expect(JSON.stringify(records)).not.toMatch(/Employee|mployee|"77"|"88"|"99"/);
+    expect(JSON.stringify(records).replaceAll('"Excluded":"employee"', "")).not.toMatch(/Employee|mployee|"77"|"88"|"99"/);
     expect(h.logs.find((l) => l.event === "qbo.sync.done")?.fields).toMatchObject({ excluded_objects: 3 });
   });
 
@@ -496,7 +497,7 @@ describe("no bank account numbers or personal data are stored (acceptance: field
     Object.assign(intuit.state.data.Purchase![1]!, { EntityRef: { value: "88", type: "Employee" } });
     touch(intuit.state.data.Purchase![1]!, h.clock.t);
     const second = await run(h, conn, first.summary.cursor.value);
-    expect(byType(second.records).Purchase).toEqual([expect.objectContaining({ external_id: "2", deleted: true, payload: { Id: "2" }, source_updated_at: iso(h.clock.t) })]);
+    expect(byType(second.records).Purchase).toEqual([expect.objectContaining({ external_id: "2", deleted: true, payload: { Id: "2", Excluded: "employee" }, source_updated_at: iso(h.clock.t) })]);
   });
 
   it("runs of 5+ digits in account, customer, vendor and company names are masked (a bank account named with its number)", async () => {
@@ -582,7 +583,7 @@ describe("payroll and compensation are never stored (D-25 default: excluded; spe
     expect(live("Purchase")).toEqual(["2", "3"]);
     expect(live("Bill")).toEqual(["2", "3"]);
     expect(live("Account")).toEqual(["1"]); // 2 by id, 3 by subtype
-    expect(types.Account!.filter((r) => r.deleted).map((r) => [r.external_id, r.payload])).toEqual([["2", { Id: "2" }], ["3", { Id: "3" }]]);
+    expect(types.Account!.filter((r) => r.deleted).map((r) => [r.external_id, r.payload])).toEqual([["2", { Id: "2", Excluded: "payroll" }], ["3", { Id: "3", Excluded: "payroll" }]]);
     expect(JSON.stringify(records)).not.toMatch(SECRET_AMOUNTS);
     expect(h.logs.find((l) => l.event === "qbo.sync.done")?.fields).toMatchObject({ excluded_objects: 5 });
   });
@@ -602,11 +603,11 @@ describe("payroll and compensation are never stored (D-25 default: excluded; spe
     const second = await run(h, conn, first.summary.cursor.value);
     expect(second.summary.mode).toBe("incremental");
     expect(intuit.state.queries).toEqual([ACCOUNT_QUERY]);
-    expect(byType(second.records).JournalEntry).toEqual([expect.objectContaining({ external_id: "2", deleted: true, payload: { Id: "2" } })]);
+    expect(byType(second.records).JournalEntry).toEqual([expect.objectContaining({ external_id: "2", deleted: true, payload: { Id: "2", Excluded: "payroll" } })]);
     expect(JSON.stringify(second.records)).not.toMatch(/31337|SECRET/);
     // T-243: an incremental run re-emits every account (fresh balances); payroll accounts stay tombstoned ({ Id } only, no figures).
     const accounts = byType(second.records).Account ?? [];
-    expect(accounts.filter((r) => r.deleted).map((r) => [r.external_id, r.payload])).toEqual([["2", { Id: "2" }], ["3", { Id: "3" }]]);
+    expect(accounts.filter((r) => r.deleted).map((r) => [r.external_id, r.payload])).toEqual([["2", { Id: "2", Excluded: "payroll" }], ["3", { Id: "3", Excluded: "payroll" }]]);
     expect(accounts.filter((r) => !r.deleted).map((r) => r.external_id)).toEqual(["1"]);
     expect(JSON.stringify(second.records)).not.toMatch(SECRET_AMOUNTS);
   });
@@ -627,8 +628,8 @@ describe("payroll and compensation are never stored (D-25 default: excluded; spe
     h.payrollState.settings.excludedEntityIds = ["2"];
     const { records } = await run(h, conn, null);
     const types = byType(records);
-    expect(types.Vendor!.find((r) => r.external_id === "2")).toMatchObject({ deleted: true, payload: { Id: "2" } });
-    expect(types.Bill!.find((r) => r.external_id === "1")).toMatchObject({ deleted: true, payload: { Id: "1" } });
+    expect(types.Vendor!.find((r) => r.external_id === "2")).toMatchObject({ deleted: true, payload: { Id: "2", Excluded: "entity" } });
+    expect(types.Bill!.find((r) => r.external_id === "1")).toMatchObject({ deleted: true, payload: { Id: "1", Excluded: "entity" } });
     expect(types.Bill!.find((r) => r.external_id === "2")).toMatchObject({ deleted: false });
   });
 

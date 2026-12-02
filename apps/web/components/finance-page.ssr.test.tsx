@@ -62,4 +62,16 @@ describe("Finance page, server-side render", () => {
       quiet.mockRestore();
     }
   });
+
+  it("T-333: the basis toggle and the Last month link are plain links in the server HTML (they work without JavaScript)", async () => {
+    const { html, errors } = await ssr(data());
+    expect(errors).toEqual([]);
+    expect(html).toContain('href="/PKG/finance?basis=cash"');
+    expect(html).toContain('href="/PKG/finance?period=last_month"');
+    expect(html).toContain("Accrual (default)");
+    expect(html).toContain("Last month");
+    expect(html).toContain("Pub K Group invoices only");
+    // no script is needed: the toggle holds no button and no client state
+    expect(html).not.toMatch(/<button[^>]*data-basis/);
+  });
 });

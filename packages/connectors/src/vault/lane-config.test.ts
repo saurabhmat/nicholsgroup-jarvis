@@ -153,13 +153,27 @@ describe("reportSettings (T-052)", () => {
   const entities = { own_entity: "PKG", by_entity: { PKG: { qbo_class_ids: ["12", "3"] }, APK: { qbo_class_ids: ["99"] } } };
 
   it("defaults: accrual, year to date, no classes", async () => {
-    expect(await cfg({}).reportSettings("PKG")).toEqual({ method: "accrual", period: "year_to_date", classIds: [], kinds: ["pnl", "ar_aging_summary", "ap_aging_summary"], weeks: 4, cashHistory: false });
-    expect(await createLaneConfigReader(client({ data: null }).clientFor).reportSettings("PKG")).toEqual({ method: "accrual", period: "year_to_date", classIds: [], kinds: ["pnl", "ar_aging_summary", "ap_aging_summary"], weeks: 4, cashHistory: false });
+    expect(await cfg({}).reportSettings("PKG")).toEqual({ method: "accrual", period: "year_to_date", classIds: [], kinds: ["pnl", "ar_aging_summary", "ap_aging_summary"], weeks: 4, cashHistory: false, lastMonthRefreshDays: 10 });
+    expect(await createLaneConfigReader(client({ data: null }).clientFor).reportSettings("PKG")).toEqual({ method: "accrual", period: "year_to_date", classIds: [], kinds: ["pnl", "ar_aging_summary", "ap_aging_summary"], weeks: 4, cashHistory: false, lastMonthRefreshDays: 10 });
   });
 
   it("reads the method and period, and the lane's OWN entity classes only (never another entity's)", async () => {
     const r = await cfg({ finance: { accounting_method: "cash", reports: { period: "trailing_12_months", kinds: ["pnl", "balance_sheet", "pnl"] } }, qbo: { realm_id: "1001", entity_mapping_mode: "file_class" }, entities }).reportSettings("PKG");
-    expect(r).toEqual({ method: "cash", period: "trailing_12_months", classIds: ["12", "3"], kinds: ["pnl", "balance_sheet"], weeks: 4, cashHistory: false });
+    expect(r).toEqual({ method: "cash", period: "trailing_12_months", classIds: ["12", "3"], kinds: ["pnl", "balance_sheet"], weeks: 4, cashHistory: false, lastMonthRefreshDays: 10 });
+  });
+
+  it("T-331 / T-334: a config holding the two new keys is read (the nightly job must not break), and without them nothing changes", async () => {
+    const mapped = { own_entity: "PKG", by_entity: { PKG: { qbo_class_ids: [] } }, bank_accounts: [{ qbo_account_id: "11", owner_entity: "PKG" }], bank_accounts_left_out: ["21", "22"] };
+    const r = await cfg({ finance: { reports: { last_month_refresh_days: 3 } }, entities: mapped }).reportSettings("PKG");
+    expect(r).toMatchObject({ method: "accrual", lastMonthRefreshDays: 3 });
+    expect((await cfg({ finance: { reports: { last_month_refresh_days: 0 } } }).reportSettings("PKG")).lastMonthRefreshDays).toBe(0);
+    expect((await cfg({ entities }).reportSettings("PKG")).lastMonthRefreshDays).toBe(10);
+    // the payroll reader also parses the finance block with the new key
+    expect(await cfg({ finance: { reports: { last_month_refresh_days: 3 } } }).payrollSettings("PKG")).toMatchObject({ accountIds: [] });
+    // bad values and the mapped-and-left-out refusal fail closed
+    for (const bad of [{ finance: { reports: { last_month_refresh_days: 29 } } }, { finance: { reports: { last_month_refresh_days: -1 } } }, { finance: { reports: { last_month_refresh_days: 1.5 } } }, { entities: { ...mapped, bank_accounts_left_out: ["11"] } }, { entities: { ...mapped, bank_accounts_left_out: ["ab"] } }]) {
+      expect(await kindOf(cfg(bad).reportSettings("PKG")), JSON.stringify(bad)).toBe("provider_error");
+    }
   });
 
   it("classes only count in a file_class lane (in a file lane the file is the entity)", async () => {

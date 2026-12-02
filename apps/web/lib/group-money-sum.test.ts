@@ -30,7 +30,7 @@ const view = (o: Over = {}): Full => {
     asOf: o.asOf === undefined ? T : o.asOf,
     lastSyncAt: T,
     connectionStatus: o.conn === undefined ? "active" : o.conn,
-    cash: { reason: null, total: cash === null ? null : 1, totalText: cash, asOf: o.cashAsOf ?? null, accounts: o.shared ? [{ name: "Op", bookBalance: 1, shared: true }] : [], unmapped: o.cashUnmapped ?? 0 },
+    cash: { reason: null, total: cash === null ? null : 1, totalText: cash, asOf: o.cashAsOf ?? null, accounts: o.shared ? [{ name: "Op", bookBalance: 1, shared: true }] : [], unmapped: o.cashUnmapped ?? 0, leftOut: 0, leftOutNames: [], unmappedNames: [] },
     ar: { reason: null, over30: ar === null ? null : 1, over30Text: ar, invoices: 1, unmapped: o.arUnmapped ?? 0 },
     pnl: { reason: null, income: 1, expenses: 1, net: net === null ? null : 1, netText: net, start: o.start === undefined ? "2026-11-01" : o.start, end: o.end === undefined ? "2026-11-12" : o.end, method: o.method === undefined ? "accrual" : o.method, partial: o.partial ?? false, asOf: o.pnlAsOf ?? null },
   };

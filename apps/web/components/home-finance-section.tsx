@@ -4,7 +4,7 @@
 // not connected or the role has no finance view; an unavailable read is one muted line. Every bar has its figure as text.
 import Link from "next/link";
 import { laneHref } from "@nichols/ui";
-import { PAYROLL_NOT_INCLUDED, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, pageNotices, pnlLabel, type HomeFinanceView } from "@/lib/home-finance";
+import { EXPENSES_LABEL, INCOME_LABEL, PAYROLL_NOT_INCLUDED, emptyStateText, financeCards, formatAsOf, formatMoney, formatMonth, pageNotices, pnlLabel, type HomeFinanceView } from "@/lib/home-finance";
 import { AGING_LABEL, barWidths, type HomeFinanceDetail } from "@/lib/home-finance-detail";
 
 const AGING_BAR = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-danger", "bg-chart-4"] as const;
@@ -76,11 +76,11 @@ export function HomeFinanceSection({ laneId, finance, detail, now }: { laneId: s
           {pnlOk ? (
             <>
               <div className="flex flex-col gap-1">
-                <div className="flex items-baseline justify-between gap-2 text-body"><span>Income</span><span className="font-semibold tabular-nums">{formatMoney(p.income as number)}</span></div>
+                <div className="flex items-baseline justify-between gap-2 text-body"><span>{INCOME_LABEL}</span><span className="font-semibold tabular-nums">{formatMoney(p.income as number)}</span></div>
                 <Bar pct={widths[0] ?? 0} className="bg-chart-1" />
               </div>
               <div className="flex flex-col gap-1">
-                <div className="flex items-baseline justify-between gap-2 text-body"><span>Expenses</span><span className="font-semibold tabular-nums">{formatMoney(p.expenses as number)}</span></div>
+                <div className="flex items-baseline justify-between gap-2 text-body"><span>{EXPENSES_LABEL}</span><span className="font-semibold tabular-nums">{formatMoney(p.expenses as number)}</span></div>
                 <Bar pct={widths[1] ?? 0} className="bg-chart-3" />
               </div>
               <div className="flex items-baseline justify-between gap-2 border-t border-border pt-3 text-body">

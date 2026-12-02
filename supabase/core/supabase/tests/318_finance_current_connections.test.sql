@@ -27,11 +27,11 @@ create function pg_temp.today() returns date language sql as $$ select (now() at
 
 -- ---------------------------------------------------------------- privileges and security mode unchanged
 select ok((select bool_and(has_function_privilege('authenticated', p, 'execute') and not has_function_privilege('anon', p, 'execute'))
-           from unnest(array['core.home_finance(text)', 'core.home_finance_detail(text)', 'core.finance_overview(text)', 'core.finance_pnl(text, text)']::regprocedure[]) p),
+           from unnest(array['core.home_finance(text)', 'core.home_finance_detail(text)', 'core.finance_overview(text)', 'core.finance_pnl(text, text, text)']::regprocedure[]) p),
           'authenticated executes the four; anon none');
 select ok((select bool_and(not prosecdef and proconfig = array['search_path=""'] and provolatile = 's')
            from pg_proc where oid in ('core.home_finance(text)'::regprocedure, 'core.home_finance_detail(text)'::regprocedure,
-                                      'core.finance_overview(text)'::regprocedure, 'core.finance_pnl(text, text)'::regprocedure)),
+                                      'core.finance_overview(text)'::regprocedure, 'core.finance_pnl(text, text, text)'::regprocedure)),
           'the four stay security invoker, stable, with an empty search_path');
 
 -- ---------------------------------------------------------------- the sandbox (disconnected) with its rows; the real company connected

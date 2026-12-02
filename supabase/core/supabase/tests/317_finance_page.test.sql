@@ -28,15 +28,15 @@ delete from core.sync_runs where connection_id in (select id from core.connectio
 delete from core.connections where lane_id in ('PKG', 'APK', 'NC') and provider = 'quickbooks';
 
 -- ---------------------------------------------------------------- privileges
-select ok(has_function_privilege('authenticated', 'core.finance_pnl(text, text)', 'execute')
+select ok(has_function_privilege('authenticated', 'core.finance_pnl(text, text, text)', 'execute')
           and has_function_privilege('authenticated', 'core.finance_overview(text)', 'execute')
-          and has_function_privilege('authenticated', 'core.finance_pnl_window(text, date, date, date, text, uuid[])', 'execute'), 'authenticated executes the three');
-select ok(not has_function_privilege('anon', 'core.finance_pnl(text, text)', 'execute')
+          and has_function_privilege('authenticated', 'core.finance_pnl_window(text, date, date, date, text, uuid[], text)', 'execute'), 'authenticated executes the three');
+select ok(not has_function_privilege('anon', 'core.finance_pnl(text, text, text)', 'execute')
           and not has_function_privilege('anon', 'core.finance_overview(text)', 'execute')
-          and not has_function_privilege('anon', 'core.finance_pnl_window(text, date, date, date, text, uuid[])', 'execute'), 'anon executes none');
+          and not has_function_privilege('anon', 'core.finance_pnl_window(text, date, date, date, text, uuid[], text)', 'execute'), 'anon executes none');
 select ok((select bool_and(not prosecdef and proconfig = array['search_path=""'] and provolatile = 's')
-           from pg_proc where oid in ('core.finance_pnl(text, text)'::regprocedure, 'core.finance_overview(text)'::regprocedure,
-                                      'core.finance_pnl_window(text, date, date, date, text, uuid[])'::regprocedure)),
+           from pg_proc where oid in ('core.finance_pnl(text, text, text)'::regprocedure, 'core.finance_overview(text)'::regprocedure,
+                                      'core.finance_pnl_window(text, date, date, date, text, uuid[], text)'::regprocedure)),
           'all three are security invoker, stable, with an empty search_path');
 
 -- ---------------------------------------------------------------- helpers
@@ -46,7 +46,7 @@ create function pg_temp.wstart() returns date language sql as $$ select (date_tr
 create function pg_temp.mstart() returns date language sql as $$ select date_trunc('month', pg_temp.today()::timestamp)::date $$;
 create function pg_temp.ystart() returns date language sql as $$ select date_trunc('year', pg_temp.today()::timestamp)::date $$;
 create function pg_temp.pl(p_income text, p_expense text) returns jsonb language sql as $$
-  select jsonb_build_object('Header', jsonb_build_object('ReportName', 'ProfitAndLoss', 'TotalsWithheld', 'false'),
+  select jsonb_build_object('Header', jsonb_build_object('ReportName', 'ProfitAndLoss', 'TotalsWithheld', 'false', 'ReportBasis', 'Accrual'),
     'Columns', jsonb_build_object('Column', '[]'::jsonb),
     'Rows', jsonb_build_object('Row', jsonb_build_array(
       jsonb_build_object('type', 'Data', 'level', 1, 'group', 'Income', 'ColData', jsonb_build_array(jsonb_build_object('value', 'Sales'), jsonb_build_object('value', p_income))),
@@ -69,7 +69,7 @@ select throws_ok($$select * from core.finance_pnl('NC', 'quarter')$$, '22023', n
 select throws_ok($$select * from core.finance_pnl('NC', null)$$, '22023', null, 'a null period is refused');
 select throws_ok($$select * from core.finance_pnl(null, 'mtd')$$, '22004', null, 'a lane is required (finance_pnl)');
 select throws_ok($$select * from core.finance_overview(null)$$, '22004', null, 'a lane is required (finance_overview)');
-select throws_ok($$select * from core.finance_pnl_window(null, date '2020-03-01', date '2020-03-01', date '2020-03-31', null, '{}')$$, '22004', null, 'a lane is required (finance_pnl_window)');
+select throws_ok($$select * from core.finance_pnl_window(null, date '2020-03-01', date '2020-03-01', date '2020-03-31', null, '{}', 'accrual')$$, '22004', null, 'a lane is required (finance_pnl_window)');
 reset role;
 
 -- ---------------------------------------------------------------- connected, mapped, synced
@@ -101,30 +101,30 @@ select pg_temp.put('APK', '00000000-0000-4000-8000-000000004403', date '2020-03-
 
 select pg_temp.claims('owner@example.test', 'aal2');
 set local role authenticated;
-select is((select pnl_income || '/' || pnl_expenses || '/' || pnl_net || '/' || pnl_end from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[])),
+select is((select pnl_income || '/' || pnl_expenses || '/' || pnl_net || '/' || pnl_end from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[], 'accrual')),
           '100.00/30.00/70.00/2020-03-14', 'window: the newest matching row of the current connection (not last month, not the row ending outside, not the disconnected one)');
-select is((select pnl_start || '..' || pnl_end || ' ' || pnl_method from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[])), '2020-03-01..2020-03-14 accrual', 'window: the row''s own range and method');
-select is((select pnl_net from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004402']::uuid[])), 4000.00::numeric, 'window: the connection list decides which connection is read');
-select is((select pnl_net from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004401', '00000000-0000-4000-8000-000000004402']::uuid[])), 4000.00::numeric, 'window: with both connections the newest row wins');
-select is((select pnl_reason from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, '{}')), 'report_not_cached', 'window: no connections, nothing read');
-select is((select pnl_reason from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, null)), 'report_not_cached', 'window: a null connection list reads nothing');
-select is((select pnl_reason from core.finance_pnl_window('PKG', date '2020-04-01', date '2020-04-01', date '2020-04-30', null, array['00000000-0000-4000-8000-000000004401']::uuid[])), 'report_not_cached', 'window: another start date is not cached');
-select is((select pnl_reason from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', 'file_class', array['00000000-0000-4000-8000-000000004401']::uuid[])), 'report_not_split_by_class', 'window: a class-split mapping needs a class-filtered report');
-select is((select pnl_reason from core.finance_pnl_window('PKG', date '2019-01-01', date '2019-01-01', date '2019-01-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[])), 'figure_unreadable', 'window: an unreadable figure gives a reason');
-select is((select pnl_reason from core.finance_pnl_window('PKG', date '2019-02-01', date '2019-02-01', date '2019-02-28', null, array['00000000-0000-4000-8000-000000004401']::uuid[])), 'report_empty', 'window: no income or expense lines');
-select is((select pnl_reason from core.finance_pnl_window('PKG', date '2019-03-01', date '2019-03-01', date '2019-03-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[])), 'report_has_columns', 'window: a report with columns is refused');
-select is((select pnl_net is null and pnl_income is null from core.finance_pnl_window('PKG', date '2019-01-01', date '2019-01-01', date '2019-01-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[])), true, 'window: a reason carries no figure');
+select is((select pnl_start || '..' || pnl_end || ' ' || pnl_method from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[], 'accrual')), '2020-03-01..2020-03-14 accrual', 'window: the row''s own range and method');
+select is((select pnl_net from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004402']::uuid[], 'accrual')), 4000.00::numeric, 'window: the connection list decides which connection is read');
+select is((select pnl_net from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004401', '00000000-0000-4000-8000-000000004402']::uuid[], 'accrual')), 4000.00::numeric, 'window: with both connections the newest row wins');
+select is((select pnl_reason from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, '{}', 'accrual')), 'report_not_cached', 'window: no connections, nothing read');
+select is((select pnl_reason from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, null, 'accrual')), 'report_not_cached', 'window: a null connection list reads nothing');
+select is((select pnl_reason from core.finance_pnl_window('PKG', date '2020-04-01', date '2020-04-01', date '2020-04-30', null, array['00000000-0000-4000-8000-000000004401']::uuid[], 'accrual')), 'report_not_cached', 'window: another start date is not cached');
+select is((select pnl_reason from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', 'file_class', array['00000000-0000-4000-8000-000000004401']::uuid[], 'accrual')), 'report_not_split_by_class', 'window: a class-split mapping needs a class-filtered report');
+select is((select pnl_reason from core.finance_pnl_window('PKG', date '2019-01-01', date '2019-01-01', date '2019-01-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[], 'accrual')), 'figure_unreadable', 'window: an unreadable figure gives a reason');
+select is((select pnl_reason from core.finance_pnl_window('PKG', date '2019-02-01', date '2019-02-01', date '2019-02-28', null, array['00000000-0000-4000-8000-000000004401']::uuid[], 'accrual')), 'report_empty', 'window: no income or expense lines');
+select is((select pnl_reason from core.finance_pnl_window('PKG', date '2019-03-01', date '2019-03-01', date '2019-03-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[], 'accrual')), 'report_has_columns', 'window: a report with columns is refused');
+select is((select pnl_net is null and pnl_income is null from core.finance_pnl_window('PKG', date '2019-01-01', date '2019-01-01', date '2019-01-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[], 'accrual')), true, 'window: a reason carries no figure');
 -- direct cross-lane: APK has a matching row, the owner is not an APK member
-select is((select pnl_reason from core.finance_pnl_window('APK', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004403']::uuid[])), 'report_not_cached', 'window, cross-lane: another lane''s report is not readable (RLS)');
+select is((select pnl_reason from core.finance_pnl_window('APK', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004403']::uuid[], 'accrual')), 'report_not_cached', 'window, cross-lane: another lane''s report is not readable (RLS)');
 reset role;
-select is((select pnl_net from core.finance_pnl_window('APK', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004403']::uuid[])), 7776.00::numeric, 'fixture check: APK has a matching row');
+select is((select pnl_net from core.finance_pnl_window('APK', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004403']::uuid[], 'accrual')), 7776.00::numeric, 'fixture check: APK has a matching row');
 select pg_temp.claims('owner@example.test', 'aal1');
 set local role authenticated;
-select is((select pnl_reason from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[])), 'report_not_cached', 'window, AAL1: nothing is readable');
+select is((select pnl_reason from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[], 'accrual')), 'report_not_cached', 'window, AAL1: nothing is readable');
 reset role;
 select pg_temp.claims('admin-technical@example.test', 'aal2');
 set local role authenticated;
-select is((select pnl_reason from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[])), 'report_not_cached', 'window, no finance view: nothing is readable');
+select is((select pnl_reason from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, array['00000000-0000-4000-8000-000000004401']::uuid[], 'accrual')), 'report_not_cached', 'window, no finance view: nothing is readable');
 reset role;
 
 -- ================================================================ today()-based part (safe on any date: distinct as_of everywhere)
@@ -247,7 +247,7 @@ reset role;
 set local role anon;
 select throws_ok($$select * from core.finance_pnl('PKG', 'mtd')$$, '42501', null, 'anon cannot call finance_pnl');
 select throws_ok($$select * from core.finance_overview('PKG')$$, '42501', null, 'anon cannot call finance_overview');
-select throws_ok($$select * from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, '{}')$$, '42501', null, 'anon cannot call finance_pnl_window');
+select throws_ok($$select * from core.finance_pnl_window('PKG', date '2020-03-01', date '2020-03-01', date '2020-03-31', null, '{}', 'accrual')$$, '42501', null, 'anon cannot call finance_pnl_window');
 reset role;
 
 select * from finish();
