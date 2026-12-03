@@ -65,7 +65,7 @@ function world(over: { policy?: boolean; provider?: "ok" | "gone" | "too_long" |
         }
         const id = randomUUID();
         const now = new Date().toISOString();
-        rows.set(id, { id, lane_id: lane, action_type: old?.action_type ?? a.p_type, connection_id: old?.connection_id ?? a.p_connection, provider: "google", target: structuredClone(a.p_target) as Record<string, unknown>, payload, payload_schema_version: a.p_version, payload_sha256: a.p_hash, rationale: null, source_refs: [], proposer_kind: old ? "user" : a.p_proposer_kind, proposer_user_id: a.p_proposer_user ?? null, derived_from_retrieved: a.p_derived, supersedes_id: old?.id ?? null, superseded_by_id: null, status: "proposed", expires_at: new Date(Date.now() + 72 * 3600_000).toISOString(), approved_by: null, approved_at: null, approved_hash: null, executed_at: null, verified_at: null, result: {}, failure_code: null, payload_purged_at: null, created_at: now, updated_at: now });
+        rows.set(id, { id, lane_id: lane, action_type: String(old?.action_type ?? a.p_type), connection_id: String(old?.connection_id ?? a.p_connection), provider: "google", target: structuredClone(a.p_target) as Record<string, unknown>, payload, payload_schema_version: a.p_version, payload_sha256: String(a.p_hash), rationale: null, source_refs: [], proposer_kind: old ? "user" : a.p_proposer_kind, proposer_user_id: a.p_proposer_user ?? null, derived_from_retrieved: a.p_derived, supersedes_id: old?.id ?? null, superseded_by_id: null, status: "proposed", expires_at: new Date(Date.now() + 72 * 3600_000).toISOString(), approved_by: null, approved_at: null, approved_hash: null, executed_at: null, verified_at: null, result: {}, failure_code: null, payload_purged_at: null, created_at: now, updated_at: now });
         if (!old) proposals.push(structuredClone(payload));
         if (old) {
           old.status = "invalidated";
@@ -119,7 +119,8 @@ function world(over: { policy?: boolean; provider?: "ok" | "gone" | "too_long" |
     if (r.status !== "proposed") throw new ApprovalsError("not_pending");
     if (r.payload_sha256 !== input.hashSeen) throw new ApprovalsError("hash_mismatch");
     r.status = "executing";
-    const refusal = { gone: "forward_source_gone", too_long: "forward_too_long", not_forwardable: "forward_not_forwardable" }[over.provider ?? "ok"] ?? null;
+    const refusals: Record<string, string> = { gone: "forward_source_gone", too_long: "forward_too_long", not_forwardable: "forward_not_forwardable" };
+    const refusal = refusals[over.provider ?? "ok"] ?? null;
     if (refusal) {
       r.status = "failed";
       r.failure_code = refusal;
@@ -339,7 +340,7 @@ describe("gates", () => {
   });
   it("a pending proposal of another action type for this mail is never sent by Send", async () => {
     const first = await call(w, "AA", FWD());
-    only(w)[0]!.action_type = "email.save_draft";
+    (only(w)[0] as Row).action_type = "email.save_draft";
     const r = await call(w, "AA", FWD({ baseHash: first.data.hash }));
     expect(r.status).toBe(409);
     expect(r.data.error).toBe("save_draft_pending");
