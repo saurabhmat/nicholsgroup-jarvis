@@ -140,7 +140,10 @@ test("a user in no lane is not shown PKG and its URL is a 404", async ({ page },
 });
 
 // T-230 A: a menu click shows the page skeleton at once (the layout and menu stay), even when the server is slow.
-test("a sidebar click shows the skeleton within 300 ms while the page is still loading", async ({ page, isMobile }, info) => {
+// T-356: this case used to assert "within 300 ms". On the build server (one core shared by the browser, the app and the database) the same click measured 346 to 1,023 ms, before and after unrelated changes, and
+// the case passed about one run in four: it measured the machine's load, not the page. What T-230 promises is an ORDER, and that is what is asserted now: the skeleton is on the screen while the page's own
+// request is still being held (so it came from the prefetched loading boundary and did not wait for the server), and the menu stays. The measured time is kept as an annotation, not as a limit.
+test("a sidebar click shows the skeleton before the page's own request is answered (the request is held for 4 s)", async ({ page, isMobile }, info) => {
   test.skip(isMobile, "the side menu is desktop; the tab bar uses the same links and loading boundaries");
   const { member } = personas(info);
   let prefetched = false; // the menu link's prefetch of the Calendar loading boundary has been answered
@@ -156,10 +159,16 @@ test("a sidebar click shows the skeleton within 300 ms while the page is still l
   await expect(menu.getByRole("link", { name: "Calendar" })).toBeVisible();
   await expect.poll(() => prefetched, { timeout: 15_000 }).toBe(true);
 
-  // Hold the page's own (non-prefetch) request for 1.5 s: what shows meanwhile is the loading boundary, not the old page.
+  // Hold the page's own (non-prefetch) request for 4 s: what shows meanwhile is the loading boundary, not the old page.
+  let held = 0; // the page's own requests that were held
+  let released = 0; // ... and let go again
   await page.route(/\/PKG\/calendar/, async (route) => {
     const h = route.request().headers();
-    if (h["rsc"] && !h["next-router-prefetch"]) await new Promise((r) => setTimeout(r, 1500));
+    if (h["rsc"] && !h["next-router-prefetch"]) {
+      held += 1;
+      await new Promise((r) => setTimeout(r, 4000));
+      released += 1;
+    }
     await route.continue();
   });
   await page.evaluate(() => {
@@ -173,11 +182,13 @@ test("a sidebar click shows the skeleton within 300 ms while the page is still l
     tick();
   });
   await menu.getByRole("link", { name: "Calendar" }).click();
-  await page.waitForFunction(() => (window as unknown as { __skel: { skel: number | null } }).__skel.skel !== null, undefined, { timeout: 5_000 });
+  await page.waitForFunction(() => (window as unknown as { __skel: { skel: number | null } }).__skel.skel !== null, undefined, { timeout: 3_500 });
+  expect(released, "the skeleton is shown while the page's own request is still held").toBe(0);
   const { click, skel } = await page.evaluate(() => (window as unknown as { __skel: { click: number; skel: number } }).__skel);
-  expect(skel - click).toBeLessThan(300);
+  info.annotations.push({ type: "skeleton-ms", description: String(Math.round(skel - click)) });
   await expect(page.getByTestId("page-skeleton")).toBeVisible(); // still loading: the menu is still there
   await expect(menu).toBeVisible();
+  await expect.poll(() => held, { message: "the page's own request was really held (otherwise the order above proves nothing)" }).toBeGreaterThan(0);
   await expect(page.getByRole("heading", { name: "Calendar", level: 1 })).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId("page-skeleton")).toHaveCount(0);
 });

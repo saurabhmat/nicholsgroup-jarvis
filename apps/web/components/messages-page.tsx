@@ -74,7 +74,7 @@ export function ConnectedFrame({ laneId, state, children }: { laneId: string; st
   const body = (
     <div data-testid="messages-frame" className={cn("grid min-h-0 min-w-0 gap-4 lg:min-h-[24rem] lg:flex-1 lg:grid-rows-[minmax(0,1fr)]", listed ? "lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)] group-data-[view=channels]/messages:lg:grid-cols-1" : "lg:grid-cols-1")}>
       {listed ? (
-        <div data-testid="messages-left" className="min-h-0 min-w-0 group-data-[view=channels]/messages:hidden group-data-[view=chat]/messages:max-lg:hidden lg:-mx-1.5 lg:overflow-y-auto lg:overscroll-contain lg:px-1.5 lg:py-1.5 lg:-my-1.5">
+        <div data-testid="messages-left" className="relative min-h-0 min-w-0 group-data-[view=channels]/messages:hidden group-data-[view=chat]/messages:max-lg:hidden lg:-mx-1.5 lg:overflow-y-auto lg:overscroll-contain lg:px-1.5 lg:py-1.5 lg:-my-1.5">
           <ChatListColumn laneId={laneId} state={state} />
         </div>
       ) : null}
