@@ -542,6 +542,8 @@ end if;
 14. Given a role without the right to send (a viewer), then the pane shows no Reply, Reply all or Forward.
 15. Given the group Inbox, when a row is clicked, then the company's Mail page opens with that mail in the pane beside that company's list.
 
+**As built and as verified (T-355, Dec 3, 2026).** Test 12: the line shown is the approvals module's existing fixed text, "Approvals are not live for this company yet." (the same as on the Approvals page), and Send is shown but disabled. Tests 7, 9, 10, 11 and the first half of 13 are not browser cases: the local stack has no mail provider, sending is not live for the local company, and a proposal made by a browser case could not be removed again; they are proven from the route through the real approvals module to the fake provider (the table in `.agent/pr/T-355.md` names the test for each). Without JavaScript the rows and the mail's header are in the served HTML as ordinary links and text but are not shown, because the page streams its sections (as the Finance page does): the page is not claimed to work without JavaScript.
+
 ### 3.9 Build steps (T-349 – T-355)
 
 1. **T-349** (read side): spike test first (3.3); the route shape of 3.3; `InboxFrame`, `SelectableRowLink`, the empty pane, the in-pane not-found, loading, back and close; row links keep the list query; `MessagePage` split into the pane (metadata + body sections); heading "Mail" in the layout. No composer yet (the pane leaves a slot for it).
