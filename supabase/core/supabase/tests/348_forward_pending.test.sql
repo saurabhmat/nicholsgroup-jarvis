@@ -6,7 +6,7 @@
 -- invalidated, and after it expired without a sweep; the D-19 purge keeps forwardOf and the target; CROSS-LANE denial (act_get and
 -- act.approve) with a positive control. Synthetic data only.
 begin;
-select plan(34);
+select plan(39);
 \ir helpers/lane_rls.psql
 
 create function pg_temp.claims_amr(p_email text, p_aal text, p_at bigint) returns text language sql as $$
@@ -24,7 +24,8 @@ select lane_id, version + 1, jsonb_set(config, '{approvals}', coalesce(config ->
 from core.lane_config where lane_id in ('PKG', 'APK') and version = (select max(c.version) from core.lane_config c where c.lane_id = core.lane_config.lane_id);
 insert into core.connections (id, lane_id, provider, external_account_id, status, features, owner_user_id) values
   ('00000000-0000-4000-8000-000000003511', 'PKG', 'google', 'fw-pkg@example.test', 'active', '{"gmail_compose": true}', pg_temp.uid('owner@example.test')),
-  ('00000000-0000-4000-8000-000000003512', 'APK', 'google', 'fw-apk@example.test', 'active', '{"gmail_compose": true}', pg_temp.uid('owner@example.test'));
+  ('00000000-0000-4000-8000-000000003512', 'APK', 'google', 'fw-apk@example.test', 'active', '{"gmail_compose": true}', pg_temp.uid('owner@example.test')),
+  ('00000000-0000-4000-8000-000000003513', 'PKG', 'google', 'fw-pkg2@example.test', 'active', '{"gmail_compose": true}', pg_temp.uid('owner@example.test'));
 
 -- A forward of message p_msg (no thread, no inReplyTo), as the service does it; p_kind user or job.
 create function pg_temp.fwd(p_k text, p_lane text, p_conn uuid, p_msg text, p_kind text) returns void language plpgsql as $$
@@ -62,6 +63,10 @@ end;
 $$;
 
 -- ---------------------------------------------------------------- the function: this block and nothing else
+-- NOTE FOR THE NEXT ENGINEER: the md5 test below is a ONE-TIME proof for migration 20261213100000 (the function differs from the
+-- previous definition by this block only). When a later migration legitimately re-creates act.insert_proposal, delete the md5 test
+-- (or rebase its literal to the md5 of the NEW source with this block removed). The "block exactly once" test stays valid as long as
+-- the block stays in the function.
 create function pg_temp.blk() returns text language sql as $b$select $blk$  -- T-351: the owner has one pending forward per message (the reply's mechanism: a check under the per-lane lock above, not an index,
   -- because an edit (supersede) inserts the new version while the old one is still pending). An edit passes p_supersedes and is not
   -- affected; an expired row (still 'proposed' until the sweep) does not hold the slot. The app maps this to forward_already_pending.
@@ -142,20 +147,35 @@ select core.act_reject('PKG', (select id from ids where k = 'fjob'), 'no');
 reset role;
 select lives_ok($$select pg_temp.fwd('f1z', 'PKG', '00000000-0000-4000-8000-000000003511', 'MA', 'user')$$, 'a forward of MA after the first was invalidated (edited) and the edited one rejected is allowed');
 
--- ---------------------------------------------------------------- CROSS-LANE denial: a PKG user and an APK forward
--- admin_technical is a PKG member only; the owner holds APK too (the positive control). The APK forward is fapk.
-select pg_temp.claims_amr('admin-technical@example.test', 'aal2', extract(epoch from now())::bigint);
-set local role authenticated;
-select is((select count(*)::int from core.act_get('APK', (select id from ids where k = 'fapk'))), 0, 'CROSS-LANE: a PKG-only user cannot read the APK forward (act_get)');
-select throws_ok(format($$select core.act_approve('APK', %L, %L)$$, (select id from ids where k = 'fapk'), pg_temp.hash('fapk')), null, null, 'CROSS-LANE: a PKG-only user cannot approve the APK forward');
-reset role;
-select is((select status from act.proposed_actions where id = (select id from ids where k = 'fapk')), 'proposed', 'the refused approval left the APK forward pending');
+-- ---------------------------------------------------------------- the rule is per connection, and only a pending row holds the slot
+select lives_ok($$select pg_temp.fwd('fpk2', 'PKG', '00000000-0000-4000-8000-000000003513', 'MA', 'user')$$, 'the same message id on ANOTHER connection of the SAME lane is allowed (the rule is per connection)');
+
+-- ---------------------------------------------------------------- CROSS-LANE denial
+-- The APK mailbox owner (the owner persona) holds the APK membership: the positive control reads and approves an APK forward, and while that
+-- forward is approved (not 'proposed') a new forward of the same message is allowed (only proposed rows hold the slot, as for replies).
+select pg_temp.fwd('fapk2', 'APK', '00000000-0000-4000-8000-000000003512', 'MX', 'user');
 select pg_temp.claims_amr('owner@example.test', 'aal2', extract(epoch from now())::bigint);
 set local role authenticated;
-select is((select count(*)::int from core.act_get('APK', (select id from ids where k = 'fapk'))), 1, 'control: the APK owner reads the APK forward');
-select lives_ok(format($$select core.act_approve('APK', %L, %L)$$, (select id from ids where k = 'fapk'), pg_temp.hash('fapk')), 'control: the APK owner approves the APK forward');
+select is((select count(*)::int from core.act_get('APK', (select id from ids where k = 'fapk'))), 1, 'control: the APK mailbox owner, a member of APK, reads the APK forward');
+select lives_ok(format($$select core.act_approve('APK', %L, %L)$$, (select id from ids where k = 'fapk'), pg_temp.hash('fapk')), 'control: the APK mailbox owner approves the APK forward');
 reset role;
 select is((select status from act.proposed_actions where id = (select id from ids where k = 'fapk')), 'approved', 'control: the APK forward is approved');
+select lives_ok($$select pg_temp.fwd('fapk3', 'APK', '00000000-0000-4000-8000-000000003512', 'MA', 'user')$$, 'while the first forward is approved (not proposed) a new forward of the same message is allowed');
+-- LANE ONLY: the same person, still the owner of the APK mailbox (the connection row is untouched), loses the APK membership (as 304 does, no trigger disabled).
+delete from core.memberships where lane_id = 'APK' and user_id = pg_temp.uid('owner@example.test');
+select pg_temp.claims_amr('owner@example.test', 'aal2', extract(epoch from now())::bigint);
+set local role authenticated;
+select is((select count(*)::int from core.act_get('APK', (select id from ids where k = 'fapk2'))), 0, 'CROSS-LANE: the mailbox owner without the APK membership cannot read the APK forward (act_get)');
+select throws_ok(format($$select core.act_approve('APK', %L, %L)$$, (select id from ids where k = 'fapk2'), pg_temp.hash('fapk2')), '42501', 'act: the owner role in this lane is required', 'CROSS-LANE: the mailbox owner without the APK membership cannot approve the APK forward (the lane refusal)');
+select is((select count(*)::int from core.act_get('PKG', (select id from ids where k = 'fd'))), 1, 'control: the same person still reads in PKG');
+reset role;
+select is((select status from act.proposed_actions where id = (select id from ids where k = 'fapk2')), 'proposed', 'the refused approval left the APK forward pending');
+-- A different person: a PKG-only member (not a member of APK, not the mailbox owner).
+select pg_temp.claims_amr('admin-technical@example.test', 'aal2', extract(epoch from now())::bigint);
+set local role authenticated;
+select is((select count(*)::int from core.act_get('APK', (select id from ids where k = 'fapk2'))), 0, 'CROSS-USER and lane: a PKG-only user cannot read the APK forward (act_get)');
+select throws_ok(format($$select core.act_approve('APK', %L, %L)$$, (select id from ids where k = 'fapk2'), pg_temp.hash('fapk2')), '42501', 'act: the owner role in this lane is required', 'CROSS-USER and lane: a PKG-only user cannot approve the APK forward');
+reset role;
 
 select * from finish();
 rollback;
