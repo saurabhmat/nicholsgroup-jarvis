@@ -158,6 +158,8 @@ vi.mock("@/components/messages-send", () => ({ SendScope: ({ children }: { child
 vi.mock("@/components/messages-dot", () => ({ MessagesDot: () => null, useMessagesDot: () => false }));
 // T-349: the pane's top line is a client component with a hook (its own tests: components/inbox-pane-client.test.tsx); the server draws nothing of the mail in it.
 vi.mock("@/components/mail-pane-top", () => ({ MailPaneTop: () => null }));
+// T-350: the composer is a client component (its own tests: components/mail-compose.test.tsx); the server draws it as a stand-in and it reads nothing here.
+vi.mock("@/components/mail-compose", () => ({ MailCompose: () => null }));
 vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => null }));
 vi.mock("@/components/sign-out-form", () => ({ SignOutForm: ({ children }: { children: ReactNode }) => children }));
 vi.mock("../app/sign-in/actions", () => ({ signOut: async () => undefined }));

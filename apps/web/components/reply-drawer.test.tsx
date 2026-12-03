@@ -20,6 +20,8 @@ const target: ReplyTarget = { laneId: "PKG", connectionId: "c1", messageId: "m1"
 
 const baseContext = (over: Partial<ReplyContext> = {}): ReplyContext => ({
   messageId: "m1",
+  mode: "reply",
+  replyAll: { offered: true },
   userId: "u1",
   mailbox: "exec@pubkgroup.example.test",
   subject: "Re: Quarterly review",

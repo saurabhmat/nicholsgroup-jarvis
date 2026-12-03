@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import type { LaneId } from "@nichols/core";
 import { readBody as readMailBody } from "@nichols/connectors/facade";
 import { Alert, AlertDescription, AlertTitle, laneHref } from "@nichols/ui";
-import { sourceName } from "@nichols/briefing/domain";
+import { isNoReplyAddress, sourceName } from "@nichols/briefing/domain";
 import { guards } from "@/lib/guards";
 import { timed } from "@/lib/timed";
 import { messageRefFor, readMessageBody, type MessageRef, type ReadBody } from "@/lib/inbox";
@@ -13,6 +13,10 @@ import { listQueryOf } from "@/lib/inbox-links";
 import { MailPaneTop } from "./mail-pane-top";
 import { CardSkeleton } from "./page-skeleton";
 import { loadLane } from "@/lib/lane-page";
+import { emailWriteAllowed, laneGate } from "@/lib/lane-modules";
+import { replyAllRecipients } from "@/lib/reply";
+import { replyableMicrosoftConnections } from "@/lib/reply-microsoft-rows";
+import { MailCompose } from "./mail-compose";
 
 const WHEN = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",
@@ -28,7 +32,8 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 export async function MessagePage({ params, searchParams }: { params: Promise<{ laneId: string; messageId: string }>; searchParams?: SearchParams }) {
   const { laneId, messageId } = await params;
   const lane = await loadLane(laneId);
-  const query = listQueryOf((await searchParams) ?? {});
+  const search = (await searchParams) ?? {};
+  const query = listQueryOf(search);
   const listHref = `${laneHref(lane.laneId, "inbox")}${query === "" ? "" : `?${query}`}`;
   const top = <MailPaneTop laneId={lane.laneId} listHref={listHref} />;
   // A malformed escape is an unknown message, not a server error; the id pattern in lib/inbox.ts rejects anything odd. The answer is a normal render INSIDE the pane (never notFound(): in a slot that would 404 the whole page,
@@ -99,9 +104,41 @@ export async function MessagePage({ params, searchParams }: { params: Promise<{ 
           <MessageBody laneId={lane.laneId} msg={msg} userId={session.userId} />
         </Suspense>
       </article>
-      {/* T-350 to T-354: the composer (Reply, Reply all, Forward) goes here. */}
+      {/* T-350: Reply and Reply all (Forward: T-354). Its own boundary: the checks below never hold the header or the body. */}
+      <Suspense fallback={null}>
+        <ComposeSlot laneId={lane.laneId} msg={msg} initialMode={composeModeOf(search)} />
+      </Suspense>
     </div>
   );
+}
+
+/** `?compose=reply|reply_all` on the address: only the return from the step-up uses it. Anything else is none. */
+const composeModeOf = (params: Record<string, string | string[] | undefined>): "reply" | "reply_all" | null => (params.compose === "reply" || params.compose === "reply_all" ? params.compose : null);
+
+/**
+ * T-350: the Reply and Reply all buttons, only where company Home shows Reply to the same person (owner or admin_technical on their own mailbox: the mail proof is already their own; a limited company whose policy allows no email write has none;
+ * a Microsoft mailbox needs its write grant) and the company shows Approvals (the route is 404 otherwise). A person who cannot send gets nothing and no reason. Presentation only: the route re-checks every one of these. Any failure draws nothing (fail closed).
+ */
+async function ComposeSlot({ laneId, msg, initialMode }: { laneId: string; msg: MessageRef; initialMode: "reply" | "reply_all" | null }) {
+  try {
+    const g = await guards();
+    const { client } = await g.requireRole(laneId as Parameters<typeof g.requireLane>[0], ["owner", "admin_technical"]);
+    const gate = await laneGate(laneId);
+    if (!gate.visible("approvals")) return null;
+    const m = msg.meta;
+    const thread = m.threadId ?? null;
+    if (!thread || thread.startsWith("m:") || isNoReplyAddress(m.fromAddress)) return null; // not replyable (3.7): no buttons
+    if (gate.limited && !(await emailWriteAllowed(client, laneId))) return null;
+    if ((m.provider ?? "google") === "microsoft") {
+      const { approvalsDeps } = await import("@nichols/approvals/wire"); // loaded only here: a Google mail never needs the writers
+      const ok = await replyableMicrosoftConnections(approvalsDeps, laneId, { [msg.connectionId]: { provider: "microsoft" } });
+      if (!ok.has(msg.connectionId)) return null;
+    }
+    const all = replyAllRecipients({ fromAddress: m.fromAddress, to: m.toAddresses ?? [], cc: m.ccAddresses ?? [] }, m.mailbox);
+    return <MailCompose laneId={laneId} messageId={m.messageId} replyAll={{ offered: all.offered, reason: all.offered ? null : all.reason }} initialMode={initialMode} />;
+  } catch {
+    return null;
+  }
 }
 
 /** The body of one proved message, read live from its provider (never stored, never logged) and drawn as plain text: React escapes it, and nothing in it is a link, an image or markup (rule 9). */

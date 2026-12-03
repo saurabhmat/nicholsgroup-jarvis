@@ -1,6 +1,6 @@
 // Fixed texts of the Reply drawer (T-234 part 3). Client-safe (no server imports): the server refuses with these codes and
 // texts, and the drawer shows the same strings. Never row text, provider text or a prompt.
-export const REPLY_ERROR_CODES = ["not_replyable", "ai_not_allowed", "ai_not_configured", "ai_failed", "rate_limited", "body_unavailable", "check_sent_first", "already_replied", "draft_exists", "no_reply_sender"] as const;
+export const REPLY_ERROR_CODES = ["not_replyable", "ai_not_allowed", "ai_not_configured", "ai_failed", "rate_limited", "body_unavailable", "check_sent_first", "already_replied", "draft_exists", "no_reply_sender", "reply_all_not_offered"] as const;
 export type ReplyErrorCode = (typeof REPLY_ERROR_CODES)[number];
 
 export const REPLY_MESSAGES: Record<ReplyErrorCode, string> = {
@@ -14,7 +14,12 @@ export const REPLY_MESSAGES: Record<ReplyErrorCode, string> = {
   already_replied: "You already replied to this conversation. Confirm that you want to send another reply.",
   draft_exists: "A draft for this message is already saved. Open it to edit it.",
   no_reply_sender: "This message came from an automated address that does not accept replies.",
+  reply_all_not_offered: "Reply all is not offered for this mail. Use Reply and add people yourself.",
 };
+
+/** T-350: why Reply all is not offered (3.4.1 rule 6 and the empty case). Client-safe fixed texts: the server sends one of these, the composer shows it. */
+export const REPLY_ALL_TOO_MANY = "This mail went to more than 50 people. Use Reply and add people yourself.";
+export const REPLY_ALL_NOBODY = "There is nobody else on this mail to reply to. Use Reply and add people yourself.";
 
 /**
  * T-260: shown in place of Reply for a message in a Microsoft mailbox. Replying and sending from one is not built yet (T-262, T-263); the server also refuses

@@ -98,7 +98,7 @@ export const RUN_IMPORTERS: Readonly<Record<string, readonly string[]>> = { [ACT
  */
 export const EXTRA_GROUP_FILES: readonly string[] = ["components/combined-summary-auto.tsx", "components/combined-summary-menu.tsx"];
 /** Modules no group file may reach through any chain of imports: anything that writes (reply, news refresh, briefing runs, Messages send) or is a server action. Matched on the file's base name. */
-export const WRITE_MODULE_DENY = /(?:^|\/)(?:reply-drawer|reply-action|reply-client|reply|news-refresh|news-run|briefing-auto|briefing-actions|news-actions|messages-send|teams-send[\w-]*|[\w-]+-actions)\.(?:ts|tsx|js|mjs)$/;
+export const WRITE_MODULE_DENY = /(?:^|\/)(?:reply-drawer|reply-action|reply-client|reply|news-refresh|news-run|briefing-auto|briefing-actions|news-actions|messages-send|teams-send[\w-]*|mail-compose[\w-]*|[\w-]+-actions)\.(?:ts|tsx|js|mjs)$/;
 
 /**
  * T-316 (Reply on a group Home row): the ONE way a group file may reach a write module. By EDGE: the importing file (path relative to apps/web) -> the write module it may import -> the exact value names it may

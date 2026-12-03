@@ -20,6 +20,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => nav }));
 
 const ctx: ReplyContext = {
   messageId: "m1",
+  mode: "reply",
+  replyAll: { offered: true },
   userId: "u1",
   mailbox: "exec@pubkgroup.example.test",
   subject: "Re: Quarterly review",

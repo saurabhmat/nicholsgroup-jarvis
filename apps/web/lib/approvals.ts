@@ -32,7 +32,8 @@ import { isOutcomeUnknown } from "./outcome";
 export { coreRpc, waitingCount } from "./approvals-count";
 import { ownAccounts } from "./teams-messages";
 import { loadTeamsRows } from "./teams-connection";
-import { draftReply, replyContext, ReplyError, saveReply, type ReplyDeps } from "./reply";
+import { addressSchema, draftReply, replyContext, ReplyError, saveReply, type ReplyDeps } from "./reply";
+import { isMessageId } from "./inbox";
 import { flagRecipients, type RecipientFlag } from "./reply-flags";
 
 export const MAX_BODY_BYTES = 200_000;
@@ -50,9 +51,12 @@ type ApprovalsCtx = Parameters<typeof listApprovals>[1];
 
 const json = (status: number, body: Record<string, unknown>) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
-const address = z.email().max(320);
+const address = addressSchema; // one rule for the route and the server-side re-check (lib/reply.ts)
 const uuid = z.uuid();
-const messageId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+// T-350: the Mail page's own id rule (lib/inbox.ts `isMessageId`: letters, digits and _ = @ . + : -, up to 512). The old narrower pattern (/^[A-Za-z0-9_-]{1,128}$/) refused a Microsoft Graph id, which is long and may end in `=`.
+const messageId = z.string().refine(isMessageId, "invalid message id");
+// T-350: Reply and Reply all only. A `forward` mode is refused by this schema until T-354 builds it.
+const replyMode = z.enum(["reply", "reply_all"]);
 const body = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("save"),
@@ -69,7 +73,7 @@ const body = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("reject"), id: uuid, reason: z.string().trim().min(1).max(500) }),
   // Reply from the dashboard (T-234 part 3). The client names the message and sends only what the owner may edit: the thread,
   // subject and sending mailbox are always re-derived on the server from the message's metadata.
-  z.strictObject({ action: z.literal("reply_context"), messageId }),
+  z.strictObject({ action: z.literal("reply_context"), messageId, mode: replyMode.default("reply") }),
   z.strictObject({ action: z.literal("draft_reply"), messageId }),
   z.strictObject({
     action: z.literal("propose_reply"),
@@ -79,6 +83,8 @@ const body = z.discriminatedUnion("action", [
     bodyText: z.string().min(1).max(100_000),
     /** The owner confirmed sending another reply to a conversation that already has a verified one. */
     confirmResend: z.boolean().optional(),
+    /** T-350: used only to compare the submitted lists with that mode's defaults (and to refuse Reply all where it is not offered). */
+    mode: replyMode.default("reply"),
   }),
 ]);
 
@@ -129,6 +135,7 @@ const STATUS: Record<string, number> = {
   already_replied: 409,
   draft_exists: 409,
   reply_already_pending: 409,
+  reply_all_not_offered: 409,
   qbo_not_enabled: 409,
   disconnect_pending: 409,
 };
@@ -202,9 +209,9 @@ export async function handleApprovals(request: Request, laneId: string, deps: Ap
       case "draft_reply":
       case "propose_reply": {
         if (!deps.reply) return json(503, { error: "unavailable" });
-        if (req.action === "reply_context") return json(200, { ok: true, context: await replyContext(ctx, client, deps.approvals, deps.reply, req.messageId) });
+        if (req.action === "reply_context") return json(200, { ok: true, context: await replyContext(ctx, client, deps.approvals, deps.reply, req.messageId, req.mode) });
         if (req.action === "draft_reply") return json(200, { ok: true, draft: await draftReply(ctx, client, deps.approvals, deps.reply, req.messageId) });
-        const saved = await saveReply(ctx, client, deps.approvals, deps.reply, { messageId: req.messageId, to: req.to, cc: req.cc, bodyText: req.bodyText, confirmResend: req.confirmResend === true });
+        const saved = await saveReply(ctx, client, deps.approvals, deps.reply, { messageId: req.messageId, to: req.to, cc: req.cc, bodyText: req.bodyText, confirmResend: req.confirmResend === true, mode: req.mode });
         return json(200, { ok: true, id: saved.id, hash: saved.hash, unchanged: saved.unchanged });
       }
     }
