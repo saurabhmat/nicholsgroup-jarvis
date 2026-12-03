@@ -528,6 +528,73 @@ export async function saveForward(ctx: UserCtx, db: Db, approvals: ApprovalsPubl
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------- save (propose or edit)
+
+export type SaveInput = { messageId: string; to: readonly string[]; cc: readonly string[]; bodyText: string; confirmResend?: boolean; /** T-350 review: the hash of the pending proposal the composer LOADED (null: it loaded none). When the field is present and the current pending proposal's hash is not that base, nothing is edited or proposed (`changed`). Absent (Home's drawer): as before. */ baseHash?: string | null; /** T-350: only decides what `derivedFromRetrieved` is compared with (and whether Reply all is offered); nothing else is taken from it. */ mode?: ReplyMode };
+
+/**
+ * Creates the owner's email.send proposal for this message, or edits the pending one (supersede when the content changed, the
+ * same id when it did not). Returns the id and the hash of exactly what was saved: approve with that hash.
+ * Refused: while an earlier action in the thread may have gone out (`check_sent_first`), and when a reply to the thread was
+ * already sent unless the owner confirmed (`already_replied`). Two simultaneous proposals: the database refuses the second
+ * (`reply_already_pending`) and this edits the one that won.
+ */
+export async function saveReply(ctx: UserCtx, db: Db, approvals: ApprovalsPublicDeps, deps: Pick<ReplyDeps, "now">, input: SaveInput): Promise<{ id: string; hash: string; unchanged: boolean }> {
+  const ref = await loadMessageRef(ctx, input.messageId);
+  const facts = await assertReplyAllowed(approvals, ctx.laneId, ref);
+  const mode = input.mode ?? "reply";
+  // T-350: the lists are checked here, not trusted: address rule, lower-case, duplicates, 100 per list, and the sending mailbox is not a recipient.
+  const lists = checkRecipients(input, facts.mailbox);
+  const all = mode === "reply_all" ? replyAllRecipients(ref, facts.mailbox) : null;
+  if (all && !all.offered) throw new ReplyError("reply_all_not_offered");
+  const policy = await readReplyPolicy(db, ctx.laneId);
+  if (!policy.storesDrafts) throw new ApprovalsError("drafts_not_allowed");
+  const state = await loadReplyState(ctx, ref);
+  if (state.blocked) throw new ReplyError("check_sent_first");
+  if (state.alreadySentAt !== null && input.confirmResend !== true) throw new ReplyError("already_replied");
+  const edit = (id: string) =>
+    // The subject, thread, mailbox and bcc stay as stored: only what the owner may edit goes in.
+    editEmailProposal(approvals, ctx, id, { to: lists.to, cc: lists.cc, bodyText: input.bodyText });
+  const pending = await loadPending(ctx, state, deps.now());
+  // A draft made before the latest reply in this conversation went out cannot be approved (act.approve: already_replied).
+  // The owner confirmed another reply, so that stale draft is withdrawn (rejected, with a fixed reason; the history keeps
+  // it) and a fresh proposal is made below (T-234 part 3 re-check M1).
+  const stale = pending !== null && state.alreadySentAt !== null && Date.parse(pending.createdAt) < Date.parse(state.alreadySentAt);
+  // A saved draft (not an email.send) is never edited or sent from here: it waits in Approvals (a Send would approve a payload the composer never showed).
+  if (pending && pending.actionType !== "email.send") throw new ReplyError("save_draft_pending");
+  // The composer approves only what it showed: a pending proposal that appeared, changed or went away since it loaded is `changed`; nothing is edited or proposed.
+  if (input.baseHash !== undefined && (pending?.payloadSha256 ?? null) !== input.baseHash) throw new ReplyError("changed");
+  if (pending && !stale) return edit(pending.id);
+  if (pending && stale) await rejectAction(approvals, ctx, pending.id, "Replaced by a new reply after an earlier one was sent");
+  const own = await approvals.laneMailboxes(ctx.laneId).catch(() => [] as string[]);
+  // The server's own comparison with the mode's defaults (the client's word is never used): Reply compares To (as before), Reply all compares To and Cc.
+  // "Came from the email" (rule 9): true while ANY submitted address is one of this mode's default addresses (an edit that keeps one of them still carries mail-derived text into the recipients).
+  const sameAsDefault = derivesFromMail(lists, all && all.offered ? { to: all.to, cc: all.cc } : { to: defaultRecipients(ref, own), cc: [] });
+  try {
+    const r = await proposeEmailAction(approvals, ctx.laneId, {
+      actionType: "email.send",
+      connectionId: ref.connectionId,
+      compose: { to: lists.to, cc: lists.cc, bcc: [], subject: replySubject(ref.subject), bodyText: input.bodyText, inReplyTo: { threadId: ref.threadId, messageId: ref.messageId } },
+      sourceRefs: [{ kind: "message", id: ref.messageId }],
+      proposerKind: "user",
+      proposerUserId: ctx.userId,
+      // The recipient came from the email unless the owner typed another.
+      derivedFromRetrieved: sameAsDefault,
+    });
+    return { id: r.id, hash: r.hash, unchanged: false };
+  } catch (e) {
+    if (!(e instanceof ApprovalsError) || e.code !== "reply_already_pending") throw e;
+    // A second tab or a double click won the race: edit that proposal instead of making another.
+    const again = await loadReplyState(ctx, ref);
+    if (again.blocked) throw new ReplyError("check_sent_first");
+    const winner = await loadPending(ctx, again, deps.now());
+    if (!winner) throw e;
+    if (input.baseHash !== undefined) throw new ReplyError("changed"); // the composer never showed that proposal
+    if (winner.actionType !== "email.send") throw new ReplyError("save_draft_pending");
+    return edit(winner.id);
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------------- AI draft
 
 const MAX_BODY_CHARS = 4000;
