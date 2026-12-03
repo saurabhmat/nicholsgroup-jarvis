@@ -9,7 +9,7 @@ import { aiDrafts, clearAllDrafts, debounced, draftNamespace, replyDrafts } from
 import { HomeScope } from "./home-scope";
 import { ReplyAction, type ReplyTarget } from "./reply-action";
 import { STALE_NOTE } from "@/lib/client-constants";
-import { REPLY_MESSAGES } from "@/lib/reply-messages";
+import { CHANGED_RELOAD_FAILED, REPLY_CHANGED_BCC, REPLY_MESSAGES } from "@/lib/reply-messages";
 
 const nav = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => nav }));
@@ -1105,7 +1105,7 @@ describe("T-357: Send approves only the version the drawer showed (baseHash)", (
         expect(screen.queryByText(/Hidden copy \(Bcc\): /)).toBeNull();
         fireEvent.change(field("reply-body"), { target: { value: "My own text" } });
         fireEvent.click(screen.getByTestId("reply-send"));
-        expect((await screen.findByRole("alert")).textContent).toBe(REPLY_MESSAGES.changed);
+        expect((await screen.findByRole("alert")).textContent).toBe(REPLY_CHANGED_BCC); // the reloaded version has a Bcc
         expect(calls.map((c) => c.action)).toEqual(["reply_context", "propose_reply", "reply_context"]);
         expect(calls.some((c) => c.action === "approve")).toBe(false);
         expect(field("reply-body").value).toBe("My own text");
@@ -1119,7 +1119,7 @@ describe("T-357: Send approves only the version the drawer showed (baseHash)", (
         expect(calls.filter((c) => c.action === "approve")).toEqual([{ action: "approve", id: PID, hashSeen: HASH3 }]);
       });
 
-      it("`changed` on Save draft (the autosave path of the same propose): nothing saved as done, nothing approved, the new version is shown", async () => {
+      it("`changed` on Save draft (the propose of the Save button; the autosave writes session storage only and never proposes): nothing saved as done, nothing approved, the new version is shown", async () => {
         let contexts = 0;
         const calls = fakeServer({
           reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: ++contexts === 1 ? null : pendingOf({ hash: HASH2, bcc: ["hidden@evil.example.test"] }) }) }),
@@ -1130,10 +1130,98 @@ describe("T-357: Send approves only the version the drawer showed (baseHash)", (
         await ready();
         fireEvent.change(field("reply-body"), { target: { value: "My own text" } });
         fireEvent.click(screen.getByTestId("reply-save"));
-        expect((await screen.findByRole("alert")).textContent).toBe(REPLY_MESSAGES.changed);
+        expect((await screen.findByRole("alert")).textContent).toBe(REPLY_CHANGED_BCC);
         expect(screen.queryByTestId("reply-saved")).toBeNull();
         expect(calls.some((c) => c.action === "approve")).toBe(false);
         await waitFor(() => expect(screen.getByText("Hidden copy (Bcc): hidden@evil.example.test")).toBeTruthy());
+      });
+
+      it("the reload after `changed` asks with preview: false and the preview on the screen stays; a reloaded Bcc gets the hidden-copy line (no address in it), no Bcc the plain line", async () => {
+        let contexts = 0;
+        const calls = fakeServer({
+          reply_context: () => ok({ context: baseContext({ aiAllowed: false, preview: ++contexts === 1 ? { text: "First preview", truncated: false } : null, proposal: contexts === 1 ? null : pendingOf({ hash: HASH2, bcc: ["hidden@evil.example.test"] }) }) }),
+          propose_reply: () => CHANGED,
+          approve: () => ok({ status: "verified", actionId: PID, outcome: "sent" }),
+        });
+        start();
+        await ready();
+        fireEvent.change(field("reply-body"), { target: { value: "Mine" } });
+        fireEvent.click(screen.getByTestId("reply-send"));
+        expect((await screen.findByRole("alert")).textContent).toBe(REPLY_CHANGED_BCC);
+        expect(REPLY_CHANGED_BCC).not.toContain("hidden@evil");
+        expect(calls.filter((c) => c.action === "reply_context")[1]).toEqual({ action: "reply_context", messageId: "m1", preview: false });
+        expect(screen.getByTestId("reply-preview").textContent).toBe("First preview");
+        expect(calls.some((c) => c.action === "approve")).toBe(false);
+      });
+
+      it("`changed` twice in a row: the base moves to each reloaded hash; the third Send carries the second reload's hash; nothing is approved until a propose succeeds", async () => {
+        let contexts = 0;
+        let proposes = 0;
+        const calls = fakeServer({
+          reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: contexts++ === 0 ? null : pendingOf({ hash: contexts === 2 ? HASH2 : HASH3 }) }) }),
+          propose_reply: () => (++proposes < 3 ? CHANGED : ok({ id: PID, hash: HASH, unchanged: false })),
+          approve: () => ok({ status: "verified", actionId: PID, outcome: "sent" }),
+        });
+        start();
+        await ready();
+        fireEvent.change(field("reply-body"), { target: { value: "Mine" } });
+        fireEvent.click(screen.getByTestId("reply-send"));
+        await waitFor(() => expect(screen.getByTestId("reply-proposal-meta").textContent).toContain(HASH2.slice(0, 8)));
+        await waitFor(() => expect((screen.getByTestId("reply-send") as HTMLButtonElement).disabled).toBe(false));
+        fireEvent.click(screen.getByTestId("reply-send"));
+        await waitFor(() => expect(screen.getByTestId("reply-proposal-meta").textContent).toContain(HASH3.slice(0, 8)));
+        expect(calls.some((c) => c.action === "approve")).toBe(false);
+        await waitFor(() => expect((screen.getByTestId("reply-send") as HTMLButtonElement).disabled).toBe(false));
+        fireEvent.click(screen.getByTestId("reply-send"));
+        await screen.findByTestId("reply-result");
+        expect(proposeCalls(calls).map((c) => c.baseHash)).toEqual([null, HASH2, HASH3]);
+        expect(calls.filter((c) => c.action === "approve")).toHaveLength(1);
+      });
+
+      for (const [label, reload] of [
+        ["the reload answers 503", { status: 503, data: { error: "unavailable" } } as Reply],
+        ["the reload answers 200 without a context", { status: 200, data: {} } as Reply],
+      ] as const) {
+        it(`${label}: the fixed could-not-load line, nothing approved, Send and Save draft are off and a later click makes no request`, async () => {
+          let contexts = 0;
+          const calls = fakeServer({
+            reply_context: () => (++contexts === 1 ? ok({ context: baseContext({ aiAllowed: false }) }) : reload),
+            propose_reply: () => CHANGED,
+            approve: () => ok({ status: "verified", actionId: PID, outcome: "sent" }),
+          });
+          start();
+          await ready();
+          fireEvent.change(field("reply-body"), { target: { value: "Mine" } });
+          fireEvent.click(screen.getByTestId("reply-send"));
+          expect((await screen.findByRole("alert")).textContent).toBe(CHANGED_RELOAD_FAILED);
+          await waitFor(() => expect((screen.getByTestId("reply-send") as HTMLButtonElement).disabled).toBe(true));
+          expect((screen.getByTestId("reply-save") as HTMLButtonElement).disabled).toBe(true);
+          expect(field("reply-body").value).toBe("Mine");
+          const n = calls.length;
+          fireEvent.click(screen.getByTestId("reply-send"));
+          fireEvent.click(screen.getByTestId("reply-save"));
+          await act(async () => {
+            await Promise.resolve();
+          });
+          expect(calls).toHaveLength(n);
+          expect(calls.some((c) => c.action === "approve")).toBe(false);
+        });
+      }
+
+      it("after `changed` the Discard button restores the reloaded version, not the first one", async () => {
+        let contexts = 0;
+        fakeServer({
+          reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: ++contexts === 1 ? pendingOf({ bodyText: "Old version" }) : pendingOf({ hash: HASH2, bodyText: "Newer version" }) }) }),
+          propose_reply: () => CHANGED,
+        });
+        start();
+        await ready();
+        fireEvent.change(field("reply-body"), { target: { value: "Mine" } });
+        fireEvent.click(screen.getByTestId("reply-send"));
+        expect((await screen.findByRole("alert")).textContent).toBe(REPLY_MESSAGES.changed); // no Bcc in the reloaded version: the plain line
+        await waitFor(() => expect(screen.getByTestId("reply-proposal-meta").textContent).toContain(HASH2.slice(0, 8)));
+        fireEvent.click(screen.getByTestId("reply-discard"));
+        expect(field("reply-body").value).toBe("Newer version");
       });
     });
   }
@@ -1166,7 +1254,7 @@ describe("T-357: Send approves only the version the drawer showed (baseHash)", (
     expect(proposeCalls(calls).map((c) => c.baseHash)).toEqual([null, null, HASH]);
   });
 
-  it("the step-up round trip: the base is the hash that was approved, and after the return the reloaded proposal's hash is the base", async () => {
+  it("the step-up round trip: the first propose has no base; after the return the reloaded proposal's hash (the one that was approved) is the base of the next propose", async () => {
     const calls = fakeServer({
       reply_context: () => ok({ context: baseContext({ aiAllowed: false }) }),
       propose_reply: () => ok({ id: PID, hash: HASH, unchanged: false }),

@@ -17,7 +17,7 @@ import { Alert, AlertDescription, AlertTitle, Badge, Button, cn } from "@nichols
 import { callApprovals, errorText, invalidAddresses, mailStepUpHref, splitAddresses, type DraftResult, type ReplyContext } from "@/lib/reply-client";
 import { flagRecipients } from "@/lib/reply-flags";
 import { commitmentNotice, commitmentsToCheck, etDate, etDateTime, senderName, stripPlaceholders, threadTime } from "@/lib/reply-text";
-import { DRAFTS_OFF_MESSAGE, FORWARD_ATTACHMENTS_NOTE, FORWARD_CHANGED, REPLY_MESSAGES, resultMessage, UNKNOWN_MESSAGE, type ReplyOutcome } from "@/lib/reply-messages";
+import { CHANGED_RELOAD_FAILED, DRAFTS_OFF_MESSAGE, FORWARD_ATTACHMENTS_NOTE, FORWARD_CHANGED, FORWARD_CHANGED_BCC, REPLY_CHANGED_BCC, REPLY_MESSAGES, resultMessage, UNKNOWN_MESSAGE, type ReplyOutcome } from "@/lib/reply-messages";
 import { debounced } from "@/lib/reply-draft-store";
 import { draftItem, mailComposeDrafts } from "@/lib/mail-compose-drafts";
 import { addRecipients, derivesFromMail, sameLists } from "@/lib/recipients";
@@ -207,6 +207,8 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
   const [restored, setRestored] = useState(false);
   const [ownNote, setOwnNote] = useState(false); // a saved draft was opened with its own recipients (not this mode's defaults)
   const sending = useRef(false);
+  const reloadFailed = useRef(false); // after `changed` whose reload failed: Send stays off until the composer is closed and opened again
+  const [reloadFailedShown, setReloadFailed] = useState(false);
   // The hash of the pending proposal this composer loaded (null: none). Sent with every propose: the server refuses (`changed`) if the pending proposal is not that one, so Send never approves what the person did not see.
   const baseHash = useRef<string | null>(null);
   const unwritten = useRef<{ to: string[]; cc: string[]; body: string } | null>(null); // edits not yet written to the tab
@@ -318,7 +320,7 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
   // The same rule as the server's `derivedFromRetrieved` (lib/recipients.ts): any address in To or Cc that came from the mail's headers keeps the note.
   const fromEmail = ctx ? (ctx.proposal && !ctx.otherDraft ? ctx.proposal.derivedFromRetrieved : true) && derivesFromMail({ to, cc }, ctx.defaults) : false;
   const bcc = ctx?.proposal && !ctx.otherDraft ? ctx.proposal.bcc : [];
-  const sendDisabled = !ctx || !usable || busy !== null || refused !== null || finished || !ctx.send.enabled;
+  const sendDisabled = !ctx || !usable || busy !== null || reloadFailedShown || refused !== null || finished || !ctx.send.enabled;
   const commitment = useMemo(() => commitmentNotice(commitmentsToCheck(body, aiText)), [body, aiText]);
   const who = ctx ? senderName(ctx.replyingTo) : null;
   const sentAt = ctx ? threadTime(ctx.receivedAt) : null;
@@ -358,7 +360,7 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
   }
 
   async function send(confirmResend: boolean) {
-    if (sending.current) return; // a double click is one send
+    if (sending.current || reloadFailed.current) return; // a double click is one send
     const bad = invalid();
     if (bad) return setError(bad);
     sending.current = true;
@@ -371,13 +373,20 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
       const p = await callApprovals(laneId, forwarding ? { action: "propose_forward", messageId, to, cc, bodyText: body, baseHash: baseHash.current } : { action: "propose_reply", messageId, mode, to, cc, bodyText: body, baseHash: baseHash.current, ...(confirmResend ? { confirmResend: true } : {}) });
       if (p.status === 409 && p.data.error === "changed") {
         // The pending proposal is not the one this composer loaded (a briefing draft appeared, or it was edited on the Approvals page, perhaps with a Bcc): reload what is there and approve nothing in this request.
+        // (`loadContext` asks with `preview: false`: the mail's body is not read again.)
         const fresh = await loadContext(laneId, messageId, mode);
         if (fresh.ok) {
           setLoaded(fresh);
           baseHash.current = fresh.ctx.proposal?.hash ?? null;
           if (target.current) target.current.version = fresh.ctx.proposal?.hash ?? "none";
+          const hidden = !!fresh.ctx.proposal && !fresh.ctx.otherDraft && fresh.ctx.proposal.bcc.length > 0;
+          setError(forwarding ? (hidden ? FORWARD_CHANGED_BCC : FORWARD_CHANGED) : hidden ? REPLY_CHANGED_BCC : REPLY_MESSAGES.changed);
+        } else {
+          // The screen still shows the old version: Send stays off until the composer is closed and opened again.
+          reloadFailed.current = true;
+          setReloadFailed(true);
+          setError(CHANGED_RELOAD_FAILED);
         }
-        setError(forwarding ? FORWARD_CHANGED : REPLY_MESSAGES.changed);
         return;
       }
       if (p.status !== 200 || typeof p.data.id !== "string" || typeof p.data.hash !== "string") {

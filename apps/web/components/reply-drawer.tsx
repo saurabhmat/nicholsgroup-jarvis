@@ -17,7 +17,7 @@ import { Alert, AlertDescription, AlertTitle, Badge, Button, cn } from "@nichols
 import { callApprovals, errorText, invalidAddresses, splitAddresses, stepUpHref, type DraftResult, type ReplyContext } from "@/lib/reply-client";
 import { flagRecipients } from "@/lib/reply-flags";
 import { commitmentNotice, commitmentsToCheck, etDate, etDateTime, savedLabel, senderName, stripPlaceholders, threadTime } from "@/lib/reply-text";
-import { DRAFTS_OFF_MESSAGE, REPLY_MESSAGES, resultMessage, UNKNOWN_MESSAGE, type ReplyOutcome } from "@/lib/reply-messages";
+import { CHANGED_RELOAD_FAILED, DRAFTS_OFF_MESSAGE, REPLY_CHANGED_BCC, REPLY_MESSAGES, resultMessage, UNKNOWN_MESSAGE, type ReplyOutcome } from "@/lib/reply-messages";
 import { holdRefresh, requestRefresh } from "@/lib/refresh-gate";
 import { aiDrafts, debounced, openDrawer, replyDrafts, replyOrigins, type ReplyDraftFields } from "@/lib/reply-draft-store";
 import { CapabilityMessage } from "./approval-card";
@@ -156,6 +156,8 @@ export function ReplyDrawer({ laneId, messageId, restored = false, title, onClos
   const [ask, setAsk] = useState<"send" | "save" | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const sending = useRef(false);
+  const reloadFailed = useRef(false); // after `changed` whose reload failed: Send and Save draft stay off until the drawer is reopened
+  const [reloadFailedShown, setReloadFailed] = useState(false);
   const working = useRef(false);
   const pendingRefresh = useRef(false);
   // The hash of the pending proposal this drawer LOADED and showed (null: none). Sent with every propose_reply: the server refuses (`changed`) when the pending proposal is not that one, so Send never approves what the person did not see.
@@ -329,7 +331,7 @@ export function ReplyDrawer({ laneId, messageId, restored = false, title, onClos
   const flags = ctx ? flagRecipients({ to: toList, cc: ccList, bcc: ctx.proposal?.bcc ?? [] }, ctx.internalDomains) : [];
   const finished = result !== null && result.outcome !== "failed";
   const refused = ctx ? (!ctx.storesDrafts ? DRAFTS_OFF_MESSAGE : ctx.blocked ? REPLY_MESSAGES.check_sent_first : null) : null;
-  const saveDisabled = !ctx || busy !== null || refused !== null || finished;
+  const saveDisabled = !ctx || busy !== null || reloadFailedShown || refused !== null || finished;
   const sendDisabled = saveDisabled || !ctx.send.enabled;
   // The same banner as the approval card: the recipients came from the email unless the owner changed them (recomputed as To changes).
   const fromEmail = ctx ? (ctx.proposal ? ctx.proposal.derivedFromRetrieved && sameList(toList, ctx.proposal.to) : toList.length > 0 && sameList(toList, ctx.defaults.to)) : false;
@@ -345,6 +347,7 @@ export function ReplyDrawer({ laneId, messageId, restored = false, title, onClos
   }
 
   async function persist(confirmResend: boolean): Promise<{ id: string; hash: string } | null> {
+    if (reloadFailed.current) return null;
     const r = await callApprovals(laneId, { action: "propose_reply", messageId, to: toList, cc: ccList, bodyText: body, baseHash: baseHash.current, ...(confirmResend ? { confirmResend: true } : {}) });
     if (r.status === 200 && typeof r.data.id === "string" && typeof r.data.hash === "string") {
       if (target.current) target.current.version = r.data.hash; // later edits are made against this version
@@ -353,14 +356,22 @@ export function ReplyDrawer({ laneId, messageId, restored = false, title, onClos
     }
     if (r.status === 409 && r.data.error === "changed") {
       // The pending proposal is not the one this drawer showed (a briefing draft appeared, or it was edited on the Approvals page, perhaps with a Bcc): show what is there now, keep the person's own text, and approve nothing in this request.
-      const fresh = await callApprovals(laneId, { action: "reply_context", messageId });
+      // `preview: false`: the mail's text is not read from the provider again; the preview already on the screen stays.
+      const fresh = await callApprovals(laneId, { action: "reply_context", messageId, preview: false });
       const c = fresh.status === 200 ? (fresh.data.context as ReplyContext | undefined) : undefined;
       if (c && typeof c === "object") {
-        setLoaded((l) => (l?.ok ? { ...l, ctx: c } : l));
+        setLoaded((l) => (l?.ok ? { ...l, ctx: { ...c, preview: l.ctx.preview } } : l));
         baseHash.current = c.proposal?.hash ?? null;
         if (target.current) target.current.version = versionOf(c);
+        // Discard edits goes back to the version now shown (not the first one).
+        setBase(c.proposal ? { to: c.proposal.to.join(", "), cc: c.proposal.cc.join(", "), body: c.proposal.origin === "briefing" ? stripPlaceholders(c.proposal.bodyText).text : c.proposal.bodyText } : { to: c.defaults.to.join(", "), cc: c.defaults.cc.join(", "), body: "" });
+        setError(c.proposal && c.proposal.bcc.length > 0 ? REPLY_CHANGED_BCC : REPLY_MESSAGES.changed);
+      } else {
+        // The newer version could not be loaded: the screen still shows the old one, so nothing more is sent from it until it is closed and opened again.
+        reloadFailed.current = true;
+        setReloadFailed(true);
+        setError(CHANGED_RELOAD_FAILED);
       }
-      setError(REPLY_MESSAGES.changed);
       return null;
     }
     setError(errorText(r));

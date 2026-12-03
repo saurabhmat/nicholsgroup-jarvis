@@ -55,6 +55,11 @@ export const forwardFailureText = (code: string | null | undefined): string | nu
 export const FORWARD_ATTACHMENTS_NOTE = "Attachments are not forwarded.";
 export const FORWARD_CARD_NOTE = "The original mail is added below this text when it is sent. Attachments are not forwarded.";
 export const FORWARD_CHANGED = "This forward changed somewhere else. Check it and press Send again.";
+/** T-357: after `changed`, when the reloaded pending version has a Bcc (the address itself is shown by the Bcc line, never in this text). */
+export const REPLY_CHANGED_BCC = "This reply changed somewhere else and now has a hidden copy (Bcc). Check it and press Send again.";
+export const FORWARD_CHANGED_BCC = "This forward changed somewhere else and now has a hidden copy (Bcc). Check it and press Send again.";
+/** T-357: after `changed` when the newer version could not be loaded: Send and Save draft stay off until the drawer or composer is closed and opened again. Not an error code. */
+export const CHANGED_RELOAD_FAILED = "This changed somewhere else and could not be loaded again. Close it and open it again.";
 
 const FAILED: Record<string, string> = {
   ...FORWARD_FAILED,
