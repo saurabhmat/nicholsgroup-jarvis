@@ -44,7 +44,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { LaneId } from "@nichols/core";
 import { z } from "zod";
 import { OUTCOME_UNKNOWN_MESSAGE, PORTAL_ACTION_HEADER, VERIFICATION_MISMATCH_MESSAGE } from "../comms/email-write";
-import { composeForward, emailTargetKeysOk, FORWARD_MAX_CHARS, forwardReadFailed, forwardSourceGone, forwardTooLong, formatAddress, type ForwardOriginal } from "../comms/forward-compose";
+import { composeForward, emailTargetKeysOk, FORWARD_MAX_CHARS, forwardNotForwardable, forwardReadFailed, forwardSourceGone, forwardTooLong, formatAddress, type ForwardOriginal } from "../comms/forward-compose";
 import { EmailComposeSchema, emailPayloadSchemaVersion, type EmailCompose } from "../comms/schemas";
 import { ConnectorError, isConnectorError } from "../contract/errors";
 import { assertLaneBound, type LaneBoundConnection } from "../contract/lane-bound";
@@ -147,6 +147,7 @@ const OriginalSchema = z
     ccRecipients: z.array(z.object({ emailAddress: z.object({ name: z.string().nullish(), address: z.string().nullish() }).loose().nullish() }).loose()).nullish(),
     subject: z.string().nullish(),
     receivedDateTime: z.string().nullish(),
+    isDraft: z.boolean().nullish(),
   })
   .loose();
 /** The exact body a message carries (and what a recovered draft must hold): the person's text, or for a forward the composed text; `recheck` is what a recovered draft is compared to. */
@@ -359,7 +360,7 @@ export function createMicrosoftEmailWriter(deps: MicrosoftEmailWriterDeps): Micr
   async function readOriginal(laneId: LaneId, row: LaneBoundConnection<"microsoft">, messageId: string): Promise<ForwardOriginal> {
     let data: unknown;
     try {
-      data = (await deps.api.get(laneId, row, MESSAGE, { id: messageId }, { $select: "id,from,toRecipients,ccRecipients,subject,receivedDateTime,body" }, { headers: BODY_PREFER })).data;
+      data = (await deps.api.get(laneId, row, MESSAGE, { id: messageId }, { $select: "id,from,toRecipients,ccRecipients,subject,receivedDateTime,isDraft,body" }, { headers: BODY_PREFER })).data;
     } catch (e) {
       if (isConnectorError(e) && e.info.kind === "not_found") throw forwardSourceGone();
       if (isConnectorError(e) && DEFINITE_KINDS.has(e.info.kind)) throw e; // e.g. reconnect_required: nothing was sent either
@@ -368,6 +369,8 @@ export function createMicrosoftEmailWriter(deps: MicrosoftEmailWriterDeps): Micr
     const m = OriginalSchema.safeParse(data);
     const body = m.success ? bodyFromAnswer(data, FORWARD_MAX_CHARS) : null;
     if (!m.success || body === null) throw forwardReadFailed();
+    // A draft's text can change after the person approved: only a message Graph says is NOT a draft is forwarded (a missing flag fails closed). Nothing has been created yet.
+    if (m.data.isDraft !== false) throw forwardNotForwardable();
     if (body.truncated) throw forwardTooLong();
     const render = (list: z.infer<typeof OriginalSchema>["toRecipients"]) => (list ?? []).flatMap((r) => (typeof r.emailAddress?.address === "string" && r.emailAddress.address.trim() !== "" ? [formatAddress(r.emailAddress.name, r.emailAddress.address.trim())] : []));
     const fromAddr = m.data.from?.emailAddress?.address;

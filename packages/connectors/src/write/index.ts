@@ -18,7 +18,7 @@ export {
 } from "../google/email-writer";
 
 // T-352: the fixed texts of a forward's definite refusals (nothing was sent); the executor maps them to failure codes by these exact strings.
-export { FORWARD_READ_FAILED_MESSAGE, FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE } from "../comms/forward-compose";
+export { FORWARD_NOT_FORWARDABLE_MESSAGE, FORWARD_READ_FAILED_MESSAGE, FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE } from "../comms/forward-compose";
 
 // T-262, T-263: the Microsoft email writer (Graph) and its reconciler read side. The write client itself is not exported: only the writer holds it.
 export { microsoftEmailReconciler, microsoftEmailWriter } from "../microsoft/index";

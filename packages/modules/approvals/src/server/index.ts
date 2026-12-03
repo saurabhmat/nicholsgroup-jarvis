@@ -10,12 +10,15 @@ export type { Capability, EmailWriteCapability } from "./capability";
 export {
   editEmailProposal,
   hasEmailPlaceholder,
+  isReplyRow,
   getApproval,
   listApprovals,
   pendingApprovalCount,
   proposeEmailAction,
   rejectAction,
 } from "./email";
+// T-352: the fixed texts of a forward's definite refusals, for the Approvals card (the failure codes are forward_source_gone, forward_too_long, forward_not_forwardable).
+export { FORWARD_NOT_FORWARDABLE_MESSAGE, FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE } from "@nichols/connectors/comms";
 export type { ApproveResult, EmailChanges, EmailComposeInput, ProposeEmailInput, ProposeResult } from "./email";
 export { proposeQboDisconnect, qboExternalId } from "./qbo";
 // T-286: propose a Teams message (the one-step send of T-288 builds on it). Execution is `approveAndExecuteTeamsAction` in `@nichols/approvals/wire`.

@@ -3,7 +3,7 @@
 // thread, and the read-back compares thread, Message-ID, recipients and subject. No network (rule 10).
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FORWARD_MAX_CHARS, FORWARD_READ_FAILED_MESSAGE, FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE } from "../comms/forward-compose";
+import { FORWARD_MAX_CHARS, FORWARD_NOT_FORWARDABLE_MESSAGE, FORWARD_READ_FAILED_MESSAGE, FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE } from "../comms/forward-compose";
 import { ConnectorError } from "../contract/errors";
 import { mintLaneBoundConnection, type LaneBoundConnection } from "../contract/lane-bound";
 import type { Connection } from "../contract/schemas";
@@ -528,14 +528,35 @@ describe("forward (T-352)", () => {
   const resp = <T>(data: T): ConnectorResponse<T> => ({ status: 200, headers: new Headers(), data, providerTid: null, attempts: 1 });
   const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64url");
 
-  type Original = { id: string; labelIds?: string[]; internalDate?: string; headers: Record<string, string>; text: string };
+  type Original = {
+    id: string;
+    labelIds?: string[];
+    internalDate?: string;
+    headers: Record<string, string>;
+    text: string;
+    /** The shape of the payload: one text/plain part (default), one text/html part holding `text`, a multipart/alternative with `text` as plain and `html`, or many plain parts (a multipart/mixed). */
+    shape?: "plain" | "html" | "alternative" | { parts: string[] } | { nested: number };
+    html?: string;
+  };
   type Sent = { id: string; threadId: string; labelIds: string[]; headers: Record<string, string>; raw: string; text: string };
 
   /** One mailbox's Gmail: its own mail (`originals`), and what it sends. A message id of another mailbox is a 404, as at Google. */
+  const plainPart = (t: string) => ({ mimeType: "text/plain", body: { data: b64(t) } });
+  function payloadOf(o: Original) {
+    const headers = Object.entries(o.headers).map(([name, value]) => ({ name, value }));
+    const shape = o.shape ?? "plain";
+    if (shape === "plain") return { mimeType: "text/plain", headers, body: { data: b64(o.text) } };
+    if (shape === "html") return { mimeType: "text/html", headers, body: { data: b64(o.text) } };
+    if (shape === "alternative") return { mimeType: "multipart/alternative", headers, parts: [plainPart(o.text), { mimeType: "text/html", body: { data: b64(o.html ?? "") } }] };
+    if ("parts" in shape) return { mimeType: "multipart/mixed", headers, parts: shape.parts.map(plainPart) };
+    let node: Record<string, unknown> = plainPart(o.text);
+    for (let i = 0; i < shape.nested; i++) node = { mimeType: "multipart/mixed", parts: [node] };
+    return { ...node, headers };
+  }
   function fakeGmail(originals: Original[] = []) {
     const mine = new Map(originals.map((o) => [o.id, o]));
     const sent = new Map<string, Sent>();
-    const calls: { method: string; path: string; body?: unknown }[] = [];
+    const calls: { method: string; path: string; body?: unknown; lane?: string; conn?: string }[] = [];
     const state = { failMode: null as null | "before" | "after_commit", seq: 0, readFails: null as null | "timeout" | "weird" | "reconnect" };
     const parse = (raw: string) => {
       const text = Buffer.from(raw, "base64url").toString("utf8");
@@ -544,7 +565,7 @@ describe("forward (T-352)", () => {
     };
     const api: GoogleApi = {
       async get(_lane, _conn, path, params, query) {
-        calls.push({ method: "GET", path, body: query });
+        calls.push({ method: "GET", path, body: query, lane: String(_lane), conn: (_conn as { id: string }).id });
         if (path === "/gmail/v1/users/me/messages") {
           const id = /rfc822msgid:(\S+)/.exec(String(query?.q ?? ""))?.[1] ?? "";
           const hits = [...sent.values()].filter((m) => m.headers["Message-ID"] === `<${id}>` && m.labelIds.includes("SENT"));
@@ -553,7 +574,7 @@ describe("forward (T-352)", () => {
         const id = String(params?.id);
         const s = sent.get(id);
         if (s) return resp({ id: s.id, threadId: s.threadId, labelIds: s.labelIds, payload: { headers: Object.entries(s.headers).map(([name, value]) => ({ name, value })) } }) as never;
-        if (state.readFails === "timeout") throw new ConnectorError({ kind: "timeout", message: `read timed out (${CANARY})`.replace(CANARY, "x") });
+        if (state.readFails === "timeout") throw new ConnectorError({ kind: "timeout", message: "read timed out" });
         if (state.readFails === "reconnect") throw new ConnectorError({ kind: "reconnect_required", message: "Reconnect Google" });
         if (state.readFails === "weird") return resp("not an object") as never;
         const o = mine.get(id);
@@ -563,7 +584,7 @@ describe("forward (T-352)", () => {
           threadId: "orig-thread",
           labelIds: o.labelIds ?? ["INBOX"],
           ...(o.internalDate ? { internalDate: o.internalDate } : {}),
-          payload: { mimeType: "text/plain", headers: Object.entries(o.headers).map(([name, value]) => ({ name, value })), body: { data: b64(o.text) } },
+          payload: payloadOf(o),
         }) as never;
       },
     };
@@ -773,7 +794,6 @@ describe("forward (T-352)", () => {
       const { gmail, conn, writer, forward } = setup([ORIGINAL]);
       const a = forward();
       const first = await writer.executeWrite("PKG", conn, a);
-      gmail.sent.forEach(() => undefined);
       const again = setup([]); // a mailbox that no longer has the original but has the sent copy
       again.gmail.sent.set("s1", { ...(gmail.sent.get(first.external_id ?? "") as Sent) });
       const act = { ...a, connection_id: again.conn.id } as GoogleEmailApprovedAction;
@@ -808,6 +828,10 @@ describe("forward (T-352)", () => {
       expect(control.outcome).toBe("accepted");
       expect(a.gmail.posts()).toHaveLength(1);
       expect(a.gmail.sent.get(control.external_id ?? "")?.text).not.toContain(CANARY);
+      // Every read, including the format=full read of the original, used THIS action's connection and lane.
+      const gets = a.gmail.calls.filter((c) => c.method === "GET");
+      expect(gets.some((c) => (c.body as { format?: string } | undefined)?.format === "full")).toBe(true);
+      expect(gets.every((c) => c.lane === "PKG" && c.conn === a.conn.id)).toBe(true);
     });
 
     it("an action of another lane is refused before any call", async () => {
@@ -833,7 +857,7 @@ describe("forward (T-352)", () => {
 
   describe("forward: the original's text never leaves the writer (rule 6, canary)", () => {
     const canaryOriginal: Original = { ...ORIGINAL, headers: { ...ORIGINAL.headers, Subject: `Subject ${CANARY}` }, text: `Body ${CANARY}` };
-    const everything = (parts: unknown[]) => JSON.stringify(parts, (_k, v: unknown) => (v instanceof Error ? { name: v.name, message: v.message, info: (v as { info?: unknown }).info, stack: v.stack } : v));
+    const everything = (parts: unknown[]) => JSON.stringify(parts, (_k, v: unknown) => (v instanceof Error ? { name: v.name, message: v.message, info: (v as { info?: unknown }).info, stack: v.stack, cause: v.cause, extra: { ...v } } : v));
 
     function spies() {
       return [vi.spyOn(console, "log").mockImplementation(() => undefined), vi.spyOn(console, "warn").mockImplementation(() => undefined), vi.spyOn(console, "error").mockImplementation(() => undefined), vi.spyOn(console, "info").mockImplementation(() => undefined)];
@@ -880,6 +904,51 @@ describe("forward (T-352)", () => {
       const sentText = [...found.gmail.sent.values()].map((m) => m.text).join("");
       expect(sentText).toContain(CANARY); // only in the fake provider's sent mail
       expect(everything([long.logs, amb.logs, found.logs, boom.logs, err1, err2, err4, res3, la, aa, fa, ba, long.claimChecks, amb.claimChecks, s.map((x) => x.mock.calls)])).not.toContain(CANARY);
+    });
+  });
+
+  describe("what the original is made of: nothing is silently dropped (T-352 review)", () => {
+    const send = async (o: Partial<Original>) => {
+      const t = setup([{ ...ORIGINAL, ...o }]);
+      const r = await t.writer.executeWrite("PKG", t.conn, t.forward()).catch((e: unknown) => e);
+      return { t, r };
+    };
+    const body = (t: ReturnType<typeof setup>, r: unknown) => t.gmail.sent.get((r as { external_id: string }).external_id)?.text.split("\n").slice(9).join("\n");
+
+    it("long markup with short text is refused as too long and nothing is sent (HTML cut before conversion)", async () => {
+      const { t, r } = await send({ shape: "html", text: "<span class='c'>ab</span>".repeat(18_000) });
+      expect(r).toMatchObject({ info: { kind: "invalid_input", message: FORWARD_TOO_LONG_MESSAGE } });
+      expect(t.gmail.posts()).toHaveLength(0);
+    });
+    it("an HTML-only original just under the cap is forwarded whole, as text", async () => {
+      const { t, r } = await send({ shape: "html", text: "<span class='c'>ab</span>".repeat(15_600) });
+      expect(body(t, r)).toBe(Array.from({ length: 15_600 }, () => "ab").join(" "));
+    });
+    it("a multipart/alternative original is forwarded from its plain part", async () => {
+      const { t, r } = await send({ shape: "alternative", text: "Plain version", html: "<p>HTML version</p>" });
+      expect(body(t, r)).toBe("Plain version");
+    });
+    it("150 parts are forwarded whole; 250 parts (over the 200-part limit) are refused as too long, nothing sent", async () => {
+      const ok = await send({ shape: { parts: Array.from({ length: 150 }, (_v, i) => `part ${String(i)}`) } });
+      expect(body(ok.t, ok.r)).toBe(Array.from({ length: 150 }, (_v, i) => `part ${String(i)}`).join("\n\n"));
+      const many = await send({ shape: { parts: Array.from({ length: 250 }, (_v, i) => `part ${String(i)}`) } });
+      expect(many.r).toMatchObject({ info: { message: FORWARD_TOO_LONG_MESSAGE } });
+      expect(many.t.gmail.posts()).toHaveLength(0);
+    });
+    it("nesting 11 deep is forwarded whole; 14 deep (over the depth limit of 12) is refused as too long", async () => {
+      const ok = await send({ shape: { nested: 11 }, text: "deep text" });
+      expect(body(ok.t, ok.r)).toBe("deep text");
+      const deep = await send({ shape: { nested: 14 }, text: "deep text" });
+      expect(deep.r).toMatchObject({ info: { message: FORWARD_TOO_LONG_MESSAGE } });
+      expect(deep.t.gmail.posts()).toHaveLength(0);
+    });
+  });
+
+  describe("a draft is never forwarded", () => {
+    it("an original carrying the DRAFT label is refused before any send", async () => {
+      const t = setup([{ ...ORIGINAL, labelIds: ["DRAFT"] }]);
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).rejects.toMatchObject({ info: { kind: "invalid_input", message: FORWARD_NOT_FORWARDABLE_MESSAGE } });
+      expect(t.gmail.posts()).toHaveLength(0);
     });
   });
 });

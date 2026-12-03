@@ -16,7 +16,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { LaneId } from "@nichols/core";
 import { OUTCOME_UNKNOWN_MESSAGE, VERIFICATION_MISMATCH_MESSAGE } from "../comms/email-write";
-import { composeForward, emailTargetKeysOk, FORWARD_MAX_CHARS, forwardReadFailed, forwardSourceGone, forwardTooLong, formatAddress, type ForwardOriginal } from "../comms/forward-compose";
+import { composeForward, emailTargetKeysOk, FORWARD_MAX_CHARS, forwardNotForwardable, forwardReadFailed, forwardSourceGone, forwardTooLong, formatAddress, type ForwardOriginal } from "../comms/forward-compose";
 import { EmailComposeSchema, emailPayloadSchemaVersion, type EmailCompose } from "../comms/schemas";
 import { ConnectorError, isConnectorError } from "../contract/errors";
 import { assertStatusUsable } from "../contract/guards";
@@ -207,6 +207,8 @@ export function createGoogleEmailWriter(deps: GoogleEmailWriterDeps): GoogleEmai
     const m = data as { labelIds?: unknown; internalDate?: unknown; payload?: unknown };
     if (typeof m.payload !== "object" || m.payload === null) throw forwardReadFailed();
     if (Array.isArray(m.labelIds) && m.labelIds.some((l) => l === "TRASH" || l === "SPAM")) throw forwardSourceGone();
+    // A draft is never forwarded (the same fixed refusal as Microsoft): a Gmail draft's message id is expected to change when the draft is edited, but that is not something this code can prove.
+    if (Array.isArray(m.labelIds) && m.labelIds.includes("DRAFT")) throw forwardNotForwardable();
     const payload = m.payload as GmailPart;
     const { text, truncated } = extractText(payload, FORWARD_MAX_CHARS);
     if (truncated) throw forwardTooLong();

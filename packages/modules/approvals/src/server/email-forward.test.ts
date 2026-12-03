@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { ConnectorError } from "@nichols/connectors";
 import { EmailComposeSchema, emailPayloadSchemaVersion } from "@nichols/connectors/comms";
-import { FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE, OUTCOME_UNKNOWN_MESSAGE } from "@nichols/connectors/write";
+import { FORWARD_NOT_FORWARDABLE_MESSAGE, FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE, OUTCOME_UNKNOWN_MESSAGE } from "@nichols/connectors/write";
 import { createAudit, type AuditEntry } from "@nichols/core/audit";
 import { approveAndExecute, editEmailProposal, isReplyRow, proposeEmailAction } from "./email";
 import type { ApprovalsDeps, CapabilityFacts, Rpc } from "./types";
@@ -16,7 +16,7 @@ const MAILBOX = "exec@pkg.example.test";
 const ORIGINAL_TEXT = "ORIGINAL-TEXT-CANARY-9c1d";
 type Row = Record<string, unknown> & { id: string; status: string; payload: Record<string, unknown>; target: Record<string, unknown> };
 
-function world(over: { writerError?: ConnectorError } = {}) {
+function world(over: { writerError?: ConnectorError; resultLeak?: boolean } = {}) {
   const rows = new Map<string, Row>();
   const audits: AuditEntry[] = [];
   const calls = { writes: 0, verifies: 0, sent: [] as { payload: unknown; target: unknown; version: unknown }[], failed: [] as { code: unknown; outcome: unknown }[] };
@@ -94,7 +94,7 @@ function world(over: { writerError?: ConnectorError } = {}) {
       calls.writes += 1;
       calls.sent.push({ payload: structuredClone(action.payload), target: structuredClone(action.target), version: action.payload_schema_version });
       if (over.writerError) throw over.writerError;
-      return { outcome: "accepted" as const, external_id: "gmail-msg-1", executed_at: new Date().toISOString(), provider_tid: null };
+      return { outcome: "accepted" as const, external_id: "gmail-msg-1", executed_at: new Date().toISOString(), provider_tid: null, ...(over.resultLeak ? { leaked: ORIGINAL_TEXT, nested: { text: ORIGINAL_TEXT } } : {}) };
     },
     async verifyWrite() {
       calls.verifies += 1;
@@ -208,6 +208,11 @@ describe("the executor maps a forward's refusals", () => {
     expect(res).toMatchObject({ status: "failed", failureCode: "forward_too_long" });
     expect(w.calls.failed).toEqual([{ code: "forward_too_long", outcome: "error" }]);
   });
+  it("a draft as the original is a definite failure (forward_not_forwardable)", async () => {
+    const { w, res } = await run(new ConnectorError({ kind: "invalid_input", message: FORWARD_NOT_FORWARDABLE_MESSAGE }));
+    expect(res).toMatchObject({ status: "failed", failureCode: "forward_not_forwardable" });
+    expect(w.calls.failed).toEqual([{ code: "forward_not_forwardable", outcome: "error" }]);
+  });
   it("an ambiguous failure during the send stays outcome_unknown (never a resend), and an unread original is a plain definite failure", async () => {
     const a = await run(new ConnectorError({ kind: "provider_error", message: OUTCOME_UNKNOWN_MESSAGE }));
     expect(a.res).toMatchObject({ status: "failed", failureCode: "outcome_unknown" });
@@ -216,9 +221,17 @@ describe("the executor maps a forward's refusals", () => {
     const b = await run(new ConnectorError({ kind: "rate_limited", message: "could not be read" }));
     expect(b.w.calls.failed).toEqual([{ code: "execution_error", outcome: "error" }]);
   });
-  it("the audit and the stored row never hold the original's text", async () => {
-    const { w } = await run(new ConnectorError({ kind: "not_found", message: FORWARD_SOURCE_GONE_MESSAGE }));
-    expect(JSON.stringify([w.audits, [...w.rows.values()]])).not.toContain(ORIGINAL_TEXT);
+  it("the audit, the stored rows and what the executor returns never hold the original's text, even when the writer's error and result carry it", async () => {
+    // A ConnectorError is not extensible: a derived object carries the extra field and the cause chain (instanceof and `info` still hold).
+    const base = new ConnectorError({ kind: "not_found", message: FORWARD_SOURCE_GONE_MESSAGE });
+    const e = Object.create(base, { extra: { value: ORIGINAL_TEXT, enumerable: true }, cause: { value: new Error(`original: ${ORIGINAL_TEXT}`), enumerable: true } }) as ConnectorError;
+    const failed = await run(e);
+    const ok = world({ resultLeak: true });
+    const p = await propose(ok.deps, FWD);
+    const res = await approveAndExecute(ok.deps, ok.ctx, { actionId: p.id, hashSeen: p.hash });
+    expect(res).toEqual({ status: "verified", actionId: p.id });
+    expect(JSON.stringify([failed.w.audits, [...failed.w.rows.values()], failed.res, failed.w.calls.failed, ok.audits, [...ok.rows.values()], res])).not.toContain(ORIGINAL_TEXT);
+    expect(JSON.stringify(ok.calls.sent)).not.toContain(ORIGINAL_TEXT);
   });
 });
 
@@ -247,9 +260,8 @@ describe("editEmailProposal: an edit never changes what kind of mail it is (9b)"
     ["forward of A -> forward of B", FWD, { forwardOf: { messageId: "orig2" } }],
     ["new mail -> forward", { subject: "New", bodyText: "Hello" }, { forwardOf: { messageId: "orig1" } }],
     ["new mail -> reply", { subject: "New", bodyText: "Hello" }, { inReplyTo: { threadId: "t", messageId: "m" } }],
-    ["forward -> new mail (forwardOf removed)", FWD, { forwardOf: undefined }],
     ["forward -> new mail (forwardOf null)", FWD, { forwardOf: null }],
-    ["reply -> new mail (inReplyTo removed)", REPLY, { inReplyTo: undefined }],
+    ["reply -> new mail (inReplyTo null)", REPLY, { inReplyTo: null }],
     ["reply in thread A -> reply in thread B", REPLY, { inReplyTo: { threadId: "other", messageId: "parent1" } }],
     ["reply to message A -> reply to message B", REPLY, { inReplyTo: { threadId: "thread-1", messageId: "other" } }],
   ];
@@ -259,6 +271,19 @@ describe("editEmailProposal: an edit never changes what kind of mail it is (9b)"
     const before = structuredClone([...w.rows.values()]);
     await expect(edited(w, id, { bodyText: "other words", ...change })).rejects.toMatchObject({ code: "not_editable" });
     expect([...w.rows.values()]).toEqual(before);
+  });
+  it("a key that is present but undefined (a spread) is 'not given': a reply and a forward edit normally", async () => {
+    const w = world();
+    const r = await propose(w.deps, REPLY);
+    await expect(edited(w, r.id, { inReplyTo: undefined, forwardOf: undefined, bodyText: "Changed." })).resolves.toMatchObject({ unchanged: false });
+    const f = await propose(w.deps, FWD);
+    const res = await edited(w, f.id, { forwardOf: undefined, inReplyTo: undefined, bodyText: "Changed." });
+    expect(w.rows.get(res.id)).toMatchObject({ payload_schema_version: 2, target: { forward_of: "orig1" } });
+  });
+  it("the same inReplyTo with its keys in another order is a no-op, not a change", async () => {
+    const w = world();
+    const r = await propose(w.deps, REPLY);
+    await expect(edited(w, r.id, { inReplyTo: { messageId: "parent1", threadId: "thread-1" }, bodyText: "Changed." })).resolves.toMatchObject({ unchanged: false });
   });
   it("a value equal to the current one is a no-op (the form may send the whole row back)", async () => {
     const w = world();

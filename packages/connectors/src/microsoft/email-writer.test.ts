@@ -3,7 +3,7 @@
 // the fake's own request log and the Vault twin's token-read counter, not only with the thrown error.
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FORWARD_MAX_CHARS, FORWARD_READ_FAILED_MESSAGE, FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE } from "../comms/forward-compose";
+import { FORWARD_MAX_CHARS, FORWARD_NOT_FORWARDABLE_MESSAGE, FORWARD_READ_FAILED_MESSAGE, FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE } from "../comms/forward-compose";
 import { ConnectorError } from "../contract/errors";
 import { computePayloadSha256 } from "../contract/writer";
 import { RateLimiter } from "../http/rate-limit";
@@ -875,7 +875,7 @@ describe("forward (T-353)", () => {
   });
 
   describe("the original's text never leaves the writer (rule 6, canary)", () => {
-    const everything = (parts: unknown[]) => JSON.stringify(parts, (_k, v: unknown) => (v instanceof Error ? { name: v.name, message: v.message, info: (v as { info?: unknown }).info, stack: v.stack } : v));
+    const everything = (parts: unknown[]) => JSON.stringify(parts, (_k, v: unknown) => (v instanceof Error ? { name: v.name, message: v.message, info: (v as { info?: unknown }).info, stack: v.stack, cause: v.cause, extra: { ...v } } : v));
     const canaryOriginal = { subject: `Subject ${CANARY}`, bodyContent: `Body ${CANARY}` };
     const spies = () => [vi.spyOn(console, "log").mockImplementation(() => undefined), vi.spyOn(console, "warn").mockImplementation(() => undefined), vi.spyOn(console, "error").mockImplementation(() => undefined), vi.spyOn(console, "info").mockImplementation(() => undefined)];
 
@@ -915,6 +915,32 @@ describe("forward (T-353)", () => {
       for (const e of [err1, err2, err3, err4]) expect(e).toBeInstanceOf(ConnectorError);
       expect(everything([long.events, amb.events, changed.events, boom.events, long.h.logs, boom.h.logs, err1, err2, err3, err4, la, aa, ca, ba, long.claimChecks, amb.claimChecks, s.map((x) => x.mock.calls)])).not.toContain(CANARY);
       vi.restoreAllMocks();
+    });
+  });
+
+  describe("nothing is silently dropped, and a draft is never the original (T-352 review)", () => {
+    it("long markup with short text is refused as too long and nothing is created; an HTML original under the cap is forwarded whole, as text", async () => {
+      const long = fsetup({ bodyContentType: "html", bodyContent: "<span class='c'>ab</span>".repeat(18_000) });
+      await expect(long.writer.executeWrite("PKG", long.conn, long.forward())).rejects.toMatchObject({ info: { kind: "invalid_input", message: FORWARD_TOO_LONG_MESSAGE } });
+      long.noWrites();
+      const ok = fsetup({ bodyContentType: "html", bodyContent: "<span class='c'>ab</span>".repeat(15_600) });
+      await ok.writer.executeWrite("PKG", ok.conn, ok.forward());
+      expect(at(write.inFolder(ok.account, "sentitems")).bodyContent.split("\n").slice(9).join("\n")).toBe(Array.from({ length: 15_600 }, () => "ab").join(" "));
+    });
+
+    it("a draft as the original is refused before any create (no POST); the read asks for isDraft in the same single request", async () => {
+      const t = fsetup({ isDraft: true });
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).rejects.toMatchObject({ info: { kind: "invalid_input", message: FORWARD_NOT_FORWARDABLE_MESSAGE } });
+      t.noWrites();
+      const reads = write.requests.filter((q) => q.method === "GET" && decodeURIComponent(q.path).endsWith(`/me/messages/${ORIG}`));
+      expect(reads).toHaveLength(1);
+      expect(decodeURIComponent(at(reads).search)).toContain("isDraft");
+    });
+
+    it("an answer without isDraft fails closed: refused, nothing created", async () => {
+      const t = fsetup({ isDraft: undefined as never });
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).rejects.toMatchObject({ info: { message: FORWARD_NOT_FORWARDABLE_MESSAGE } });
+      t.noWrites();
     });
   });
 });

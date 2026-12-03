@@ -56,7 +56,7 @@ describe("composeForward (the exact text of the spec's step 3)", () => {
   it("builds the block, with Cc only when present", () => {
     const text = composeForward("FYI", { from: formatAddress("Alice", "alice@alpha.example.test"), date: "2026-12-01T20:04:00Z", subject: "Numbers", to: ["bob@beta.example.test"], cc: [], text: "Line 1\r\nLine 2" });
     expect(text).toBe("FYI\n\n---------- Forwarded message ----------\nFrom: Alice <alice@alpha.example.test>\nDate: Tue, 1 Dec 2026 15:04 EST\nSubject: Numbers\nTo: bob@beta.example.test\n\nLine 1\nLine 2");
-    expect(composeForward("FYI", { from: null, date: null, subject: null, to: [], cc: ["c@x.test"], text: "t" })).toBe("FYI\n\n---------- Forwarded message ----------\nFrom: \nDate: unknown\nSubject: \nTo: \nCc: c@x.test\n\nt");
+    expect(composeForward("FYI", { from: null, date: null, subject: null, to: [], cc: ["c@x.test"], text: "t" })).toBe("FYI\n\n---------- Forwarded message ----------\nFrom: unknown\nDate: unknown\nSubject:\nTo:\nCc: c@x.test\n\nt");
   });
   it("one line per header value: line breaks, tabs, bidi and control characters never start a line", () => {
     expect(oneLine("a\r\nBcc: x@evil.test Cc: y\t z\u202e\u0000")).toBe("a Bcc: x@evil.test Cc: y z");
@@ -68,5 +68,42 @@ describe("composeForward (the exact text of the spec's step 3)", () => {
     expect(easternDate("2026-07-04T04:00:00Z")).toBe("Sat, 4 Jul 2026 00:00 EDT");
     expect(easternDate("nonsense")).toBe("unknown");
     expect(easternDate(null)).toBe("unknown");
+  });
+});
+
+describe("header lines of the composed text (T-352 review)", () => {
+  const orig = { from: "a@x.test", date: "2026-12-01T20:04:00Z", subject: "S", to: ["b@x.test"], cc: [], text: "o" };
+  it("a display name can never look like an address; an empty name or the address itself prints the address alone", () => {
+    expect(formatAddress("Boss <boss@alpha.example.test>", "attacker@evil.example.test")).toBe("attacker@evil.example.test");
+    expect(formatAddress('"<boss@alpha.example.test>"', "attacker@evil.example.test")).toBe("attacker@evil.example.test");
+    expect(formatAddress("Boss", "attacker@evil.example.test")).toBe("Boss <attacker@evil.example.test>");
+    expect(formatAddress("<>", "a@b.test")).toBe("a@b.test");
+    expect(formatAddress("A@B.test", "a@b.test")).toBe("a@b.test");
+    expect(formatAddress(null, "a@b.test")).toBe("a@b.test");
+  });
+  it("removes every default-ignorable and direction character", () => {
+    for (const ch of ["\u061c", "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u180e", "\u200e", "\u200f", "\u202e", "\u2066"]) expect(oneLine(`a${ch}b`), ch.charCodeAt(0).toString(16)).toBe("ab");
+  });
+  it("no trailing space on an empty value: a missing From reads 'unknown', an empty To 'To:'", () => {
+    const t = composeForward("hi", { ...orig, from: null, to: [] });
+    expect(t).toBe("hi\n\n---------- Forwarded message ----------\nFrom: unknown\nDate: Tue, 1 Dec 2026 15:04 EST\nSubject: S\nTo:\n\no");
+    expect(t.split("\n").some((l) => / $/.test(l))).toBe(false);
+  });
+  it("the two DST change days of 2026, the minute before and the minute of each change", () => {
+    expect(easternDate("2026-03-08T06:59:00Z")).toBe("Sun, 8 Mar 2026 01:59 EST");
+    expect(easternDate("2026-03-08T07:00:00Z")).toBe("Sun, 8 Mar 2026 03:00 EDT");
+    expect(easternDate("2026-11-01T05:59:00Z")).toBe("Sun, 1 Nov 2026 01:59 EDT");
+    expect(easternDate("2026-11-01T06:00:00Z")).toBe("Sun, 1 Nov 2026 01:00 EST");
+  });
+  it("a non-ASCII name and subject, a missing subject, many recipients and a very long original line", () => {
+    const many = Array.from({ length: 60 }, (_v, i) => `user${String(i)}@beta.example.test`);
+    const long = "w".repeat(50_000);
+    const t = composeForward("hi", { ...orig, from: formatAddress("Zoë Müller 山田", "zoe@alpha.example.test"), subject: "Résumé café ✓", to: many, text: long });
+    const lines = t.split("\n");
+    expect(lines[3]).toBe("From: Zoë Müller 山田 <zoe@alpha.example.test>");
+    expect(lines[5]).toBe("Subject: Résumé café ✓");
+    expect(lines[6]).toBe(`To: ${many.join(", ")}`);
+    expect(lines[8]).toBe(long);
+    expect(composeForward("hi", { ...orig, subject: null }).split("\n")[5]).toBe("Subject:");
   });
 });

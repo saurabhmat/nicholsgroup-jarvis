@@ -7,3 +7,6 @@ const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u206
 export function cleanText(s: string): string {
   return s.replace(UNSAFE, " ").replace(/\s+/g, " ").trim();
 }
+
+/** Default-ignorable and direction characters (zero-width, joiners, word joiner, BOM, Arabic letter mark, Mongolian vowel separator, bidi controls): invisible, so they can disguise text. One rule for the Microsoft search words and a forward's header lines. Use with `replace`. */
+export const IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;

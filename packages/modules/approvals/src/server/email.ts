@@ -14,7 +14,7 @@
 import type { LaneId } from "@nichols/core";
 import type { AuditEntry } from "@nichols/core/audit";
 import { isConnectorError } from "@nichols/connectors";
-import { FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE, OUTCOME_UNKNOWN_MESSAGE, VERIFICATION_MISMATCH_MESSAGE } from "@nichols/connectors/write";
+import { FORWARD_NOT_FORWARDABLE_MESSAGE, FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE, OUTCOME_UNKNOWN_MESSAGE, VERIFICATION_MISMATCH_MESSAGE } from "@nichols/connectors/write";
 import { capabilityOf } from "./capability";
 import { ApprovalsError, NOT_ENABLED_MICROSOFT_MESSAGE, toApprovalsError } from "./errors";
 import { firstRow, hashOfRow, rowsOf } from "./rows";
@@ -215,6 +215,13 @@ async function requireOwner(ctx: UserCtx): Promise<void> {
  * What an edit may change: recipients, subject (a new mail only) and the person's text. `inReplyTo` and `forwardOf` are listed so a caller that tries to change them
  * is REFUSED (never silently ignored or corrected): an edit never changes what kind of mail it is (T-351 security review; the database's edit path does not compare the rows).
  */
+/** JSON with sorted keys, so two equal values compare equal whatever the key order. */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v !== null && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(v) ?? "null";
+}
+
 export type EmailChanges = Partial<Pick<EmailComposeInput, "to" | "cc" | "bcc" | "subject" | "bodyText" | "inReplyTo" | "forwardOf">>;
 
 /**
@@ -233,8 +240,9 @@ export async function editEmailProposal(deps: ApprovalsPublicDeps, ctx: UserCtx,
   const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   // The kind of mail never changes: no `inReplyTo` or `forwardOf` is added, removed or changed by an edit, whatever the caller passes (reply -> forward, forward -> reply,
   // forward of A -> forward of B, new mail -> forward, and the reverse of each). A value equal to the current one is a no-op.
+  // A key that is present but `undefined` (a spread) is "not given"; a given value is compared independent of key order.
   for (const k of ["inReplyTo", "forwardOf"] as const) {
-    if (k in changes && JSON.stringify(changes[k] ?? null) !== JSON.stringify(old.payload[k] ?? null)) throw new ApprovalsError("not_editable");
+    if (changes[k] !== undefined && canonical(changes[k]) !== canonical(old.payload[k] ?? null)) throw new ApprovalsError("not_editable");
   }
   if (old.payload.inReplyTo && old.payload.forwardOf) throw new ApprovalsError("not_editable");
   // The stored target must agree with the payload (a reply's thread, a forward's original): an edit never "corrects" a row that does not.
@@ -301,6 +309,7 @@ function failureOf(e: unknown, stage: "before" | "send" | "verify"): { code: str
     if (e.info.message === VERIFICATION_MISMATCH_MESSAGE) return { code: "verification_mismatch", outcome: "mismatch" };
     // A forward's original is read before anything is created or sent: these two are definite failures (T-352), never "unknown".
     if (stage !== "verify" && e.info.message === FORWARD_SOURCE_GONE_MESSAGE) return { code: "forward_source_gone", outcome: "error" };
+    if (stage !== "verify" && e.info.message === FORWARD_NOT_FORWARDABLE_MESSAGE) return { code: "forward_not_forwardable", outcome: "error" };
     if (stage !== "verify" && e.info.message === FORWARD_TOO_LONG_MESSAGE) return { code: "forward_too_long", outcome: "error" };
     // The email may already be in the mailbox: never report a plain failure for a read-back that could not run.
     if (stage === "verify") return { code: "verification_unavailable", outcome: "outcome_unknown" };
