@@ -17,7 +17,7 @@ import { Alert, AlertDescription, AlertTitle, Badge, Button, cn } from "@nichols
 import { callApprovals, errorText, invalidAddresses, splitAddresses, stepUpHref, type DraftResult, type ReplyContext } from "@/lib/reply-client";
 import { flagRecipients } from "@/lib/reply-flags";
 import { commitmentNotice, commitmentsToCheck, etDate, etDateTime, savedLabel, senderName, stripPlaceholders, threadTime } from "@/lib/reply-text";
-import { DRAFTS_OFF_MESSAGE, REPLY_MESSAGES, resultMessage, UNKNOWN_MESSAGE, type ReplyOutcome } from "@/lib/reply-messages";
+import { CHANGED_RELOAD_FAILED, DRAFTS_OFF_MESSAGE, REPLY_CHANGED_BCC, REPLY_MESSAGES, resultMessage, UNKNOWN_MESSAGE, type ReplyOutcome } from "@/lib/reply-messages";
 import { holdRefresh, requestRefresh } from "@/lib/refresh-gate";
 import { aiDrafts, debounced, openDrawer, replyDrafts, replyOrigins, type ReplyDraftFields } from "@/lib/reply-draft-store";
 import { CapabilityMessage } from "./approval-card";
@@ -156,8 +156,12 @@ export function ReplyDrawer({ laneId, messageId, restored = false, title, onClos
   const [ask, setAsk] = useState<"send" | "save" | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const sending = useRef(false);
+  const reloadFailed = useRef(false); // after `changed` whose reload failed: Send and Save draft stay off until the drawer is reopened
+  const [reloadFailedShown, setReloadFailed] = useState(false);
   const working = useRef(false);
   const pendingRefresh = useRef(false);
+  // The hash of the pending proposal this drawer LOADED and showed (null: none). Sent with every propose_reply: the server refuses (`changed`) when the pending proposal is not that one, so Send never approves what the person did not see.
+  const baseHash = useRef<string | null>(null);
   const refreshFn = useRef(router.refresh);
   // Where the local copy of the edits goes: set after the load (user id and version come from the server's context).
   const [target] = useState<{ current: { userId: string; version: string; keep: boolean; messageId: string } | null }>(() => ({ current: null }));
@@ -178,6 +182,7 @@ export function ReplyDrawer({ laneId, messageId, restored = false, title, onClos
       setLoaded(l);
       if (l.ok) {
         target.current = { userId: l.ctx.userId, version: versionOf(l.ctx), keep: l.ctx.storesDrafts, messageId: l.ctx.messageId }; // the server-validated id keys the origin entry (one key for write and remove)
+        baseHash.current = l.ctx.proposal?.hash ?? null;
         setTo(l.fields.to);
         setCc(l.fields.cc);
         setBody(l.fields.body);
@@ -326,7 +331,7 @@ export function ReplyDrawer({ laneId, messageId, restored = false, title, onClos
   const flags = ctx ? flagRecipients({ to: toList, cc: ccList, bcc: ctx.proposal?.bcc ?? [] }, ctx.internalDomains) : [];
   const finished = result !== null && result.outcome !== "failed";
   const refused = ctx ? (!ctx.storesDrafts ? DRAFTS_OFF_MESSAGE : ctx.blocked ? REPLY_MESSAGES.check_sent_first : null) : null;
-  const saveDisabled = !ctx || busy !== null || refused !== null || finished;
+  const saveDisabled = !ctx || busy !== null || reloadFailedShown || refused !== null || finished;
   const sendDisabled = saveDisabled || !ctx.send.enabled;
   // The same banner as the approval card: the recipients came from the email unless the owner changed them (recomputed as To changes).
   const fromEmail = ctx ? (ctx.proposal ? ctx.proposal.derivedFromRetrieved && sameList(toList, ctx.proposal.to) : toList.length > 0 && sameList(toList, ctx.defaults.to)) : false;
@@ -342,10 +347,32 @@ export function ReplyDrawer({ laneId, messageId, restored = false, title, onClos
   }
 
   async function persist(confirmResend: boolean): Promise<{ id: string; hash: string } | null> {
-    const r = await callApprovals(laneId, { action: "propose_reply", messageId, to: toList, cc: ccList, bodyText: body, ...(confirmResend ? { confirmResend: true } : {}) });
+    if (reloadFailed.current) return null;
+    const r = await callApprovals(laneId, { action: "propose_reply", messageId, to: toList, cc: ccList, bodyText: body, baseHash: baseHash.current, ...(confirmResend ? { confirmResend: true } : {}) });
     if (r.status === 200 && typeof r.data.id === "string" && typeof r.data.hash === "string") {
       if (target.current) target.current.version = r.data.hash; // later edits are made against this version
+      baseHash.current = r.data.hash; // the next propose is made against the version this one created
       return { id: r.data.id, hash: r.data.hash };
+    }
+    if (r.status === 409 && r.data.error === "changed") {
+      // The pending proposal is not the one this drawer showed (a briefing draft appeared, or it was edited on the Approvals page, perhaps with a Bcc): show what is there now, keep the person's own text, and approve nothing in this request.
+      // `preview: false`: the mail's text is not read from the provider again; the preview already on the screen stays.
+      const fresh = await callApprovals(laneId, { action: "reply_context", messageId, preview: false });
+      const c = fresh.status === 200 ? (fresh.data.context as ReplyContext | undefined) : undefined;
+      if (c && typeof c === "object") {
+        setLoaded((l) => (l?.ok ? { ...l, ctx: { ...c, preview: l.ctx.preview } } : l));
+        baseHash.current = c.proposal?.hash ?? null;
+        if (target.current) target.current.version = versionOf(c);
+        // Discard edits goes back to the version now shown (not the first one).
+        setBase(c.proposal ? { to: c.proposal.to.join(", "), cc: c.proposal.cc.join(", "), body: c.proposal.origin === "briefing" ? stripPlaceholders(c.proposal.bodyText).text : c.proposal.bodyText } : { to: c.defaults.to.join(", "), cc: c.defaults.cc.join(", "), body: "" });
+        setError(c.proposal && c.proposal.bcc.length > 0 ? REPLY_CHANGED_BCC : REPLY_MESSAGES.changed);
+      } else {
+        // The newer version could not be loaded: the screen still shows the old one, so nothing more is sent from it until it is closed and opened again.
+        reloadFailed.current = true;
+        setReloadFailed(true);
+        setError(CHANGED_RELOAD_FAILED);
+      }
+      return null;
     }
     setError(errorText(r));
     return null;
@@ -383,7 +410,8 @@ export function ReplyDrawer({ laneId, messageId, restored = false, title, onClos
   }
 
   // KEEP IN STEP with components/mail-compose.tsx (the Mail pane's composer): the two send flows are separate files on purpose (this one is in the group structure's pinned reply graph) and a change to one must be made to the other.
-  // Known older gap: this drawer does not send `baseHash` (the Mail composer does), so a pending proposal that changes between load and Send is edited and approved here; the lead logs a task.
+  // T-357: every propose_reply carries `baseHash` (the hash of the pending proposal this drawer loaded, or null; the returned hash after each propose), as the composer does. On `changed` (see persist) nothing is approved: the context is reloaded
+  // so the new version and its Bcc are shown, the person's own text stays, and Send is a new press. After a failed send (nothing went out, that proposal is over) the base is null again, so the next Send proposes afresh.
   async function send(confirmResend: boolean) {
     if (sending.current || working.current) return;
     const bad = invalid();
@@ -411,6 +439,10 @@ export function ReplyDrawer({ laneId, messageId, restored = false, title, onClos
         if (outcome !== "failed") {
           dropLocalCopy();
           if (target.current) replyOrigins.remove(laneId, target.current.userId, target.current.messageId);
+        } else {
+          // Nothing went out and that proposal is over (its text is purged): the next Send proposes afresh, against "no pending proposal".
+          baseHash.current = null;
+          if (target.current) target.current.version = "none";
         }
         pendingRefresh.current = true;
         return;

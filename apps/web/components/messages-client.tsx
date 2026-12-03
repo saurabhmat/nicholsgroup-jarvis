@@ -174,7 +174,7 @@ export function ConversationMessages({ laneId, chatKey, conn, initial, nextBefor
   }
 
   return (
-    <div ref={box} data-testid="conversation-scroll" tabIndex={0} role="log" aria-label="Messages in this chat" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 py-3 sm:px-4">
+    <div ref={box} data-testid="conversation-scroll" tabIndex={0} role="log" aria-label="Messages in this chat" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain relative px-3 py-3 sm:px-4">
       <div className="flex flex-col items-center gap-1">
         {before !== null ? (
           <Button type="button" variant="outline" size="sm" disabled={state.busy} onClick={() => void loadOlder()} data-testid="load-older">

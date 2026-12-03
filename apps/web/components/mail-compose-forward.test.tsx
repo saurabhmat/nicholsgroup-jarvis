@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import type { ReplyContext } from "@/lib/reply-client";
 import { mailComposeDrafts } from "@/lib/mail-compose-drafts";
 import { clearAllDrafts } from "@/lib/reply-draft-store";
-import { FORWARD_CHANGED, FORWARD_FAILED, REPLY_MESSAGES, UNKNOWN_MESSAGE } from "@/lib/reply-messages";
+import { CHANGED_RELOAD_FAILED, FORWARD_CHANGED, FORWARD_CHANGED_BCC, FORWARD_FAILED, REPLY_MESSAGES, UNKNOWN_MESSAGE } from "@/lib/reply-messages";
 
 const nav = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn(), path: "/PKG/inbox/m1" }));
 vi.mock("next/navigation", () => ({ useRouter: () => nav, usePathname: () => nav.path }));
@@ -330,6 +330,63 @@ describe("Send approves only what the composer showed (baseHash)", () => {
     fireEvent.click(screen.getByTestId("mail-compose-send"));
     await waitFor(() => expect(s.calls.some((c) => c.action === "propose_forward")).toBe(true));
     expect(s.calls.find((c) => c.action === "propose_forward")).toMatchObject({ baseHash: HASH2 });
+  });
+  it("`changed` and the reloaded forward has a Bcc: the forward's hidden-copy line (no address in it)", async () => {
+    let loads = 0;
+    fakeServer({
+      reply_context: () => ok({ context: fwdContext("m1", loads++ === 0 ? {} : { proposal: { id: PID, hash: HASH2, expiresAt: "2026-11-14T12:00:00Z", to: ["x@beta.example.test"], cc: [], bcc: ["hidden@evil.example.test"], bodyText: "From another tab", origin: "owner", derivedFromRetrieved: false, rationale: null } }) }),
+      propose_forward: () => ({ status: 409, data: { error: "changed", message: REPLY_MESSAGES.changed } }),
+      approve: sendOk.approve,
+    });
+    draw();
+    await openForward();
+    await fill("My text");
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    const line = (await screen.findByTestId("mail-compose-error")).textContent;
+    expect(line).toBe(FORWARD_CHANGED_BCC);
+    expect(line).not.toContain("hidden@evil");
+  });
+  it("`changed` twice in a row: the base moves to each reloaded hash; the third Send carries the second reload's hash; nothing approved before a propose succeeds", async () => {
+    let loads = 0;
+    let proposes = 0;
+    const H3 = "f".repeat(64);
+    const prop = (hash: string) => ({ id: PID, hash, expiresAt: "2026-11-14T12:00:00Z", to: ["x@beta.example.test"], cc: [], bcc: [], bodyText: "Other", origin: "owner" as const, derivedFromRetrieved: false, rationale: null });
+    const s = fakeServer({
+      reply_context: () => ok({ context: fwdContext("m1", loads++ === 0 ? {} : { proposal: prop(loads === 2 ? HASH2 : H3) }) }),
+      propose_forward: () => (++proposes < 3 ? { status: 409, data: { error: "changed", message: REPLY_MESSAGES.changed } } : ok({ id: PID, hash: HASH })),
+      approve: sendOk.approve,
+    });
+    draw();
+    await openForward();
+    await fill("My text");
+    for (const n of [1, 2]) {
+      fireEvent.click(screen.getByTestId("mail-compose-send"));
+      await waitFor(() => expect(s.calls.filter((c) => c.action === "reply_context")).toHaveLength(n + 1));
+      await waitFor(() => expect((screen.getByTestId("mail-compose-send") as HTMLButtonElement).disabled).toBe(false));
+    }
+    expect(s.calls.some((c) => c.action === "approve")).toBe(false);
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    await screen.findByTestId("mail-compose-result");
+    expect(s.calls.filter((c) => c.action === "propose_forward").map((c) => c.baseHash)).toEqual([null, HASH2, H3]);
+  });
+  it("`changed` and the reload fails (503): the fixed could-not-load line, Send is off, nothing approved, a later click makes no request", async () => {
+    let loads = 0;
+    const s = fakeServer({
+      reply_context: () => (loads++ === 0 ? ok({ context: fwdContext("m1") }) : { status: 503, data: { error: "unavailable" } }),
+      propose_forward: () => ({ status: 409, data: { error: "changed", message: REPLY_MESSAGES.changed } }),
+      approve: sendOk.approve,
+    });
+    draw();
+    await openForward();
+    await fill("My text");
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    expect((await screen.findByTestId("mail-compose-error")).textContent).toBe(CHANGED_RELOAD_FAILED);
+    await waitFor(() => expect((screen.getByTestId("mail-compose-send") as HTMLButtonElement).disabled).toBe(true));
+    const n = s.calls.length;
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    await Promise.resolve();
+    expect(s.calls).toHaveLength(n);
+    expect(s.calls.some((c) => c.action === "approve")).toBe(false);
   });
   it("a pending proposal of another action type (a saved draft) is not loaded and Send is off with the fixed text", async () => {
     const s = fakeServer({ ...context({ otherDraft: true }), ...sendOk });

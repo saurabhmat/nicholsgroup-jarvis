@@ -1,6 +1,7 @@
 // T-200: Home v1. Today's meetings and the attention queue from synthetic rows inserted into the LOCAL database only, on
 // a synthetic Google connection of its own; assertions look only for the synthetic titles. (Playwright's global setup
 // resets the local database first, like every e2e run.) A finance-only viewer sees none of it. No Google call is made.
+// T-356: run this file WITHOUT the group fixture (`GROUP_SEED=1` gives the company a second mailbox and named senders, which changes what the owner's Home shows): under the fixture the file is skipped, with this reason.
 import { expect, test, type Page } from "@playwright/test";
 import { completeMfa, expectLaneHome, nextTotpWindow, signInWithEmailCode } from "./helpers";
 import { clearMailbox } from "./mailpit";
@@ -18,6 +19,8 @@ async function signIn(page: Page, email: string): Promise<void> {
   await completeMfa(page, email);
   await expectLaneHome(page);
 }
+
+test.skip(() => process.env.GROUP_SEED === "1", "home.spec.ts checks the company Home of the plain seed: run it without GROUP_SEED (T-356)");
 
 const cleanup = () =>
   sql(`delete from cal.event_index where connection_id = '${CID}';
@@ -138,18 +141,23 @@ test("owner: today's calendar, Next 7 days, the rule-based attention list (no KP
   await expect(page.locator("main")).not.toContainText(/book balance/i);
 });
 
-test("a finance-only viewer sees no meetings and no mail counts", async ({ page }, info) => {
+// T-356: since T-247 (Nov 24, 2026) the calendar and the mail on Home are each person's OWN (the `own_mail` view, which every role holds), so the view-only person has a calendar section of their own, and it is
+// empty ("Nothing scheduled today."), where the page used to say "No calendar to show". The page is right; the expectation was older. What matters stays checked: nothing of the OWNER's meetings or mail is shown.
+test("a finance-only viewer sees their own (empty) calendar and nothing of the owner's meetings or mail", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "the viewer persona is the desktop project's second member");
   test.setTimeout(150_000);
   await signIn(page, personas(info).secondMember);
   seed();
   await page.goto("/PKG");
   const meetings = page.getByRole("region", { name: "Today's calendar" });
-  await expect(meetings.getByText("No calendar to show")).toBeVisible({ timeout: 30_000 });
+  await expect(meetings.getByText("Nothing scheduled today.")).toBeVisible({ timeout: 30_000 });
+  await expect(meetings.getByText("No calendar to show")).toHaveCount(0);
   const body = page.locator("body");
   await expect(body).not.toContainText(MEETING);
   await expect(body).not.toContainText(ALL_DAY);
-  await expect(body).not.toContainText(/unread important/);
+  // The owner's mailbox holds three unread important mails ("3 unread important emails ..."). The view-only person's own count is zero, and the page says so in words: no number may appear.
+  await expect(body).not.toContainText(/\d+\s+unread important/);
+  await expect(body).toContainText("No unread important email in the last 24 hours.");
   await expect(body).not.toContainText("Synthetic subject");
 });
 

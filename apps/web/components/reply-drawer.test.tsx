@@ -9,6 +9,7 @@ import { aiDrafts, clearAllDrafts, debounced, draftNamespace, replyDrafts } from
 import { HomeScope } from "./home-scope";
 import { ReplyAction, type ReplyTarget } from "./reply-action";
 import { STALE_NOTE } from "@/lib/client-constants";
+import { CHANGED_RELOAD_FAILED, REPLY_CHANGED_BCC, REPLY_MESSAGES } from "@/lib/reply-messages";
 
 const nav = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => nav }));
@@ -218,7 +219,7 @@ describe("while sending is not enabled", () => {
     fireEvent.click(save);
     const saved = await screen.findByTestId("reply-saved");
     expect(saved.querySelector("a")?.getAttribute("href")).toBe(`/PKG/approvals#action-${PID}`);
-    expect(calls.find((c) => c.action === "propose_reply")).toEqual({ action: "propose_reply", messageId: "m1", to: ["dana@sender.example.test"], cc: [], bodyText: "Hello Dana" });
+    expect(calls.find((c) => c.action === "propose_reply")).toEqual({ action: "propose_reply", messageId: "m1", to: ["dana@sender.example.test"], cc: [], bodyText: "Hello Dana", baseHash: null });
     expect(calls.some((c) => c.action === "approve")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     await waitFor(() => expect((navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toBe("Hello Dana"));
@@ -268,7 +269,7 @@ describe("Send", () => {
     expect(result.getAttribute("data-outcome")).toBe("sent");
     expect(result.textContent).toMatch(/^Sent/);
     expect(calls.filter((c) => c.action !== "reply_context")).toEqual([
-      { action: "propose_reply", messageId: "m1", to: ["dana@sender.example.test"], cc: [], bodyText: "Hello Dana" },
+      { action: "propose_reply", messageId: "m1", to: ["dana@sender.example.test"], cc: [], bodyText: "Hello Dana", baseHash: null },
       { action: "approve", id: PID, hashSeen: HASH },
     ]);
     expect(stored()).toBeNull();
@@ -1034,8 +1035,263 @@ describe("on the group Home (T-316): the row's own company", () => {
     expect(saved.querySelector("a")?.getAttribute("href")).toBe(`/AA/approvals#action-${PID}`);
     expect(urls.every((u) => u === "/api/lanes/AA/approvals")).toBe(true);
     expect(bodies.map((b) => b.action)).toEqual(["reply_context", "propose_reply"]);
-    expect(bodies[1]).toEqual({ action: "propose_reply", messageId: "m1", to: ["dana@sender.example.test"], cc: [], bodyText: "Hello Dana" });
+    expect(bodies[1]).toEqual({ action: "propose_reply", messageId: "m1", to: ["dana@sender.example.test"], cc: [], bodyText: "Hello Dana", baseHash: null });
     expect(JSON.stringify(bodies)).not.toMatch(/c-a|connectionId|laneId|BB/);
     expect(replyDrafts.read("BB", "u1", "m1")).toBeNull();
+  });
+});
+
+// T-357: the drawer approves only the version it showed (baseHash), on the company Home and on the group Home (the same component).
+const HASH2 = "e".repeat(64);
+const HASH3 = "f".repeat(64);
+const pendingOf = (over: Record<string, unknown> = {}) => ({ id: PID, hash: HASH, expiresAt: "2026-11-14T12:00:00Z", to: ["dana@sender.example.test"], cc: [] as string[], bcc: [] as string[], bodyText: "Saved text", origin: "owner" as const, derivedFromRetrieved: false, rationale: null, ...over });
+const CHANGED = { status: 409, data: { error: "changed", message: REPLY_MESSAGES.changed } };
+const proposeCalls = (calls: Record<string, unknown>[]) => calls.filter((c) => c.action === "propose_reply");
+
+describe("T-357: Send approves only the version the drawer showed (baseHash)", () => {
+  const groupTarget: ReplyTarget = { laneId: "AA", connectionId: "c-a", messageId: "m1", threadKey: "t-1", proposalId: null };
+  const mounts: [string, () => void][] = [
+    ["company Home", () => open()],
+    ["group Home", () => render(<ReplyAction target={groupTarget} canReply drawerTitle="Reply from exec@alpha.example.test in Alpha Co" />)],
+  ];
+  for (const [name, mount] of mounts) {
+    const start = () => {
+      mount();
+      if (name === "group Home") fireEvent.click(screen.getByTestId("attention-reply"));
+    };
+    describe(name, () => {
+      it("nothing loaded: Send and Save carry baseHash null; the returned hash is the base of the second propose", async () => {
+        const hashes = [HASH, HASH2];
+        const calls = fakeServer({
+          reply_context: () => ok({ context: baseContext({ aiAllowed: false }) }),
+          propose_reply: () => ok({ id: PID, hash: hashes.shift() ?? HASH3, unchanged: false }),
+          approve: () => ok({ status: "failed", actionId: PID, outcome: "failed", failureCode: "send_failed" }),
+        });
+        start();
+        await ready();
+        fireEvent.change(field("reply-body"), { target: { value: "Hello" } });
+        fireEvent.click(screen.getByTestId("reply-save"));
+        await screen.findByTestId("reply-saved");
+        fireEvent.change(field("reply-body"), { target: { value: "Hello again" } });
+        fireEvent.click(screen.getByTestId("reply-save"));
+        await waitFor(() => expect(proposeCalls(calls)).toHaveLength(2));
+        expect(proposeCalls(calls).map((c) => c.baseHash)).toEqual([null, HASH]);
+      });
+
+      it("a loaded pending proposal: its hash is the baseHash of the Send", async () => {
+        const calls = fakeServer({
+          reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: pendingOf() }) }),
+          propose_reply: () => ok({ id: PID, hash: HASH, unchanged: true }),
+          approve: () => ok({ status: "verified", actionId: PID, outcome: "sent" }),
+        });
+        start();
+        await ready();
+        fireEvent.click(screen.getByTestId("reply-send"));
+        await screen.findByTestId("reply-result");
+        expect(proposeCalls(calls)).toEqual([{ action: "propose_reply", messageId: "m1", to: ["dana@sender.example.test"], cc: [], bodyText: "Saved text", baseHash: HASH }]);
+        expect(calls.filter((c) => c.action === "approve")).toEqual([{ action: "approve", id: PID, hashSeen: HASH }]);
+      });
+
+      it("`changed` on Send: nothing is approved, the context is reloaded, the fixed line shows, the typed text stays, the new Bcc is shown; the next Send is a new press with the new base", async () => {
+        let contexts = 0;
+        let proposes = 0;
+        const calls = fakeServer({
+          reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: ++contexts === 1 ? null : pendingOf({ hash: HASH2, bcc: ["hidden@evil.example.test"], bodyText: "Their text" }) }) }),
+          propose_reply: () => (++proposes === 1 ? CHANGED : ok({ id: PID, hash: HASH3, unchanged: false })),
+          approve: () => ok({ status: "verified", actionId: PID, outcome: "sent" }),
+        });
+        start();
+        await ready();
+        expect(screen.queryByText(/Hidden copy \(Bcc\): /)).toBeNull();
+        fireEvent.change(field("reply-body"), { target: { value: "My own text" } });
+        fireEvent.click(screen.getByTestId("reply-send"));
+        expect((await screen.findByRole("alert")).textContent).toBe(REPLY_CHANGED_BCC); // the reloaded version has a Bcc
+        expect(calls.map((c) => c.action)).toEqual(["reply_context", "propose_reply", "reply_context"]);
+        expect(calls.some((c) => c.action === "approve")).toBe(false);
+        expect(field("reply-body").value).toBe("My own text");
+        await waitFor(() => expect(screen.getByText("Hidden copy (Bcc): hidden@evil.example.test")).toBeTruthy());
+        expect(screen.getByTestId("recipient-flags").textContent).toContain("hidden@evil.example.test");
+        expect(screen.getByTestId("reply-proposal-meta").textContent).toContain(HASH2.slice(0, 8));
+        expect((screen.getByTestId("reply-send") as HTMLButtonElement).disabled).toBe(false);
+        fireEvent.click(screen.getByTestId("reply-send"));
+        await screen.findByTestId("reply-result");
+        expect(proposeCalls(calls).map((c) => c.baseHash)).toEqual([null, HASH2]);
+        expect(calls.filter((c) => c.action === "approve")).toEqual([{ action: "approve", id: PID, hashSeen: HASH3 }]);
+      });
+
+      it("`changed` on Save draft (the propose of the Save button; the autosave writes session storage only and never proposes): nothing saved as done, nothing approved, the new version is shown", async () => {
+        let contexts = 0;
+        const calls = fakeServer({
+          reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: ++contexts === 1 ? null : pendingOf({ hash: HASH2, bcc: ["hidden@evil.example.test"] }) }) }),
+          propose_reply: () => CHANGED,
+          approve: () => ok({ status: "verified", actionId: PID, outcome: "sent" }),
+        });
+        start();
+        await ready();
+        fireEvent.change(field("reply-body"), { target: { value: "My own text" } });
+        fireEvent.click(screen.getByTestId("reply-save"));
+        expect((await screen.findByRole("alert")).textContent).toBe(REPLY_CHANGED_BCC);
+        expect(screen.queryByTestId("reply-saved")).toBeNull();
+        expect(calls.some((c) => c.action === "approve")).toBe(false);
+        await waitFor(() => expect(screen.getByText("Hidden copy (Bcc): hidden@evil.example.test")).toBeTruthy());
+      });
+
+      it("the reload after `changed` asks with preview: false and the preview on the screen stays; a reloaded Bcc gets the hidden-copy line (no address in it), no Bcc the plain line", async () => {
+        let contexts = 0;
+        const calls = fakeServer({
+          reply_context: () => ok({ context: baseContext({ aiAllowed: false, preview: ++contexts === 1 ? { text: "First preview", truncated: false } : null, proposal: contexts === 1 ? null : pendingOf({ hash: HASH2, bcc: ["hidden@evil.example.test"] }) }) }),
+          propose_reply: () => CHANGED,
+          approve: () => ok({ status: "verified", actionId: PID, outcome: "sent" }),
+        });
+        start();
+        await ready();
+        fireEvent.change(field("reply-body"), { target: { value: "Mine" } });
+        fireEvent.click(screen.getByTestId("reply-send"));
+        expect((await screen.findByRole("alert")).textContent).toBe(REPLY_CHANGED_BCC);
+        expect(REPLY_CHANGED_BCC).not.toContain("hidden@evil");
+        expect(calls.filter((c) => c.action === "reply_context")[1]).toEqual({ action: "reply_context", messageId: "m1", preview: false });
+        expect(screen.getByTestId("reply-preview").textContent).toBe("First preview");
+        expect(calls.some((c) => c.action === "approve")).toBe(false);
+      });
+
+      it("`changed` twice in a row: the base moves to each reloaded hash; the third Send carries the second reload's hash; nothing is approved until a propose succeeds", async () => {
+        let contexts = 0;
+        let proposes = 0;
+        const calls = fakeServer({
+          reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: contexts++ === 0 ? null : pendingOf({ hash: contexts === 2 ? HASH2 : HASH3 }) }) }),
+          propose_reply: () => (++proposes < 3 ? CHANGED : ok({ id: PID, hash: HASH, unchanged: false })),
+          approve: () => ok({ status: "verified", actionId: PID, outcome: "sent" }),
+        });
+        start();
+        await ready();
+        fireEvent.change(field("reply-body"), { target: { value: "Mine" } });
+        fireEvent.click(screen.getByTestId("reply-send"));
+        await waitFor(() => expect(screen.getByTestId("reply-proposal-meta").textContent).toContain(HASH2.slice(0, 8)));
+        await waitFor(() => expect((screen.getByTestId("reply-send") as HTMLButtonElement).disabled).toBe(false));
+        fireEvent.click(screen.getByTestId("reply-send"));
+        await waitFor(() => expect(screen.getByTestId("reply-proposal-meta").textContent).toContain(HASH3.slice(0, 8)));
+        expect(calls.some((c) => c.action === "approve")).toBe(false);
+        await waitFor(() => expect((screen.getByTestId("reply-send") as HTMLButtonElement).disabled).toBe(false));
+        fireEvent.click(screen.getByTestId("reply-send"));
+        await screen.findByTestId("reply-result");
+        expect(proposeCalls(calls).map((c) => c.baseHash)).toEqual([null, HASH2, HASH3]);
+        expect(calls.filter((c) => c.action === "approve")).toHaveLength(1);
+      });
+
+      for (const [label, reload] of [
+        ["the reload answers 503", { status: 503, data: { error: "unavailable" } } as Reply],
+        ["the reload answers 200 without a context", { status: 200, data: {} } as Reply],
+      ] as const) {
+        it(`${label}: the fixed could-not-load line, nothing approved, Send and Save draft are off and a later click makes no request`, async () => {
+          let contexts = 0;
+          const calls = fakeServer({
+            reply_context: () => (++contexts === 1 ? ok({ context: baseContext({ aiAllowed: false }) }) : reload),
+            propose_reply: () => CHANGED,
+            approve: () => ok({ status: "verified", actionId: PID, outcome: "sent" }),
+          });
+          start();
+          await ready();
+          fireEvent.change(field("reply-body"), { target: { value: "Mine" } });
+          fireEvent.click(screen.getByTestId("reply-send"));
+          expect((await screen.findByRole("alert")).textContent).toBe(CHANGED_RELOAD_FAILED);
+          await waitFor(() => expect((screen.getByTestId("reply-send") as HTMLButtonElement).disabled).toBe(true));
+          expect((screen.getByTestId("reply-save") as HTMLButtonElement).disabled).toBe(true);
+          expect(field("reply-body").value).toBe("Mine");
+          const n = calls.length;
+          fireEvent.click(screen.getByTestId("reply-send"));
+          fireEvent.click(screen.getByTestId("reply-save"));
+          await act(async () => {
+            await Promise.resolve();
+          });
+          expect(calls).toHaveLength(n);
+          expect(calls.some((c) => c.action === "approve")).toBe(false);
+        });
+      }
+
+      it("after `changed` the Discard button restores the reloaded version, not the first one", async () => {
+        let contexts = 0;
+        fakeServer({
+          reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: ++contexts === 1 ? pendingOf({ bodyText: "Old version" }) : pendingOf({ hash: HASH2, bodyText: "Newer version" }) }) }),
+          propose_reply: () => CHANGED,
+        });
+        start();
+        await ready();
+        fireEvent.change(field("reply-body"), { target: { value: "Mine" } });
+        fireEvent.click(screen.getByTestId("reply-send"));
+        expect((await screen.findByRole("alert")).textContent).toBe(REPLY_MESSAGES.changed); // no Bcc in the reloaded version: the plain line
+        await waitFor(() => expect(screen.getByTestId("reply-proposal-meta").textContent).toContain(HASH2.slice(0, 8)));
+        fireEvent.click(screen.getByTestId("reply-discard"));
+        expect(field("reply-body").value).toBe("Newer version");
+      });
+    });
+  }
+
+  it("a pending proposal with a Bcc shows it before Send", async () => {
+    fakeServer({ reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: pendingOf({ bcc: ["audit@pkg.example.test"] }) }) }) });
+    open();
+    await ready();
+    expect(screen.getByText("Hidden copy (Bcc): audit@pkg.example.test")).toBeTruthy();
+  });
+
+  it("after a failed send the next Send proposes afresh (baseHash null, the failed proposal is over); after a refused approve the base stays the proposal's", async () => {
+    let outcome: Reply = ok({ status: "failed", actionId: PID, outcome: "failed", failureCode: "send_failed" });
+    const calls = fakeServer({
+      reply_context: () => ok({ context: baseContext({ aiAllowed: false }) }),
+      propose_reply: () => ok({ id: PID, hash: HASH, unchanged: false }),
+      approve: () => outcome,
+    });
+    open();
+    await ready();
+    fireEvent.change(field("reply-body"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByTestId("reply-send"));
+    await screen.findByTestId("reply-result");
+    outcome = { status: 409, data: { error: "not_enabled", message: "Not live" } };
+    fireEvent.click(screen.getByTestId("reply-send"));
+    await waitFor(() => expect(proposeCalls(calls)).toHaveLength(2));
+    await screen.findByText("Not live");
+    fireEvent.click(screen.getByTestId("reply-send"));
+    await waitFor(() => expect(proposeCalls(calls)).toHaveLength(3));
+    expect(proposeCalls(calls).map((c) => c.baseHash)).toEqual([null, null, HASH]);
+  });
+
+  it("the step-up round trip: the first propose has no base; after the return the reloaded proposal's hash (the one that was approved) is the base of the next propose", async () => {
+    const calls = fakeServer({
+      reply_context: () => ok({ context: baseContext({ aiAllowed: false }) }),
+      propose_reply: () => ok({ id: PID, hash: HASH, unchanged: false }),
+      approve: () => ({ status: 403, data: { error: "step_up_required" } }),
+    });
+    open();
+    await ready();
+    fireEvent.change(field("reply-body"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByTestId("reply-send"));
+    await waitFor(() => expect(nav.push).toHaveBeenCalled());
+    expect(proposeCalls(calls)[0]).toMatchObject({ baseHash: null });
+    cleanup();
+    const back = fakeServer({
+      reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: pendingOf({ bodyText: "Hello" }) }) }),
+      propose_reply: () => ok({ id: PID, hash: HASH, unchanged: true }),
+      approve: () => ok({ status: "verified", actionId: PID, outcome: "sent" }),
+    });
+    open();
+    await ready();
+    fireEvent.click(screen.getByTestId("reply-send"));
+    await screen.findByTestId("reply-result");
+    expect(proposeCalls(back)[0]).toMatchObject({ baseHash: HASH, bodyText: "Hello" });
+  });
+
+  it("a double click on Send is one propose (with its base) and one approve", async () => {
+    const calls = fakeServer({
+      reply_context: () => ok({ context: baseContext({ aiAllowed: false, proposal: pendingOf() }) }),
+      propose_reply: () => ok({ id: PID, hash: HASH, unchanged: true }),
+      approve: () => ok({ status: "verified", actionId: PID, outcome: "sent" }),
+    });
+    open();
+    await ready();
+    const send = screen.getByTestId("reply-send");
+    fireEvent.click(send);
+    fireEvent.click(send);
+    await screen.findByTestId("reply-result");
+    expect(proposeCalls(calls)).toHaveLength(1);
+    expect(calls.filter((c) => c.action === "approve")).toHaveLength(1);
   });
 });

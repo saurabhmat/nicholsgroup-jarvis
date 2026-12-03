@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import type { ReplyContext } from "@/lib/reply-client";
 import { clearAllDrafts } from "@/lib/reply-draft-store";
 import { mailComposeDrafts } from "@/lib/mail-compose-drafts";
-import { REPLY_MESSAGES, UNKNOWN_MESSAGE } from "@/lib/reply-messages";
+import { CHANGED_RELOAD_FAILED, REPLY_CHANGED_BCC, REPLY_MESSAGES, UNKNOWN_MESSAGE } from "@/lib/reply-messages";
 
 const nav = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn(), path: "/PKG/inbox/m1" }));
 vi.mock("next/navigation", () => ({ useRouter: () => nav, usePathname: () => nav.path }));
@@ -423,7 +423,7 @@ describe("review fix 1: Send approves only what the composer showed", () => {
     await openAll();
     type("My text");
     fireEvent.click(screen.getByTestId("mail-compose-send"));
-    expect((await screen.findByTestId("mail-compose-error")).textContent).toBe("This reply changed somewhere else. Check it and press Send again.");
+    expect((await screen.findByTestId("mail-compose-error")).textContent).toBe(REPLY_CHANGED_BCC); // the reloaded version has a Bcc (its address is not in the line)
     expect(s.calls.map((c) => c.action)).toEqual(["reply_context", "propose_reply", "reply_context"]);
     expect(body().value).toBe("My text");
     // the Bcc the person never saw is now shown, read-only, flagged, and named in the Send line
@@ -433,6 +433,69 @@ describe("review fix 1: Send approves only what the composer showed", () => {
     // pressing Send again now carries the new base
     s.calls.length = 0;
   });
+  it("`changed` and the reloaded version has no Bcc: the plain line; the reload asks with preview: false", async () => {
+    let contexts = 0;
+    const s = fakeServer({
+      reply_context: (b) => ok({ context: baseContext(String(b.messageId), { mode: b.mode as "reply" | "reply_all", proposal: ++contexts === 1 ? null : proposalOf({ hash: "e".repeat(64) }) }) }),
+      propose_reply: () => ({ status: 409, data: { error: "changed", message: REPLY_MESSAGES.changed } }),
+      approve: sendOk.approve,
+    });
+    draw();
+    await openAll();
+    type("My text");
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    expect((await screen.findByTestId("mail-compose-error")).textContent).toBe(REPLY_MESSAGES.changed);
+    expect(s.calls.filter((c) => c.action === "reply_context").map((c) => c.preview)).toEqual([false, false]);
+  });
+  it("`changed` twice in a row: the base moves to each reloaded hash; the third Send carries the second reload's hash; nothing is approved until a propose succeeds", async () => {
+    let contexts = 0;
+    let proposes = 0;
+    const H2 = "e".repeat(64);
+    const H3 = "f".repeat(64);
+    const s = fakeServer({
+      reply_context: (b) => ok({ context: baseContext(String(b.messageId), { mode: b.mode as "reply" | "reply_all", proposal: contexts++ === 0 ? null : proposalOf({ hash: contexts === 2 ? H2 : H3 }) }) }),
+      propose_reply: () => (++proposes < 3 ? { status: 409, data: { error: "changed", message: REPLY_MESSAGES.changed } } : ok({ id: PID, hash: HASH, unchanged: false })),
+      approve: sendOk.approve,
+    });
+    draw();
+    await openAll();
+    type("My text");
+    for (const n of [1, 2]) {
+      fireEvent.click(screen.getByTestId("mail-compose-send"));
+      await waitFor(() => expect(s.calls.filter((c) => c.action === "reply_context")).toHaveLength(n + 1));
+      await waitFor(() => expect((screen.getByTestId("mail-compose-send") as HTMLButtonElement).disabled).toBe(false));
+    }
+    expect(s.calls.some((c) => c.action === "approve")).toBe(false);
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    await screen.findByTestId("mail-compose-result");
+    expect(s.calls.filter((c) => c.action === "propose_reply").map((c) => c.baseHash)).toEqual([null, H2, H3]);
+    expect(s.calls.filter((c) => c.action === "approve")).toHaveLength(1);
+  });
+  for (const [label, reload] of [
+    ["the reload answers 503", { status: 503, data: { error: "unavailable" } }],
+    ["the reload answers 200 without a context", { status: 200, data: {} }],
+  ] as const) {
+    it(`${label} after \`changed\`: the fixed could-not-load line, nothing approved, Send is off, the text stays and a later click makes no request`, async () => {
+      let contexts = 0;
+      const s = fakeServer({
+        reply_context: (b) => (++contexts === 1 ? ok({ context: baseContext(String(b.messageId), { mode: b.mode as "reply" | "reply_all" }) }) : reload),
+        propose_reply: () => ({ status: 409, data: { error: "changed", message: REPLY_MESSAGES.changed } }),
+        approve: sendOk.approve,
+      });
+      draw();
+      await openAll();
+      type("My text");
+      fireEvent.click(screen.getByTestId("mail-compose-send"));
+      expect((await screen.findByTestId("mail-compose-error")).textContent).toBe(CHANGED_RELOAD_FAILED);
+      await waitFor(() => expect((screen.getByTestId("mail-compose-send") as HTMLButtonElement).disabled).toBe(true));
+      expect(body().value).toBe("My text");
+      const n = s.calls.length;
+      fireEvent.click(screen.getByTestId("mail-compose-send"));
+      await Promise.resolve();
+      expect(s.calls).toHaveLength(n);
+      expect(s.calls.some((c) => c.action === "approve")).toBe(false);
+    });
+  }
   it("a pending proposal with a Bcc shows it read-only when it is loaded", async () => {
     fakeServer(context({ proposal: proposalOf({ bcc: ["audit@pkg.example.test"] }) }));
     draw();

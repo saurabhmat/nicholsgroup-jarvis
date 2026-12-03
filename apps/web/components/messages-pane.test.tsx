@@ -350,6 +350,20 @@ describe("the page fills the window and each pane scrolls on its own (T-297; cla
     return { shell: classes(MessagesLayoutShell({ params: Promise.resolve({ laneId: "PKG" }), children: null })), frame: classes(ConnectedFrame({ laneId: "PKG", state, children: null })), noChatsFrame: classes(ConnectedFrame({ laneId: "PKG", state: noChats, children: null })) };
   };
 
+  it("T-356: every pane that scrolls on its own is positioned, so a hidden label inside it (sr-only: absolutely positioned) cannot escape its scroll and stretch the window", async () => {
+    // The Mail panes had this fault (570076e): the window became as tall as the whole list. The Teams rows ("Unread") and every message ("You, 3:00 PM:") hold such labels.
+    const { frame } = await all();
+    const scrolling = frame.filter((c) => c.split(" ").includes("lg:overflow-y-auto"));
+    expect(scrolling.length).toBeGreaterThan(0);
+    for (const c of scrolling) expect(c.split(" ")).toContain("relative");
+    for (const file of ["messages-page.tsx", "messages-chats.tsx", "messages-client.tsx", "messages-channels.tsx"]) {
+      const src = readFileSync(join(__dirname, file), "utf8");
+      const panes = [...src.matchAll(/"([^"\n]*\b(?:lg:)?overflow-y-auto\b[^"\n]*)"/g)].map((m) => m[1] ?? "");
+      expect(panes.length, file).toBeGreaterThan(0);
+      for (const c of panes) expect(c.split(" "), `${file}: ${c}`).toContain("relative");
+    }
+  });
+
   it("on a wide window the page is exactly the window's height (so the page itself does not scroll); the list column and the conversation column each take the rest and scroll alone", async () => {
     const { shell, frame } = await all();
     expect(shell.some((c) => c.includes("lg:h-[calc(100dvh-4rem)]") && c.includes("lg:min-h-[44rem]"))).toBe(true); // M4: a short window scrolls the page instead of squeezing the panes

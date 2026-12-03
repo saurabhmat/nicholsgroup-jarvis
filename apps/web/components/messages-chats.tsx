@@ -197,7 +197,7 @@ async function ConversationSection({ promise, sendPromise, laneId, connectionId,
 export function WorkspaceLayout({ selected, list, conversation }: { selected: boolean; list: ReactNode; conversation: ReactNode }) {
   return (
     <div data-testid="channels-workspace" data-selected={selected ? "true" : "false"} className="grid min-w-0 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
-      <div id="chat-list" data-testid="chat-list-pane" className={cn("min-w-0 lg:-mx-1.5 lg:-my-1.5 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:px-1.5 lg:py-1.5", selected ? "hidden lg:block" : "block")}>
+      <div id="chat-list" data-testid="chat-list-pane" className={cn("relative min-w-0 lg:-mx-1.5 lg:-my-1.5 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:px-1.5 lg:py-1.5", selected ? "hidden lg:block" : "block")}>
         {list}
       </div>
       <div id="conversation" data-testid="conversation-pane" className={cn("min-w-0 lg:flex lg:min-h-0 lg:flex-col", selected ? "block" : "hidden lg:block")}>

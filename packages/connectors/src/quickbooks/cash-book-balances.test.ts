@@ -279,10 +279,12 @@ describe("the nightly job: one Balance Sheet read per completed week, bank rows 
       expect(Date.parse(p.asOf)).toBeGreaterThan(s.h.clock.t - 3_600_000);
     }
   });
+  // A canary a random connection id (hex) can never contain: the log line must not carry the malformed row, and this cannot fail by chance (T-356 item 5).
+  const CANARY = "MALFORMED-ROW-CANARY";
   it("a PERMANENT failure (a malformed report for one date) does not fail the run: the other dates are written, the reports stored, and it is logged with constant text", async () => {
     const s = await setup();
     const d = cashHistoryDates(s.h.clock.t, 3);
-    s.intuit.state.balanceSheetByDate[d[1]!] = { Header: {}, Rows: { Row: ["bad"] } };
+    s.intuit.state.balanceSheetByDate[d[1]!] = { Header: {}, Rows: { Row: [CANARY] } };
     const out = await s.h.reportsJob.run(LANE, s.conn.id);
     expect(out).toMatchObject({ ok: true, skipped: null });
     expect(s.h.cashState.puts.map((p) => p.date)).toEqual([d[0], d[2]]);
@@ -290,7 +292,7 @@ describe("the nightly job: one Balance Sheet read per completed week, bank rows 
     const warned = s.h.logs.filter((l) => l.event === "qbo.cash_history.not_stored");
     expect(warned).toHaveLength(1);
     expect(JSON.stringify(warned[0])).toContain(d[1]!);
-    expect(JSON.stringify(warned[0])).not.toContain("bad");
+    expect(JSON.stringify(warned[0])).not.toContain(CANARY);
   });
   it("a PERMANENT database refusal of one date or of the account list does not fail the run either", async () => {
     const s = await setup();
