@@ -28,6 +28,7 @@ const card = (over: Partial<PendingCard> = {}): PendingCard => ({
   recipientFlags: [],
   capability: { enabled: true, message: null, settingsHref: null },
   placeholder: null,
+  forwardOf: null,
   ...over,
 });
 

@@ -1,4 +1,4 @@
-// T-350: the approvals route with Reply all. The modes (`forward` is refused until T-354), the Microsoft-style message id, the roles, `reply_all_not_offered`, cross-lane case 2 with its positive control, and the
+// T-350: the approvals route with Reply all. The modes (`forward` is a context mode only since T-354), the Microsoft-style message id, the roles, `reply_all_not_offered`, cross-lane case 2 with its positive control, and the
 // Send sequence of acceptance 7 at the route: ONE proposal with exactly the submitted lists, then ONE approve of the hash it returned, after a fresh authenticator code (or `step_up_required` and nothing approved).
 // The approvals module's own functions are faked here; its executor, purge and audit are proven in packages/modules/approvals. Synthetic data only (rule 10).
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -67,16 +67,19 @@ beforeEach(() => {
 });
 
 describe("modes and the message id", () => {
-  it("reply_context answers the mode's defaults (acceptance 6); the mode defaults to reply; `forward` is refused by the schema until T-354", async () => {
+  it("reply_context answers the mode's defaults (acceptance 6); the mode defaults to reply; `propose_reply` refuses `forward` (T-354)", async () => {
     const s = setup();
     const all = (await (await handleApprovals(post("AA", { action: "reply_context", messageId: MSG_A, mode: "reply_all" }), "AA", s.deps as never)).json()) as { context: { mode: string; defaults: unknown; replyAll: unknown } };
     expect(all.context).toMatchObject({ mode: "reply_all", defaults: { to: ["alice@alpha.example.test", "bob@beta.example.test"], cc: ["carol@alpha.example.test"] }, replyAll: { offered: true } });
     const one = (await (await handleApprovals(post("AA", { action: "reply_context", messageId: MSG_A }), "AA", s.deps as never)).json()) as { context: { mode: string; defaults: unknown } };
     expect(one.context).toMatchObject({ mode: "reply", defaults: { to: ["alice@alpha.example.test"], cc: [] } });
-    for (const mode of ["forward", "REPLY", "", 1, null]) {
+    // T-354: the context answers `forward` too; `propose_reply` never takes it (a forward has its own action).
+    for (const mode of ["REPLY", "", 1, null]) {
       expect((await handleApprovals(post("AA", { action: "reply_context", messageId: MSG_A, mode }), "AA", s.deps as never)).status, String(mode)).toBe(400);
       expect((await handleApprovals(post("AA", { ...SEND, mode }), "AA", s.deps as never)).status, String(mode)).toBe(400);
     }
+    expect((await handleApprovals(post("AA", { ...SEND, mode: "forward" }), "AA", s.deps as never)).status).toBe(400);
+    expect((await handleApprovals(post("AA", { action: "reply_context", messageId: MSG_A, mode: "forward" }), "AA", s.deps as never)).status).toBe(200);
     expect(mod.propose).not.toHaveBeenCalled();
   });
 

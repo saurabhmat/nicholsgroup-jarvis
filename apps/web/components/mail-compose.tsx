@@ -1,5 +1,5 @@
 "use client";
-// Reply and Reply all in the Mail page's reading pane (T-350; spec docs/specs/interface-round-2.md 3.4.1 and 3.4.5). A button row under the mail's header; a button opens the composer inline, between the header and the body. Everything about the
+// Reply, Reply all and Forward in the Mail page's reading pane (T-350, T-354; spec docs/specs/interface-round-2.md 3.4.1, 3.4.2 and 3.4.5). A button row under the mail's header; a button opens the composer inline, between the header and the body. Everything about the
 // thread, the subject, the sending mailbox and the default recipients comes from the SERVER (`reply_context`, from mail metadata); this component sends the message id, the mode and the three things the person may edit (To, Cc, text).
 //   Send = the approval: propose the exact lists and text, then approve the hash that came back, in one user step (rule 5: nothing here writes anywhere else; the route and the approvals module do). A fresh authenticator code may be
 //   asked for: the text is kept in sessionStorage (the existing draft store, keyed by lane, user, message and mode) and the person comes back to `/{lane}/inbox/{id}?compose={mode}`.
@@ -8,7 +8,8 @@
 // Hidden copies: Next keeps earlier routes' slots in the page, hidden. So no fixed element id (`useId`), and nothing here acts (no focus, no request, no draft write) while this component's own mail is not the one the address names.
 // KEEP IN STEP: this send flow (propose, approve, step-up, outcomes, "unknown is never retried") is the same as `reply-drawer.tsx`'s on Home. The two are separate files on purpose (the drawer is in the group structure's pinned reply graph) and are NOT shared:
 // a change to one must be made to the other (the Home drawer does not yet send `baseHash`; known older gap, logged by the lead).
-// FORWARD (T-351 to T-354) goes here: a third button and a `forward` mode. Nothing of Forward is built in this task.
+// FORWARD (T-354): a third mode. Nothing is filled in (To and Cc start empty), the subject is the server's fixed "Fwd: ...", Send calls `propose_forward` (the server builds the mailbox, subject and `forwardOf`), and the original's text is never read,
+// shown or stored here: the line under the text box only names the sender and the date from metadata (the original is added by the provider's writer when the mail is sent). No "Draft with AI" for a forward.
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -16,11 +17,11 @@ import { Alert, AlertDescription, AlertTitle, Badge, Button, cn } from "@nichols
 import { callApprovals, errorText, invalidAddresses, mailStepUpHref, splitAddresses, type DraftResult, type ReplyContext } from "@/lib/reply-client";
 import { flagRecipients } from "@/lib/reply-flags";
 import { commitmentNotice, commitmentsToCheck, etDate, etDateTime, senderName, stripPlaceholders, threadTime } from "@/lib/reply-text";
-import { DRAFTS_OFF_MESSAGE, REPLY_MESSAGES, resultMessage, UNKNOWN_MESSAGE, type ReplyOutcome } from "@/lib/reply-messages";
+import { DRAFTS_OFF_MESSAGE, FORWARD_ATTACHMENTS_NOTE, FORWARD_CHANGED, REPLY_MESSAGES, resultMessage, UNKNOWN_MESSAGE, type ReplyOutcome } from "@/lib/reply-messages";
 import { debounced } from "@/lib/reply-draft-store";
 import { draftItem, mailComposeDrafts } from "@/lib/mail-compose-drafts";
 import { addRecipients, derivesFromMail, sameLists } from "@/lib/recipients";
-import type { ReplyMode } from "@/lib/reply";
+import type { ComposeMode } from "@/lib/reply";
 import { CapabilityMessage } from "./approval-card";
 
 const control =
@@ -28,7 +29,7 @@ const control =
 const WRITE_DELAY_MS = 500;
 const SENT_CHECKING = "Sent. The mailbox has not shown the sent copy yet; it is being checked.";
 
-type Mode = ReplyMode;
+type Mode = ComposeMode;
 const OWN_RECIPIENTS_NOTE = "A saved draft of this reply was opened with its own recipients.";
 const decoded = (s: string): string => {
   try {
@@ -67,6 +68,10 @@ export type MailComposeProps = {
   messageId: string;
   /** From the mail's metadata on the server (the composer asks again, with the sending mailbox, when it opens). */
   replyAll: { offered: boolean; reason: string | null };
+  /** T-354: Reply (and so Reply all) is offered for this mail: false for a mail without a thread and for a no-reply sender (3.7). Default true. */
+  reply?: boolean;
+  /** T-354: the Forward button is drawn. Default false (the older callers). */
+  forward?: boolean;
   /** The mode named by `?compose=` on this page's address (the return from the step-up); null otherwise. Read once. */
   initialMode: Mode | null;
 };
@@ -76,10 +81,11 @@ export function MailCompose(props: MailComposeProps) {
   return <MailComposeFor key={`${props.laneId}:${props.messageId}`} {...props} />;
 }
 
-function MailComposeFor({ laneId, messageId, replyAll, initialMode }: MailComposeProps) {
+function MailComposeFor({ laneId, messageId, replyAll, initialMode, reply = true, forward = false }: MailComposeProps) {
   const pathname = usePathname();
   const active = isMyMailPath(pathname, laneId, messageId);
-  const [mode, setMode] = useState<Mode | null>(initialMode);
+  // A hand-made `?compose=` for a mode that is not offered for this mail opens nothing.
+  const [mode, setMode] = useState<Mode | null>(initialMode === "forward" ? (forward ? "forward" : null) : initialMode !== null && reply ? initialMode : null);
   const stripped = useRef(false);
   // Take `?compose=` off the address once, without a server round trip. Only the copy that is the address's mail does it.
   useEffect(() => {
@@ -96,19 +102,25 @@ function MailComposeFor({ laneId, messageId, replyAll, initialMode }: MailCompos
     }
   }, [active, initialMode]);
   return (
-    <section aria-label="Reply" data-testid="mail-compose" className="flex flex-col gap-3">
+    <section aria-label={forward && !reply ? "Forward" : "Reply"} data-testid="mail-compose" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant={mode === "reply" ? "default" : "outline"} size="sm" data-testid="mail-compose-reply" aria-pressed={mode === "reply"} onClick={() => setMode(mode === "reply" ? null : "reply")}>
-          Reply
-        </Button>
-        {replyAll.offered ? (
+        {reply ? (
+          <Button type="button" variant={mode === "reply" ? "default" : "outline"} size="sm" data-testid="mail-compose-reply" aria-pressed={mode === "reply"} onClick={() => setMode(mode === "reply" ? null : "reply")}>
+            Reply
+          </Button>
+        ) : null}
+        {reply && replyAll.offered ? (
           <Button type="button" variant={mode === "reply_all" ? "default" : "outline"} size="sm" data-testid="mail-compose-reply-all" aria-pressed={mode === "reply_all"} onClick={() => setMode(mode === "reply_all" ? null : "reply_all")}>
             Reply all
           </Button>
         ) : null}
-        {/* Forward: T-354. */}
+        {forward ? (
+          <Button type="button" variant={mode === "forward" ? "default" : "outline"} size="sm" data-testid="mail-compose-forward" aria-pressed={mode === "forward"} onClick={() => setMode(mode === "forward" ? null : "forward")}>
+            Forward
+          </Button>
+        ) : null}
       </div>
-      {!replyAll.offered && replyAll.reason ? (
+      {reply && !replyAll.offered && replyAll.reason ? (
         <p data-testid="mail-compose-reply-all-note" className="text-small text-muted-foreground">
           {replyAll.reason}
         </p>
@@ -246,7 +258,7 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
           } else {
             setTo(pending.to);
             setCc(pending.cc);
-            if (!sameLists(pending, c.defaults)) setOwnNote(true); // the person chose these people: never silently dropped
+            if (mode !== "forward" && !sameLists(pending, c.defaults)) setOwnNote(true); // the person chose these people: never silently dropped (a forward has no default people)
           }
           setBody(fromProposal.body);
         } else {
@@ -297,7 +309,8 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
     if (result && active) resultRef.current?.focus();
   }, [result, active]);
 
-  const usable = ctx !== null && (mode === "reply" || ctx.replyAll.offered);
+  const forwarding = mode === "forward";
+  const usable = ctx !== null && (mode !== "reply_all" || ctx.replyAll.offered);
   const finished = result !== null && result.outcome !== "failed";
   const refused = ctx ? (!ctx.storesDrafts ? DRAFTS_OFF_MESSAGE : ctx.otherDraft ? REPLY_MESSAGES.save_draft_pending : ctx.blocked ? REPLY_MESSAGES.check_sent_first : null) : null;
   const flags = ctx ? flagRecipients({ to, cc, bcc: ctx.proposal && !ctx.otherDraft ? ctx.proposal.bcc : [] }, ctx.internalDomains) : [];
@@ -334,7 +347,7 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
   function invalid(): string | null {
     if (to.length === 0) return "Add at least one recipient in To.";
     if (invalidAddresses([...to, ...cc]).length > 0) return "One of the addresses is not valid. Check To and Cc.";
-    if (body.trim() === "") return "Write your reply first.";
+    if (body.trim() === "") return forwarding ? "Write your message first." : "Write your reply first.";
     return null;
   }
 
@@ -352,7 +365,8 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
     setError(null);
     try {
       // 1. The exact lists and text become the proposal (a new version if it changed, the same one if not): its hash is what is approved.
-      const p = await callApprovals(laneId, { action: "propose_reply", messageId, mode, to, cc, bodyText: body, baseHash: baseHash.current, ...(confirmResend ? { confirmResend: true } : {}) });
+      // A forward has its own action: the server builds the mailbox, the "Fwd:" subject and `forwardOf` itself (the client names only the message, the people and the text).
+      const p = await callApprovals(laneId, forwarding ? { action: "propose_forward", messageId, to, cc, bodyText: body, baseHash: baseHash.current } : { action: "propose_reply", messageId, mode, to, cc, bodyText: body, baseHash: baseHash.current, ...(confirmResend ? { confirmResend: true } : {}) });
       if (p.status === 409 && p.data.error === "changed") {
         // The pending proposal is not the one this composer loaded (a briefing draft appeared, or it was edited on the Approvals page, perhaps with a Bcc): reload what is there and approve nothing in this request.
         const fresh = await loadContext(laneId, messageId, mode);
@@ -361,7 +375,7 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
           baseHash.current = fresh.ctx.proposal?.hash ?? null;
           if (target.current) target.current.version = fresh.ctx.proposal?.hash ?? "none";
         }
-        setError(REPLY_MESSAGES.changed);
+        setError(forwarding ? FORWARD_CHANGED : REPLY_MESSAGES.changed);
         return;
       }
       if (p.status !== 200 || typeof p.data.id !== "string" || typeof p.data.hash !== "string") {
@@ -387,6 +401,11 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
         if (outcome === "unknown" && a.data.status === "sent_unverified") setResult({ outcome: "checking", text: SENT_CHECKING });
         else setResult({ outcome, text: resultMessage(outcome, typeof a.data.failureCode === "string" ? a.data.failureCode : null) });
         if (outcome !== "failed") dropLocalCopy();
+        else {
+          // Nothing went out and that proposal is over (its text is purged): the next Send proposes afresh, against "no pending proposal".
+          baseHash.current = null;
+          if (target.current) target.current.version = "none";
+        }
         return;
       }
       // No answer (network, a timeout) or a server error: the send may have reached the mailbox. Never a blind retry.
@@ -421,14 +440,14 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
   }
 
   const live = result ? result.text : busy === "send" ? "Sending." : busy === "draft" ? "Drafting a reply." : loaded === null ? "Loading." : "";
-  const modeName = mode === "reply_all" ? "Reply all" : "Reply";
+  const modeName = mode === "reply_all" ? "Reply all" : forwarding ? "Forward" : "Reply";
   return (
     <div data-testid="mail-compose-panel" data-mode={mode} aria-busy={busy !== null || loaded === null} className="flex flex-col gap-3 rounded-card border border-border bg-card p-4 sm:p-5">
       <p role="status" aria-live="polite" className="sr-only">
         {live}
       </p>
       <div className="flex items-baseline justify-between gap-3">
-        <h3 className="font-heading text-card-title font-semibold text-primary">{who ? `${modeName} to ${who}` : modeName}</h3>
+        <h3 className="font-heading text-card-title font-semibold text-primary">{who && !forwarding ? `${modeName} to ${who}` : modeName}</h3>
         <Button type="button" variant="ghost" size="sm" data-testid="mail-compose-close" onClick={onClose} disabled={busy === "send"}>
           Close
         </Button>
@@ -445,7 +464,7 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
         </p>
       ) : ctx ? (
         <>
-          {sentAt ? (
+          {sentAt && !forwarding ? (
             <p className="text-small text-muted-foreground">
               Replying to <span className="font-semibold text-foreground">{who ?? ctx.replyingTo}</span> · {sentAt}
             </p>
@@ -502,18 +521,23 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
             <input id={`${uid}-subject`} data-testid="mail-compose-subject" className={cn(control, "border-transparent bg-muted")} value={ctx.subject} readOnly aria-describedby={`${uid}-subject-note`} />
           </div>
           <p id={`${uid}-subject-note`} className="sr-only">
-            A reply keeps its subject so it stays in the same conversation.
+            {forwarding ? "A forward keeps its subject." : "A reply keeps its subject so it stays in the same conversation."}
           </p>
           <label htmlFor={`${uid}-body`} className="text-small font-semibold text-muted-foreground">
-            Your reply
+            {forwarding ? "Your message" : "Your reply"}
           </label>
           <textarea ref={bodyRef} id={`${uid}-body`} data-testid="mail-compose-body" className={cn(control, "min-h-40 font-sans sm:min-h-52")} rows={8} value={body} onChange={(e) => edit({ body: e.target.value })} disabled={finished} maxLength={100000} />
+          {forwarding ? (
+            <p data-testid="mail-compose-forward-note" className="text-small text-muted-foreground">
+              The original mail (from {who ?? ctx.replyingTo}, {sentAt ?? "date unknown"}) is added below your text when it is sent. {FORWARD_ATTACHMENTS_NOTE}
+            </p>
+          ) : null}
           {commitment ? (
             <p data-testid="mail-compose-commitment" role="note" className="rounded-control border border-gold bg-alert-surface px-3 py-2 text-small text-alert-foreground">
               {commitment}
             </p>
           ) : null}
-          {ctx.aiAllowed && !ctx.proposal && !ctx.blocked && !finished ? (
+          {!forwarding && ctx.aiAllowed && !ctx.proposal && !ctx.blocked && !finished ? (
             <div>
               <Button type="button" variant="outline" size="sm" data-testid="mail-compose-ai" disabled={busy !== null} onClick={() => void draftWithAi()}>
                 {busy === "draft" ? "Drafting..." : "Draft with AI"}
@@ -566,12 +590,13 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
           ) : null}
           {result ? (
             <p ref={resultRef} tabIndex={-1} data-testid="mail-compose-result" data-outcome={result.outcome} className={cn("text-small font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring", result.outcome === "sent" || result.outcome === "checking" ? "text-success" : "text-alert-foreground")}>
+              {forwarding && result.outcome === "failed" ? <strong className="font-semibold">Not sent. </strong> : null}
               {result.text}
             </p>
           ) : null}
           <div className="flex flex-col gap-2 pb-[env(safe-area-inset-bottom)]">
             <p data-testid="mail-compose-sends-as" className="text-small text-muted-foreground">
-              Sends as <span className="font-semibold text-foreground">{ctx.mailbox}</span>. Send emails this exact text to these people{bcc.length > 0 ? ` and, as a hidden copy, to ${bcc.join(", ")}` : ""} from {ctx.mailbox} (logged). Nothing is sent until you press Send.
+              Sends as <span className="font-semibold text-foreground">{ctx.mailbox}</span>. Send emails this exact text{forwarding ? ", with the original mail below it," : ""} to these people{bcc.length > 0 ? ` and, as a hidden copy, to ${bcc.join(", ")}` : ""} from {ctx.mailbox} (logged). Nothing is sent until you press Send.
             </p>
             <div className="flex flex-wrap gap-2">
               <Button type="button" data-testid="mail-compose-send" className="min-w-40 flex-1 sm:flex-none" disabled={sendDisabled} onClick={requestSend}>

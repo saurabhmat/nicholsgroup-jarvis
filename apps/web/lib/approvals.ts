@@ -17,6 +17,7 @@ import {
   type Rpc,
   hasEmailPlaceholder,
   isEmailType,
+  isReplyRow,
   proposeQboDisconnect,
   PLACEHOLDER_MESSAGE,
   QBO_DISCONNECT,
@@ -32,7 +33,7 @@ import { isOutcomeUnknown } from "./outcome";
 export { coreRpc, waitingCount } from "./approvals-count";
 import { ownAccounts } from "./teams-messages";
 import { loadTeamsRows } from "./teams-connection";
-import { addressSchema, draftReply, replyContext, ReplyError, saveReply, type ReplyDeps } from "./reply";
+import { addressSchema, draftReply, replyContext, ReplyError, saveForward, saveReply, type ReplyDeps } from "./reply";
 import { isMessageId } from "./inbox";
 import { flagRecipients, type RecipientFlag } from "./reply-flags";
 
@@ -55,8 +56,9 @@ const address = addressSchema; // one rule for the route and the server-side re-
 const uuid = z.uuid();
 // T-350: the Mail page's own id rule (lib/inbox.ts `isMessageId`: letters, digits and _ = @ . + : -, up to 512). The old narrower pattern (/^[A-Za-z0-9_-]{1,128}$/) refused a Microsoft Graph id, which is long and may end in `=`.
 const messageId = z.string().refine(isMessageId, "invalid message id");
-// T-350: Reply and Reply all only. A `forward` mode is refused by this schema until T-354 builds it.
+// `propose_reply` takes Reply and Reply all; a Forward has its own action (`propose_forward`). `reply_context` answers all three modes (T-354).
 const replyMode = z.enum(["reply", "reply_all"]);
+const contextMode = z.enum(["reply", "reply_all", "forward"]);
 const body = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("save"),
@@ -74,7 +76,7 @@ const body = z.discriminatedUnion("action", [
   // Reply from the dashboard (T-234 part 3). The client names the message and sends only what the owner may edit: the thread,
   // subject and sending mailbox are always re-derived on the server from the message's metadata.
   // `preview: false` (the Mail composer): no body read for the context (rule 6). Default true: Home's drawer is unchanged.
-  z.strictObject({ action: z.literal("reply_context"), messageId, mode: replyMode.default("reply"), preview: z.boolean().default(true) }),
+  z.strictObject({ action: z.literal("reply_context"), messageId, mode: contextMode.default("reply"), preview: z.boolean().default(true) }),
   z.strictObject({ action: z.literal("draft_reply"), messageId }),
   z.strictObject({
     action: z.literal("propose_reply"),
@@ -89,6 +91,16 @@ const body = z.discriminatedUnion("action", [
     /** T-350 review: the Mail composer ALWAYS sends the hash of the pending proposal it loaded (null: none). Present: a different current pending proposal is refused (`changed`). Absent (Home's drawer): as before. */
     baseHash: z.string().regex(/^[0-9a-f]{64}$/).nullable().optional(),
   }),
+  // T-354: forward the mail the person is reading. The client names the message and sends only what the person may edit (recipients, text); the sending mailbox, the "Fwd:" subject and `forwardOf` are built on the server
+  // from the message's metadata. Recipients are typed by the person (at least one). `baseHash` as for `propose_reply`.
+  z.strictObject({
+    action: z.literal("propose_forward"),
+    messageId,
+    to: z.array(address).min(1).max(100),
+    cc: z.array(address).max(100),
+    bodyText: z.string().min(1).max(100_000),
+    baseHash: z.string().regex(/^[0-9a-f]{64}$/).nullable().optional(),
+  }),
 ]);
 
 type Req = z.infer<typeof body>;
@@ -101,6 +113,7 @@ const FIRST_CHECK_ROLES: Record<Req["action"], readonly ("owner" | "admin_techni
   reply_context: OWNER_ONLY,
   draft_reply: OWNER_ONLY,
   propose_reply: OWNER_ONLY,
+  propose_forward: OWNER_ONLY,
   propose_qbo_disconnect: OWNER_OR_ADMIN,
   approve: OWNER_OR_ADMIN,
   reject: OWNER_OR_ADMIN,
@@ -139,6 +152,7 @@ const STATUS: Record<string, number> = {
   draft_exists: 409,
   reply_already_pending: 409,
   reply_all_not_offered: 409,
+  forward_already_pending: 409,
   changed: 409,
   save_draft_pending: 409,
   qbo_not_enabled: 409,
@@ -212,8 +226,13 @@ export async function handleApprovals(request: Request, laneId: string, deps: Ap
       }
       case "reply_context":
       case "draft_reply":
-      case "propose_reply": {
+      case "propose_reply":
+      case "propose_forward": {
         if (!deps.reply) return json(503, { error: "unavailable" });
+        if (req.action === "propose_forward") {
+          const saved = await saveForward(ctx, client, deps.approvals, deps.reply, { messageId: req.messageId, to: req.to, cc: req.cc, bodyText: req.bodyText, ...(req.baseHash !== undefined ? { baseHash: req.baseHash } : {}) });
+          return json(200, { ok: true, id: saved.id, hash: saved.hash, unchanged: saved.unchanged });
+        }
         if (req.action === "reply_context") return json(200, { ok: true, context: await replyContext(ctx, client, deps.approvals, deps.reply, req.messageId, req.mode, { preview: req.preview }) });
         if (req.action === "draft_reply") return json(200, { ok: true, draft: await draftReply(ctx, client, deps.approvals, deps.reply, req.messageId) });
         const saved = await saveReply(ctx, client, deps.approvals, deps.reply, { messageId: req.messageId, to: req.to, cc: req.cc, bodyText: req.bodyText, confirmResend: req.confirmResend === true, mode: req.mode, ...(req.baseHash !== undefined ? { baseHash: req.baseHash } : {}) });
@@ -254,6 +273,8 @@ export type PendingCard = {
   capability: CardCapability;
   /** The subject or body still holds a placeholder such as "[amount]" (T-237): Approve is off until it is edited out. */
   placeholder: string | null;
+  /** T-354: the id of the mail this is a forward of (from the target; no extra read), or null. The card links to it and the subject is fixed. */
+  forwardOf: string | null;
 };
 export type { RecipientFlag };
 
@@ -337,7 +358,9 @@ export function toCard(row: ActionRow, facts: CapabilityFacts, laneId: string, i
     replyThread: typeof row.target.thread_id === "string",
     recipientFlags: recipientFlags(row.payload, [...internalDomains, ...(facts.mailbox ? [domainOf(facts.mailbox)] : [])]),
     capability: { enabled: cap.enabled, message: cap.message, settingsHref: cap.settingsHref },
-    placeholder: hasEmailPlaceholder(row.payload, typeof row.target.thread_id === "string") ? PLACEHOLDER_MESSAGE : null,
+    // A reply or a forward: only the person's own text is checked (the fixed "Re:" / "Fwd:" subject is not).
+    placeholder: hasEmailPlaceholder(row.payload, isReplyRow(row)) ? PLACEHOLDER_MESSAGE : null,
+    forwardOf: typeof row.target.forward_of === "string" ? row.target.forward_of : null,
   };
 }
 

@@ -104,7 +104,7 @@ export async function MessagePage({ params, searchParams }: { params: Promise<{ 
           <MessageBody laneId={lane.laneId} msg={msg} userId={session.userId} />
         </Suspense>
       </article>
-      {/* T-350: Reply and Reply all (Forward: T-354). Its own boundary: the checks below never hold the header or the body. */}
+      {/* T-350: Reply and Reply all; T-354: Forward. Its own boundary: the checks below never hold the header or the body. */}
       <Suspense fallback={null}>
         <ComposeSlot laneId={lane.laneId} msg={msg} initialMode={composeModeOf(search)} />
       </Suspense>
@@ -112,20 +112,24 @@ export async function MessagePage({ params, searchParams }: { params: Promise<{ 
   );
 }
 
-/** `?compose=reply|reply_all` on the address: only the return from the step-up uses it. Anything else is none. */
-const composeModeOf = (params: Record<string, string | string[] | undefined>): "reply" | "reply_all" | null => (params.compose === "reply" || params.compose === "reply_all" ? params.compose : null);
+/** `?compose=reply|reply_all|forward` on the address: only the return from the step-up uses it. Anything else is none. */
+const composeModeOf = (params: Record<string, string | string[] | undefined>): "reply" | "reply_all" | "forward" | null => (params.compose === "reply" || params.compose === "reply_all" || params.compose === "forward" ? params.compose : null);
 
 /**
- * T-350: the Reply and Reply all buttons, only where company Home shows Reply to the same person (owner or admin_technical on their own mailbox: the mail proof is already their own; a limited company whose policy allows no email write has none;
+ * T-350 / T-354: the Reply, Reply all and Forward buttons, only where company Home shows Reply to the same person (owner or admin_technical on their own mailbox: the mail proof is already their own; a limited company whose policy allows no email write has none;
  * a Microsoft mailbox needs its write grant) and the company shows Approvals (the route is 404 otherwise). A person who cannot send gets nothing and no reason. Presentation only: the route re-checks every one of these. Any failure draws nothing (fail closed).
  */
-async function ComposeSlot({ laneId, msg, initialMode }: { laneId: string; msg: MessageRef; initialMode: "reply" | "reply_all" | null }) {
-  const replyAll = await composeOffer(laneId, msg);
-  return replyAll === null ? null : <MailCompose key={msg.meta.messageId} laneId={laneId} messageId={msg.meta.messageId} replyAll={replyAll} initialMode={initialMode} />;
+async function ComposeSlot({ laneId, msg, initialMode }: { laneId: string; msg: MessageRef; initialMode: "reply" | "reply_all" | "forward" | null }) {
+  const offer = await composeOffer(laneId, msg);
+  return offer === null ? null : <MailCompose key={msg.meta.messageId} laneId={laneId} messageId={msg.meta.messageId} reply={offer.reply} replyAll={offer.replyAll} forward initialMode={initialMode} />;
 }
 
-/** Null: no buttons. Otherwise Reply all's state from the mail's metadata alone. The page's offer uses the sending mailbox LABEL from Coverage (`meta.mailbox`, which may be null) and fails safe (a wrong label only changes whether the button shows); the server decides again with the connection's own mailbox when the composer opens and when it sends. Any failure is null (fail closed). */
-async function composeOffer(laneId: string, msg: MessageRef): Promise<{ offered: boolean; reason: string | null } | null> {
+/**
+ * Null: no buttons at all. Otherwise whether Reply (and so Reply all) is offered and Reply all's state from the mail's metadata alone. Forward is offered wherever anything is (3.7): a mail without a thread and a no-reply sender cannot be replied to but can be forwarded.
+ * The page's offer uses the sending mailbox LABEL from Coverage (`meta.mailbox`, which may be null) and fails safe (a wrong label only changes whether the button shows); the server decides again with the connection's own mailbox when the composer opens and when it sends.
+ * Any failure is null (fail closed).
+ */
+async function composeOffer(laneId: string, msg: MessageRef): Promise<{ reply: boolean; replyAll: { offered: boolean; reason: string | null } } | null> {
   try {
     const g = await guards();
     const { client } = await g.requireRole(laneId as Parameters<typeof g.requireLane>[0], ["owner", "admin_technical"]);
@@ -133,15 +137,15 @@ async function composeOffer(laneId: string, msg: MessageRef): Promise<{ offered:
     if (!gate.visible("approvals")) return null;
     const m = msg.meta;
     const thread = m.threadId ?? null;
-    if (!thread || thread.startsWith("m:") || isNoReplyAddress(m.fromAddress)) return null; // not replyable (3.7): no buttons
     if (gate.limited && !(await emailWriteAllowed(client, laneId))) return null;
     if ((m.provider ?? "google") === "microsoft") {
       const { approvalsDeps } = await import("@nichols/approvals/wire"); // loaded only here: a Google mail never needs the writers
       const ok = await replyableMicrosoftConnections(approvalsDeps, laneId, { [msg.connectionId]: { provider: "microsoft" } });
       if (!ok.has(msg.connectionId)) return null;
     }
+    if (!thread || thread.startsWith("m:") || isNoReplyAddress(m.fromAddress)) return { reply: false, replyAll: { offered: false, reason: null } }; // not replyable (3.7): Forward only
     const all = replyAllRecipients({ fromAddress: m.fromAddress, to: m.toAddresses ?? [], cc: m.ccAddresses ?? [] }, m.mailbox);
-    return { offered: all.offered, reason: all.offered ? null : all.reason };
+    return { reply: true, replyAll: { offered: all.offered, reason: all.offered ? null : all.reason } };
   } catch {
     return null;
   }
