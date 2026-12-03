@@ -2159,8 +2159,8 @@ Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the inte
 - spec: `docs/specs/interface-round-2.md` Part 3 (planner, Dec 2, 2026). Built as T-349 – T-355 below, in that order.
 
 ### T-349 Mail reading pane, read side: list on the left, mail on the right, full screen on the phone
-- status: approved
-- built: Dec 2, 2026 on `agent/T-349` (stacked on `agent/T-345`): the spike passed; typecheck, lint and unit tests pass; security and code review: no BLOCKER or HIGH, all MEDIUM fixed (`docs/plan-review.md`), including sign-out as a full page load. NOT done yet: the browser run after the review fixes (8 cases passed before them; the phone-width, cross-company, group Inbox, company switch, Close and sign-out cases have not run). Stays `approved` until that run has passed.
+- status: done (true on merge)
+- built: Dec 2 to 3, 2026 on `agent/T-349` (stacked on `agent/T-345`): the spike passed; typecheck, lint and unit tests pass; security and code review: no BLOCKER or HIGH, all MEDIUM fixed (`docs/plan-review.md`), including sign-out as a full page load. Browser run after the fixes (Dec 3): `e2e/mail-pane.spec.ts` 21 of 21, and the other specs that open a mail or sign out pass except the two older cases of T-356. That run found one real fault, fixed: on desktop the window could scroll by the whole list's length. PR note `.agent/pr/T-349.md`. Merge after the PR of `agent/T-345`, with a merge commit.
 - approved: part of T-347, approved by Saurabh on Dec 2, 2026 (D-104)
 - depends: none (T-346 only for the final menu wording; can be built before it)
 - needs: none to build
@@ -2230,6 +2230,7 @@ Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the inte
 - depends: none
 - note: found by the lead on Dec 2, 2026 while running the browser tests for T-345 and T-346; both are older than that change (`docs/plan-review.md`).
 - today: (1) `e2e/home.spec.ts` "a finance-only viewer sees no meetings and no mail counts" expects "No calendar to show" for the view-only person; the page says "Nothing scheduled today." and shows no meeting and no mail subject. Decide which is right (did the calendar become each person's own with T-274, so that everyone has a calendar on Home?), then fix the page or the expectation; the checks that no meeting and no mail of others is shown stay. (2) `e2e/shell.spec.ts` "a sidebar click shows the skeleton within 300 ms" passes about one run in four on the build server (measured 346 to 1,023 ms on Dec 2, the same before and after the menu change). Decide: a limit that fits this server, a measurement that does not depend on the machine's load, or a real slowdown to find (T-276 promised a fast click).
+- added Dec 3, 2026 (found during T-349's browser run): (3) the Teams page's two panes have the same shape as the Mail panes had before the fix of `570076e` (an absolutely positioned hidden label inside a pane that scrolls on its own can stretch the window): measure `document.scrollingElement.scrollHeight` against the window on `/PKG/messages` with a long chat list and add `relative` to the panes if it is taller. (4) `e2e/home.spec.ts` passes only without the group fixture (`GROUP_SEED=1` adds a second mailbox and named senders to the company): say so at the top of the spec or scope its checks to its own rows.
 - acceptance: both cases pass three runs in a row on the build server, or are replaced by checks that do, with the reason written in the spec file; no assertion about other people's meetings or mail is weakened.
 
 ## Open decisions of Phase B15 (asked Dec 2, 2026)
