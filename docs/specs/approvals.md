@@ -125,17 +125,14 @@ The execute function is configured with **Inngest retries = 0**: a failed or tim
 
 `lane_config.approvals_live` defaults to false. While false: proposals can be created and viewed with a "Not live" banner; `act.approve`, the approve API **and** `action.execute` each refuse (defence in depth). Flipping it needs owner + step-up and is audited. Humans flip it for PKG only after T-170 passes.
 
-## 7a. Allowed mailboxes (T-358; decided by Saurabh on Dec 3, 2026: "enforce the mailbox")
+## 7a. Which mailboxes may send (written Dec 3, 2026 for T-358, after reading the code)
 
-`lane_config.approvals.allowed_mailboxes` (up to 20 addresses) was accepted by the configuration but read by nothing until T-358. The rule now:
+The rule that is enforced is the company's **mail policy**, not `approvals.allowed_mailboxes`:
 
-- **No list** (the key is missing, or the list is empty): every mailbox behaves exactly as before. This is the default and the common case.
-- **A list:** an email action (`email.send` and `email.save_draft`: reply, reply all, forward, new mail, saved draft) may be proposed by a person, approved and executed only when the sending mailbox (the connection's `external_account_id`) is on the list. The comparison ignores case and surrounding spaces. A value that is not a list (a malformed configuration) allows nothing: fail closed.
-- It is one more gate, never a grant: ownership (a person sends only from a mailbox they own), the mailbox's own send permission, the lane policy, `approvals_live` and the step-up all still apply. Teams and QuickBooks actions do not look at the list.
-- **Database:** `act.mailbox_allowed(p_lane, p_address)` holds the rule; `act.connection_ok` calls it in its email branch, so `act.approve` and `act.claim_execution` (which already call `act.connection_ok`) refuse with the existing `act: connection_not_enabled`. Those two functions and `act.insert_proposal` are not changed.
-- **App (approvals module):** `readFacts` returns `mailboxAllowed`; `capabilityOf` answers the reason `mailbox_not_allowed` with the fixed line "Sending from this mailbox isn't allowed for this company. Ask your administrator." (no link to Settings: reconnecting does not help). Order of reasons: not enabled (the person can reconnect now), then not allowed (an administrator's setting), then not live. A person's propose, the approve and the execute all refuse with the code `mailbox_not_allowed`; a job's proposal for such a mailbox is not made (the briefing proposes no reply there). The Mail composer, the Home reply drawer and the Approvals card show the line and Send / Approve is off.
-- **A list that is set later:** pending proposals of a mailbox that is no longer allowed stay visible, cannot be approved, and expire as usual; an action already approved is refused at the execution claim and ends as a definite failure (nothing is sent).
-- There is no screen for this setting: it is changed in the company's configuration by an administrator (manual, like the other approval rules).
+- `lane_config.mail.allowed_domains`: the domains whose accounts may be connected (an empty list allows nothing), and `lane_config.mailboxes`: an optional exact list (when it is not empty, the address must be on it too). One function decides: `mailAccountAllowed` in `packages/connectors/src/mail-policy.ts`.
+- It is applied when a mailbox is connected (Google and Microsoft providers), on every use of a connection (the Google and Microsoft guards: a mailbox that is no longer allowed cannot be read or written), when an email is proposed (the approvals module: `deps.mailboxAllowed`, refused as `sender_mismatch`), and again at execution inside both email writers, before any provider call.
+- It is not checked inside the database functions `act.approve` and `act.claim_execution`; the execution-time check is the writers'. Nothing can be sent except through a writer (rules 4 and 5).
+- `lane_config.approvals.allowed_mailboxes` is accepted by the configuration schema and read by nothing. It is a leftover second name for the same idea. Open decision of T-358: retire it (recommended), or give it a meaning of its own (a list of mailboxes that may SEND, narrower than the mailboxes that may be connected and read).
 
 ## 8. Action types (Release A)
 
