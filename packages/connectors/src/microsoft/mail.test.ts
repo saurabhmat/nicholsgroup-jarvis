@@ -675,3 +675,21 @@ describe("the run time budget (spec §8.5)", () => {
     expect(env.m.h.logs.some((l) => l.event === "microsoft.mail.sync_time_budget")).toBe(true);
   });
 });
+
+describe("prepareWrite: forward (T-352)", () => {
+  const compose = { fromMailbox: `exec@${MAIL_DOMAIN}`, to: ["a@example.test"], cc: [], bcc: [], subject: "Fwd: S", bodyText: "FYI" };
+  it("builds the target {mailbox, forward_of} and payload version 2; a reply and a new mail stay version 1; both fields are refused; no request is made", async () => {
+    const env = setup();
+    const own = { ...compose, fromMailbox: env.conn.external_account_id };
+    const before = env.mail.requests.length;
+    const f = await env.m.provider.prepareWrite("PKG", env.conn, { action_type: "email.send", compose: { ...own, forwardOf: { messageId: "AAMkOrig=" } } });
+    expect(f).toMatchObject({ target: { mailbox: env.conn.external_account_id, forward_of: "AAMkOrig=" }, payload_schema_version: 2, payload: { forwardOf: { messageId: "AAMkOrig=" } } });
+    expect(Object.keys(f.target).sort()).toEqual(["forward_of", "mailbox"]);
+    const r = await env.m.provider.prepareWrite("PKG", env.conn, { action_type: "email.send", compose: { ...own, inReplyTo: { threadId: "c1", messageId: "m1" } } });
+    expect(r).toMatchObject({ target: { mailbox: env.conn.external_account_id, thread_id: "c1" }, payload_schema_version: 1 });
+    const n = await env.m.provider.prepareWrite("PKG", env.conn, { action_type: "email.send", compose: own });
+    expect(n).toMatchObject({ target: { mailbox: env.conn.external_account_id }, payload_schema_version: 1 });
+    await expect(env.m.provider.prepareWrite("PKG", env.conn, { action_type: "email.send", compose: { ...own, forwardOf: { messageId: "m" }, inReplyTo: { threadId: "c1", messageId: "m1" } } })).rejects.toMatchObject({ info: { kind: "invalid_input" } });
+    expect(env.mail.requests.length).toBe(before);
+  });
+});

@@ -33,13 +33,19 @@
 // `executing` with its claim at "sent", and the reconciler verifies it later: by the marker in Sent Items, or (the documentation does not say the extended property survives the
 // send) by reading the message by the id returned at create and accepting it only if it is no longer a draft, sits in the Sent Items folder and matches the approved payload.
 //
+// forward (T-353): a forward is a NEW message (never `createForward`: its draft carries the original's HTML and attachments, and stripping them needs a route the write client refuses on
+// purpose). After the lookups above, the writer reads the original LIVE (GET only, this connection's token, plain text, at most FORWARD_MAX_CHARS), refuses before any create when it is gone or
+// too long, composes the text in memory (../comms/forward-compose.ts) and creates it with the same POST /me/messages as a new mail, then sends. A draft recovered by the marker is checked against the
+// text recomposed from a FRESH read of the original (changed or gone: DRAFT_CHANGED_MESSAGE, not sent). The original's text is never logged, audited, returned or put in an error.
+//
 // Honest limits: a reply draft exists unmarked between createReply and the PATCH, so a crash in that gap leaves an unmarked draft that no lookup can attribute: the
 // action ends `outcome_unknown` and a person looks in Drafts. A message body is never logged or put in an error.
 import { timingSafeEqual } from "node:crypto";
 import type { LaneId } from "@nichols/core";
 import { z } from "zod";
 import { OUTCOME_UNKNOWN_MESSAGE, PORTAL_ACTION_HEADER, VERIFICATION_MISMATCH_MESSAGE } from "../comms/email-write";
-import { EmailComposeSchema, type EmailCompose } from "../comms/schemas";
+import { composeForward, emailTargetKeysOk, FORWARD_MAX_CHARS, forwardReadFailed, forwardSourceGone, forwardTooLong, formatAddress, type ForwardOriginal } from "../comms/forward-compose";
+import { EmailComposeSchema, emailPayloadSchemaVersion, type EmailCompose } from "../comms/schemas";
 import { ConnectorError, isConnectorError } from "../contract/errors";
 import { assertLaneBound, type LaneBoundConnection } from "../contract/lane-bound";
 import type { ExecResult } from "../contract/schemas";
@@ -51,6 +57,7 @@ import type { LaneConfigReader } from "../vault/lane-config";
 import type { GraphApi } from "./api";
 import { DRAFTS_FOLDER, GRAPH_MAIL_WRITE_FEATURE, PORTAL_MARKER_PROPERTY_ID, SENT_FOLDER } from "./constants";
 import { assertMicrosoftConnection, type MicrosoftGuard } from "./guard";
+import { bodyFromAnswer } from "./mail-live";
 import type { GraphWriteClient } from "./write-client";
 
 export { OUTCOME_UNKNOWN_MESSAGE, VERIFICATION_MISMATCH_MESSAGE };
@@ -104,6 +111,8 @@ const refused = (message: string) => new ConnectorError({ kind: "invalid_input",
 /** Failures after which Microsoft certainly did not create or send anything. */
 const DEFINITE_KINDS: ReadonlySet<string> = new Set(["invalid_input", "forbidden", "reconnect_required", "unsupported_op", "lane_mismatch", "rate_limited", "not_found", "connection_unavailable"]);
 const PREFER = { Prefer: 'IdType="ImmutableId"' } as const;
+/** Reads the original of a forward as plain text (the type is read from the answer, as the Mail page's reader does). */
+const BODY_PREFER = { Prefer: 'IdType="ImmutableId", outlook.body-content-type="text"' } as const;
 const MESSAGES = "/me/messages";
 const MESSAGE = "/me/messages/{id}";
 const FOLDER_MESSAGES = "/me/mailFolders/{folder}/messages";
@@ -130,6 +139,18 @@ const MessageSchema = z
   })
   .loose();
 type GraphMessage = z.infer<typeof MessageSchema>;
+/** The forward's original: the display name is read too, and the time. */
+const OriginalSchema = z
+  .object({
+    from: z.object({ emailAddress: z.object({ name: z.string().nullish(), address: z.string().nullish() }).loose().nullish() }).loose().nullish(),
+    toRecipients: z.array(z.object({ emailAddress: z.object({ name: z.string().nullish(), address: z.string().nullish() }).loose().nullish() }).loose()).nullish(),
+    ccRecipients: z.array(z.object({ emailAddress: z.object({ name: z.string().nullish(), address: z.string().nullish() }).loose().nullish() }).loose()).nullish(),
+    subject: z.string().nullish(),
+    receivedDateTime: z.string().nullish(),
+  })
+  .loose();
+/** The exact body a message carries (and what a recovered draft must hold): the person's text, or for a forward the composed text; `recheck` is what a recovered draft is compared to. */
+type ComposedText = { body: string; recheck: () => Promise<string> };
 const ListSchema = z.object({ value: z.array(MessageSchema) }).loose();
 
 function assertPayloadHash(action: MicrosoftEmailApprovedAction): void {
@@ -179,14 +200,17 @@ export function createMicrosoftEmailWriter(deps: MicrosoftEmailWriterDeps): Micr
     // T-247: only the mailbox's owner sends from it (the approver the database recorded is the owner: act.approve), checked again here.
     if (typeof row.owner_user_id !== "string" || row.owner_user_id !== action.approved_by) throw new ConnectorError({ kind: "forbidden", message: "Only the mailbox's owner can send from it" });
     const target = action.target as Record<string, unknown> | null;
-    const keys = target && typeof target === "object" ? Object.keys(target).sort() : [];
-    const okKeys = keys.length === 1 ? keys[0] === "mailbox" : keys.length === 2 && keys[0] === "mailbox" && keys[1] === "thread_id";
-    if (!okKeys || String(target?.mailbox).toLowerCase() !== mailbox) throw refused("The approved action targets another mailbox");
+    // The target is exactly {mailbox}, {mailbox, thread_id} or {mailbox, forward_of}; every other key set is refused before any request.
+    if (!emailTargetKeysOk(target) || String(target.mailbox).toLowerCase() !== mailbox) throw refused("The approved action targets another mailbox");
     const parsed = EmailComposeSchema.safeParse(action.payload);
     if (!parsed.success) throw refused("The approved email is not valid");
     const compose: EmailCompose = parsed.data;
     if (compose.fromMailbox.toLowerCase() !== mailbox) throw refused("The sender is not this connection's mailbox");
-    if ((compose.inReplyTo?.threadId ?? undefined) !== (target?.thread_id as string | undefined)) throw refused("The reply thread does not match the target");
+    if ((compose.inReplyTo?.threadId ?? undefined) !== (target.thread_id as string | undefined)) throw refused("The reply thread does not match the target");
+    if ((compose.forwardOf?.messageId ?? undefined) !== (target.forward_of as string | undefined)) throw refused("The forwarded message does not match the target");
+    // Version 2 exactly when the payload is a forward; a forward is only ever sent (never saved as a draft).
+    if (action.payload_schema_version !== emailPayloadSchemaVersion(compose)) throw refused("The approved email has the wrong payload version");
+    if (compose.forwardOf && action.action_type !== "email.send") throw refused("A forward can only be sent");
     return { row, compose, mailbox };
   }
 
@@ -238,7 +262,7 @@ export function createMicrosoftEmailWriter(deps: MicrosoftEmailWriterDeps): Micr
   };
 
   /** The draft Microsoft returned must be what was approved (recipients, subject, conversation): checked before anything is sent. */
-  function assertDraftMatches(m: GraphMessage, compose: EmailCompose, mailbox: string, full: boolean): void {
+  function assertDraftMatches(m: GraphMessage, compose: EmailCompose, mailbox: string, full: boolean, expectedBody: string = compose.bodyText): void {
     const bad = () => new ConnectorError({ kind: "invalid_input", message: DRAFT_CHANGED_MESSAGE });
     if (full) {
       // The FULL check (a draft this call did not just create): no attachment, no Reply-To, the stored content type is plain text (read WITHOUT the text-conversion
@@ -252,14 +276,14 @@ export function createMicrosoftEmailWriter(deps: MicrosoftEmailWriterDeps): Micr
     if (!sameList(addressesOf(m.bccRecipients), [...compose.bcc].sort())) throw bad();
     if (norm(m.subject) !== norm(compose.subject)) throw bad();
     if (compose.inReplyTo && m.conversationId !== compose.inReplyTo.threadId) throw bad();
-    if (full && normBody(m.body?.content) !== normBody(compose.bodyText)) throw bad();
+    if (full && normBody(m.body?.content) !== normBody(expectedBody)) throw bad();
   }
 
   /** Creates the marked draft (a new message, or createReply + PATCH) and returns its id. */
-  async function createDraft(laneId: LaneId, row: LaneBoundConnection<"microsoft">, action: MicrosoftEmailApprovedAction, compose: EmailCompose, mailbox: string): Promise<string> {
+  async function createDraft(laneId: LaneId, row: LaneBoundConnection<"microsoft">, action: MicrosoftEmailApprovedAction, compose: EmailCompose, mailbox: string, text: ComposedText): Promise<string> {
     const content = {
       subject: compose.subject,
-      body: { contentType: "text", content: compose.bodyText },
+      body: { contentType: "text", content: text.body },
       toRecipients: recipients(compose.to),
       ccRecipients: recipients(compose.cc),
       bccRecipients: recipients(compose.bcc),
@@ -276,7 +300,7 @@ export function createMicrosoftEmailWriter(deps: MicrosoftEmailWriterDeps): Micr
         if (!isAmbiguous(e)) throw e;
         const found = await recover(laneId, row, action, mailbox, DRAFTS_FOLDER, "create");
         if (found) {
-          await fullCheckDraft(laneId, row, compose, mailbox, found); // recovered, not seen created: the FULL check before it is used
+          await fullCheckDraft(laneId, row, compose, mailbox, found, await text.recheck()); // recovered, not seen created: the FULL check before it is used
           return found;
         }
         throw unknown();
@@ -310,7 +334,7 @@ export function createMicrosoftEmailWriter(deps: MicrosoftEmailWriterDeps): Micr
       }
       const found = await recover(laneId, row, action, mailbox, DRAFTS_FOLDER, "patch");
       if (found) {
-        await fullCheckDraft(laneId, row, compose, mailbox, found);
+        await fullCheckDraft(laneId, row, compose, mailbox, found, await text.recheck());
         return found;
       }
       logFor(laneId, row.id).warn("microsoft.write.unmarked_reply_draft", { action_id: action.id, draft_id: draftId, reason: "patch_ambiguous" });
@@ -322,9 +346,39 @@ export function createMicrosoftEmailWriter(deps: MicrosoftEmailWriterDeps): Micr
    * The FULL check of a draft this call did not create (found by marker before a create, or recovered after an ambiguous failure): every difference refuses.
    * Read WITHOUT the text-conversion header, so the stored content type is what is checked.
    */
-  async function fullCheckDraft(laneId: LaneId, row: LaneBoundConnection<"microsoft">, compose: EmailCompose, mailbox: string, id: string): Promise<void> {
+  async function fullCheckDraft(laneId: LaneId, row: LaneBoundConnection<"microsoft">, compose: EmailCompose, mailbox: string, id: string, expectedBody: string = compose.bodyText): Promise<void> {
     const res = await deps.api.get(laneId, row, MESSAGE, { id }, { $select: "id,conversationId,subject,isDraft,from,toRecipients,ccRecipients,bccRecipients,replyTo,hasAttachments,body" }, { headers: PREFER });
-    assertDraftMatches(parseMessage(res.data), compose, mailbox, true);
+    assertDraftMatches(parseMessage(res.data), compose, mailbox, true, expectedBody);
+  }
+
+  /**
+   * The original of a forward, read LIVE with this connection's own token through the GET-only API (one read: sender, recipients, subject, time and the body as plain text). It lives only
+   * in the returned value: nothing here logs it, and every error is a fixed text. Gone (404) is `forward_source_gone`; longer than `FORWARD_MAX_CHARS` is `forward_too_long`; any other
+   * read failure is a definite "could not be read" (nothing has been created or sent at this point).
+   */
+  async function readOriginal(laneId: LaneId, row: LaneBoundConnection<"microsoft">, messageId: string): Promise<ForwardOriginal> {
+    let data: unknown;
+    try {
+      data = (await deps.api.get(laneId, row, MESSAGE, { id: messageId }, { $select: "id,from,toRecipients,ccRecipients,subject,receivedDateTime,body" }, { headers: BODY_PREFER })).data;
+    } catch (e) {
+      if (isConnectorError(e) && e.info.kind === "not_found") throw forwardSourceGone();
+      if (isConnectorError(e) && DEFINITE_KINDS.has(e.info.kind)) throw e; // e.g. reconnect_required: nothing was sent either
+      throw forwardReadFailed();
+    }
+    const m = OriginalSchema.safeParse(data);
+    const body = m.success ? bodyFromAnswer(data, FORWARD_MAX_CHARS) : null;
+    if (!m.success || body === null) throw forwardReadFailed();
+    if (body.truncated) throw forwardTooLong();
+    const render = (list: z.infer<typeof OriginalSchema>["toRecipients"]) => (list ?? []).flatMap((r) => (typeof r.emailAddress?.address === "string" && r.emailAddress.address.trim() !== "" ? [formatAddress(r.emailAddress.name, r.emailAddress.address.trim())] : []));
+    const fromAddr = m.data.from?.emailAddress?.address;
+    return {
+      from: typeof fromAddr === "string" && fromAddr.trim() !== "" ? formatAddress(m.data.from?.emailAddress?.name, fromAddr.trim()) : null,
+      date: typeof m.data.receivedDateTime === "string" ? m.data.receivedDateTime : null,
+      subject: m.data.subject ?? null,
+      to: render(m.data.toRecipients),
+      cc: render(m.data.ccRecipients),
+      text: body.text,
+    };
   }
 
   /** The sent copy by the marker, with a few bounded retries (it may not be in Sent Items at once, V-20). */
@@ -362,7 +416,24 @@ export function createMicrosoftEmailWriter(deps: MicrosoftEmailWriterDeps): Micr
       await fullCheckDraft(laneId, row, compose, mailbox, existing);
       return done("already_applied", existing);
     }
-    const draftId = await createDraft(laneId, row, action, compose, mailbox);
+    // A forward: read the original now (after the lookups above, so an already-sent forward is still found when its original is gone later), refuse before any create when it is gone
+    // or too long, and compose the text in memory. A draft recovered later by marker is checked against the text recomposed from a FRESH read: an original that changed or is gone
+    // means DRAFT_CHANGED_MESSAGE and nothing is sent.
+    let text: ComposedText = { body: compose.bodyText, recheck: async () => compose.bodyText };
+    if (compose.forwardOf) {
+      const messageId = compose.forwardOf.messageId;
+      text = {
+        body: composeForward(compose.bodyText, await readOriginal(laneId, row, messageId)),
+        recheck: async () => {
+          try {
+            return composeForward(compose.bodyText, await readOriginal(laneId, row, messageId));
+          } catch {
+            throw new ConnectorError({ kind: "invalid_input", message: DRAFT_CHANGED_MESSAGE });
+          }
+        },
+      };
+    }
+    const draftId = await createDraft(laneId, row, action, compose, mailbox, text);
     if (!isSend) return done("accepted", draftId);
 
     try {

@@ -10,6 +10,9 @@
 // Before the POST the mailbox is searched for that Message-ID (`rfc822msgid:`); a hit skips the send. The POST itself is
 // never retried by the HTTP client. If it fails in a way that may have been processed (timeout, 5xx, network), the mailbox
 // is searched once more; no hit ends in `OUTCOME_UNKNOWN_MESSAGE` (a human checks the mailbox), never a blind resend.
+//
+// forward (T-352): after the lookup (an earlier copy ends the call) the writer reads the original LIVE (GET only, this connection's token), refuses before any send when it is gone or too long, composes
+// the text in memory (../comms/forward-compose.ts) and sends it like any new message: no In-Reply-To, no References, no threadId. The original's text is never logged, audited, returned or put in an error.
 import { timingSafeEqual } from "node:crypto";
 import type { LaneId } from "@nichols/core";
 import { OUTCOME_UNKNOWN_MESSAGE, VERIFICATION_MISMATCH_MESSAGE } from "../comms/email-write";
