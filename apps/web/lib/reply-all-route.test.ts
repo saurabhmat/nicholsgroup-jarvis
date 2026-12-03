@@ -121,6 +121,17 @@ describe("roles and gates", () => {
   });
 });
 
+describe("review fixes at the route: baseHash and preview", () => {
+  it("baseHash is strict (64 hex or null; anything else is 400); preview must be a boolean; with it the route passes the base on and the composer's context reads no body", async () => {
+    const s = setup();
+    for (const baseHash of ["x", "A".repeat(64), 5, ""]) expect((await handleApprovals(post("AA", { ...SEND, baseHash }), "AA", s.deps as never)).status, String(baseHash)).toBe(400);
+    expect((await handleApprovals(post("AA", { action: "reply_context", messageId: MSG_A, preview: "no" }), "AA", s.deps as never)).status).toBe(400);
+    expect((await handleApprovals(post("AA", { ...SEND, baseHash: null }), "AA", s.deps as never)).status).toBe(200);
+    expect((await handleApprovals(post("AA", { action: "reply_context", messageId: MSG_A, mode: "reply_all", preview: false }), "AA", s.deps as never)).status).toBe(200);
+    expect(s.readBody).not.toHaveBeenCalled();
+  });
+});
+
 describe("cross-lane case 2 (with its positive control)", () => {
   it("reply_context with mode reply_all and propose_reply for a message of lane BB on lane AA's route: 404, no body read, nothing proposed; the same call for AA's own message works", async () => {
     const s = setup();

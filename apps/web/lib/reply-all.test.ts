@@ -13,7 +13,8 @@ vi.mock("@nichols/approvals/server", async (orig) => ({
 }));
 
 import { bareAddress, checkRecipients, replyAllRecipients, replyContext, replySubject, saveReply, REPLY_ALL_MAX, type ReplyDeps } from "./reply";
-import { REPLY_ALL_NOBODY, REPLY_ALL_TOO_MANY } from "./reply-messages";
+import { REPLY_ALL_NOBODY, REPLY_ALL_TOO_MANY, REPLY_MESSAGES } from "./reply-messages";
+import { ApprovalsError } from "@nichols/approvals/server";
 import { isMessageId } from "./inbox";
 
 const USER = "00000000-0000-4000-8000-0000000000a1";
@@ -213,10 +214,13 @@ describe("propose_reply with a mode: what the server decides", () => {
     expect(input).toMatchObject({ derivedFromRetrieved: true, proposerKind: "user", compose: { to: ["alice@alpha.example.test", "bob@beta.example.test"], cc: ["carol@alpha.example.test"], bcc: [], subject: "Re: Alpha Co plan", inReplyTo: { threadId: "t-100", messageId: "m1" } } });
   });
   it("the server compares with the mode's defaults itself: an edited list, or the Reply lists under mode reply_all, are not 'derived'; the client's word is never used", async () => {
+    // item 5: ANY submitted address that is one of the mode's defaults keeps it derived (alice is); none of them: not derived
     await saveReply(ctxWith(), db(), approvals(), { now: () => NOW }, { messageId: "m1", to: ["alice@alpha.example.test"], cc: [], bodyText: "x", mode: "reply_all" });
-    expect((mod.propose.mock.calls[0] as unknown[])[2]).toMatchObject({ derivedFromRetrieved: false });
+    expect((mod.propose.mock.calls[0] as unknown[])[2]).toMatchObject({ derivedFromRetrieved: true });
+    await saveReply(ctxWith(), db(), approvals(), { now: () => NOW }, { messageId: "m1", to: ["zed@beta.example.test"], cc: [], bodyText: "x", mode: "reply_all" });
+    expect((mod.propose.mock.calls[1] as unknown[])[2]).toMatchObject({ derivedFromRetrieved: false });
     await saveReply(ctxWith(), db(), approvals(), { now: () => NOW }, { messageId: "m1", to: ["alice@alpha.example.test"], cc: [], bodyText: "x", mode: "reply" });
-    expect((mod.propose.mock.calls[1] as unknown[])[2]).toMatchObject({ derivedFromRetrieved: true });
+    expect((mod.propose.mock.calls[2] as unknown[])[2]).toMatchObject({ derivedFromRetrieved: true });
   });
   it("re-validation: the sending mailbox in To or Cc, an invalid address and more than 100 per list are refused as invalid; nothing is proposed or edited", async () => {
     const base = { messageId: "m1", bodyText: "x", mode: "reply_all" as const };
@@ -230,10 +234,65 @@ describe("propose_reply with a mode: what the server decides", () => {
   it("switching from Reply to Reply all while a reply is pending edits that pending proposal (one per message), with the cleaned lists", async () => {
     const calls: string[] = [];
     const ctx: UserCtx = { ...ctxWith([refRow()], calls), rpc: async (fn: string) => (fn === "act_reply_state" ? { data: [{ pending_id: PID, blocked: false, already_sent_at: null }], error: null } : fn === "inbox_message_ref" ? { data: [refRow()], error: null } : { data: null, error: null }) };
-    mod.get.mockResolvedValue({ id: PID, status: "proposed", expiresAt: "2026-11-14T12:00:00Z", payloadPurgedAt: null, payload: { bodyText: "old" }, createdAt: "2026-11-12T12:00:00Z" });
+    mod.get.mockResolvedValue({ id: PID, status: "proposed", expiresAt: "2026-11-14T12:00:00Z", payloadPurgedAt: null, actionType: "email.send", payloadSha256: "f".repeat(64), payload: { bodyText: "old" }, createdAt: "2026-11-12T12:00:00Z" });
     await saveReply(ctx, db(), approvals(), { now: () => NOW }, { messageId: "m1", to: ["alice@alpha.example.test", "BOB@beta.example.test"], cc: ["carol@alpha.example.test"], bodyText: "new", mode: "reply_all" });
     expect(mod.propose).not.toHaveBeenCalled();
     expect(mod.edit.mock.calls[0]?.[3]).toEqual({ to: ["alice@alpha.example.test", "bob@beta.example.test"], cc: ["carol@alpha.example.test"], bodyText: "new" });
+  });
+});
+
+describe("review fixes: baseHash, saved drafts, no body read", () => {
+  const pendingCtx = (hash: string | null, actionType = "email.send"): UserCtx => {
+    if (hash) mod.get.mockResolvedValue({ id: PID, status: "proposed", expiresAt: "2026-11-14T12:00:00Z", payloadPurgedAt: null, actionType, payloadSha256: hash, payload: { bodyText: "old" }, createdAt: "2026-11-12T12:00:00Z" });
+    return { laneId: "PKG", userId: USER, rpc: async (fn: string) => (fn === "act_reply_state" ? { data: [{ pending_id: hash ? PID : null, blocked: false, already_sent_at: null }], error: null } : fn === "inbox_message_ref" ? { data: [refRow()], error: null } : { data: null, error: null }) };
+  };
+  const X = "1".repeat(64);
+  const Y = "2".repeat(64);
+  const base = { messageId: "m1", to: ["alice@alpha.example.test"], cc: [] as string[], bodyText: "x", mode: "reply" as const };
+  it("base null and a pending proposal appeared: changed; nothing edited or proposed", async () => {
+    await expect(saveReply(pendingCtx(X), db(), approvals(), { now: () => NOW }, { ...base, baseHash: null })).rejects.toMatchObject({ code: "changed" });
+    expect(mod.edit).not.toHaveBeenCalled();
+    expect(mod.propose).not.toHaveBeenCalled();
+  });
+  it("base X and the current one is Y: changed; base X and none any more: changed", async () => {
+    await expect(saveReply(pendingCtx(Y), db(), approvals(), { now: () => NOW }, { ...base, baseHash: X })).rejects.toMatchObject({ code: "changed" });
+    await expect(saveReply(pendingCtx(null), db(), approvals(), { now: () => NOW }, { ...base, baseHash: X })).rejects.toMatchObject({ code: "changed" });
+    expect(mod.edit).not.toHaveBeenCalled();
+    expect(mod.propose).not.toHaveBeenCalled();
+  });
+  it("base equals current: edits it as today; base null and none: proposes as today; no baseHash at all (Home's drawer): unchanged behaviour", async () => {
+    await saveReply(pendingCtx(X), db(), approvals(), { now: () => NOW }, { ...base, baseHash: X });
+    expect(mod.edit).toHaveBeenCalledTimes(1);
+    await saveReply(pendingCtx(null), db(), approvals(), { now: () => NOW }, { ...base, baseHash: null });
+    expect(mod.propose).toHaveBeenCalledTimes(1);
+    await saveReply(pendingCtx(Y), db(), approvals(), { now: () => NOW }, base); // Home: field absent
+    expect(mod.edit).toHaveBeenCalledTimes(2);
+  });
+  it("a pending email.save_draft is never edited or sent from here (even with the right base): refused with the fixed text", async () => {
+    await expect(saveReply(pendingCtx(X, "email.save_draft"), db(), approvals(), { now: () => NOW }, { ...base, baseHash: X })).rejects.toMatchObject({ code: "save_draft_pending", message: REPLY_MESSAGES.save_draft_pending });
+    expect(mod.edit).not.toHaveBeenCalled();
+    expect(mod.propose).not.toHaveBeenCalled();
+    const c = await replyContext(pendingCtx(X, "email.save_draft"), db(), approvals(), deps(), "m1");
+    expect(c.otherDraft).toBe(true);
+  });
+  it("a second tab won the race for the proposal: changed for the composer (it never showed that one)", async () => {
+    mod.propose.mockRejectedValueOnce(new ApprovalsError("reply_already_pending"));
+    let n = 0;
+    const ctx: UserCtx = { laneId: "PKG", userId: USER, rpc: async (fn: string) => (fn === "act_reply_state" ? { data: [{ pending_id: ++n > 1 ? PID : null, blocked: false, already_sent_at: null }], error: null } : fn === "inbox_message_ref" ? { data: [refRow()], error: null } : { data: null, error: null }) };
+    mod.get.mockResolvedValue({ id: PID, status: "proposed", expiresAt: "2026-11-14T12:00:00Z", payloadPurgedAt: null, actionType: "email.send", payloadSha256: X, payload: { bodyText: "other" }, createdAt: "2026-11-12T12:00:00Z" });
+    await expect(saveReply(ctx, db(), approvals(), { now: () => NOW }, { ...base, baseHash: null })).rejects.toMatchObject({ code: "changed" });
+    expect(mod.edit).not.toHaveBeenCalled();
+  });
+  it("reply_context for the composer reads no body and returns no preview; the default still reads it (Home); the reply defaults are returned in the reply_all answer", async () => {
+    const read: string[] = [];
+    const c = await replyContext(ctxWith(), db(), approvals(), deps(read), "m1", "reply_all", { preview: false });
+    expect(read).toEqual([]);
+    expect(c.preview).toBeNull();
+    expect(c.replyDefaults).toEqual({ to: ["alice@alpha.example.test"], cc: [] });
+    expect(c.defaults.to).toEqual(["alice@alpha.example.test", "bob@beta.example.test"]);
+    const d = await replyContext(ctxWith(), db(), approvals(), deps(read), "m1");
+    expect(read).toEqual(["m1"]);
+    expect(d.preview).not.toBeNull();
   });
 });
 

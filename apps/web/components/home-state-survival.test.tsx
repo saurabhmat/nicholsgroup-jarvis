@@ -22,6 +22,8 @@ const ctx: ReplyContext = {
   messageId: "m1",
   mode: "reply",
   replyAll: { offered: true },
+  replyDefaults: { to: ["dana@sender.example.test"], cc: [] },
+  otherDraft: false,
   userId: "u1",
   mailbox: "exec@pubkgroup.example.test",
   subject: "Re: Quarterly review",

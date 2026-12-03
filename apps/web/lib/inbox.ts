@@ -288,11 +288,11 @@ function addresses(v: unknown): string[] {
   });
 }
 
-/** The `address` strings of a recipients column, as stored (at most 500 entries). */
-function rawAddresses(v: unknown): string[] {
+/** The `address` strings of a recipients column, as stored (at most 500 entries; a plain string entry counts as its own address). Header data: validated by its users, never trusted. The one reader for the pane and for Reply all. */
+export function rawAddresses(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   return v.slice(0, 500).flatMap((a: unknown) => {
-    const address = typeof a === "object" && a !== null ? (a as { address?: unknown }).address : undefined;
+    const address = typeof a === "object" && a !== null ? (a as { address?: unknown }).address : typeof a === "string" ? a : undefined;
     return typeof address === "string" && address.length <= 1000 ? [address] : [];
   });
 }

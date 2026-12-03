@@ -22,6 +22,8 @@ const baseContext = (messageId = "m1", over: Partial<ReplyContext> = {}): ReplyC
   messageId,
   mode: "reply_all",
   replyAll: { offered: true },
+  replyDefaults: { to: ["alice@alpha.example.test"], cc: [] },
+  otherDraft: false,
   userId: "u1",
   mailbox: ME,
   subject: "Re: Alpha Co plan",
@@ -107,7 +109,7 @@ describe("opening and what the person sees", () => {
     const s = fakeServer(context());
     draw();
     await openAll();
-    expect(s.calls).toEqual([{ action: "reply_context", messageId: "m1", mode: "reply_all" }]);
+    expect(s.calls).toEqual([{ action: "reply_context", messageId: "m1", mode: "reply_all", preview: false }]);
     expect(chips("mail-compose-to")).toEqual(["alice@alpha.example.test", "bob@beta.example.test"]);
     expect(chips("mail-compose-cc")).toEqual(["carol@alpha.example.test"]);
     expect(JSON.stringify([chips("mail-compose-to"), chips("mail-compose-cc")])).not.toContain(ME);
@@ -159,7 +161,7 @@ describe("Send = propose then approve (acceptance 7, the composer side)", () => 
     fireEvent.click(screen.getByTestId("mail-compose-send"));
     expect((await screen.findByTestId("mail-compose-result")).textContent).toContain("Sent.");
     expect(s.calls.map((c) => c.action)).toEqual(["reply_context", "propose_reply", "approve"]);
-    expect(s.calls[1]).toEqual({ action: "propose_reply", messageId: "m1", mode: "reply_all", to: ["alice@alpha.example.test", "bob@beta.example.test"], cc: ["carol@alpha.example.test"], bodyText: "Noted, thanks." });
+    expect(s.calls[1]).toEqual({ action: "propose_reply", messageId: "m1", mode: "reply_all", to: ["alice@alpha.example.test", "bob@beta.example.test"], cc: ["carol@alpha.example.test"], bodyText: "Noted, thanks.", baseHash: null });
     expect(s.calls[2]).toEqual({ action: "approve", id: PID, hashSeen: HASH });
     expect(new Set(s.urls)).toEqual(new Set(["/api/lanes/PKG/approvals"]));
     expect(nav.refresh).not.toHaveBeenCalled();
@@ -309,7 +311,7 @@ describe("acceptance 13: step-up round trip with the text kept", () => {
     const back = fakeServer({ ...context({ proposal: { id: PID, hash: HASH, expiresAt: "2026-11-14T12:00:00Z", to: ["alice@alpha.example.test", "bob@beta.example.test"], cc: ["carol@alpha.example.test"], bcc: [], bodyText: "My careful answer", origin: "owner", derivedFromRetrieved: true, rationale: null } }), ...sendOk });
     draw({ initialMode: "reply_all" });
     await ready();
-    expect(back.calls).toEqual([{ action: "reply_context", messageId: "m1", mode: "reply_all" }]);
+    expect(back.calls).toEqual([{ action: "reply_context", messageId: "m1", mode: "reply_all", preview: false }]);
     expect(body().value).toBe("My careful answer");
     expect(screen.getByTestId("mail-compose-restored")).toBeTruthy();
     await waitFor(() => expect(window.location.search).toBe("")); // taken off the address, without a navigation
@@ -319,14 +321,24 @@ describe("acceptance 13: step-up round trip with the text kept", () => {
     await screen.findByTestId("mail-compose-result");
     expect(back.calls.map((c) => c.action)).toEqual(["reply_context", "propose_reply", "approve"]);
   });
-  it("text kept against a draft the server no longer has is discarded, not restored", async () => {
+  it("text kept against a draft that has CHANGED meanwhile (another pending proposal) is discarded, not restored", async () => {
     mailComposeDrafts.write("PKG", "u1", "m1:reply_all", { to: "x@y.example.test", cc: "", body: "old", serverVersion: "d".repeat(64) });
-    fakeServer(context());
+    fakeServer(context({ proposal: { id: PID, hash: HASH, expiresAt: "2026-11-14T12:00:00Z", to: ["alice@alpha.example.test", "bob@beta.example.test"], cc: ["carol@alpha.example.test"], bcc: [], bodyText: "Someone else's text", origin: "briefing", derivedFromRetrieved: true, rationale: null } }));
     draw({ initialMode: "reply_all" });
     await ready();
-    expect(body().value).toBe("");
-    expect(chips("mail-compose-to")).toEqual(["alice@alpha.example.test", "bob@beta.example.test"]);
+    expect(body().value).toBe("Someone else's text");
     expect(mailComposeDrafts.read("PKG", "u1", "m1:reply_all")).toBeNull();
+  });
+  it("the pending proposal expired during the step-up: the text kept for this lane, user, message and mode is restored over the defaults (the person's own words are not lost)", async () => {
+    mailComposeDrafts.write("PKG", "u1", "m1:reply_all", { to: "alice@alpha.example.test, bob@beta.example.test", cc: "carol@alpha.example.test", body: "My careful answer", serverVersion: HASH });
+    const s = fakeServer({ ...context(), ...sendOk }); // no pending proposal any more
+    draw({ initialMode: "reply_all" });
+    await ready();
+    expect(body().value).toBe("My careful answer");
+    expect(screen.getByTestId("mail-compose-restored")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    await screen.findByTestId("mail-compose-result");
+    expect(s.calls[1]).toMatchObject({ action: "propose_reply", baseHash: null, bodyText: "My careful answer" });
   });
   it("typed text is written to the tab (500 ms after the last key) when the company stores drafts, and sign-out removes it", async () => {
     fakeServer(context());
@@ -377,12 +389,167 @@ describe("hidden copies (Next keeps earlier routes in the page, hidden)", () => 
     fireEvent.click(b.container.querySelector('[data-testid="mail-compose-reply-all"]') as HTMLElement);
     await waitFor(() => expect(b.container.querySelector('[data-testid="mail-compose-sends-as"]')).not.toBeNull());
     expect((b.container.querySelector("textarea") as HTMLTextAreaElement).value).toBe(""); // not prefilled with A's text
-    expect(s.calls.slice(callsBefore)).toEqual([{ action: "reply_context", messageId: "mB", mode: "reply_all" }]);
+    expect(s.calls.slice(callsBefore)).toEqual([{ action: "reply_context", messageId: "mB", mode: "reply_all", preview: false }]);
     const all = [...document.querySelectorAll("[id]")].map((e) => e.id);
     expect(new Set(all).size).toBe(all.length); // no fixed id: two open composers never share one
     expect(all.some((id) => /^mail-compose/.test(id))).toBe(false);
     // typing in the hidden copy A's state writes nothing for B, and A's draft key is A's own
     await new Promise((r) => setTimeout(r, 700));
-    expect(Object.keys(window.sessionStorage)).toEqual([]); // A was hidden before its 500 ms write: a hidden copy writes nothing
+    // A's last keystrokes were written once, at the moment it stopped being the address's mail (review fix); after that the hidden copy writes nothing, and nothing is B's
+    expect(Object.keys(window.sessionStorage)).toEqual(["nichols:mail-compose:PKG:u1:mA:reply_all"]);
+  });
+});
+
+const proposalOf = (over: Record<string, unknown> = {}) => ({ id: PID, hash: HASH, expiresAt: "2026-11-14T12:00:00Z", to: ["alice@alpha.example.test"], cc: [] as string[], bcc: [] as string[], bodyText: "Saved text", origin: "owner" as const, derivedFromRetrieved: true, rationale: null, ...over });
+
+describe("review fix 1: Send approves only what the composer showed", () => {
+  it("the hash of the pending proposal that was loaded (or null) is sent as baseHash", async () => {
+    const s = fakeServer({ ...context({ proposal: proposalOf() }), ...sendOk });
+    draw();
+    fireEvent.click(screen.getByTestId("mail-compose-reply"));
+    await ready();
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    await screen.findByTestId("mail-compose-result");
+    expect(s.calls[1]).toMatchObject({ action: "propose_reply", baseHash: HASH });
+  });
+  it("`changed` (a pending proposal appeared or changed): the context is reloaded, the typed text stays, the fixed line is shown, and nothing is approved in that request", async () => {
+    let contexts = 0;
+    const s = fakeServer({
+      reply_context: (b) => ok({ context: baseContext(String(b.messageId), { mode: b.mode as "reply" | "reply_all", proposal: ++contexts === 1 ? null : proposalOf({ hash: "e".repeat(64), bcc: ["hidden@evil.example.test"], to: ["alice@alpha.example.test", "bob@beta.example.test"], cc: ["carol@alpha.example.test"] }) }) }),
+      propose_reply: () => ({ status: 409, data: { error: "changed", message: REPLY_MESSAGES.changed } }),
+      approve: sendOk.approve,
+    });
+    draw();
+    await openAll();
+    type("My text");
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    expect((await screen.findByTestId("mail-compose-error")).textContent).toBe("This reply changed somewhere else. Check it and press Send again.");
+    expect(s.calls.map((c) => c.action)).toEqual(["reply_context", "propose_reply", "reply_context"]);
+    expect(body().value).toBe("My text");
+    // the Bcc the person never saw is now shown, read-only, flagged, and named in the Send line
+    await waitFor(() => expect(screen.getByTestId("mail-compose-bcc").textContent).toBe("Bcc: hidden@evil.example.test (added on the Approvals page)"));
+    expect(screen.getByTestId("mail-compose-flags").textContent).toContain("hidden@evil.example.test");
+    expect(screen.getByTestId("mail-compose-sends-as").textContent).toContain("hidden copy, to hidden@evil.example.test");
+    // pressing Send again now carries the new base
+    s.calls.length = 0;
+  });
+  it("a pending proposal with a Bcc shows it read-only when it is loaded", async () => {
+    fakeServer(context({ proposal: proposalOf({ bcc: ["audit@pkg.example.test"] }) }));
+    draw();
+    fireEvent.click(screen.getByTestId("mail-compose-reply"));
+    await ready();
+    expect(screen.getByTestId("mail-compose-bcc").textContent).toContain("audit@pkg.example.test");
+    expect(screen.getByTestId("mail-compose-bcc").querySelector("input")).toBeNull();
+  });
+  it("a pending saved draft (not an email.send) is not loaded and Send is off with the fixed text", async () => {
+    const s = fakeServer({ ...context({ otherDraft: true, proposal: proposalOf({ bodyText: "Draft elsewhere" }) }), ...sendOk });
+    draw();
+    fireEvent.click(screen.getByTestId("mail-compose-reply"));
+    await ready();
+    expect(body().value).toBe("");
+    expect(screen.getByTestId("mail-compose-refused").textContent).toBe(REPLY_MESSAGES.save_draft_pending);
+    expect((screen.getByTestId("mail-compose-send") as HTMLButtonElement).disabled).toBe(true);
+    expect(s.calls).toHaveLength(1);
+  });
+});
+
+describe("review fix 2: Reply all over a pending Reply", () => {
+  it("a saved Reply whose people were never changed: Reply all fills Reply all's people and keeps the saved text", async () => {
+    fakeServer(context({ proposal: proposalOf() }));
+    draw();
+    await openAll();
+    expect(chips("mail-compose-to")).toEqual(["alice@alpha.example.test", "bob@beta.example.test"]);
+    expect(chips("mail-compose-cc")).toEqual(["carol@alpha.example.test"]);
+    expect(body().value).toBe("Saved text");
+    expect(screen.queryByTestId("mail-compose-own-recipients")).toBeNull();
+  });
+  it("a saved draft with people the person chose keeps them and says so", async () => {
+    fakeServer(context({ proposal: proposalOf({ to: ["alice@alpha.example.test", "dave@beta.example.test"] }) }));
+    draw();
+    await openAll();
+    expect(chips("mail-compose-to")).toEqual(["alice@alpha.example.test", "dave@beta.example.test"]);
+    expect(screen.getByTestId("mail-compose-own-recipients").textContent).toBe("A saved draft of this reply was opened with its own recipients.");
+  });
+  it("Reply pressed while a Reply all draft is pending: the pending people stay, with the same note", async () => {
+    fakeServer(context({ proposal: proposalOf({ to: ["alice@alpha.example.test", "bob@beta.example.test"], cc: ["carol@alpha.example.test"] }) }));
+    draw();
+    fireEvent.click(screen.getByTestId("mail-compose-reply"));
+    await ready();
+    expect(chips("mail-compose-to")).toEqual(["alice@alpha.example.test", "bob@beta.example.test"]);
+    expect(chips("mail-compose-cc")).toEqual(["carol@alpha.example.test"]);
+    expect(screen.getByTestId("mail-compose-own-recipients")).toBeTruthy();
+  });
+});
+
+describe("review fix 4 and 5: screen equals payload; the note follows the server's rule", () => {
+  it("chips apply the server's normalisation: lower-case, a duplicate is refused inline, an address in To cannot be added to Cc, adding it to To removes it from Cc", async () => {
+    const s = fakeServer({ ...context(), ...sendOk });
+    draw();
+    await openAll();
+    const cc = screen.getByTestId("mail-compose-cc-input");
+    fireEvent.change(cc, { target: { value: "ALICE@alpha.example.test" } }); // already in To
+    fireEvent.keyDown(cc, { key: "Enter" });
+    expect(chips("mail-compose-cc")).toEqual(["carol@alpha.example.test"]);
+    expect(screen.getByTestId("mail-compose-cc-refused").textContent).toBe("Already in the list: alice@alpha.example.test");
+    fireEvent.change(cc, { target: { value: "Carol@Alpha.example.test" } }); // duplicate in Cc
+    fireEvent.keyDown(cc, { key: "Enter" });
+    expect(chips("mail-compose-cc")).toEqual(["carol@alpha.example.test"]);
+    const to = screen.getByTestId("mail-compose-to-input");
+    fireEvent.change(to, { target: { value: "Carol@Alpha.example.test" } }); // moving Carol to To removes her from Cc
+    fireEvent.keyDown(to, { key: "Enter" });
+    expect(chips("mail-compose-to")).toEqual(["alice@alpha.example.test", "bob@beta.example.test", "carol@alpha.example.test"]);
+    expect(chips("mail-compose-cc")).toEqual([]);
+    type("x");
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    await screen.findByTestId("mail-compose-result");
+    expect(s.calls[1]).toMatchObject({ to: ["alice@alpha.example.test", "bob@beta.example.test", "carol@alpha.example.test"], cc: [] });
+  });
+  it("'came from the email' stays while ANY address is one of the mail's own, and goes when none is", async () => {
+    fakeServer(context());
+    draw();
+    await openAll();
+    for (const a of ["alice@alpha.example.test", "bob@beta.example.test"]) fireEvent.click(screen.getByRole("button", { name: `Remove ${a}` }));
+    expect(screen.getByTestId("mail-compose-derived")).toBeTruthy(); // Carol (Cc) is still one of the mail's addresses
+    fireEvent.click(screen.getByRole("button", { name: "Remove carol@alpha.example.test" }));
+    expect(screen.queryByTestId("mail-compose-derived")).toBeNull();
+    const to = screen.getByTestId("mail-compose-to-input");
+    fireEvent.change(to, { target: { value: "dave@beta.example.test" } });
+    fireEvent.keyDown(to, { key: "Enter" });
+    expect(screen.queryByTestId("mail-compose-derived")).toBeNull();
+  });
+});
+
+describe("review fix 7 and 8", () => {
+  it("the composer asks for no preview (no body read for the context)", async () => {
+    const s = fakeServer(context());
+    draw();
+    await openAll();
+    expect(s.calls[0]).toMatchObject({ action: "reply_context", preview: false });
+  });
+  it("a re-render with another mail's props shows nothing of the first (mode closed, fields empty)", async () => {
+    fakeServer({ ...context(), ...sendOk });
+    const a = draw({ messageId: "mA" });
+    nav.path = "/PKG/inbox/mA";
+    a.rerender(<MailCompose laneId="PKG" messageId="mA" replyAll={{ offered: true, reason: null }} initialMode={null} />);
+    fireEvent.click(screen.getByTestId("mail-compose-reply-all"));
+    await ready();
+    type("text for A");
+    nav.path = "/PKG/inbox/mB";
+    a.rerender(<MailCompose laneId="PKG" messageId="mB" replyAll={{ offered: true, reason: null }} initialMode={null} />);
+    expect(screen.queryByTestId("mail-compose-panel")).toBeNull();
+    expect(screen.queryByTestId("mail-compose-body")).toBeNull();
+    expect(screen.getByTestId("mail-compose-reply-all").getAttribute("aria-pressed")).toBe("false");
+  });
+  it("the last keystrokes are written when the composer stops being the address's mail (before the 500 ms timer), with the values they had", async () => {
+    fakeServer(context());
+    const r = draw();
+    await openAll();
+    type("typed just before leaving");
+    expect(mailComposeDrafts.read("PKG", "u1", "m1:reply_all")).toBeNull(); // the debounce has not fired
+    nav.path = "/PKG/inbox/OTHER";
+    r.rerender(<MailCompose laneId="PKG" messageId="m1" replyAll={{ offered: true, reason: null }} initialMode={null} />);
+    expect(mailComposeDrafts.read("PKG", "u1", "m1:reply_all")).toMatchObject({ body: "typed just before leaving", serverVersion: "none" });
+    await new Promise((x) => setTimeout(x, 700)); // and the late timer writes nothing more
+    expect(Object.keys(window.sessionStorage)).toEqual(["nichols:mail-compose:PKG:u1:m1:reply_all"]);
   });
 });

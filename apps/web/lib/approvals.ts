@@ -73,7 +73,8 @@ const body = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("reject"), id: uuid, reason: z.string().trim().min(1).max(500) }),
   // Reply from the dashboard (T-234 part 3). The client names the message and sends only what the owner may edit: the thread,
   // subject and sending mailbox are always re-derived on the server from the message's metadata.
-  z.strictObject({ action: z.literal("reply_context"), messageId, mode: replyMode.default("reply") }),
+  // `preview: false` (the Mail composer): no body read for the context (rule 6). Default true: Home's drawer is unchanged.
+  z.strictObject({ action: z.literal("reply_context"), messageId, mode: replyMode.default("reply"), preview: z.boolean().default(true) }),
   z.strictObject({ action: z.literal("draft_reply"), messageId }),
   z.strictObject({
     action: z.literal("propose_reply"),
@@ -85,6 +86,8 @@ const body = z.discriminatedUnion("action", [
     confirmResend: z.boolean().optional(),
     /** T-350: used only to compare the submitted lists with that mode's defaults (and to refuse Reply all where it is not offered). */
     mode: replyMode.default("reply"),
+    /** T-350 review: the Mail composer ALWAYS sends the hash of the pending proposal it loaded (null: none). Present: a different current pending proposal is refused (`changed`). Absent (Home's drawer): as before. */
+    baseHash: z.string().regex(/^[0-9a-f]{64}$/).nullable().optional(),
   }),
 ]);
 
@@ -136,6 +139,8 @@ const STATUS: Record<string, number> = {
   draft_exists: 409,
   reply_already_pending: 409,
   reply_all_not_offered: 409,
+  changed: 409,
+  save_draft_pending: 409,
   qbo_not_enabled: 409,
   disconnect_pending: 409,
 };
@@ -209,9 +214,9 @@ export async function handleApprovals(request: Request, laneId: string, deps: Ap
       case "draft_reply":
       case "propose_reply": {
         if (!deps.reply) return json(503, { error: "unavailable" });
-        if (req.action === "reply_context") return json(200, { ok: true, context: await replyContext(ctx, client, deps.approvals, deps.reply, req.messageId, req.mode) });
+        if (req.action === "reply_context") return json(200, { ok: true, context: await replyContext(ctx, client, deps.approvals, deps.reply, req.messageId, req.mode, { preview: req.preview }) });
         if (req.action === "draft_reply") return json(200, { ok: true, draft: await draftReply(ctx, client, deps.approvals, deps.reply, req.messageId) });
-        const saved = await saveReply(ctx, client, deps.approvals, deps.reply, { messageId: req.messageId, to: req.to, cc: req.cc, bodyText: req.bodyText, confirmResend: req.confirmResend === true, mode: req.mode });
+        const saved = await saveReply(ctx, client, deps.approvals, deps.reply, { messageId: req.messageId, to: req.to, cc: req.cc, bodyText: req.bodyText, confirmResend: req.confirmResend === true, mode: req.mode, ...(req.baseHash !== undefined ? { baseHash: req.baseHash } : {}) });
         return json(200, { ok: true, id: saved.id, hash: saved.hash, unchanged: saved.unchanged });
       }
     }

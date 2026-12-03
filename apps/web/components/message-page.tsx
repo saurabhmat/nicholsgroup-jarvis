@@ -121,10 +121,10 @@ const composeModeOf = (params: Record<string, string | string[] | undefined>): "
  */
 async function ComposeSlot({ laneId, msg, initialMode }: { laneId: string; msg: MessageRef; initialMode: "reply" | "reply_all" | null }) {
   const replyAll = await composeOffer(laneId, msg);
-  return replyAll === null ? null : <MailCompose laneId={laneId} messageId={msg.meta.messageId} replyAll={replyAll} initialMode={initialMode} />;
+  return replyAll === null ? null : <MailCompose key={msg.meta.messageId} laneId={laneId} messageId={msg.meta.messageId} replyAll={replyAll} initialMode={initialMode} />;
 }
 
-/** Null: no buttons. Otherwise Reply all's state from the mail's metadata alone. Any failure is null (fail closed). */
+/** Null: no buttons. Otherwise Reply all's state from the mail's metadata alone. The page's offer uses the sending mailbox LABEL from Coverage (`meta.mailbox`, which may be null) and fails safe (a wrong label only changes whether the button shows); the server decides again with the connection's own mailbox when the composer opens and when it sends. Any failure is null (fail closed). */
 async function composeOffer(laneId: string, msg: MessageRef): Promise<{ offered: boolean; reason: string | null } | null> {
   try {
     const g = await guards();

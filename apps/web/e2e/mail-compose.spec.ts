@@ -7,7 +7,6 @@
 // Lessons (T-349): Next keeps the previous route's slot in the page, hidden: look only at VISIBLE elements, never count pane elements; wait until nothing is streaming.
 import { expect, test, type Page } from "@playwright/test";
 import { sql } from "../scripts/e2e-sql.mjs";
-import { aal2Cookie } from "./api-session";
 import { OWNER, VIEWER, makeSignIn } from "./group-session";
 
 const signInAs = makeSignIn(process.env.E2E_SUPABASE_PUBLISHABLE_KEY ?? "");
@@ -26,7 +25,6 @@ const cleanup = () =>
 
 test.describe.configure({ mode: "serial" });
 test.beforeAll(() => {
-  void aal2Cookie; // imported for parity with the T-349 spec's session helpers
   cleanup();
   const sixty = Array.from({ length: 60 }, (_, i) => `{"address":"p${i}@beta.example.test"}`).join(",");
   sql(`insert into core.connections (id, lane_id, provider, external_account_id, status, features, last_sync_at, owner_user_id)
@@ -93,7 +91,12 @@ test.describe("the owner", () => {
     const before = await listPane.evaluate((el) => el.scrollTop);
     await listUl(page).evaluate((el) => ((el as unknown as { __t350: string }).__t350 = "list-node"));
     const requests: string[] = [];
-    page.on("request", (r) => requests.push(`${r.method()} ${new URL(r.url()).pathname}${r.url().includes("_rsc") ? " (rsc)" : ""}`));
+    // `_rsc` GETs are Next's own prefetches of links in view: ignored. What must not happen: any request for the list's data or the list route.
+    page.on("request", (r) => {
+      const u = new URL(r.url());
+      if (r.method() === "GET" && (u.searchParams.has("_rsc") || r.headers()["rsc"] === "1")) return;
+      requests.push(`${r.method()} ${u.pathname}${u.search}`);
+    });
     await visible(page, "mail-compose-reply").click();
     await expect(visible(page, "mail-compose-body")).toBeVisible({ timeout: 30_000 });
     await visible(page, "mail-compose-body").fill("A synthetic unsent line");
@@ -103,6 +106,7 @@ test.describe("the owner", () => {
     await expect(visible(page, "mail-compose-body")).toBeVisible();
     expect(await listUl(page).evaluate((el) => (el as unknown as { __t350?: string }).__t350)).toBe("list-node");
     expect(Math.abs((await listPane.evaluate((el) => el.scrollTop)) - before)).toBeLessThanOrEqual(2);
+    expect(requests.filter((r) => /inbox_messages|\/PKG\/inbox(\?|$)/.test(r)), "no request reaches the list's data or the list route").toEqual([]);
     expect(requests.filter((r) => !r.startsWith("POST /api/lanes/PKG/approvals")), "nothing but the approvals route was requested").toEqual([]);
   });
 
@@ -154,14 +158,32 @@ test.describe("the owner", () => {
   });
 });
 
-test.describe("a person who cannot send", () => {
-  test("(g) the viewer sees no Reply, no Reply all and nothing that says why", async ({ context, page }, info) => {
+test.describe("a person who may read the mail but may not send it", () => {
+  // The seed's viewer@ has the finance view only, so it cannot even read mail: that would prove "mail not found", not the ROLE gate. For this test only, viewer@ is given the mail view and a mailbox of its own with one mail
+  // (so the mail is drawn for it), and both are removed again. The role (viewer) is what withholds the buttons.
+  const VCID = "00000000-0000-4000-8000-000000350002";
+  const VMSG = "t350-viewer";
+  const undo = () =>
+    sql(`delete from comms.message_index where connection_id = '${VCID}';
+         delete from core.connections where id = '${VCID}';
+         update core.memberships set views = array_remove(views, 'comms') where lane_id = 'PKG' and user_id = (select id from auth.users where email = '${VIEWER}');`);
+  test.afterAll(undo);
+
+  test("(g) the viewer reads the mail (its subject is drawn) and sees no Reply, no Reply all and nothing that says why", async ({ context, page }, info) => {
     test.skip(info.project.name !== "desktop", "desktop project");
+    undo();
+    sql(`update core.memberships set views = array_append(views, 'comms') where lane_id = 'PKG' and user_id = (select id from auth.users where email = '${VIEWER}') and not ('comms' = any(views));
+         insert into core.connections (id, lane_id, provider, external_account_id, status, features, last_sync_at, owner_user_id)
+         select '${VCID}'::uuid, 'PKG', 'google', 't350-viewer@example.test', 'active', '{}', timestamptz '2026-11-30 12:00:00+00', (select id from auth.users where email = '${VIEWER}');
+         insert into comms.message_index (lane_id, connection_id, provider, message_id, thread_id, from_address, from_name, to_recipients, subject, received_at, is_read, is_important, labels, is_auth_pass, folder)
+         values ('PKG', '${VCID}', 'google', '${VMSG}', 't350-viewer-thread', 'alice@alpha.example.test', 'Alice (Alpha Co)', '[{"address":"t350-viewer@example.test"}]', 'T-350 mail the viewer may read', timestamptz '2026-11-30 12:00:00+00', false, false, '{INBOX}', true, 'INBOX');`);
     await signInAs(context, VIEWER);
-    await page.goto(`/PKG/inbox/${SMALL}`);
+    await page.goto(`/PKG/inbox/${VMSG}`);
     await settled(page);
+    await expect(pane(page).getByText("T-350 mail the viewer may read").first(), "the mail itself is drawn: this is the role gate, not 'mail not found'").toBeVisible({ timeout: 60_000 });
     await expect(visible(page, "mail-compose-reply")).toHaveCount(0);
     await expect(visible(page, "mail-compose-reply-all")).toHaveCount(0);
-    await expect(pane(page).getByText(/reply|not allowed|cannot send/i)).toHaveCount(0);
+    await expect(visible(page, "mail-compose-panel")).toHaveCount(0);
+    await expect(visible(page, "mail-compose-reply-all-note")).toHaveCount(0);
   });
 });

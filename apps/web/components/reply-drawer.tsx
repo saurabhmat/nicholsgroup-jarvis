@@ -382,6 +382,8 @@ export function ReplyDrawer({ laneId, messageId, restored = false, title, onClos
     }
   }
 
+  // KEEP IN STEP with components/mail-compose.tsx (the Mail pane's composer): the two send flows are separate files on purpose (this one is in the group structure's pinned reply graph) and a change to one must be made to the other.
+  // Known older gap: this drawer does not send `baseHash` (the Mail composer does), so a pending proposal that changes between load and Send is edited and approved here; the lead logs a task.
   async function send(confirmResend: boolean) {
     if (sending.current || working.current) return;
     const bad = invalid();
