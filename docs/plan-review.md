@@ -2789,3 +2789,12 @@ Diff `7f347ab..774c73f` on `agent/T-350` (stacked on `agent/T-349`); fixes in `9
 **Older gap, not changed (T-357, proposed):** Home's reply drawer does not send `baseHash`.
 
 **Checks (lead):** `apps/web` 3,667 passed (1 expected fail, 3 skipped); `packages/modules/approvals` 253; builder's runs: typecheck, lint, `packages/ui` 429, `packages/connectors` 3,088, root scripts. **Browser run: not done yet** (the server's swap is at 1.9 of 2.0 GB; it needs an editor reload first).
+
+## T-351 (one pending forward per mail): the spec's index was wrong; ruling (Dec 3, 2026)
+
+The database engineer stopped before writing anything and reported; the lead read the SQL and confirmed it.
+- Spec §3.4.4 asked for a unique partial index on pending user forwards and said replies have such an index. Replies do not: their rule is a check inside `act.insert_proposal` (`20261202100000_approvals_teams.sql:454-459`), under the function's per-lane advisory lock, skipped for an edit and blind to expired rows.
+- With an index, every edit of a pending forward would fail: `act.supersede` (`20261111200000_approvals_email.sql:435-461`) inserts the new version while the old one is still `proposed`. The app would read the error as "already pending", try to edit again, and loop.
+- Options: (a) reorder `act.supersede` (invalidate, insert, link) and keep the index: touches the edit path of every email proposal; (b) a deferrable index: not possible in PostgreSQL for a partial expression index; (c) reject and re-propose instead of editing: loses the supersede link and its purge; (d) the reply's mechanism: one more check in `act.insert_proposal`.
+- **Ruling: (d).** Same guarantee (the lock makes it race-safe), same mechanism as the reply rule that is already reviewed and in production, no change to the edit path, no index build, and an expired row no longer holds the slot. Cost: the migration re-creates a large security-definer function; a source comparison in the tests and in the production precheck shows that only the one block is added. Spec §3.4.4, the backlog entry T-351, T-354's acceptance and H-108 are corrected. No product decision is involved: what the person sees is unchanged.
+

@@ -378,7 +378,7 @@ app/[laneId]/inbox/
 | Attachments | none | none | **not forwarded in version 1** (D-108 (a)); the composer says so |
 | Gmail writer change | none | none | compose the forward (3.4.2) |
 | Microsoft writer change | none | none | compose the forward as a new message (3.4.2) |
-| SQL change | none | none | one unique partial index (3.4.4) |
+| SQL change | none | none | one check added to `act.insert_proposal` (3.4.4) |
 
 #### 3.4.1 Reply all: the recipient list
 
@@ -430,21 +430,27 @@ The submitted lists are re-validated on the server (address rule, 100 per list, 
 - `packages/connectors`: `EmailComposeSchema` gains `forwardOf` (strict, `ProviderIdParamSchema`), refined so `inReplyTo` and `forwardOf` are never both present; `EMAIL_PAYLOAD_SCHEMA_VERSION` becomes per payload (1 without `forwardOf`, 2 with); `prepareWrite` (Google `google/mail.ts:372-374`, Microsoft `microsoft/mail.ts:423-425`, the mock `testing/comms-mock.ts:400-402`) builds the `forward_of` target; both writers' `prepare` accept exactly the key sets `{mailbox}`, `{mailbox, thread_id}`, `{mailbox, forward_of}` and require `forward_of === payload.forwardOf.messageId` (`google/email-writer.ts:139-147`, `microsoft/email-writer.ts:181-189`).
 - **Sending mailbox:** always the mailbox the mail arrived in (the connection of `inbox_message_ref`), as for Reply; the client never names it; `buildProposal` refuses any other (`email.ts:92-99`).
 
-#### 3.4.4 Database (one index, T-351)
+#### 3.4.4 Database (one check in `act.insert_proposal`, T-351)
 
 Reply and Reply all need no SQL. Forward needs one guarantee the database gives Reply today: a double click or a second tab must not make two forwards of the same mail.
 
+**Corrected on Dec 3, 2026 (found by the database engineer before anything was written; ruling by the lead).** The first version of this section asked for a unique partial index and said replies have one. Both were wrong: (1) the reply rule is a check inside `act.insert_proposal` (`supabase/core/supabase/migrations/20261202100000_approvals_teams.sql:454-459`), made safe against a race by the function's per-lane advisory lock, skipped for an edit (`p_supersedes`), and blind to expired rows (`expires_at > now()`); (2) an index would break editing a pending forward: `act.supersede` (`20261111200000_approvals_email.sql:435-461`) inserts the new version while the old one is still `proposed`, so the insert would hit the index every time. Changing the order inside `act.supersede` would touch the edit path of every email proposal. So the forward gets the same mechanism as the reply:
+
 ```sql
--- one pending user forward per (connection, original message)
-create unique index proposed_actions_user_forward_pending_uidx
-  on act.proposed_actions (connection_id, (payload -> 'forwardOf' ->> 'messageId'))
-  where status = 'proposed' and proposer_kind = 'user' and payload ? 'forwardOf';
+-- in act.insert_proposal, directly after the "reply_already_pending" check; nothing else in the function changes
+if p_proposer_kind = 'user' and p_supersedes is null and p_payload -> 'forwardOf' ->> 'messageId' is not null
+   and exists (select 1 from act.proposed_actions a
+               where a.lane_id = p_lane and a.connection_id = p_connection and a.status = 'proposed' and a.expires_at > pg_catalog.now()
+                 and a.payload -> 'forwardOf' ->> 'messageId' = p_payload -> 'forwardOf' ->> 'messageId') then
+  raise exception 'act: forward_already_pending' using errcode = '23505';
+end if;
 ```
 
-- The app calls `act_expire_stale` for the lane before proposing a forward (an expired row still in `proposed` would otherwise hold the slot); a unique violation maps to `forward_already_pending`, and the app edits the pending one.
-- No table, no column, no RLS policy changes: `act.proposed_actions` keeps `lane_id` and its policies. pgTAP still proves: a second pending user forward of the same message on the same connection is refused; the same message id on **another lane's** connection, a job proposal, a reply (no `forwardOf`), and a forward after the first ended (verified, rejected, expired, invalidated) are all allowed; the D-19 purge removes `bodyText` and keeps `forwardOf` and the target; a user of lane A cannot see or approve a forward of lane B (cross-lane denial, through the existing `act_get` / `act.approve`).
-- The builder checks that no existing SQL check rejects a payload or target with these keys (none was found: `20261111200000_approvals_email.sql:110` says the payload is validated by the app). If one exists, it is changed in the same migration, with its pgTAP.
-- Production: a manual part (precheck, part, check), run by Saurabh **before** the Forward PR is merged (H-108).
+- The migration re-creates `act.insert_proposal` from its NEWEST definition with exactly this block added (same signature, security mode, `search_path`, owner, comment, revoke and grants). A test compares the function's source before and after: the only difference is the block.
+- The app maps the error to `forward_already_pending` and edits the pending one through `act.supersede` (unchanged), as `saveReply` does. Calling `act_expire_stale` first is no longer needed for correctness (the check ignores expired rows); the app may still call it as it does for replies.
+- No table, no column, no index, no RLS policy changes. pgTAP proves: a second pending user forward of the same message on the same connection is refused; allowed: the same message id on **another lane's** connection, a job proposal, a reply (no `forwardOf`), an **edit of the pending forward through `act.supersede`** (exactly one pending forward remains), a forward after the first ended (verified, rejected, expired, invalidated) or expired without being swept; the D-19 purge removes `bodyText` and keeps `forwardOf` and the target; a user of lane A cannot see or approve a forward of lane B (cross-lane denial, through the existing `act_get` / `act.approve`); every existing behaviour of `act.insert_proposal` is unchanged (the existing pgTAP files pass untouched).
+- No existing SQL check rejects a payload or target with the forward's keys (checked by the engineer: the table checks at `20261111200000_approvals_email.sql:105-125` look only at shape and size; the thread rule in `act.approve` reads `inReplyTo` only and is skipped for a forward).
+- Production: a manual part (precheck, part, check), run by Saurabh **before** the Forward PR is merged (H-108). The precheck compares the production function's source with the expected current one and stops if they differ.
 
 #### 3.4.5 The composer (UI)
 
