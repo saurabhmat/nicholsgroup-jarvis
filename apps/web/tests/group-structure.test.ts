@@ -905,7 +905,7 @@ describe("the scanner catches each known evasion", () => {
     expect(run("app/group/layout.tsx", 'import { signOut } from "../sign-in/actions";')).toEqual([]); // the one pinned server action
     expect(resolveSpecifier("app/group/more/page.tsx", "../../../lib/x")).toBe("lib/x");
     expect(resolveSpecifier("lib/group-x.ts", "react")).toBeNull();
-    for (const bad of ["components/reply-action.tsx", "components/news-refresh.tsx", "components/briefing-auto.tsx", "app/[laneId]/briefing-actions.ts", "app/[laneId]/news-actions.ts", "components/messages-send.tsx", "lib/reply.ts", "lib/x-actions.ts"]) expect(WRITE_MODULE_DENY.test(bad), bad).toBe(true);
+    for (const bad of ["components/reply-action.tsx", "components/news-refresh.tsx", "components/briefing-auto.tsx", "app/[laneId]/briefing-actions.ts", "app/[laneId]/news-actions.ts", "components/messages-send.tsx", "lib/reply.ts", "lib/x-actions.ts", "components/mail-compose.tsx", "lib/mail-compose-drafts.ts"]) expect(WRITE_MODULE_DENY.test(bad), bad).toBe(true); // T-350: the Mail pane composer is a write module too
     for (const fine of ["components/attention-rows.tsx", "components/home-ai-briefing.tsx", "lib/reply-text.ts", "lib/news-time.ts"]) expect(WRITE_MODULE_DENY.test(fine), fine).toBe(false);
   });
 
@@ -962,6 +962,11 @@ describe("the scanner catches each known evasion", () => {
     expect(bad("components/group-home-attention.tsx", 'import { ReplyAction } from "@/components/reply-action";')).toEqual([]);
     expect(bad("components/group-home-attention.tsx", 'import { ReplyDrawer } from "@/components/reply-drawer";')).toHaveLength(1);
     expect(bad("components/group-home-attention.tsx", 'import { ReplyTrigger } from "@/components/reply-action";')).toHaveLength(1);
+    // T-350: the Mail pane's composer is reached by no group file (not even along the pinned reply edges)
+    for (const from of ["components/group-home-attention.tsx", "components/group-inbox-page.tsx", "lib/group-home.ts", "components/group-calendar-page.tsx"]) {
+      expect(bad(from, 'import { MailCompose } from "@/components/mail-compose";'), from).toHaveLength(1);
+      expect(bad(from, 'import { mailComposeDrafts } from "@/lib/mail-compose-drafts";'), from).toHaveLength(1);
+    }
     expect(bad("lib/group-home.ts", 'import { microsoftReplyableFor } from "./reply-microsoft-live";')).toEqual([]);
     expect(bad("lib/group-home.ts", 'import { approvalsDeps } from "@nichols/approvals/wire";')).toHaveLength(1); // the approvals module's own dependencies (service-role rpc, the email write preparer) stay out of every group file
     expect(bad("lib/group-home.ts", 'import { replyableMicrosoftConnections } from "./reply-microsoft-rows";')).toHaveLength(1);
@@ -1159,7 +1164,7 @@ describe("the scanner catches each known evasion", () => {
       "components/reply-drawer.tsx": { "lib/reply-client.ts": ["callApprovals", "errorText", "invalidAddresses", "splitAddresses", "stepUpHref"] },
     });
     // The deny-list itself is unchanged: every write module stays denied except along those three edges.
-    for (const bad of ["components/news-refresh.tsx", "components/briefing-auto.tsx", "app/[laneId]/briefing-actions.ts", "app/[laneId]/news-actions.ts", "components/messages-send.tsx", "lib/teams-send-x.ts", "lib/reply.ts", "lib/x-actions.ts"]) expect(WRITE_MODULE_DENY.test(bad), bad).toBe(true);
+    for (const bad of ["components/news-refresh.tsx", "components/briefing-auto.tsx", "app/[laneId]/briefing-actions.ts", "app/[laneId]/news-actions.ts", "components/messages-send.tsx", "lib/teams-send-x.ts", "lib/reply.ts", "lib/x-actions.ts", "components/mail-compose.tsx"]) expect(WRITE_MODULE_DENY.test(bad), bad).toBe(true);
   });
 
   it("the allow-lists are pinned: request tokens and fetch are empty, the one company opener is the fan-out file", () => {

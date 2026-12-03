@@ -426,7 +426,7 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
           <p id={`${uid}-subject-note`} className="sr-only">
             A reply keeps its subject so it stays in the same conversation.
           </p>
-          <label htmlFor={`${uid}-body`} className="text-label font-semibold uppercase tracking-wide text-muted-foreground">
+          <label htmlFor={`${uid}-body`} className="text-small font-semibold text-muted-foreground">
             Your reply
           </label>
           <textarea ref={bodyRef} id={`${uid}-body`} data-testid="mail-compose-body" className={cn(control, "min-h-40 font-sans sm:min-h-52")} rows={8} value={body} onChange={(e) => edit({ body: e.target.value })} disabled={finished} maxLength={100000} />

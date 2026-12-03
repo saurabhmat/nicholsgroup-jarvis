@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { endSessionAndLeave } from "./sign-out";
 import { listPrevIs, noteListPrev } from "./inbox-links";
+import { mailComposeDrafts } from "./mail-compose-drafts";
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -25,6 +26,17 @@ describe("endSessionAndLeave", () => {
     expect(order).toEqual(["action", "leave"]);
     expect(leave).toHaveBeenCalledWith("/sign-in");
     
+    expect(window.sessionStorage.getItem("unrelated")).toBe("x");
+  });
+  it("T-350: the Mail composer's kept text (every lane, user, message and mode) is removed at sign-out before the session ends", async () => {
+    mailComposeDrafts.write("PKG", "u1", "m1:reply", { to: "a@b.example.test", cc: "", body: "unsent one", serverVersion: "none" });
+    mailComposeDrafts.write("NC", "u1", "a=b:reply_all", { to: "a@b.example.test", cc: "", body: "unsent two", serverVersion: "none" });
+    window.sessionStorage.setItem("unrelated", "x");
+    const action = vi.fn(async () => {
+      expect(Object.keys(window.sessionStorage).filter((k) => k.includes("mail-compose"))).toEqual([]);
+    });
+    await endSessionAndLeave(action, new FormData(), vi.fn());
+    expect(action).toHaveBeenCalledTimes(1);
     expect(window.sessionStorage.getItem("unrelated")).toBe("x");
   });
   it("a failed sign-out throws and does not navigate", async () => {

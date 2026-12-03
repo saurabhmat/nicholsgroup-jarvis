@@ -120,6 +120,12 @@ const composeModeOf = (params: Record<string, string | string[] | undefined>): "
  * a Microsoft mailbox needs its write grant) and the company shows Approvals (the route is 404 otherwise). A person who cannot send gets nothing and no reason. Presentation only: the route re-checks every one of these. Any failure draws nothing (fail closed).
  */
 async function ComposeSlot({ laneId, msg, initialMode }: { laneId: string; msg: MessageRef; initialMode: "reply" | "reply_all" | null }) {
+  const replyAll = await composeOffer(laneId, msg);
+  return replyAll === null ? null : <MailCompose laneId={laneId} messageId={msg.meta.messageId} replyAll={replyAll} initialMode={initialMode} />;
+}
+
+/** Null: no buttons. Otherwise Reply all's state from the mail's metadata alone. Any failure is null (fail closed). */
+async function composeOffer(laneId: string, msg: MessageRef): Promise<{ offered: boolean; reason: string | null } | null> {
   try {
     const g = await guards();
     const { client } = await g.requireRole(laneId as Parameters<typeof g.requireLane>[0], ["owner", "admin_technical"]);
@@ -135,7 +141,7 @@ async function ComposeSlot({ laneId, msg, initialMode }: { laneId: string; msg: 
       if (!ok.has(msg.connectionId)) return null;
     }
     const all = replyAllRecipients({ fromAddress: m.fromAddress, to: m.toAddresses ?? [], cc: m.ccAddresses ?? [] }, m.mailbox);
-    return <MailCompose laneId={laneId} messageId={m.messageId} replyAll={{ offered: all.offered, reason: all.offered ? null : all.reason }} initialMode={initialMode} />;
+    return { offered: all.offered, reason: all.offered ? null : all.reason };
   } catch {
     return null;
   }
