@@ -18,6 +18,7 @@ import {
   editEmailProposal,
   rejectAction,
   getApproval,
+  listApprovals,
   proposeEmailAction,
   type ActionRow,
   type ApprovalsPublicDeps,
@@ -116,23 +117,34 @@ const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !=
  * further gated by `assertReplyAllowed` (the connection must hold the write permissions and the lane must allow an email write).
  */
 export async function loadMessageRef(ctx: UserCtx, messageId: string): Promise<MessageRef> {
+  const ref = await readRef(ctx, messageId);
+  if (!ref.threadId || ref.threadId.startsWith("m:")) throw new ReplyError("not_replyable");
+  // T-249: a no-reply / system sender ("no-reply@accounts.google.com") takes no replies: no drawer context, no AI draft, no save.
+  if (isNoReplyAddress(ref.fromAddress)) throw new ReplyError("no_reply_sender");
+  return { ...ref, threadId: ref.threadId };
+}
+
+/** T-354: a mail's metadata as a forward needs it: no thread is needed (a mail without one can be forwarded) and a no-reply sender is fine (you may forward a notification). Same proof under RLS as `loadMessageRef`. */
+export type ForwardRef = Omit<MessageRef, "threadId"> & { threadId: string | null };
+
+export async function loadForwardRef(ctx: UserCtx, messageId: string): Promise<ForwardRef> {
+  return readRef(ctx, messageId);
+}
+
+/** The one proof of a message for every reply and forward action: `core.inbox_message_ref` under the person's own lane client (RLS: this lane, a mailbox that is theirs). Anything else is `not_found`. */
+async function readRef(ctx: UserCtx, messageId: string): Promise<ForwardRef> {
   if (!isMessageId(messageId)) throw new ApprovalsError("not_found");
   const { data, error } = await ctx.rpc("inbox_message_ref", { p_lane: ctx.laneId, p_message_id: messageId });
   if (error) throw new ApprovalsError("unavailable");
   const row = Array.isArray(data) ? (data[0] as Record<string, unknown> | undefined) : undefined;
   if (!row || typeof row.connection_id !== "string" || (row.provider !== "google" && row.provider !== "microsoft")) throw new ApprovalsError("not_found");
-  const threadId = str(row.thread_id);
-  if (!threadId || threadId.startsWith("m:")) throw new ReplyError("not_replyable");
-  // T-249: a no-reply / system sender ("no-reply@accounts.google.com") takes no replies: no drawer context, no AI draft, no save.
-  const fromAddress = str(row.from_address);
-  if (isNoReplyAddress(fromAddress)) throw new ReplyError("no_reply_sender");
   return {
     messageId,
     provider: row.provider,
     connectionId: row.connection_id,
-    threadId,
+    threadId: str(row.thread_id),
     fromName: str(row.from_name),
-    fromAddress,
+    fromAddress: str(row.from_address),
     subject: str(row.subject),
     receivedAt: typeof row.received_at === "string" ? row.received_at : "",
     to: rawAddresses(row.to_recipients),
@@ -155,6 +167,15 @@ export async function assertReplyAllowed(approvals: ApprovalsPublicDeps, laneId:
 /** "Re: <subject>" from metadata: one line, at most 998 characters (the proposal's own limit). */
 export const replySubject = (subject: string | null): string => reSubject(subject === null ? null : displayText(subject)).slice(0, 990);
 
+/**
+ * T-354: "Fwd: <subject>" from metadata, fixed (the client never sends a subject): every line break, tab and other control becomes a space, display-spoofing characters are removed, one line, at most 990 characters.
+ * An original that already starts with "Fwd:" or "Fw:" is not prefixed twice.
+ */
+export const fwdSubject = (subject: string | null): string => {
+  const one = displayText((subject ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")).replace(/ {2,}/g, " ").trim();
+  return (/^fwd?:/i.test(one) ? one : `Fwd: ${one}`.trim()).slice(0, 990);
+};
+
 export type ReplyPolicy = { aiEmail: boolean; storesDrafts: boolean };
 
 /** lane_policies under RLS. Unreadable -> nothing allowed (fail closed). */
@@ -176,6 +197,8 @@ const addressOf = (v: string | null): string | null => (v && /^[^\s@<>,;]+@[^\s@
 /** The route's address rule, in ONE place (the approvals route imports it): a plain address, at most 320 characters. */
 export const addressSchema = z.email().max(320);
 export type ReplyMode = "reply" | "reply_all";
+/** T-354: the composer's three modes. `propose_reply` takes the first two only; Forward has its own action. */
+export type ComposeMode = ReplyMode | "forward";
 export const REPLY_ALL_MAX = 50;
 /** Reply and Reply all take up to 100 addresses per list (the payload schema's own limit). */
 export const MAX_PER_LIST = 100;
@@ -286,7 +309,7 @@ export const PREVIEW_CHARS = 2000;
 export type ReplyContext = {
   messageId: string;
   /** T-350: the mode the defaults are for. */
-  mode: ReplyMode;
+  mode: ComposeMode;
   /** T-350: whether Reply all is offered for this mail (3.4.1), and why not. */
   replyAll: { offered: boolean; reason?: string };
   /** The signed-in user's id (from the server session): part of the local draft's key only, never trusted for access. */
@@ -332,7 +355,8 @@ export type ReplyContext = {
 
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-export async function replyContext(ctx: UserCtx, db: Db, approvals: ApprovalsPublicDeps, deps: ReplyDeps, messageId: string, mode: ReplyMode = "reply", opts: { preview?: boolean } = {}): Promise<ReplyContext> {
+export async function replyContext(ctx: UserCtx, db: Db, approvals: ApprovalsPublicDeps, deps: ReplyDeps, messageId: string, mode: ComposeMode = "reply", opts: { preview?: boolean } = {}): Promise<ReplyContext> {
+  if (mode === "forward") return forwardContext(ctx, db, approvals, deps, messageId);
   const ref = await loadMessageRef(ctx, messageId);
   const facts = await assertReplyAllowed(approvals, ctx.laneId, ref); // first: a refused Microsoft row reads nothing else
   const [policy, state, own] = await Promise.all([
@@ -392,6 +416,116 @@ export async function replyContext(ctx: UserCtx, db: Db, approvals: ApprovalsPub
     alreadySent: state.alreadySentAt ? { at: state.alreadySentAt } : null,
     preview,
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------- forward (T-354)
+
+const forwardedId = (r: ActionRow): string | null => {
+  const f = r.payload.forwardOf;
+  return typeof f === "object" && f !== null && typeof (f as { messageId?: unknown }).messageId === "string" ? (f as { messageId: string }).messageId : null;
+};
+
+/**
+ * The person's own pending forward of this message on this mailbox's connection, or null (not proposed any more, expired, purged, or a row of another message or connection). A forward has no thread, so `act_reply_state` does not
+ * apply: the person's own rows come from `act_list` (RLS: only the signed-in owner's; pending rows are listed first). A pending row that is not an `email.send` is returned too: the caller refuses to send it (`save_draft_pending`).
+ */
+async function loadPendingForward(ctx: UserCtx, approvals: ApprovalsPublicDeps, ref: Pick<ForwardRef, "messageId" | "connectionId">, now: number): Promise<ActionRow | null> {
+  const rows = await listApprovals(approvals, ctx, 100);
+  return rows.find((r) => r.status === "proposed" && r.connectionId === ref.connectionId && forwardedId(r) === ref.messageId && Date.parse(r.expiresAt) > now && r.payloadPurgedAt === null && typeof r.payload.bodyText === "string") ?? null;
+}
+
+/**
+ * Forward's context (spec 3.4.3): what the composer shows, from METADATA only (rule 6: the original's text is neither read nor returned; the composer's line names the sender and date). Nothing is filled in (To and Cc are empty),
+ * the subject is fixed ("Fwd: ..."), the sending mailbox is the connection of the mail. Forward needs no thread and accepts a no-reply sender. The gates are the ones Reply has (a Microsoft write grant, the lane policy).
+ */
+export async function forwardContext(ctx: UserCtx, db: Db, approvals: ApprovalsPublicDeps, deps: Pick<ReplyDeps, "now">, messageId: string): Promise<ReplyContext> {
+  const ref = await loadForwardRef(ctx, messageId);
+  const facts = await assertReplyAllowed(approvals, ctx.laneId, ref);
+  if (facts.mailbox === null) throw new ApprovalsError("not_found");
+  const [policy, own, pending] = await Promise.all([
+    readReplyPolicy(db, ctx.laneId),
+    approvals.laneMailboxes(ctx.laneId).catch(() => [] as string[]),
+    loadPendingForward(ctx, approvals, ref, deps.now()),
+  ]);
+  const cap = capabilityOf(ctx.laneId, facts, "email.send");
+  const proposal = pending !== null && pending.actionType === "email.send" ? pending : null;
+  return {
+    messageId: ref.messageId,
+    mode: "forward",
+    replyAll: { offered: false },
+    userId: ctx.userId,
+    mailbox: facts.mailbox,
+    subject: proposal && typeof proposal.payload.subject === "string" ? proposal.payload.subject : fwdSubject(ref.subject),
+    replyingTo: displayText(ref.fromName && ref.fromAddress ? `${ref.fromName} <${ref.fromAddress}>` : (ref.fromAddress ?? ref.fromName ?? "Unknown sender")),
+    receivedAt: ref.receivedAt !== "" ? ref.receivedAt : null,
+    defaults: { to: [], cc: [] },
+    replyDefaults: { to: [], cc: [] },
+    otherDraft: pending !== null && pending.actionType !== "email.send",
+    internalDomains: [...new Set([...own, facts.mailbox].map((m) => domainOf(m)).filter((d) => d !== ""))],
+    proposal: proposal
+      ? {
+          id: proposal.id,
+          hash: proposal.payloadSha256,
+          expiresAt: proposal.expiresAt,
+          to: strs(proposal.payload.to),
+          cc: strs(proposal.payload.cc),
+          bcc: strs(proposal.payload.bcc),
+          bodyText: String(proposal.payload.bodyText),
+          origin: proposal.proposerKind === "job" ? "briefing" : "owner",
+          derivedFromRetrieved: proposal.derivedFromRetrieved,
+          rationale: proposal.rationale,
+        }
+      : null,
+    send: { enabled: cap.enabled, message: cap.message, settingsHref: cap.settingsHref },
+    storesDrafts: policy.storesDrafts,
+    aiAllowed: false, // Forward has no AI draft
+    blocked: false, // the "check Sent first" rule is per thread; a forward has none (the writer looks for an earlier copy before any send)
+    alreadySent: null,
+    preview: null,
+  };
+}
+
+export type ForwardInput = { messageId: string; to: readonly string[]; cc: readonly string[]; bodyText: string; /** As `SaveInput.baseHash`: the hash of the pending forward the composer LOADED (null: none). Another current pending forward is `changed`. */ baseHash?: string | null };
+
+/**
+ * Creates the owner's forward proposal for this message, or edits the pending one (supersede when the content changed, the same id when it did not). The server builds everything but the person's words and recipients: the sending mailbox
+ * (the mail's own connection), the fixed subject, and `forwardOf.messageId` (the proven message of THIS route's lane and THIS person's mailbox; the client names no mail but the one it asks about). Stores nothing of the original (rule 6).
+ * Two simultaneous proposals: the database refuses the second (`forward_already_pending`) and the pending one is found again, so there is never a second forward.
+ */
+export async function saveForward(ctx: UserCtx, db: Db, approvals: ApprovalsPublicDeps, deps: Pick<ReplyDeps, "now">, input: ForwardInput): Promise<{ id: string; hash: string; unchanged: boolean }> {
+  const ref = await loadForwardRef(ctx, input.messageId);
+  const facts = await assertReplyAllowed(approvals, ctx.laneId, ref);
+  const lists = checkRecipients(input, facts.mailbox);
+  const policy = await readReplyPolicy(db, ctx.laneId);
+  if (!policy.storesDrafts) throw new ApprovalsError("drafts_not_allowed");
+  const edit = (id: string) => editEmailProposal(approvals, ctx, id, { to: lists.to, cc: lists.cc, bodyText: input.bodyText }); // subject, forwardOf and bcc stay as stored
+  const pending = await loadPendingForward(ctx, approvals, ref, deps.now());
+  // A pending row that is not an email.send is never edited or sent from here.
+  if (pending && pending.actionType !== "email.send") throw new ReplyError("save_draft_pending");
+  // The composer approves only what it showed: a pending forward that appeared, changed or went away since it loaded is `changed`; nothing is edited or proposed.
+  if (input.baseHash !== undefined && (pending?.payloadSha256 ?? null) !== input.baseHash) throw new ReplyError("changed");
+  if (pending) return edit(pending.id);
+  try {
+    const r = await proposeEmailAction(approvals, ctx.laneId, {
+      actionType: "email.send",
+      connectionId: ref.connectionId,
+      compose: { to: lists.to, cc: lists.cc, bcc: [], subject: fwdSubject(ref.subject), bodyText: input.bodyText, forwardOf: { messageId: ref.messageId } },
+      sourceRefs: [{ kind: "message", id: ref.messageId }],
+      proposerKind: "user",
+      proposerUserId: ctx.userId,
+      derivedFromRetrieved: false, // the recipients are typed by the person; nothing comes from the mail
+    });
+    return { id: r.id, hash: r.hash, unchanged: false };
+  } catch (e) {
+    // The database's `act: forward_already_pending` (a second tab or a double click won the race). Any other failure, a real outage included, is reported as it is.
+    if (!(e instanceof ApprovalsError) || e.code !== "forward_already_pending") throw e;
+    const winner = await loadPendingForward(ctx, approvals, ref, deps.now());
+    // Not in the first 100 rows (expired rows still marked `proposed` can fill them when the sweep failed): the person is sent to the Approvals page (409, fixed text), never a 503.
+    if (!winner) throw e;
+    if (input.baseHash !== undefined) throw new ReplyError("changed"); // the composer never showed that forward
+    if (winner.actionType !== "email.send") throw new ReplyError("save_draft_pending");
+    return edit(winner.id);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------- save (propose or edit)

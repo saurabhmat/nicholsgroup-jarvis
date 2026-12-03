@@ -17,7 +17,7 @@ import { ApprovalsBody } from "./approvals-page";
 afterEach(cleanup);
 const card = (id: string, provider: "google" | "microsoft", mailbox: string, type: PendingCard["actionType"] = "email.send"): PendingCard => ({
   id, actionType: type, provider, mailbox, to: ["dana@sender.example.test"], cc: [], bcc: [], subject: `Subject ${id}`, bodyText: "Body", rationale: null, derivedFromRetrieved: false,
-  hash: "a".repeat(64), shortHash: "aaaaaaaa", expiresAt: "2026-11-25T12:00:00Z", replyThread: false, recipientFlags: [], capability: { enabled: true, message: null, settingsHref: null }, placeholder: null,
+  hash: "a".repeat(64), shortHash: "aaaaaaaa", expiresAt: "2026-11-25T12:00:00Z", replyThread: false, recipientFlags: [], capability: { enabled: true, message: null, settingsHref: null }, placeholder: null, forwardOf: null,
 });
 
 describe("Approvals page with both providers", () => {

@@ -757,6 +757,16 @@ describe("Mail pane (T-349)", () => {
     expect(t.bodyReads).toEqual(["m1"]);
   });
 
+  it("T-354: Forward adds no read either: ?compose=forward on the address gives the same four levels, no inbox_messages, the body read once", async () => {
+    t.answers["rpc:inbox_message_ref"] = ref();
+    t.answers["rpc:briefing_coverage"] = { data: [], error: null };
+    await openPane("m1", { filter: "important", compose: "forward" });
+    expect(t.calls.map((c) => c.name).sort()).toEqual(["from:lane_config_current", "lane.check", "lane.list", "rpc:briefing_coverage", "rpc:inbox_message_ref"]);
+    expect(count("rpc:inbox_messages")).toBe(0);
+    expect(maxLevel()).toBe(4);
+    expect(t.bodyReads).toEqual(["m1"]);
+  });
+
   it("a mail the person may not see (other lane, no mail view, AAL1, unknown id: the proof returns nothing) is the in-pane text with NO body read; the visible case reads once", async () => {
     t.answers["rpc:inbox_message_ref"] = { data: [], error: null };
     await openPane("someone-elses");

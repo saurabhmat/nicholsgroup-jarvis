@@ -1,6 +1,6 @@
 // Browser side of the Reply drawer (T-234 part 3): one call helper for the approvals route and the shapes it answers with.
 // Type-only imports from the server code (erased), so nothing server-side reaches the bundle.
-import type { ReplyContext, DraftResult } from "./reply";
+import type { ComposeMode, ReplyContext, DraftResult } from "./reply";
 import { waitText, type ReplyOutcome } from "./reply-messages";
 
 export type { ReplyContext, DraftResult, ReplyOutcome };
@@ -31,7 +31,7 @@ export const stepUpHref = (laneId: string, messageId: string): string => `/mfa?r
  * T-350: the same, for the Mail page's composer: back to this mail with `?compose={mode}` (the composer reopens with the kept text). The address is the whole next path, at most 512 characters (the sign-in's own limit):
  * a longer one falls back to the company's Mail page (the text is kept by message and mode and is still there when the mail is opened again).
  */
-export const mailStepUpHref = (laneId: string, messageId: string, mode: "reply" | "reply_all"): string => {
+export const mailStepUpHref = (laneId: string, messageId: string, mode: ComposeMode): string => {
   const back = `/${laneId}/inbox/${encodeURIComponent(messageId)}?compose=${mode}`;
   return `/mfa?reauth=1&next=${encodeURIComponent(back.length <= 480 ? back : `/${laneId}/inbox`)}`;
 };

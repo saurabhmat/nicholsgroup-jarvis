@@ -120,13 +120,43 @@ describe("who sees the Reply buttons", () => {
     await draw();
     expect(m.factsCalls).toEqual([]);
   });
-  it("not replyable (no thread, a `m:` thread, a no-reply sender): no buttons", async () => {
+  it("not replyable (no thread, a `m:` thread, a no-reply sender): Reply and Reply all are not offered, Forward is (T-354, spec 3.7)", async () => {
     for (const over of [{ threadId: null }, { threadId: "m:abc" }, { fromAddress: "no-reply@system.example.test" }]) {
       m.ref = proved(over);
+      m.composeProps.length = 0;
       await draw();
-      expect(shown(), JSON.stringify(over)).toBe(false);
+      expect(shown(), JSON.stringify(over)).toBe(true);
+      expect(m.composeProps[0], JSON.stringify(over)).toMatchObject({ reply: false, forward: true, replyAll: { offered: false } });
       cleanup();
     }
+  });
+  it("a replyable mail offers all three (reply true, forward true)", async () => {
+    await draw();
+    expect(m.composeProps[0]).toMatchObject({ reply: true, forward: true });
+  });
+  it("T-354: a person who cannot send (a viewer), a company without Approvals, a limited company without an email write, a Microsoft mailbox without the grant see NO Forward either, also for a mail that is not replyable", async () => {
+    m.ref = proved({ threadId: null });
+    m.role = "forbidden";
+    await draw();
+    expect(shown()).toBe(false);
+    cleanup();
+    m.role = "ok";
+    m.gate = { limited: true, visible: (x) => x !== "approvals" };
+    await draw();
+    expect(shown()).toBe(false);
+    cleanup();
+    m.gate = { limited: true, visible: () => true };
+    m.policyAllows = false;
+    await draw();
+    expect(shown()).toBe(false);
+    cleanup();
+    m.gate = { limited: false, visible: () => true };
+    m.policyAllows = true;
+    m.ref = proved({ provider: "microsoft", fromAddress: "no-reply@system.example.test" });
+    m.facts = { mailbox: "me@pkg.example.test", provider: "microsoft", composeGranted: false, writeActionsAllowed: ["email_send"] };
+    await draw();
+    expect(shown()).toBe(false);
+    expect(m.factsCalls).toEqual(["conn-1"]);
   });
   it("acceptance 8: a mail sent to 60 people: the buttons are drawn with Reply all not offered and the reason", async () => {
     m.ref = proved({ toAddresses: Array.from({ length: 60 }, (_, i) => `p${i}@beta.example.test`), ccAddresses: [] });
@@ -145,8 +175,8 @@ describe("who sees the Reply buttons", () => {
 });
 
 describe("?compose= (only the return from the step-up)", () => {
-  it("reply and reply_all reach the composer once; anything else is none", async () => {
-    for (const [value, expected] of [["reply", "reply"], ["reply_all", "reply_all"], ["forward", null], ["x", null], [["reply", "reply_all"], null]] as const) {
+  it("reply, reply_all and forward reach the composer once; anything else is none", async () => {
+    for (const [value, expected] of [["reply", "reply"], ["reply_all", "reply_all"], ["forward", "forward"], ["FORWARD", null], ["x", null], [["reply", "reply_all"], null]] as const) {
       await draw({ compose: value as string });
       expect(m.composeProps.at(-1)?.initialMode, JSON.stringify(value)).toBe(expected);
       cleanup();

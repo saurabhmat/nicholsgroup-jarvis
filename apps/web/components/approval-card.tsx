@@ -10,7 +10,7 @@ import { useState } from "react";
 import { Alert, AlertDescription, AlertTitle, Badge, Button, cn } from "@nichols/ui";
 import type { PendingCard } from "@/lib/approvals";
 import { isOutcomeUnknown } from "@/lib/outcome";
-import { PLACEHOLDER_FAILED } from "@/lib/reply-messages";
+import { FORWARD_CARD_NOTE, forwardFailureText, PLACEHOLDER_FAILED } from "@/lib/reply-messages";
 
 const control =
   "min-h-11 w-full min-w-0 rounded-control border border-border bg-card px-3 py-2 text-body text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60";
@@ -53,6 +53,8 @@ export function ApprovalCard({ laneId, card, canAct }: { laneId: string; card: P
     subject !== card.subject ||
     body !== card.bodyText;
   const isSend = card.actionType === "email.send";
+  const forwardOf = card.forwardOf; // narrowed once
+  const forward = forwardOf !== null; // T-354: the subject is fixed ("Fwd: ...") and the original is added when it is sent
   const url = `/api/lanes/${encodeURIComponent(laneId)}/approvals`;
 
   type Resp = { status: number; data: Record<string, unknown> };
@@ -81,7 +83,7 @@ export function ApprovalCard({ laneId, card, canAct }: { laneId: string; card: P
       return;
     }
     if (status === 200) {
-      setDone(data.status === "sent_unverified" ? "Sent. Waiting for the copy to show in Sent Items; this page updates when it is confirmed." : data.status === "verified" ? (isSend ? "Sent and checked in the mailbox." : outlook ? "Saved as an Outlook draft and checked." : "Saved as a Gmail draft and checked.") : data.status === "failed" ? (data.failureCode === "placeholder_in_body" ? PLACEHOLDER_FAILED : outlook ? (typeof data.failureCode === "string" && isOutcomeUnknown(data.failureCode) ? "Check Drafts and Sent Items in Outlook before trying again." : "It could not be completed. Check Drafts and Sent Items in Outlook before trying again.") : "It could not be completed. Check the mailbox before trying again.") : "Already being carried out.");
+      setDone(data.status === "sent_unverified" ? "Sent. Waiting for the copy to show in Sent Items; this page updates when it is confirmed." : data.status === "verified" ? (isSend ? "Sent and checked in the mailbox." : outlook ? "Saved as an Outlook draft and checked." : "Saved as a Gmail draft and checked.") : data.status === "failed" ? (data.failureCode === "placeholder_in_body" ? PLACEHOLDER_FAILED : forwardFailureText(typeof data.failureCode === "string" ? data.failureCode : null) ?? (outlook ? (typeof data.failureCode === "string" && isOutcomeUnknown(data.failureCode) ? "Check Drafts and Sent Items in Outlook before trying again." : "It could not be completed. Check Drafts and Sent Items in Outlook before trying again.") : "It could not be completed. Check the mailbox before trying again.")) : "Already being carried out.");
       return router.refresh();
     }
     if (status === 409 && data.error === "hash_mismatch") router.refresh();
@@ -114,6 +116,11 @@ export function ApprovalCard({ laneId, card, canAct }: { laneId: string; card: P
           Expires {WHEN.format(new Date(card.expiresAt))} · <span className="font-mono" title="Short fingerprint of exactly what you are approving">#{card.shortHash}</span>
         </p>
       </div>
+      {forward ? (
+        <h3 data-testid="approval-forward-title" className="font-heading text-card-title font-semibold text-primary">
+          Forward
+        </h3>
+      ) : null}
       <p data-testid="sends-as" className="text-body font-medium text-foreground">
         Sends as {card.mailbox}
       </p>
@@ -163,13 +170,13 @@ export function ApprovalCard({ laneId, card, canAct }: { laneId: string; card: P
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
             disabled={!canAct}
-            readOnly={card.replyThread}
-            aria-describedby={card.replyThread ? `${id}-subject-note` : undefined}
+            readOnly={card.replyThread || forward}
+            aria-describedby={card.replyThread || forward ? `${id}-subject-note` : undefined}
             maxLength={998}
           />
-          {card.replyThread ? (
+          {card.replyThread || forward ? (
             <span id={`${id}-subject-note`} className="text-small font-normal text-muted-foreground">
-              A reply keeps its subject so it stays in the same conversation.
+              {forward ? "A forward keeps its subject." : "A reply keeps its subject so it stays in the same conversation."}
             </span>
           ) : null}
         </label>
@@ -177,6 +184,14 @@ export function ApprovalCard({ laneId, card, canAct }: { laneId: string; card: P
           Message (plain text)
           <textarea id={`${id}-body`} className={cn(control, "min-h-40 font-mono")} rows={8} value={body} onChange={(e) => setBody(e.target.value)} disabled={!canAct} maxLength={100000} />
         </label>
+        {forwardOf !== null ? (
+          <p data-testid="approval-forward-note" className="text-small text-muted-foreground">
+            {FORWARD_CARD_NOTE}{" "}
+            <Link data-testid="approval-forward-open" href={`/${encodeURIComponent(laneId)}/inbox/${encodeURIComponent(forwardOf)}`} className="font-medium text-foreground underline underline-offset-2">
+              Open the original
+            </Link>
+          </p>
+        ) : null}
       </div>
       {card.rationale ? (
         <p className="text-small text-muted-foreground">

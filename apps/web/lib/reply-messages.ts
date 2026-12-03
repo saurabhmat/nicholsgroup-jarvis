@@ -39,7 +39,25 @@ export type ReplyOutcome = "sent" | "failed" | "unknown";
 /** Execution refused an email that still held a placeholder such as [amount] (T-237): nothing was sent. */
 export const PLACEHOLDER_FAILED = "The email was not sent: it still contains a placeholder such as [amount]. Edit the text to replace it, save, then approve.";
 
+/**
+ * T-354: the definite refusals of a forward (spec 3.4.2). Nothing was sent. Client-safe copies of the texts in `@nichols/connectors/comms` (a client file cannot import the server module): a test compares them with the module's own exports.
+ * "Forward" has no "check Sent" advice: none of these can leave a copy behind.
+ */
+export const FORWARD_FAILED: Readonly<Record<string, string>> = {
+  forward_source_gone: "The mail you forwarded is no longer in the mailbox, so nothing was sent.",
+  forward_too_long: "This mail is too long to forward from the portal. Forward it in Gmail or Outlook.",
+  forward_not_forwardable: "This mail cannot be forwarded from the portal.",
+};
+/** The text of a forward's definite refusal for this failure code, or null. */
+export const forwardFailureText = (code: string | null | undefined): string | null => (typeof code === "string" && Object.hasOwn(FORWARD_FAILED, code) ? (FORWARD_FAILED[code] ?? null) : null);
+
+/** The two fixed lines of Forward (3.4.5). `{sender}` and `{date}` are filled by the composer from metadata. */
+export const FORWARD_ATTACHMENTS_NOTE = "Attachments are not forwarded.";
+export const FORWARD_CARD_NOTE = "The original mail is added below this text when it is sent. Attachments are not forwarded.";
+export const FORWARD_CHANGED = "This forward changed somewhere else. Check it and press Send again.";
+
 const FAILED: Record<string, string> = {
+  ...FORWARD_FAILED,
   connection_unhealthy: "The email was not sent: Google needs to be reconnected. Reconnect in Settings, then try again.",
   execution_refused: "The email was not sent: Google refused it. Check the recipients and try again.",
   execution_error: "The email was not sent because of an error. You can try again.",

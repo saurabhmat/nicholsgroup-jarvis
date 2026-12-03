@@ -1,6 +1,6 @@
 // The Mail page composer's unsent text (T-350): sessionStorage only, in the existing draft store's namespace mechanism (expiry, lane + user in the key, cleared at sign-out through DRAFT_NAMESPACES).
-// The item id is `<message id>:<mode>`, so a Reply and a Reply all of the same mail keep their own text. Written only when the company stores outbound drafts (rule 6, D-19): the caller checks `storesDrafts`.
-import type { ReplyMode } from "./reply";
+// The item id is `<message id>:<mode>`, so a Reply, a Reply all and a Forward of the same mail keep their own text. Written only when the company stores outbound drafts (rule 6, D-19): the caller checks `storesDrafts`.
+import type { ComposeMode } from "./reply";
 import { draftNamespace, type StoredReplyDraft } from "./reply-draft-store";
 
 const MAX_BODY = 100_000;
@@ -20,4 +20,4 @@ export const mailComposeDrafts = draftNamespace<StoredReplyDraft>("mail-compose"
   },
 });
 
-export const draftItem = (messageId: string, mode: ReplyMode): string => `${messageId}:${mode}`;
+export const draftItem = (messageId: string, mode: ComposeMode): string => `${messageId}:${mode}`;

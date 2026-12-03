@@ -1,4 +1,4 @@
-// T-350: Reply and Reply all in the Mail page's pane. WRITTEN, NOT RUN by the builder: the lead runs Playwright once.
+// T-350 and T-354: Reply, Reply all and Forward in the Mail page's pane. WRITTEN, NOT RUN by the builder: the lead runs Playwright once.
 // Run: E2E_SPECS=e2e/mail-compose.spec.ts pnpm e2e:brain --project=desktop
 // What the browser can show on the local stack: the buttons for the owner and none for a person who cannot send; Reply all's lists for a seeded mail (the sending mailbox in neither); Reply all not offered above 50 people;
 // that opening, typing and closing the composer change client state only (the list's own DOM node and scroll survive, and the browser makes no request except the approvals route's POSTs); the phone layout at 375 px; and
@@ -16,6 +16,8 @@ const CID = "00000000-0000-4000-8000-000000350001";
 const BOX = "t350@example.test";
 const SMALL = "t350-small";
 const BIG = "t350-big";
+const NOREPLY = "t354-noreply"; // a no-reply sender: Forward only
+const NOTHREAD = "t354-nothread"; // a mail without a thread: Forward only
 const COUNT = 30; // filler rows so the list has to be scrolled
 const filler = (n: number) => `t350-f${String(n).padStart(2, "0")}`;
 
@@ -36,7 +38,11 @@ test.beforeAll(() => {
        insert into comms.message_index (lane_id, connection_id, provider, message_id, thread_id, from_address, from_name, to_recipients, subject, received_at, is_read, is_important, labels, is_auth_pass, folder)
        select 'PKG', '${CID}', 'google', 't350-f' || lpad(g::text, 2, '0'), 't350-ft-' || lpad(g::text, 2, '0'), 'ann@alpha.example.test', 'Ann (Alpha Co)', '[{"address":"${BOX}"}]',
               'T-350 filler ' || lpad(g::text, 2, '0'), timestamptz '2026-11-30 10:00:00+00' - (g || ' minutes')::interval, false, false, '{INBOX}', true, 'INBOX'
-       from generate_series(1, ${COUNT}) g;`);
+       from generate_series(1, ${COUNT}) g;
+       insert into comms.message_index (lane_id, connection_id, provider, message_id, thread_id, from_address, from_name, to_recipients, cc_recipients, subject, received_at, is_read, is_important, labels, is_auth_pass, folder)
+       values
+         ('PKG', '${CID}', 'google', '${NOREPLY}', 't354-thread-n', 'no-reply@system.example.test', 'Notifier', '[{"address":"${BOX}"}]', '[]', 'T-354 notification for Alpha Co', timestamptz '2026-11-30 09:00:00+00', false, false, '{INBOX}', true, 'INBOX'),
+         ('PKG', '${CID}', 'google', '${NOTHREAD}', null, 'alice@alpha.example.test', 'Alice (Alpha Co)', '[{"address":"${BOX}"}]', '[]', 'T-354 mail with no thread', timestamptz '2026-11-30 08:59:00+00', false, false, '{INBOX}', true, 'INBOX');`);
 });
 test.afterAll(cleanup);
 
@@ -59,11 +65,11 @@ test.describe("the owner", () => {
     await signInAs(context, OWNER);
   });
 
-  test("(a) the buttons are Reply and Reply all (no Forward); Reply all lists alice and bob in To and carol in Cc, the sending mailbox in neither", async ({ page }) => {
+  test("(a) the buttons are Reply, Reply all and Forward; Reply all lists alice and bob in To and carol in Cc, the sending mailbox in neither", async ({ page }) => {
     await openMail(page, SMALL);
     await expect(visible(page, "mail-compose-reply")).toBeVisible({ timeout: 30_000 });
     await expect(visible(page, "mail-compose-reply-all")).toBeVisible();
-    await expect(pane(page).getByRole("button", { name: /forward/i })).toHaveCount(0);
+    await expect(visible(page, "mail-compose-forward")).toBeVisible();
     await visible(page, "mail-compose-reply-all").click();
     const panel = visible(page, "mail-compose-panel");
     await expect(panel).toBeVisible({ timeout: 30_000 });
@@ -142,6 +148,58 @@ test.describe("the owner", () => {
     await expect(panel.getByTestId("mail-compose-result")).toHaveCount(0);
   });
 
+  test("(h) T-354 Forward: To and Cc are empty, the subject is the fixed 'Fwd:' line (read-only), 'Sends as', the line about the original and attachments, no Draft with AI; nothing of the original's text is in the composer", async ({ page }) => {
+    await openMail(page, SMALL);
+    await expect(visible(page, "mail-compose-forward")).toBeVisible({ timeout: 30_000 });
+    await visible(page, "mail-compose-forward").click();
+    const panel = visible(page, "mail-compose-panel");
+    await expect(panel.getByTestId("mail-compose-sends-as")).toContainText(`Sends as ${BOX}`, { timeout: 30_000 });
+    await expect(panel).toHaveAttribute("data-mode", "forward");
+    await expect(panel.getByTestId("mail-compose-to").locator('[data-testid$="-chip"]')).toHaveCount(0);
+    await expect(panel.getByTestId("mail-compose-cc").locator('[data-testid$="-chip"]')).toHaveCount(0);
+    await expect(panel.getByTestId("mail-compose-subject")).toHaveValue("Fwd: T-350 plan for Alpha Co");
+    await expect(panel.getByTestId("mail-compose-subject")).toHaveAttribute("readonly", "");
+    await expect(panel.getByTestId("mail-compose-forward-note")).toContainText("The original mail (from Alice (Alpha Co)");
+    await expect(panel.getByTestId("mail-compose-forward-note")).toContainText("is added below your text when it is sent. Attachments are not forwarded.");
+    await expect(panel.getByTestId("mail-compose-ai")).toHaveCount(0);
+    await expect(panel.getByTestId("mail-compose-derived")).toHaveCount(0);
+    // Send needs a recipient: refused on the screen before any request; no keyboard shortcut sends
+    await panel.getByTestId("mail-compose-body").fill("Synthetic forward text");
+    await panel.getByTestId("mail-compose-body").press("Control+Enter");
+    await expect(panel.getByTestId("mail-compose-result")).toHaveCount(0);
+    const send = panel.getByTestId("mail-compose-send");
+    if (await send.isEnabled()) {
+      await send.click();
+      await expect(panel.getByTestId("mail-compose-error")).toContainText("Add at least one recipient in To.");
+    } else {
+      await expect(panel.locator('[data-testid="mail-compose-disabled-reason"], [data-testid="mail-compose-refused"]').first()).toBeVisible();
+    }
+  });
+
+  test("(i) T-354: a no-reply notification and a mail without a thread offer Forward and neither Reply nor Reply all", async ({ page }) => {
+    for (const id of [NOREPLY, NOTHREAD]) {
+      await openMail(page, id);
+      await expect(visible(page, "mail-compose-forward"), id).toBeVisible({ timeout: 30_000 });
+      await expect(visible(page, "mail-compose-reply"), id).toHaveCount(0);
+      await expect(visible(page, "mail-compose-reply-all"), id).toHaveCount(0);
+      await expect(visible(page, "mail-compose-reply-all-note"), id).toHaveCount(0);
+      await visible(page, "mail-compose-forward").click();
+      await expect(visible(page, "mail-compose-panel").getByTestId("mail-compose-sends-as"), id).toBeVisible({ timeout: 30_000 });
+    }
+  });
+
+  test("(j) T-354: ?compose=forward (the return from the step-up) opens Forward once and is taken off the address; the list is not touched", async ({ page }) => {
+    await page.goto(`/PKG/inbox/${SMALL}?compose=forward`);
+    await expect(visible(page, "mail-compose-panel")).toBeVisible({ timeout: 60_000 });
+    await settled(page);
+    await expect(visible(page, "mail-compose-panel")).toHaveAttribute("data-mode", "forward");
+    await expect(page).toHaveURL(new RegExp(`/PKG/inbox/${SMALL}$`));
+  });
+
+  // (k) T-354 review fix: the Approvals card of a forward is NOT an e2e case. Sending would leave a row in act.proposed_actions that this spec's cleanup cannot remove (foreign key to core.connections on delete restrict).
+  // The card is covered by components/approval-card-forward.test.tsx and lib/forward-flow.test.ts. No case of this file creates a proposal: (e) and (h) stop before Send is pressed with a valid form
+  // ((e) only reads whether Send is on; (h) presses Send only with NO recipient, which the screen refuses before any request).
+
   test("(f) phone width (375 px): the list is hidden while a mail is open, the composer is full width under the mail, Send is reachable", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await openMail(page, SMALL);
@@ -149,6 +207,8 @@ test.describe("the owner", () => {
     await visible(page, "mail-compose-reply-all").click();
     const panel = visible(page, "mail-compose-panel");
     await expect(panel.getByTestId("mail-compose-sends-as")).toBeVisible({ timeout: 30_000 });
+    await visible(page, "mail-compose-forward").click(); // T-354: Forward fits the phone too
+    await expect(visible(page, "mail-compose-forward-note")).toBeVisible({ timeout: 30_000 });
     const box = await panel.boundingBox();
     expect(box && box.width, "the composer fills the phone's width").toBeGreaterThan(330);
     expect(box && box.x + box.width, "no horizontal overflow").toBeLessThanOrEqual(375 + 1);
@@ -159,21 +219,19 @@ test.describe("the owner", () => {
 });
 
 test.describe("a person who may read the mail but may not send it", () => {
-  // The seed's viewer@ has the finance view only, so it cannot even read mail: that would prove "mail not found", not the ROLE gate. For this test only, viewer@ is given the mail view and a mailbox of its own with one mail
-  // (so the mail is drawn for it), and both are removed again. The role (viewer) is what withholds the buttons.
+  // A viewer reads the mail of a mailbox of its OWN (the role's `own_mail` view; the database refuses to give a viewer the wider `comms` view), so for this test only viewer@ gets a mailbox with one mail,
+  // removed again afterwards. The mail is drawn for it: what withholds the buttons is the ROLE, not "mail not found".
   const VCID = "00000000-0000-4000-8000-000000350002";
   const VMSG = "t350-viewer";
   const undo = () =>
     sql(`delete from comms.message_index where connection_id = '${VCID}';
-         delete from core.connections where id = '${VCID}';
-         update core.memberships set views = array_remove(views, 'comms') where lane_id = 'PKG' and user_id = (select id from auth.users where email = '${VIEWER}');`);
+         delete from core.connections where id = '${VCID}';`);
   test.afterAll(undo);
 
   test("(g) the viewer reads the mail (its subject is drawn) and sees no Reply, no Reply all and nothing that says why", async ({ context, page }, info) => {
     test.skip(info.project.name !== "desktop", "desktop project");
     undo();
-    sql(`update core.memberships set views = array_append(views, 'comms') where lane_id = 'PKG' and user_id = (select id from auth.users where email = '${VIEWER}') and not ('comms' = any(views));
-         insert into core.connections (id, lane_id, provider, external_account_id, status, features, last_sync_at, owner_user_id)
+    sql(`insert into core.connections (id, lane_id, provider, external_account_id, status, features, last_sync_at, owner_user_id)
          select '${VCID}'::uuid, 'PKG', 'google', 't350-viewer@example.test', 'active', '{}', timestamptz '2026-11-30 12:00:00+00', (select id from auth.users where email = '${VIEWER}');
          insert into comms.message_index (lane_id, connection_id, provider, message_id, thread_id, from_address, from_name, to_recipients, subject, received_at, is_read, is_important, labels, is_auth_pass, folder)
          values ('PKG', '${VCID}', 'google', '${VMSG}', 't350-viewer-thread', 'alice@alpha.example.test', 'Alice (Alpha Co)', '[{"address":"t350-viewer@example.test"}]', 'T-350 mail the viewer may read', timestamptz '2026-11-30 12:00:00+00', false, false, '{INBOX}', true, 'INBOX');`);
@@ -183,6 +241,7 @@ test.describe("a person who may read the mail but may not send it", () => {
     await expect(pane(page).getByText("T-350 mail the viewer may read").first(), "the mail itself is drawn: this is the role gate, not 'mail not found'").toBeVisible({ timeout: 60_000 });
     await expect(visible(page, "mail-compose-reply")).toHaveCount(0);
     await expect(visible(page, "mail-compose-reply-all")).toHaveCount(0);
+    await expect(visible(page, "mail-compose-forward")).toHaveCount(0); // T-354: nor Forward
     await expect(visible(page, "mail-compose-panel")).toHaveCount(0);
     await expect(visible(page, "mail-compose-reply-all-note")).toHaveCount(0);
   });
