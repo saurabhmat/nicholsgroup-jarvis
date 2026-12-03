@@ -219,21 +219,19 @@ test.describe("the owner", () => {
 });
 
 test.describe("a person who may read the mail but may not send it", () => {
-  // The seed's viewer@ has the finance view only, so it cannot even read mail: that would prove "mail not found", not the ROLE gate. For this test only, viewer@ is given the mail view and a mailbox of its own with one mail
-  // (so the mail is drawn for it), and both are removed again. The role (viewer) is what withholds the buttons.
+  // A viewer reads the mail of a mailbox of its OWN (the role's `own_mail` view; the database refuses to give a viewer the wider `comms` view), so for this test only viewer@ gets a mailbox with one mail,
+  // removed again afterwards. The mail is drawn for it: what withholds the buttons is the ROLE, not "mail not found".
   const VCID = "00000000-0000-4000-8000-000000350002";
   const VMSG = "t350-viewer";
   const undo = () =>
     sql(`delete from comms.message_index where connection_id = '${VCID}';
-         delete from core.connections where id = '${VCID}';
-         update core.memberships set views = array_remove(views, 'comms') where lane_id = 'PKG' and user_id = (select id from auth.users where email = '${VIEWER}');`);
+         delete from core.connections where id = '${VCID}';`);
   test.afterAll(undo);
 
   test("(g) the viewer reads the mail (its subject is drawn) and sees no Reply, no Reply all and nothing that says why", async ({ context, page }, info) => {
     test.skip(info.project.name !== "desktop", "desktop project");
     undo();
-    sql(`update core.memberships set views = array_append(views, 'comms') where lane_id = 'PKG' and user_id = (select id from auth.users where email = '${VIEWER}') and not ('comms' = any(views));
-         insert into core.connections (id, lane_id, provider, external_account_id, status, features, last_sync_at, owner_user_id)
+    sql(`insert into core.connections (id, lane_id, provider, external_account_id, status, features, last_sync_at, owner_user_id)
          select '${VCID}'::uuid, 'PKG', 'google', 't350-viewer@example.test', 'active', '{}', timestamptz '2026-11-30 12:00:00+00', (select id from auth.users where email = '${VIEWER}');
          insert into comms.message_index (lane_id, connection_id, provider, message_id, thread_id, from_address, from_name, to_recipients, subject, received_at, is_read, is_important, labels, is_auth_pass, folder)
          values ('PKG', '${VCID}', 'google', '${VMSG}', 't350-viewer-thread', 'alice@alpha.example.test', 'Alice (Alpha Co)', '[{"address":"t350-viewer@example.test"}]', 'T-350 mail the viewer may read', timestamptz '2026-11-30 12:00:00+00', false, false, '{INBOX}', true, 'INBOX');`);
