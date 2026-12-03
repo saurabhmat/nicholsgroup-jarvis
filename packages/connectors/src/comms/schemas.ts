@@ -298,8 +298,13 @@ const recipientList = (min: number, max: number) =>
     .max(max)
     .transform((a) => [...new Set(a.map((x) => x.toLowerCase()))]);
 
-/** Payload for email.send / email.save_draft: only text the user or assistant composed (no quoted thread text). */
-export const EmailComposeSchema = z.strictObject({
+/**
+ * Payload for email.send / email.save_draft: only text the user or assistant composed (no quoted thread text).
+ * `forwardOf` (payload version 2, T-352) names the message being forwarded by its provider id; the original's text is NEVER part of the
+ * payload (rule 6): the writer reads it live at execute time and composes the forward in memory. A forward is never also a reply.
+ */
+export const EmailComposeSchema = z
+  .strictObject({
   fromMailbox: recipientAddress,
   to: recipientList(1, 100),
   cc: recipientList(0, 100).default([]),
@@ -307,7 +312,9 @@ export const EmailComposeSchema = z.strictObject({
   subject: headerText(998),
   bodyText: z.string().min(1).max(100_000),
   inReplyTo: z.strictObject({ threadId: ProviderIdParamSchema, messageId: ProviderIdParamSchema }).optional(),
-});
+  forwardOf: z.strictObject({ messageId: ProviderIdParamSchema }).optional(),
+  })
+  .refine((c) => !(c.inReplyTo && c.forwardOf), { message: "a mail is a reply or a forward, never both", path: ["forwardOf"] });
 export type EmailCompose = z.infer<typeof EmailComposeSchema>;
 
 export const MAIL_ACTION_TYPES = ["email.send", "email.save_draft"] as const;
@@ -334,4 +341,9 @@ export const DocumentWriteIntentSchema = z.strictObject({
 });
 export type DocumentWriteIntent = z.input<typeof DocumentWriteIntentSchema>;
 
+/** Payload version 1: a new mail or a reply (no `forwardOf`). Its hash and execution are unchanged since T-232. */
 export const EMAIL_PAYLOAD_SCHEMA_VERSION = 1;
+/** Payload version 2: a forward (`forwardOf` present), exactly then. */
+export const EMAIL_FORWARD_PAYLOAD_SCHEMA_VERSION = 2;
+/** The schema version of one email payload: 2 exactly when it has `forwardOf`, else 1. */
+export const emailPayloadSchemaVersion = (compose: { forwardOf?: unknown }): number => (compose.forwardOf === undefined ? EMAIL_PAYLOAD_SCHEMA_VERSION : EMAIL_FORWARD_PAYLOAD_SCHEMA_VERSION);

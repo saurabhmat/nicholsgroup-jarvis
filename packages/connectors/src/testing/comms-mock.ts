@@ -21,7 +21,7 @@ import {
   type ReadBodyOptions,
   CommsSyncOptionsSchema,
   DocumentWriteIntentSchema,
-  EMAIL_PAYLOAD_SCHEMA_VERSION,
+  emailPayloadSchemaVersion,
   EventMetaSchema,
   MailWriteIntentSchema,
   MessageMetaSchema,
@@ -397,9 +397,9 @@ export function createMockComms(options: MockCommsOptions = {}): MockCommsSetup 
       }
       return prepared(lane, row, {
         action_type,
-        target: { mailbox: row.external_account_id, ...(compose.inReplyTo ? { thread_id: compose.inReplyTo.threadId } : {}) },
+        target: { mailbox: row.external_account_id, ...(compose.inReplyTo ? { thread_id: compose.inReplyTo.threadId } : {}), ...(compose.forwardOf ? { forward_of: compose.forwardOf.messageId } : {}) },
         payload: JSON.parse(JSON.stringify(compose)) as ProposedPayload["payload"],
-        payload_schema_version: EMAIL_PAYLOAD_SCHEMA_VERSION,
+        payload_schema_version: emailPayloadSchemaVersion(compose),
         expected_before: null,
       });
     },

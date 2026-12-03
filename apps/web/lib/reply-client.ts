@@ -27,6 +27,15 @@ export const errorText = (c: ReplyCall): string => {
 /** Where to send the owner for a fresh authenticator code, coming back with this drawer open. */
 export const stepUpHref = (laneId: string, messageId: string): string => `/mfa?reauth=1&next=${encodeURIComponent(`/${laneId}?reply=${encodeURIComponent(messageId)}`)}`;
 
+/**
+ * T-350: the same, for the Mail page's composer: back to this mail with `?compose={mode}` (the composer reopens with the kept text). The address is the whole next path, at most 512 characters (the sign-in's own limit):
+ * a longer one falls back to the company's Mail page (the text is kept by message and mode and is still there when the mail is opened again).
+ */
+export const mailStepUpHref = (laneId: string, messageId: string, mode: "reply" | "reply_all"): string => {
+  const back = `/${laneId}/inbox/${encodeURIComponent(messageId)}?compose=${mode}`;
+  return `/mfa?reauth=1&next=${encodeURIComponent(back.length <= 480 ? back : `/${laneId}/inbox`)}`;
+};
+
 const ADDRESS = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 export const splitAddresses = (s: string): string[] => s.split(/[\s,;]+/).map((x) => x.trim()).filter((x) => x !== "");
 export const invalidAddresses = (list: readonly string[]): string[] => list.filter((a) => !ADDRESS.test(a));

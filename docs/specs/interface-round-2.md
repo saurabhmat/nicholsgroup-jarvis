@@ -378,7 +378,7 @@ app/[laneId]/inbox/
 | Attachments | none | none | **not forwarded in version 1** (D-108 (a)); the composer says so |
 | Gmail writer change | none | none | compose the forward (3.4.2) |
 | Microsoft writer change | none | none | compose the forward as a new message (3.4.2) |
-| SQL change | none | none | one unique partial index (3.4.4) |
+| SQL change | none | none | one check added to `act.insert_proposal` (3.4.4) |
 
 #### 3.4.1 Reply all: the recipient list
 
@@ -392,7 +392,8 @@ Built on the server only, from `core.inbox_message_ref` metadata (`from_address`
 6. **Cap:** if the result has more than **50** addresses (To + Cc), Reply all is not offered for that mail ("This mail went to more than 50 people. Use Reply and add people yourself."). Below the cap, the schema's own limits (100 per list) never bind.
 7. If the sender is the sending mailbox (a mail the person sent), To is the original To list.
 8. Bcc is never filled in.
-9. `derivedFromRetrieved` is true when the submitted lists equal the default lists (as for Reply, `reply.ts:340`); the composer then shows the existing "came from the email" note, and every address outside the company's domains is flagged "Outside your company" (`internalDomains`, `reply.ts:286`).
+9. `derivedFromRetrieved` is true when the submitted lists equal the default lists (as for Reply, `reply.ts:340`); the composer then shows the existing "came from the email" note, and every address outside the company's domains is flagged "Outside your company" (`internalDomains`, `reply.ts:286`). **Changed by the reviews of T-350 (Dec 3, 2026):** it is true while ANY submitted To or Cc address is one of that mode's default addresses, for Reply and Reply all alike, so the note does not disappear when the person removes one address from a list that came from the mail.
+10. **Added while building (T-350):** if nobody is left in To after the clean-up (a mail the person sent only to themselves), Reply all is not offered, with its own reason.
 
 The submitted lists are re-validated on the server (address rule, 100 per list, the sending mailbox not in To/Cc). Reply and Reply all of the same mail share the database's "one pending reply per message" rule: switching from Reply to Reply all while a reply is pending edits that pending proposal (supersede), as `saveReply` does today.
 
@@ -412,6 +413,16 @@ The submitted lists are re-validated on the server (address rule, 100 per list, 
 5. Verify and reconcile: unchanged rules (Message-ID or marker, SENT / Sent Items, From = the mailbox, To, Cc, Subject); no thread check for a forward. A Microsoft draft found by marker gets the full check against the **composed** text (recomposed from a fresh read of the original; if the original changed or is gone, the draft is not sent: `DRAFT_CHANGED_MESSAGE`).
 6. The original's text lives only in memory during the execute call; it is never logged, put in an error, audited or returned.
 
+**As built (T-352, T-353, with the review rulings of Dec 3, 2026):**
+- "Gone" is a 404 on both providers; Gmail also treats an original in Trash or Spam as gone (as the Mail page does), Microsoft does not (a mail in Deleted Items or Junk is still read and forwarded; no extra Graph call is made for folder ids).
+- A **draft is never an original**: Microsoft refuses when `isDraft` is not exactly `false` (a draft's text can change after approval), Gmail refuses a message with the `DRAFT` label; fixed definite refusal `forward_not_forwardable` ("This mail cannot be forwarded from the portal.").
+- **"Too long" also covers content dropped before conversion:** the readers report `truncated` whenever any content was dropped (HTML clipped before it became text, Gmail's byte budget, its part and depth limits), so a markup-heavy mail is refused as `forward_too_long` and never forwarded with its end missing. The Mail page's long-mail line uses the same flag.
+- A read of the original that fails for another reason (a timeout, an unusable answer) is a definite refusal before any create or send, with its own fixed text; a retry is allowed.
+- A forward is only ever `email.send` (never a saved draft), and the stored version must match the payload (2 exactly when `forwardOf` is present).
+- Microsoft: a marked draft that already existed in Drafts before the run is never sent (stricter than step 5; the same as every other send); only a draft recovered after an ambiguous create gets the full check against the recomposed text. After a failed or unknown send, or a refused recovery, that draft with the forward's full text can remain in the person's Outlook Drafts (the write client has no delete on purpose; not portal storage); a retry is refused until the person deletes it in Outlook.
+- Header lines of the forwarded block: one line each, every default-ignorable and direction character removed, a display name can never look like an address (`<`, `>`, `"` removed; a name containing "@" is dropped), a missing From prints `From: unknown`, an empty value prints no trailing space.
+- An edit never changes the kind of mail: `editEmailProposal` refuses to add, remove or change `forwardOf` or `inReplyTo` (`not_editable`).
+
 **What the person approves:** the composer shows, under their text box, the line "The original mail (from {sender}, {date}) is added below your text when it is sent. Attachments are not forwarded." and the original's text itself is visible in the pane above. The original is an immutable provider message (Gmail and Outlook messages cannot be edited), so what is appended is what the person read; if it disappears, nothing is sent.
 
 **Placeholder rule:** a forward is treated like a reply (`isReplyRow`, `email.ts:309`, also true for a `forward_of` target): only the person's body is checked; the fixed "Fwd:" subject and the original's text are not.
@@ -420,7 +431,7 @@ The submitted lists are re-validated on the server (address rule, 100 per list, 
 
 - `POST /api/lanes/{lane}/approvals` body (`apps/web/lib/approvals.ts:56-83`):
   - `reply_context` gains `mode: "reply" | "reply_all" | "forward"` (default `reply`); the answer gains the mode's defaults, `replyAll: { offered: boolean; reason?: string }` and, for forward, the original's From / Date / Subject line (metadata only).
-  - `propose_reply` gains `mode: "reply" | "reply_all"` (used only to compute `derivedFromRetrieved` against that mode's defaults; the server never trusts it for anything else).
+  - `propose_reply` gains `mode: "reply" | "reply_all"` (used only to compute `derivedFromRetrieved` against that mode's defaults; the server never trusts it for anything else). **As built (T-350):** the mode also decides `reply_all_not_offered` (a Reply all for a mail above the cap is refused on the server too). `propose_reply` also takes `baseHash` (the hash of the pending proposal the composer loaded, or null): when the current pending proposal is another one the answer is `changed` (409) and nothing is edited or proposed, so Send approves only the version that was on screen; Home's drawer does not send it yet (T-357). `reply_context` takes `preview` (default true; the Mail composer sends false and no body is read) and returns `replyDefaults`, a pending proposal's Bcc, and `otherDraft` for a pending proposal that is not an `email.send` (never sent by the composer: `save_draft_pending`). Client and server share one recipient rule (`apps/web/lib/recipients.ts`).
   - New `propose_forward { messageId, to, cc, bodyText, clientRequestId }` → `proposeEmailAction` with `compose: { to, cc, bcc: [], subject: fwdSubject(ref.subject), bodyText, forwardOf: { messageId } }`, `proposerKind: "user"`, `derivedFromRetrieved: false`. On the database's `forward_already_pending` it edits the pending forward (as `saveReply` does for a reply).
   - `FIRST_CHECK_ROLES` gets `propose_forward: OWNER_ONLY`; `STATUS` gets `forward_already_pending`, `reply_all_not_offered`.
   - **The route's `messageId` pattern** is `/^[A-Za-z0-9_-]{1,128}$/` (`approvals.ts:55`), narrower than the Mail page's (`lib/inbox.ts:66`, `[A-Za-z0-9_=@.+:-]{1,512}`, which admits Microsoft's longer ids with `=`). The builder of T-350 checks whether a Microsoft message id passes today; if not, the route uses `isMessageId` from `lib/inbox.ts` (one rule for both).
@@ -429,21 +440,27 @@ The submitted lists are re-validated on the server (address rule, 100 per list, 
 - `packages/connectors`: `EmailComposeSchema` gains `forwardOf` (strict, `ProviderIdParamSchema`), refined so `inReplyTo` and `forwardOf` are never both present; `EMAIL_PAYLOAD_SCHEMA_VERSION` becomes per payload (1 without `forwardOf`, 2 with); `prepareWrite` (Google `google/mail.ts:372-374`, Microsoft `microsoft/mail.ts:423-425`, the mock `testing/comms-mock.ts:400-402`) builds the `forward_of` target; both writers' `prepare` accept exactly the key sets `{mailbox}`, `{mailbox, thread_id}`, `{mailbox, forward_of}` and require `forward_of === payload.forwardOf.messageId` (`google/email-writer.ts:139-147`, `microsoft/email-writer.ts:181-189`).
 - **Sending mailbox:** always the mailbox the mail arrived in (the connection of `inbox_message_ref`), as for Reply; the client never names it; `buildProposal` refuses any other (`email.ts:92-99`).
 
-#### 3.4.4 Database (one index, T-351)
+#### 3.4.4 Database (one check in `act.insert_proposal`, T-351)
 
 Reply and Reply all need no SQL. Forward needs one guarantee the database gives Reply today: a double click or a second tab must not make two forwards of the same mail.
 
+**Corrected on Dec 3, 2026 (found by the database engineer before anything was written; ruling by the lead).** The first version of this section asked for a unique partial index and said replies have one. Both were wrong: (1) the reply rule is a check inside `act.insert_proposal` (`supabase/core/supabase/migrations/20261202100000_approvals_teams.sql:454-459`), made safe against a race by the function's per-lane advisory lock, skipped for an edit (`p_supersedes`), and blind to expired rows (`expires_at > now()`); (2) an index would break editing a pending forward: `act.supersede` (`20261111200000_approvals_email.sql:435-461`) inserts the new version while the old one is still `proposed`, so the insert would hit the index every time. Changing the order inside `act.supersede` would touch the edit path of every email proposal. So the forward gets the same mechanism as the reply:
+
 ```sql
--- one pending user forward per (connection, original message)
-create unique index proposed_actions_user_forward_pending_uidx
-  on act.proposed_actions (connection_id, (payload -> 'forwardOf' ->> 'messageId'))
-  where status = 'proposed' and proposer_kind = 'user' and payload ? 'forwardOf';
+-- in act.insert_proposal, directly after the "reply_already_pending" check; nothing else in the function changes
+if p_proposer_kind = 'user' and p_supersedes is null and p_payload -> 'forwardOf' ->> 'messageId' is not null
+   and exists (select 1 from act.proposed_actions a
+               where a.lane_id = p_lane and a.connection_id = p_connection and a.status = 'proposed' and a.expires_at > pg_catalog.now()
+                 and a.payload -> 'forwardOf' ->> 'messageId' = p_payload -> 'forwardOf' ->> 'messageId') then
+  raise exception 'act: forward_already_pending' using errcode = '23505';
+end if;
 ```
 
-- The app calls `act_expire_stale` for the lane before proposing a forward (an expired row still in `proposed` would otherwise hold the slot); a unique violation maps to `forward_already_pending`, and the app edits the pending one.
-- No table, no column, no RLS policy changes: `act.proposed_actions` keeps `lane_id` and its policies. pgTAP still proves: a second pending user forward of the same message on the same connection is refused; the same message id on **another lane's** connection, a job proposal, a reply (no `forwardOf`), and a forward after the first ended (verified, rejected, expired, invalidated) are all allowed; the D-19 purge removes `bodyText` and keeps `forwardOf` and the target; a user of lane A cannot see or approve a forward of lane B (cross-lane denial, through the existing `act_get` / `act.approve`).
-- The builder checks that no existing SQL check rejects a payload or target with these keys (none was found: `20261111200000_approvals_email.sql:110` says the payload is validated by the app). If one exists, it is changed in the same migration, with its pgTAP.
-- Production: a manual part (precheck, part, check), run by Saurabh **before** the Forward PR is merged (H-108).
+- The migration re-creates `act.insert_proposal` from its NEWEST definition with exactly this block added (same signature, security mode, `search_path`, owner, comment, revoke and grants). A test compares the function's source before and after: the only difference is the block.
+- The app maps the error to `forward_already_pending` and edits the pending one through `act.supersede` (unchanged), as `saveReply` does. Calling `act_expire_stale` first is no longer needed for correctness (the check ignores expired rows); the app may still call it as it does for replies.
+- No table, no column, no index, no RLS policy changes. pgTAP proves: a second pending user forward of the same message on the same connection is refused; allowed: the same message id on **another lane's** connection, a job proposal, a reply (no `forwardOf`), an **edit of the pending forward through `act.supersede`** (exactly one pending forward remains), a forward after the first ended (verified, rejected, expired, invalidated) or expired without being swept; the D-19 purge removes `bodyText` and keeps `forwardOf` and the target; a user of lane A cannot see or approve a forward of lane B (cross-lane denial, through the existing `act_get` / `act.approve`); every existing behaviour of `act.insert_proposal` is unchanged (the existing pgTAP files pass untouched).
+- No existing SQL check rejects a payload or target with the forward's keys (checked by the engineer: the table checks at `20261111200000_approvals_email.sql:105-125` look only at shape and size; the thread rule in `act.approve` reads `inReplyTo` only and is skipped for a forward).
+- Production: a manual part (precheck, part, check), run by Saurabh **before** the Forward PR is merged (H-108). The precheck compares the production function's source with the expected current one and stops if they differ.
 
 #### 3.4.5 The composer (UI)
 

@@ -69,6 +69,19 @@ describe("comms contract self-checks", () => {
     expect(action.lane_id).toBe(m.laneId);
   });
 
+  it("prepareWrite builds the forward target {mailbox, forward_of} and payload version 2 (T-352; T-354 tests against it)", async () => {
+    const m = createMockComms();
+    const conn = await m.connect();
+    const compose = { fromMailbox: conn.external_account_id, to: ["a@example.test"], cc: [], bcc: [], subject: "Fwd: s", bodyText: "FYI" };
+    const f = await m.mail.prepareWrite(m.laneId, conn, { action_type: "email.send", compose: { ...compose, forwardOf: { messageId: "m-orig" } } });
+    expect(f.target).toEqual({ mailbox: conn.external_account_id, forward_of: "m-orig" });
+    expect(f.payload_schema_version).toBe(2);
+    const r = await m.mail.prepareWrite(m.laneId, conn, { action_type: "email.send", compose: { ...compose, inReplyTo: { threadId: "t1", messageId: "m1" } } });
+    expect(r.target).toEqual({ mailbox: conn.external_account_id, thread_id: "t1" });
+    expect(r.payload_schema_version).toBe(1);
+    await expect(m.mail.prepareWrite(m.laneId, conn, { action_type: "email.send", compose: { ...compose, forwardOf: { messageId: "m" }, inReplyTo: { threadId: "t1", messageId: "m1" } } })).rejects.toMatchObject({ info: { kind: "invalid_input" } });
+  });
+
   it("rejects a provider with an execute path", () => {
     const m = createMockComms();
     expect(() => checkNoExecutePath({ ...m.mail, sendMessage: async () => 1 })).toThrow();

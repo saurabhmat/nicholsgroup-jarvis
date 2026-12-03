@@ -256,6 +256,10 @@ export type MessageMeta = {
   provider?: string;
   openUrl?: string | null;
   openLabel?: string;
+  /** T-350: what the Reply buttons need, from the same proof row: the provider's thread (null / `m:` = not replyable) and the RAW address strings of To and Cc (untrusted header data, validated by `replyAllRecipients`; never drawn). */
+  threadId?: string | null;
+  toAddresses?: string[];
+  ccAddresses?: string[];
 };
 
 export type MessageView =
@@ -281,6 +285,15 @@ function addresses(v: unknown): string[] {
     const addr = typeof address === "string" ? address : null;
     const nm = typeof name === "string" && name.trim() !== "" ? name : null;
     return addr ? [nm ? `${nm} <${addr}>` : addr] : [];
+  });
+}
+
+/** The `address` strings of a recipients column, as stored (at most 500 entries; a plain string entry counts as its own address). Header data: validated by its users, never trusted. The one reader for the pane and for Reply all. */
+export function rawAddresses(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 500).flatMap((a: unknown) => {
+    const address = typeof a === "object" && a !== null ? (a as { address?: unknown }).address : typeof a === "string" ? a : undefined;
+    return typeof address === "string" && address.length <= 1000 ? [address] : [];
   });
 }
 
@@ -329,6 +342,9 @@ export async function openMessageRef(client: Db, laneId: string, messageId: stri
     // against the lane's Outlook hosts when it was stored (never built from mailbox content).
     openUrl: row.provider === "google" ? gmailUrl : httpsUrl(row.source_url),
     openLabel: openInText(row.provider, "mail") ?? "",
+    threadId: str(row.thread_id),
+    toAddresses: rawAddresses(row.to_recipients),
+    ccAddresses: rawAddresses(row.cc_recipients),
   };
   return { meta, connectionId: row.connection_id };
 }

@@ -28,7 +28,7 @@ import type { MailCapabilities, MailProvider } from "../comms/provider";
 import {
   CommsCursorSchema,
   CommsSyncOptionsSchema,
-  EMAIL_PAYLOAD_SCHEMA_VERSION,
+  emailPayloadSchemaVersion,
   MailSyncResultSchema,
   MailWriteIntentSchema,
   MessageMetaSchema,
@@ -369,9 +369,9 @@ export function createGmailProvider(deps: GmailProviderDeps): MailProvider<"goog
         provider: "google",
         connection_id: c.id,
         action_type,
-        target: { mailbox: c.external_account_id, ...(compose.inReplyTo ? { thread_id: compose.inReplyTo.threadId } : {}) },
+        target: { mailbox: c.external_account_id, ...(compose.inReplyTo ? { thread_id: compose.inReplyTo.threadId } : {}), ...(compose.forwardOf ? { forward_of: compose.forwardOf.messageId } : {}) },
         payload: JSON.parse(JSON.stringify(compose)) as ProposedPayload["payload"],
-        payload_schema_version: EMAIL_PAYLOAD_SCHEMA_VERSION,
+        payload_schema_version: emailPayloadSchemaVersion(compose),
         expected_before: null,
       }) as ProposedPayload<"google">;
     },

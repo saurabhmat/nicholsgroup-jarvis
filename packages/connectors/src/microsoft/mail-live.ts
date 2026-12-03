@@ -3,6 +3,7 @@
 // error (rule 6): this file never builds a message from content, and its errors are fixed texts.
 import { z } from "zod";
 import { htmlToText, cut } from "../comms/html-text";
+import { IGNORABLE } from "../comms/text";
 
 /** The most characters of the caller's search words that are sent (the encoded query must stay under the Graph client's raw-query limit). */
 export const MAX_SEARCH_CHARS = 200;
@@ -13,7 +14,6 @@ export const MAX_SEARCH_RESULTS = 100;
 const OPERATORS = new Set(["AND", "OR", "NOT", "NEAR", "ONEAR", "XRANK", "WORDS"]);
 /** Letters of any script, marks (so words of scripts that need them stay whole), digits, and the few characters of addresses and names. */
 const NOT_PLAIN = /[^\p{L}\p{M}\p{N} @._-]/gu;
-const IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
 const HAS_WORD_CHAR = /[\p{L}\p{N}]/u;
 
 /**
@@ -68,5 +68,7 @@ export function bodyFromAnswer(answer: unknown, maxChars: number): { text: strin
   // Markup is cut before conversion (the text is at most maxChars; markup rarely outweighs it 4:1), as the Gmail reader does.
   const capChars = Math.min(maxChars * 4, 1_000_000);
   const raw = type === "html" ? htmlToText(content.slice(0, capChars)) : content.slice(0, capChars);
-  return cut(raw.replace(/\r\n?/g, "\n").replace(/\u0000/g, "").trim(), maxChars);
+  const out = cut(raw.replace(/\r\n?/g, "\n").replace(/\u0000/g, "").trim(), maxChars);
+  // Content clipped before conversion is dropped content: `truncated` says so (a forward refuses it as too long; the Mail page shows its long-mail line).
+  return { text: out.text, truncated: out.truncated || content.length > capChars };
 }

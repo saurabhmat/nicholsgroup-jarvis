@@ -6,7 +6,7 @@ import { createMicrosoftHarness, TENANT_A } from "../testing/microsoft-harness";
 import { useMockServer } from "../testing/msw/index";
 import { createFakeMicrosoft } from "../testing/msw/microsoft/handlers";
 import { createFakeMailWrite } from "../testing/msw/microsoft/mail-write";
-import { GRAPH_WRITE_ROUTES, createGraphWriteClient, isAllowedGraphWrite, type GraphWriteRequest } from "./write-client";
+import { GRAPH_WRITE_BODY_KEYS, GRAPH_WRITE_ROUTES, createGraphWriteClient, isAllowedGraphWrite, type GraphWriteRequest } from "./write-client";
 
 const fake = createFakeMicrosoft();
 const write = createFakeMailWrite(fake);
@@ -153,5 +153,16 @@ describe("sending", () => {
     await expect(client.request("PKG", conn, { method: "POST", path: "/me/messages", body: {} })).rejects.toMatchObject({ info: { kind: "connection_unavailable" } });
     expect(h.stats.tokenReads).toBe(0);
     expect(write.requests).toHaveLength(0);
+  });
+});
+
+// T-353: a forward adds NO write route. The allow-list and the body keys of each route are pinned byte for byte (a new route, a new body key or createForward fails here).
+describe("the write allow-list is unchanged by the forward (T-353)", () => {
+  it("is exactly the four routes of T-262 and the body keys of each", () => {
+    expect(JSON.stringify(GRAPH_WRITE_ROUTES)).toBe('[{"method":"POST","path":"/me/messages"},{"method":"POST","path":"/me/messages/{id}/createReply"},{"method":"PATCH","path":"/me/messages/{id}"},{"method":"POST","path":"/me/messages/{id}/send"}]');
+    expect(JSON.stringify(GRAPH_WRITE_BODY_KEYS)).toBe(
+      '{"POST /me/messages":["subject","body","toRecipients","ccRecipients","bccRecipients","singleValueExtendedProperties","internetMessageHeaders"],"POST /me/messages/{id}/createReply":[],"PATCH /me/messages/{id}":["subject","body","toRecipients","ccRecipients","bccRecipients","singleValueExtendedProperties"],"POST /me/messages/{id}/send":[]}',
+    );
+    for (const path of ["/me/messages/{id}/createForward", "/me/messages/{id}/forward", "/me/sendMail", "/me/messages/{id}/attachments"]) expect(isAllowedGraphWrite("POST", path), path).toBe(false);
   });
 });

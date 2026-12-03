@@ -30,6 +30,9 @@ export type FakeWriteMessage = {
   bcc: Addr[];
   bodyContent: string;
   bodyContentType: string;
+  /** A received message's time (ISO) and the sender's display name (T-353: a forward's header block reads them). */
+  receivedDateTime?: string;
+  fromName?: string;
   /** What a person could plant in a draft in Outlook: an attachment, a Reply-To. */
   hasAttachments?: boolean;
   replyTo?: Addr[];
@@ -76,6 +79,8 @@ export interface FakeMailWrite {
   reset(): void;
   /** A person edits a draft in Outlook (changes its body). */
   editBody(account: FakeMsAccount, id: string, content: string): void;
+  /** A person deletes a message (T-353: the original of a forward disappears). */
+  remove(account: FakeMsAccount, id: string): void;
 }
 
 const MARKER_FILTER = /^singleValueExtendedProperties\/Any\(ep: ep\/id eq '([^']+)' and ep\/value eq '([^']+)'\)$/;
@@ -138,7 +143,8 @@ export function createFakeMailWrite(fake: FakeMicrosoft): FakeMailWrite {
       conversationId: m.conversationId,
       subject: m.subject,
       isDraft: m.isDraft,
-      from: { emailAddress: { address: m.from, name: "Synthetic Executive" } },
+      from: { emailAddress: { address: m.from, name: m.fromName ?? "Synthetic Executive" } },
+      receivedDateTime: m.receivedDateTime ?? "2026-11-22T10:00:00Z",
       toRecipients: m.to,
       ccRecipients: m.cc,
       bccRecipients: m.bcc,
@@ -356,6 +362,11 @@ export function createFakeMailWrite(fake: FakeMicrosoft): FakeMailWrite {
       afterApply.create = afterApply.patch = null;
       api.idChangesOnSend = false;
       api.faultAfterSend = null;
+    },
+    remove(a, id) {
+      const m = find(a, id);
+      if (!m) throw new Error("no such fake message");
+      box(a).delete(m.id);
     },
     editBody(a, id, content) {
       const m = find(a, id);

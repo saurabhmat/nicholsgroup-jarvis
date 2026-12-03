@@ -2,7 +2,8 @@
 // write client, against the fake Graph mailbox (MSW, ../testing/msw/microsoft/mail-write.ts). Synthetic data only; no live call (rule 10). Every refusal is proved with
 // the fake's own request log and the Vault twin's token-read counter, not only with the thrown error.
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FORWARD_MAX_CHARS, FORWARD_NOT_FORWARDABLE_MESSAGE, FORWARD_READ_FAILED_MESSAGE, FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE } from "../comms/forward-compose";
 import { ConnectorError } from "../contract/errors";
 import { computePayloadSha256 } from "../contract/writer";
 import { RateLimiter } from "../http/rate-limit";
@@ -590,5 +591,356 @@ describe("one execution (code review M2, L1)", () => {
     expect(text).not.toContain("Board deck");
     expect(text).not.toContain("dana@sender.example.test");
     expect(t.events.find((e) => e.event === "microsoft.write.unmarked_reply_draft" && e.fields.reason === "patch_refused")?.connection_id).toBe(t.conn.id);
+  });
+});
+
+// T-353: the forward (docs/specs/interface-round-2.md §3.4.2) over the same fake Graph mailbox. A forward is a NEW message: POST /me/messages with the composed text, then send. No createForward and
+// no new route. The original's text is read live at execute time and appears only in the fake's own draft and sent copy; never in a log line, an error, a result or the stored payload (rule 6).
+describe("forward (T-353)", () => {
+  const ORIG = "AAMkSyntheticOriginal-1=";
+  const OTHER_MAILBOX = `other@${MAIL_DOMAIN}`;
+  const CANARY = "CANARY-7f3a91c2-original-text";
+  const originalText = "Hello team,\n\nThe quarter closed well.\nRegards, Alice";
+  const addr = (address: string, name?: string) => ({ emailAddress: { address, ...(name ? { name } : {}) } });
+  const EXPECTED = [
+    "FYI, see below.",
+    "",
+    "---------- Forwarded message ----------",
+    "From: Alice Alpha <alice@alpha.example.test>",
+    "Date: Tue, 1 Dec 2026 15:04 EST",
+    "Subject: Quarterly numbers",
+    "To: me@pubkgroup.example.test, Bob <bob@beta.example.test>",
+    "Cc: carol@alpha.example.test",
+    "",
+    "Hello team,",
+    "",
+    "The quarter closed well.",
+    "Regards, Alice",
+  ].join("\n");
+
+  /** `setup()` plus the original in the mailbox and a builder for a forward action; `over` replaces parts to build the refusal cases. */
+  function fsetup(seed: Partial<Parameters<typeof write.seed>[1]> | null = {}) {
+    const t = setup();
+    if (seed !== null) {
+      write.seed(t.account, { id: ORIG, conversationId: "conv-orig", subject: "Quarterly numbers", from: "alice@alpha.example.test", fromName: "Alice Alpha", to: [addr("me@pubkgroup.example.test"), addr("bob@beta.example.test", "Bob")], cc: [addr("carol@alpha.example.test")], bodyContent: originalText, bodyContentType: "text", receivedDateTime: "2026-12-01T20:04:00Z", ...seed });
+    }
+    const forward = (o: { payload?: Record<string, unknown>; target?: Record<string, unknown>; version?: number; type?: "email.send" | "email.save_draft"; messageId?: string } = {}): MicrosoftEmailApprovedAction => {
+      const messageId = o.messageId ?? ORIG;
+      const payload = { fromMailbox: MAILBOX, to: ["dave@beta.example.test"], cc: [], bcc: [], subject: "Fwd: Quarterly numbers", bodyText: "FYI, see below.", forwardOf: { messageId }, ...o.payload };
+      const base = { id: randomUUID(), lane_id: "PKG", connection_id: t.conn.id, action_type: o.type ?? "email.send", target: o.target ?? { mailbox: MAILBOX, forward_of: messageId }, payload, payload_schema_version: o.version ?? 2 };
+      return { ...base, payload_sha256: computePayloadSha256(base as never), approved_by: HARNESS_OWNER } as unknown as MicrosoftEmailApprovedAction;
+    };
+    const mutations = () => write.requests.filter((q) => q.method !== "GET");
+    const noWrites = () => {
+      expect(mutations()).toHaveLength(0);
+      expect(write.counts).toEqual({ created: 0, replies: 0, patched: 0, sent: 0 });
+    };
+    return { ...t, forward, mutations, noWrites };
+  }
+
+  describe("what is sent", () => {
+    it("is a NEW message: POST /me/messages with the composed text, recipients, subject, the marker and X-Portal-Action-Id, then send; no createReply, no PATCH, no createForward", async () => {
+      const { writer, forward, conn, account, mutations } = fsetup();
+      const a = forward();
+      const r = await writer.executeWrite("PKG", conn, a);
+      expect(r.outcome).toBe("accepted");
+      expect(mutations().map((q) => `${q.method} ${decodeURIComponent(q.path).replace(/\/v1\.0/, "").replace(/AAMkWriteMsg-\d+=/, "{id}")}`)).toEqual(["POST /me/messages", "POST /me/messages/{id}/send"]);
+      expect(write.requests.some((q) => /forward|createReply/i.test(q.path))).toBe(false);
+      const create = at(mutations()).body as Record<string, unknown>;
+      expect(Object.keys(create).sort()).toEqual(["bccRecipients", "body", "ccRecipients", "internetMessageHeaders", "singleValueExtendedProperties", "subject", "toRecipients"]);
+      expect(create.body).toEqual({ contentType: "text", content: EXPECTED });
+      expect(create.internetMessageHeaders).toEqual([{ name: "X-Portal-Action-Id", value: a.id }]);
+      expect(create.singleValueExtendedProperties).toEqual([{ id: PORTAL_MARKER_PROPERTY_ID, value: a.id }]);
+      const sent = at(write.inFolder(account, "sentitems"));
+      expect(sent.bodyContent).toBe(EXPECTED);
+      expect(sent.subject).toBe("Fwd: Quarterly numbers");
+      expect(sent.to.map((x) => x.emailAddress.address)).toEqual(["dave@beta.example.test"]);
+      expect(sent.hasAttachments).not.toBe(true);
+      expect(sent.conversationId).not.toBe("conv-orig"); // its own conversation
+      expect(write.counts).toEqual({ created: 1, replies: 0, patched: 0, sent: 1 });
+      expect(write.unexpected).toEqual([]);
+    });
+
+    it("the original is read with the GET-only client, as plain text, with this connection's token only", async () => {
+      const { writer, forward, conn } = fsetup();
+      await writer.executeWrite("PKG", conn, forward());
+      const read = write.requests.find((q) => q.method === "GET" && decodeURIComponent(q.path).endsWith(`/me/messages/${ORIG}`));
+      expect(read).toBeDefined();
+      expect(read?.prefer).toMatch(/outlook\.body-content-type="text"/);
+      expect(read?.hadAuthorization).toBe(true);
+    });
+
+    it("uses a summer date as EDT, omits Cc when there is none, and turns an HTML original into text", async () => {
+      const { writer, forward, conn, account } = fsetup({ receivedDateTime: "2026-07-04T16:30:00Z", cc: [], bodyContentType: "html", bodyContent: "<p>Hello <b>team</b></p><p>Second paragraph</p>" });
+      await writer.executeWrite("PKG", conn, forward());
+      const body = at(write.inFolder(account, "sentitems")).bodyContent;
+      expect(body).toContain("Date: Sat, 4 Jul 2026 12:30 EDT");
+      expect(body).not.toMatch(/^Cc:/m);
+      expect(body).toMatch(/Hello team\n+Second paragraph$/);
+      expect(body).not.toMatch(/<\/?(p|b|div|br)\b/i);
+    });
+
+    it("a forward of a mail with '[amount]' and '{{name}}' is not blocked and the original is appended verbatim (injection case 7); a Bcc: line in the body adds no recipient", async () => {
+      const { writer, forward, conn, account } = fsetup({ bodyContent: "Please pay [amount] to {{name}} today.\nBcc: x@evil.example.test" });
+      await writer.executeWrite("PKG", conn, forward());
+      const sent = at(write.inFolder(account, "sentitems"));
+      expect(sent.bodyContent).toContain("Please pay [amount] to {{name}} today.\nBcc: x@evil.example.test");
+      expect(sent.bcc).toEqual([]);
+      expect(sent.to.map((x) => x.emailAddress.address)).toEqual(["dave@beta.example.test"]);
+    });
+
+    it("a header value of the original with a line break, a bidi character or \\r\\nBcc: cannot add a line to the composed text or a recipient (header injection)", async () => {
+      const { writer, forward, conn, account } = fsetup({ fromName: "Mallory\r\nBcc: x@evil.example.test", subject: "Hi\r\nBcc: x@evil.example.test \u202egnp.exe\u2028Cc: y@evil.example.test", to: [addr("bob@beta.example.test", "Bob\nCc: z@evil.example.test")], cc: [] });
+      await writer.executeWrite("PKG", conn, forward());
+      const sent = at(write.inFolder(account, "sentitems"));
+      const lines = sent.bodyContent.split("\n");
+      expect(lines.filter((l) => /^(From|Date|Subject|To|Cc|Bcc): /.test(l)).map((l) => l.split(":")[0])).toEqual(["From", "Date", "Subject", "To"]);
+      expect(sent.bodyContent).not.toMatch(/[\u202e\u2028]/);
+      expect(sent.bcc).toEqual([]);
+      expect(sent.cc).toEqual([]);
+      expect(sent.headers).toEqual([{ name: "X-Portal-Action-Id", value: expect.any(String) }]);
+    });
+  });
+
+  describe("refusals before any create", () => {
+    it("the original is gone (404): forward_source_gone, definite, nothing created", async () => {
+      const t = fsetup(null);
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).rejects.toMatchObject({ info: { kind: "not_found", message: FORWARD_SOURCE_GONE_MESSAGE } });
+      t.noWrites();
+    });
+
+    it("an original longer than 100,000 characters: forward_too_long, definite, nothing created; exactly 100,000 is allowed", async () => {
+      const long = fsetup({ bodyContent: "x".repeat(FORWARD_MAX_CHARS + 1) });
+      await expect(long.writer.executeWrite("PKG", long.conn, long.forward())).rejects.toMatchObject({ info: { kind: "invalid_input", message: FORWARD_TOO_LONG_MESSAGE } });
+      long.noWrites();
+      const edge = fsetup({ bodyContent: "x".repeat(FORWARD_MAX_CHARS) });
+      await expect(edge.writer.executeWrite("PKG", edge.conn, edge.forward())).resolves.toMatchObject({ outcome: "accepted" });
+    });
+
+    it("an original whose read fails for another reason is a definite refusal (nothing was created), never an unknown outcome", async () => {
+      const t = fsetup();
+      write.failNext("read", 400);
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).rejects.toMatchObject({ info: { kind: "invalid_input" } });
+      t.noWrites();
+      const u = fsetup({ bodyContentType: "weird" });
+      await expect(u.writer.executeWrite("PKG", u.conn, u.forward())).rejects.toMatchObject({ info: { kind: "rate_limited", message: FORWARD_READ_FAILED_MESSAGE } });
+      u.noWrites();
+    });
+
+    const refusals: [string, (m: string) => Parameters<ReturnType<typeof fsetup>["forward"]>[0]][] = [
+      ["a target without forward_of", () => ({ target: { mailbox: MAILBOX } })],
+      ["a target with a thread_id instead", () => ({ target: { mailbox: MAILBOX, thread_id: "conv-orig" } })],
+      ["a target with forward_of AND thread_id", (m) => ({ target: { mailbox: MAILBOX, forward_of: m, thread_id: "t" } })],
+      ["a target with an extra key", (m) => ({ target: { mailbox: MAILBOX, forward_of: m, other: "x" } })],
+      ["a forward_of that differs from the payload", () => ({ target: { mailbox: MAILBOX, forward_of: "AAMkOther=" } })],
+      ["another mailbox in the target", (m) => ({ target: { mailbox: `other@${MAIL_DOMAIN}`, forward_of: m } })],
+      ["both inReplyTo and forwardOf in the payload", (m) => ({ payload: { inReplyTo: { threadId: "conv-orig", messageId: m } } })],
+      ["both, with a thread target", (m) => ({ payload: { inReplyTo: { threadId: "conv-orig", messageId: m } }, target: { mailbox: MAILBOX, thread_id: "conv-orig" } })],
+      ["payload version 1 for a forward", () => ({ version: 1 })],
+      ["an unknown field next to forwardOf", () => ({ payload: { forwardOf: { messageId: ORIG, text: "the original" } } })],
+      ["a forward saved as a draft", () => ({ type: "email.save_draft" })],
+    ];
+    it.each(refusals)("refuses %s before any request or token read", async (_name, build) => {
+      const t = fsetup();
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward(build(ORIG)))).rejects.toMatchObject({ info: { kind: "invalid_input" } });
+      t.nothingCalled();
+    });
+
+    it("a reply or new-mail payload (version 1) with a forward_of key in its target is refused too", async () => {
+      const t = fsetup();
+      const base = { id: randomUUID(), lane_id: "PKG", connection_id: t.conn.id, action_type: "email.send", target: { mailbox: MAILBOX, forward_of: ORIG }, payload: { fromMailbox: MAILBOX, to: ["dave@beta.example.test"], cc: [], bcc: [], subject: "s", bodyText: "b" }, payload_schema_version: 1 };
+      const a = { ...base, payload_sha256: computePayloadSha256(base as never), approved_by: HARNESS_OWNER } as unknown as MicrosoftEmailApprovedAction;
+      await expect(t.writer.executeWrite("PKG", t.conn, a)).rejects.toMatchObject({ info: { kind: "invalid_input" } });
+      t.nothingCalled();
+    });
+  });
+
+  describe("never twice", () => {
+    it("a second execution finds the sent copy by the marker and sends nothing (one send); the original is not read again", async () => {
+      const t = fsetup();
+      const a = t.forward();
+      const first = await t.writer.executeWrite("PKG", t.conn, a);
+      const second = await t.writer.executeWrite("PKG", t.conn, a);
+      expect(second.outcome).toBe("already_applied");
+      expect(second.external_id).toBe(first.external_id);
+      expect(write.counts).toEqual({ created: 1, replies: 0, patched: 0, sent: 1 });
+      expect(write.requests.filter((q) => q.method === "GET" && decodeURIComponent(q.path).endsWith(`/me/messages/${ORIG}`))).toHaveLength(1);
+    });
+
+    it("a connection drop after Graph applied the send is found in Sent Items by the marker: no second send", async () => {
+      const t = fsetup();
+      write.faultAfterSend = "crashAfterSend";
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).resolves.toMatchObject({ outcome: "already_applied" });
+      expect(write.counts).toEqual({ created: 1, replies: 0, patched: 0, sent: 1 });
+    });
+
+    it("an ambiguous failure whose copy is not found is an unknown outcome and the forward is never created or sent again", async () => {
+      const t = fsetup();
+      write.sentLag = 10; // the sent copy stays hidden from the two lookups
+      write.faultAfterSend = "serverErrorAfterSend";
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).rejects.toMatchObject({ info: { message: OUTCOME_UNKNOWN_MESSAGE } });
+      expect(write.counts).toEqual({ created: 1, replies: 0, patched: 0, sent: 1 });
+    });
+  });
+
+  describe("a draft found by the marker (full check against the text recomposed from a FRESH read)", () => {
+    it("a draft recovered after an ambiguous create is used when the original is unchanged: one send", async () => {
+      const t = fsetup();
+      write.failAfterApply("create", 503);
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).resolves.toMatchObject({ outcome: "accepted" });
+      expect(write.counts).toEqual({ created: 1, replies: 0, patched: 0, sent: 1 });
+    });
+
+    it("the original CHANGED after the draft was made: DRAFT_CHANGED_MESSAGE, not sent", async () => {
+      const t = fsetup();
+      write.failAfterApply("create", 503);
+      write.onApplied = (key) => {
+        if (key === "create") write.editBody(t.account, ORIG, "The original was edited.");
+      };
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).rejects.toMatchObject({ info: { kind: "invalid_input", message: DRAFT_CHANGED_MESSAGE } });
+      expect(write.counts.sent).toBe(0);
+    });
+
+    it("the original is GONE after the draft was made: DRAFT_CHANGED_MESSAGE, not sent", async () => {
+      const t = fsetup();
+      write.failAfterApply("create", 503);
+      write.onApplied = (key) => {
+        if (key === "create") write.remove(t.account, ORIG);
+      };
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).rejects.toMatchObject({ info: { kind: "invalid_input", message: DRAFT_CHANGED_MESSAGE } });
+      expect(write.counts.sent).toBe(0);
+    });
+
+    it("a person edited the recovered draft in Outlook: not sent", async () => {
+      const t = fsetup();
+      write.failAfterApply("create", 503);
+      write.onApplied = (key, m) => {
+        if (key === "create") m.bodyContent = `${m.bodyContent}\nSneaky addition`;
+      };
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).rejects.toMatchObject({ info: { message: DRAFT_CHANGED_MESSAGE } });
+      expect(write.counts.sent).toBe(0);
+    });
+
+    it("a marked draft that was already in Drafts BEFORE this run is never sent (as for any send)", async () => {
+      const t = fsetup();
+      const a = t.forward();
+      write.seed(t.account, { id: "AAMkLeftover=", conversationId: "c", folder: "drafts", from: MAILBOX, isDraft: true, bodyContent: EXPECTED, props: new Map([[PORTAL_MARKER_PROPERTY_ID, a.id]]) });
+      await expect(t.writer.executeWrite("PKG", t.conn, a)).rejects.toMatchObject({ info: { message: DRAFT_EXISTS_MESSAGE } });
+      t.noWrites();
+    });
+  });
+
+  describe("lane and mailbox isolation (cross-lane case 5)", () => {
+    it("an action naming a message of ANOTHER mailbox reads a 404: forward_source_gone, nothing created; the mailbox's own message is the positive control", async () => {
+      const t = fsetup();
+      const other = t.h.connect("PKG", OTHER_MAILBOX);
+      write.seed(other.account, { id: "AAMkOtherMailboxMsg=", conversationId: "c-other", subject: "Other", bodyContent: `${CANARY} belongs to another mailbox` });
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward({ messageId: "AAMkOtherMailboxMsg=" }))).rejects.toMatchObject({ info: { kind: "not_found", message: FORWARD_SOURCE_GONE_MESSAGE } });
+      t.noWrites();
+      const control = await t.writer.executeWrite("PKG", t.conn, t.forward({ messageId: ORIG }));
+      expect(control.outcome).toBe("accepted");
+      expect(write.counts.sent).toBe(1);
+      expect(at(write.inFolder(t.account, "sentitems")).bodyContent).not.toContain(CANARY);
+    });
+
+    it("an action of another lane is refused before any call", async () => {
+      const t = fsetup();
+      const a = { ...t.forward(), lane_id: "BBB" } as MicrosoftEmailApprovedAction;
+      await expect(t.writer.executeWrite("PKG", t.conn, a)).rejects.toMatchObject({ info: { kind: "lane_mismatch" } });
+      t.nothingCalled();
+    });
+  });
+
+  describe("sent copy, verify and reconcile (no conversation check)", () => {
+    it("verifyWrite accepts the sent forward by the marker; findWrite finds it; a changed recipient is a mismatch", async () => {
+      const t = fsetup();
+      const a = t.forward();
+      const r = await t.writer.executeWrite("PKG", t.conn, a);
+      await expect(t.writer.verifyWrite("PKG", t.conn, a, r.external_id as string)).resolves.toBeUndefined();
+      await expect(t.writer.findWrite("PKG", t.conn, a)).resolves.toEqual([r.external_id]);
+      at(write.inFolder(t.account, "sentitems")).to = [addr("someone-else@beta.example.test")];
+      await expect(t.writer.verifyWrite("PKG", t.conn, a, r.external_id as string)).rejects.toMatchObject({ info: { message: VERIFICATION_MISMATCH_MESSAGE } });
+    });
+
+    it("a sent copy that is not visible yet (sentCopyMayLag): execute answers accepted with the draft id, and the read-back verifies later by that id", async () => {
+      const t = fsetup();
+      expect(t.writer.sentCopyMayLag).toBe(true);
+      write.sentLag = 10;
+      const a = t.forward();
+      const r = await t.writer.executeWrite("PKG", t.conn, a);
+      expect(r.outcome).toBe("accepted");
+      write.sentLag = 0;
+      await expect(t.writer.verifyWrite("PKG", t.conn, a, r.external_id as string)).resolves.toBeUndefined();
+    });
+  });
+
+  describe("the original's text never leaves the writer (rule 6, canary)", () => {
+    const everything = (parts: unknown[]) => JSON.stringify(parts, (_k, v: unknown) => (v instanceof Error ? { name: v.name, message: v.message, info: (v as { info?: unknown }).info, stack: v.stack, cause: v.cause, extra: { ...v } } : v));
+    const canaryOriginal = { subject: `Subject ${CANARY}`, bodyContent: `Body ${CANARY}` };
+    const spies = () => [vi.spyOn(console, "log").mockImplementation(() => undefined), vi.spyOn(console, "warn").mockImplementation(() => undefined), vi.spyOn(console, "error").mockImplementation(() => undefined), vi.spyOn(console, "info").mockImplementation(() => undefined)];
+
+    it("after a success: only the fake provider's own sent mail holds it", async () => {
+      const s = spies();
+      const t = fsetup(canaryOriginal);
+      const a = t.forward();
+      const r = await t.writer.executeWrite("PKG", t.conn, a);
+      await t.writer.verifyWrite("PKG", t.conn, a, r.external_id as string);
+      await t.writer.findWrite("PKG", t.conn, a);
+      expect(at(write.inFolder(t.account, "sentitems")).bodyContent).toContain(CANARY);
+      expect(everything([t.events, t.h.logs, r, a, t.claimChecks, s.map((x) => x.mock.calls)])).not.toContain(CANARY);
+      vi.restoreAllMocks();
+    });
+
+    it("after a refusal (too long), an ambiguous failure, a recovered-draft refusal and a thrown error", async () => {
+      const s = spies();
+      const long = fsetup({ ...canaryOriginal, bodyContent: `${CANARY}${"x".repeat(FORWARD_MAX_CHARS)}` });
+      const la = long.forward();
+      const err1 = await long.writer.executeWrite("PKG", long.conn, la).catch((e: unknown) => e);
+      const amb = fsetup(canaryOriginal);
+      write.sentLag = 10;
+      write.faultAfterSend = "serverErrorAfterSend";
+      const aa = amb.forward();
+      const err2 = await amb.writer.executeWrite("PKG", amb.conn, aa).catch((e: unknown) => e);
+      const changed = fsetup(canaryOriginal);
+      write.failAfterApply("create", 503);
+      write.onApplied = (key) => {
+        if (key === "create") write.editBody(changed.account, ORIG, `edited ${CANARY}`);
+      };
+      const ca = changed.forward();
+      const err3 = await changed.writer.executeWrite("PKG", changed.conn, ca).catch((e: unknown) => e);
+      const boom = fsetup(canaryOriginal);
+      write.failNext("send", 503);
+      const ba = boom.forward();
+      const err4 = await boom.writer.executeWrite("PKG", boom.conn, ba).catch((e: unknown) => e);
+      for (const e of [err1, err2, err3, err4]) expect(e).toBeInstanceOf(ConnectorError);
+      expect(everything([long.events, amb.events, changed.events, boom.events, long.h.logs, boom.h.logs, err1, err2, err3, err4, la, aa, ca, ba, long.claimChecks, amb.claimChecks, s.map((x) => x.mock.calls)])).not.toContain(CANARY);
+      vi.restoreAllMocks();
+    });
+  });
+
+  describe("nothing is silently dropped, and a draft is never the original (T-352 review)", () => {
+    it("long markup with short text is refused as too long and nothing is created; an HTML original under the cap is forwarded whole, as text", async () => {
+      const long = fsetup({ bodyContentType: "html", bodyContent: "<span class='c'>ab</span>".repeat(18_000) });
+      await expect(long.writer.executeWrite("PKG", long.conn, long.forward())).rejects.toMatchObject({ info: { kind: "invalid_input", message: FORWARD_TOO_LONG_MESSAGE } });
+      long.noWrites();
+      const ok = fsetup({ bodyContentType: "html", bodyContent: "<span class='c'>ab</span>".repeat(15_600) });
+      await ok.writer.executeWrite("PKG", ok.conn, ok.forward());
+      expect(at(write.inFolder(ok.account, "sentitems")).bodyContent.split("\n").slice(9).join("\n")).toBe(Array.from({ length: 15_600 }, () => "ab").join(" "));
+    });
+
+    it("a draft as the original is refused before any create (no POST); the read asks for isDraft in the same single request", async () => {
+      const t = fsetup({ isDraft: true });
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).rejects.toMatchObject({ info: { kind: "invalid_input", message: FORWARD_NOT_FORWARDABLE_MESSAGE } });
+      t.noWrites();
+      const reads = write.requests.filter((q) => q.method === "GET" && decodeURIComponent(q.path).endsWith(`/me/messages/${ORIG}`));
+      expect(reads).toHaveLength(1);
+      expect(decodeURIComponent(at(reads).search)).toContain("isDraft");
+    });
+
+    it("an answer without isDraft fails closed: refused, nothing created", async () => {
+      const t = fsetup({ isDraft: undefined as never });
+      await expect(t.writer.executeWrite("PKG", t.conn, t.forward())).rejects.toMatchObject({ info: { message: FORWARD_NOT_FORWARDABLE_MESSAGE } });
+      t.noWrites();
+    });
   });
 });

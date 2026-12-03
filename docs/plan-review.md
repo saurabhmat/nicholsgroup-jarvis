@@ -2769,3 +2769,60 @@ Diff `8ffbab3..171cc83` on `agent/T-349`; fixes in `1a9a4fc`. App code that read
 - Other specs that open a mail or sign out, desktop and phone size: `sign-in`, `mfa`, `shell`: 26 passed, 1 failed (the 300 ms skeleton check, T-356, unreliable on the old code too), the Messages menu case then passed alone. `group-pages`, `group-inbox-mailboxes`, `zz-group-http`, `zz-lane-shell-http`: 26 passed, 0 failed. `group-home` (with test 16: a lost membership still answers 404 on a mail address), `home-reply-draft`, `step-up`: 30 passed, 0 failed. `home`: the owner case (opens a mail from Home) and the phone case passed; "a finance-only viewer…" fails as before (T-356).
 - `home.spec` must run WITHOUT the group fixture: with `GROUP_SEED=1` the company has a second mailbox and named senders, so its "no company part, no mailbox label" checks fail by design. Noted in T-356.
 - Not run: `perf-measure.spec`, `group-perf.spec` (measurement specs), `screenshots.spec`, `group-shots.spec`.
+
+## T-350 (Reply and Reply all from the reading pane): subagent reviews (Dec 3, 2026)
+
+Diff `7f347ab..774c73f` on `agent/T-350` (stacked on `agent/T-349`); fixes in `9a5b98e`. Approvals path (sends mail from a person's mailbox): full security and code review.
+
+**Security review: no BLOCKER, no HIGH; one MEDIUM (fixed), five LOW (fixed).**
+- MEDIUM, fixed: Send approved whatever hash the server returned. If another pending proposal for the same mail appeared or changed between opening the composer and Send (the briefing job's reply, or the person's own edit on the Approvals page, which can set a Bcc), `saveReply` edited that one (To, Cc and text replaced, Bcc and subject kept) and the client approved it at once: a Bcc the composer never showed could be sent. Now `propose_reply` takes `baseHash` (the hash the composer loaded, or null); a different current pending proposal answers `changed` (409), nothing is edited, proposed or approved, and the composer reloads. A pending Bcc is shown read-only.
+- LOW, fixed: the server changed the lists silently (an address in To and Cc); client and server now share one rule (`lib/recipients.ts`). `derivedFromRetrieved` was lost after any edit of a Reply all list; it is now true while any submitted address is one of the mode's defaults (stricter for Home's Reply too). A pending `email.save_draft` could have been approved by Send and reported as "Sent" (no code makes such a proposal today): refused as `save_draft_pending`. Every opening of the composer read 2,000 characters of the mail body for nothing: the composer asks for no preview.
+- Found sound: the lane is always the route's; `core.inbox_message_ref` and `act.approve` check mailbox ownership; default recipients come only from the To and Cc metadata, on the server; subject, thread and sending mailbox never come from the client; the widened message id rule is used only as an SQL parameter and percent-encoded in addresses; every gate (AAL2, role, ownership, fresh step-up, exact hash, `approvals_live`, policy, connection) is in SQL or the route, none only in the browser; the kept text is keyed by lane, user, message and mode and cleared at sign-out; the step-up return path cannot leave the site; a hidden composer does nothing.
+
+**Code review: no BLOCKER, no HIGH; two MEDIUM (fixed), LOW (fixed).**
+- MEDIUM 1, fixed: Reply all pressed on a mail with a saved Reply draft showed the Reply's recipients while the button read pressed. Now: a draft whose lists are still the Reply defaults gets the Reply all people with its text kept; a draft with lists the person chose keeps them with a note.
+- MEDIUM 2, fixed: "executed once, verified, audited, text purged" was not proven for a Reply all shaped mail; a test in the approvals package now runs two To and one Cc through the whole chain.
+- LOW, fixed: `key` by mail on the composer; the debounced draft is written when the composer becomes hidden; one `rawAddresses`, one `ReplyMode`; the browser spec's viewer case and request check; the Home changes listed in the PR note.
+
+**Changes to Home's Reply that come with this task (shared `saveReply`), stated in the PR note:** addresses lower-cased and de-duplicated; the sending mailbox refused as a recipient; the pending-edit path validated; `invalid` answered before `drafts_not_allowed`; the stricter `derivedFromRetrieved`.
+
+**Older gap, not changed (T-357, proposed):** Home's reply drawer does not send `baseHash`.
+
+**Checks (lead):** `apps/web` 3,667 passed (1 expected fail, 3 skipped); `packages/modules/approvals` 253; builder's runs: typecheck, lint, `packages/ui` 429, `packages/connectors` 3,088, root scripts. **Browser run: not done yet** (the server's swap is at 1.9 of 2.0 GB; it needs an editor reload first).
+
+## T-351 (one pending forward per mail): the spec's index was wrong; ruling (Dec 3, 2026)
+
+The database engineer stopped before writing anything and reported; the lead read the SQL and confirmed it.
+- Spec §3.4.4 asked for a unique partial index on pending user forwards and said replies have such an index. Replies do not: their rule is a check inside `act.insert_proposal` (`20261202100000_approvals_teams.sql:454-459`), under the function's per-lane advisory lock, skipped for an edit and blind to expired rows.
+- With an index, every edit of a pending forward would fail: `act.supersede` (`20261111200000_approvals_email.sql:435-461`) inserts the new version while the old one is still `proposed`. The app would read the error as "already pending", try to edit again, and loop.
+- Options: (a) reorder `act.supersede` (invalidate, insert, link) and keep the index: touches the edit path of every email proposal; (b) a deferrable index: not possible in PostgreSQL for a partial expression index; (c) reject and re-propose instead of editing: loses the supersede link and its purge; (d) the reply's mechanism: one more check in `act.insert_proposal`.
+- **Ruling: (d).** Same guarantee (the lock makes it race-safe), same mechanism as the reply rule that is already reviewed and in production, no change to the edit path, no index build, and an expired row no longer holds the slot. Cost: the migration re-creates a large security-definer function; a source comparison in the tests and in the production precheck shows that only the one block is added. Spec §3.4.4, the backlog entry T-351, T-354's acceptance and H-108 are corrected. No product decision is involved: what the person sees is unchanged.
+
+## T-351 (one pending forward per mail, the check): subagent reviews (Dec 3, 2026)
+
+Diff `9c63b13..f270c3f` on `agent/T-351`, plus the four gitignored part-47 files; fixes in `7c0ce64` (the test file and the PR note only). SQL on the approvals path: full security and code review.
+
+**Both reviews: no BLOCKER, no HIGH.** Both diffed the function themselves: the new `act.insert_proposal` is the definition of `20261202100000_approvals_teams.sql:322-469` plus nine lines, the block of spec §3.4.4, after the reply check and under the per-lane lock; signature, invoker mode, `search_path` and the revoke are unchanged; every insert into `act.proposed_actions` goes through this function and nobody holds an insert grant. The part file's function text is byte-identical to the migration, the undo's to the previous definition, and both md5 literals were recomputed by the reviewers. The lead compared the two function texts as well.
+- MEDIUM (security), fixed: the "cross-lane" test used a person who was also not the mailbox owner, so it proved the owner rule, not lane isolation. Now the mailbox owner first reads and approves (control), then loses only the lane membership, and `act_get` returns no row and `act_approve` is refused with the exact lane error; the other person is kept as a second case.
+- MEDIUM (code), fixed: a refusal check that accepted any error now names the errcode and message; a note above the one-time md5 proof tells the next engineer to delete or rebase it when the function is legitimately changed again.
+- LOW, fixed: cases added for another connection of the same lane and for a first forward that is already approved (only pending rows hold the slot, as for replies).
+- LOW, accepted and written in the PR note: an edit through `act.supersede` is not compared with the old row's `forwardOf` in SQL (service role only; the same as the reply rule; the module's edit must keep `forwardOf`, now a tested requirement of T-352); a JSON-null `forwardOf` is stopped by the app's schema, not by SQL; a pending job proposal would hold the slot (no job proposes forwards).
+- Not seen by anyone here: production's function and privileges. If production differs from the expected text, the precheck says so and the part refuses by itself.
+
+**Checks:** pgTAP 348: 39 of 39 (run by the lead after the fixes; the security reviewer ran the earlier 34). `pnpm test:db` 87 files, 5,301 tests (the engineer, before the fixes, which changed only that file). Root scripts 221.
+
+## T-352 and T-353 (Forward: payload, approvals module, Gmail and Microsoft writers): subagent reviews (Dec 3, 2026)
+
+Diff `189416e..caaa35f` on `agent/T-352`; fixes in `e207f1d`, `fe88fea`. Connectors and approvals: full security and code review.
+
+**Both reviews: no BLOCKER, no HIGH.**
+- MEDIUM (both), fixed: a markup-heavy original could be forwarded with its end silently missing. The readers clipped HTML at four times the limit before turning it into text, and Gmail dropped parts past its byte, part and depth limits, without setting `truncated`. Now any dropped content sets `truncated`, which the writers turn into `forward_too_long`; the Mail page's long-mail line shows for those mails too (no web test pinned the old value).
+- MEDIUM (security), fixed: on Microsoft a draft could be a forward's original, and a draft can change between approval and send. Refused when `isDraft` is not exactly `false`; Gmail refuses the `DRAFT` label (the builder could not prove from the code that a Gmail draft keeps its text under one id).
+- MEDIUM (code), recorded as a decision: Microsoft treats only a 404 as gone, Gmail also Trash and Spam.
+- LOW, fixed: a sender's display name could make the "From:" line of the forwarded block show another address; more invisible and direction characters removed from header lines (one shared rule); `editEmailProposal` treats an `undefined` key as not given and compares independent of key order; the Gmail isolation test and the approvals canary test could not fail and now can; `isReplyRow` exported for the app.
+- LOW, recorded (PR note and spec): a Microsoft draft with the forward's text can remain in Outlook Drafts after a failed or unknown send; a marked draft that existed before the run is never sent.
+- For T-354 (in its brief): the route must prove the original belongs to this lane and mailbox (the module does not); the Approvals card's placeholder warning must use `isReplyRow`.
+- Found sound: the hash covers the target's `forward_of` and the payload's `forwardOf`, and `prepare` requires them equal; version 1 payloads hash and execute as before (literal pins); the original is read only with the action's own lane-bound connection through the GET-only client, the id cannot leave the mailbox's path; no error, log, audit row or returned value carries the original's text; the read comes before any create or send, an ambiguous send is "unknown" and never resent; the Microsoft write allow-list is unchanged and pinned; no new scope.
+
+**Checks:** builder's final runs after the fixes: typecheck, lint, connectors 3,187 (8 skipped), approvals 281, web 3,667 (1 expected fail, 3 skipped), root scripts 221. The lead ran the approvals suite (281) and three connector files (32) again. Real Gmail and Graph behaviour is not verified by anything here (H-109).
+

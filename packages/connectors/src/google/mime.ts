@@ -24,20 +24,29 @@ function header(part: GmailPart, name: string): string {
 const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
 
 type Budget = { left: number };
+/** A decoded part, and whether content of it was dropped (the byte budget, or the character cap): a forward must never be silently shortened (T-352 review). */
+type Decoded = { text: string; clipped: boolean };
 
-function decodePart(part: GmailPart, budget: Budget, capChars: number): string | null {
+function decodePart(part: GmailPart, budget: Budget, capChars: number): Decoded | null {
   const data = part.body?.data;
-  if (typeof data !== "string" || data === "" || budget.left <= 0) return null;
+  if (typeof data !== "string" || data === "") return null;
+  if (budget.left <= 0) return { text: "", clipped: true };
   const maxBytes = Math.min(budget.left, capChars * 4);
   // base64 carries 3 bytes in 4 characters: never decode more than the budget allows.
-  const bytes = Buffer.from(data.slice(0, Math.ceil((maxBytes * 4) / 3) + 4), "base64url").subarray(0, maxBytes);
+  const slice = data.slice(0, Math.ceil((maxBytes * 4) / 3) + 4);
+  const all = Buffer.from(slice, "base64url");
+  const bytes = all.subarray(0, maxBytes);
+  let clipped = slice.length < data.length || all.length > maxBytes;
   budget.left -= bytes.length;
   const charset = /charset="?([A-Za-z0-9_.:-]{1,40})"?/i.exec(header(part, "content-type"))?.[1] ?? "utf-8";
+  let decoded: string;
   try {
-    return new TextDecoder(charset.toLowerCase(), { fatal: false }).decode(bytes).slice(0, capChars);
+    decoded = new TextDecoder(charset.toLowerCase(), { fatal: false }).decode(bytes);
   } catch {
-    return bytes.toString("utf8").slice(0, capChars);
+    decoded = bytes.toString("utf8");
   }
+  if (decoded.length > capChars) clipped = true;
+  return { text: decoded.slice(0, capChars), clipped };
 }
 
 export { cut, htmlToText };
@@ -53,17 +62,31 @@ export function extractText(payload: GmailPart, maxChars: number): { text: strin
   // An HTML part is cut before conversion: the text we return is at most maxChars, markup rarely outweighs it 4:1.
   const capChars = Math.min(maxChars * 4, 1_000_000);
   let seen = 0;
+  // Content dropped before it became text: a part skipped by the depth or part limit (an attachment is not content), a spent byte budget, a part clipped at the cap.
+  // `truncated` is true for ANY of them (T-352 review): the Mail page says "long" and a forward refuses, instead of silently losing the end of the mail.
+  let structural = false;
+  let plainClipped = false;
+  let htmlClipped = false;
   const walk = (part: GmailPart, depth: number): void => {
-    if (depth > MAX_DEPTH || ++seen > MAX_PARTS) return;
     const isAttachment = (part.filename ?? "") !== "" || part.body?.attachmentId !== undefined;
+    if (depth > MAX_DEPTH || ++seen > MAX_PARTS) {
+      if (!isAttachment) structural = true;
+      return;
+    }
     const type = (part.mimeType ?? "").toLowerCase();
     if (!isAttachment && part.parts === undefined) {
       if (type === "text/plain" || (type === "" && depth === 0)) {
         const t = decodePart(part, budget, capChars);
-        if (t !== null) plain.push(t);
+        if (t !== null) {
+          plain.push(t.text);
+          plainClipped ||= t.clipped;
+        }
       } else if (type === "text/html") {
         const t = decodePart(part, budget, capChars);
-        if (t !== null) html.push(t);
+        if (t !== null) {
+          html.push(t.text);
+          htmlClipped ||= t.clipped;
+        }
       }
     }
     for (const child of part.parts ?? []) walk(child, depth + 1);
@@ -73,5 +96,5 @@ export function extractText(payload: GmailPart, maxChars: number): { text: strin
   const raw = useHtml ? html.map(htmlToText).join("\n\n") : plain.join("\n\n");
   const normalised = raw.replace(/\r\n?/g, "\n").replace(/\u0000/g, "").trim();
   const { text, truncated } = cut(normalised, maxChars);
-  return { text, contentType: "text/plain", truncated };
+  return { text, contentType: "text/plain", truncated: truncated || structural || (useHtml ? htmlClipped : plainClipped) };
 }

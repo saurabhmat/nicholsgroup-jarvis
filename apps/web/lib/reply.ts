@@ -26,9 +26,11 @@ import {
 } from "@nichols/approvals/server";
 import { checkContent, domainOf, extractJson, isNoReplyAddress, maskContent, maskFigures, type BriefRef } from "@nichols/briefing/domain";
 import type { LaneClient } from "@nichols/core/lane-router";
-import { displayText, isMessageId } from "./inbox";
+import { z } from "zod";
+import { displayText, isMessageId, rawAddresses } from "./inbox";
+import { derivesFromMail, normalizeLists } from "./recipients";
 import { reSubject } from "./briefing-run";
-import { REPLY_MESSAGES, type ReplyErrorCode } from "./reply-messages";
+import { REPLY_ALL_NOBODY, REPLY_ALL_TOO_MANY, REPLY_MESSAGES, type ReplyErrorCode } from "./reply-messages";
 
 export { REPLY_ERROR_CODES, REPLY_MESSAGES, type ReplyErrorCode } from "./reply-messages";
 
@@ -101,6 +103,9 @@ export type MessageRef = {
   fromAddress: string | null;
   subject: string | null;
   receivedAt: string;
+  /** T-350: the raw addresses of the mail's To and Cc METADATA (untrusted header data; never the body). Reply all validates them (`replyAllRecipients`). Absent = none known. */
+  to?: readonly string[];
+  cc?: readonly string[];
 };
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
@@ -130,6 +135,8 @@ export async function loadMessageRef(ctx: UserCtx, messageId: string): Promise<M
     fromAddress,
     subject: str(row.subject),
     receivedAt: typeof row.received_at === "string" ? row.received_at : "",
+    to: rawAddresses(row.to_recipients),
+    cc: rawAddresses(row.cc_recipients),
   };
 }
 
@@ -163,6 +170,68 @@ export async function readReplyPolicy(db: Db, laneId: string): Promise<ReplyPoli
 }
 
 const addressOf = (v: string | null): string | null => (v && /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(v) ? v.toLowerCase() : null);
+
+// ---------------------------------------------------------------------------------------------------------- recipients (T-350)
+
+/** The route's address rule, in ONE place (the approvals route imports it): a plain address, at most 320 characters. */
+export const addressSchema = z.email().max(320);
+export type ReplyMode = "reply" | "reply_all";
+export const REPLY_ALL_MAX = 50;
+/** Reply and Reply all take up to 100 addresses per list (the payload schema's own limit). */
+export const MAX_PER_LIST = 100;
+
+/** One address from header data: a name part is dropped ("Name <a@b>" gives a@b), lower-cased, and it must pass the route's address rule. Anything else is null. */
+export function bareAddress(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const angle = /<([^<>]*)>\s*$/.exec(v);
+  const raw = (angle ? (angle[1] ?? "") : v).trim().toLowerCase();
+  if (raw === "" || raw.length > 320) return null;
+  return addressSchema.safeParse(raw).success ? raw : null;
+}
+
+export type ReplyAllResult = { offered: true; to: string[]; cc: string[] } | { offered: false; reason: string };
+
+/**
+ * 3.4.1, from mail METADATA only (never the body): To = the sender then the original To; Cc = the original Cc. Each address is reduced to its bare, lower-case, valid form (invalid ones are dropped); the sending
+ * mailbox and no-reply addresses are removed (colleagues stay); duplicates are removed and an address in To leaves Cc. More than 50 addresses in all: not offered. Bcc is never filled in (there is none here).
+ * A mail the person sent (the sender is the sending mailbox) therefore keeps the original To list. With nobody left in To the mail has no one to reply to: not offered.
+ */
+export function replyAllRecipients(ref: Pick<MessageRef, "fromAddress" | "to" | "cc">, sendingMailbox: string | null): ReplyAllResult {
+  const own = sendingMailbox === null ? null : sendingMailbox.toLowerCase();
+  const seen = new Set<string>();
+  const take = (list: readonly (string | null)[]): string[] => {
+    const out: string[] = [];
+    for (const a of list) {
+      if (a === null || a === own || isNoReplyAddress(a) || seen.has(a)) continue;
+      seen.add(a);
+      out.push(a);
+    }
+    return out;
+  };
+  const to = take([bareAddress(ref.fromAddress), ...(ref.to ?? []).map(bareAddress)]);
+  const cc = take((ref.cc ?? []).map(bareAddress)); // an address already in To is in `seen`: it leaves Cc
+  if (to.length + cc.length > REPLY_ALL_MAX) return { offered: false, reason: REPLY_ALL_TOO_MANY };
+  if (to.length === 0) return { offered: false, reason: REPLY_ALL_NOBODY };
+  return { offered: true, to, cc };
+}
+
+/**
+ * The server's own check of the lists the client submits (never trusting the client): each address passes the route's rule and is lower-cased, duplicates are removed (an address in To leaves Cc), at most 100 per list,
+ * at least one in To, and the sending mailbox is not a recipient. Anything else is `invalid`.
+ */
+export function checkRecipients(input: { to: readonly string[]; cc: readonly string[] }, sendingMailbox: string | null): { to: string[]; cc: string[] } {
+  const own = sendingMailbox === null ? null : sendingMailbox.toLowerCase();
+  for (const list of [input.to, input.cc]) {
+    if (list.length > MAX_PER_LIST) throw new ApprovalsError("invalid");
+    for (const raw of list) {
+      if (typeof raw !== "string" || !addressSchema.safeParse(raw).success || raw.toLowerCase() === own) throw new ApprovalsError("invalid");
+    }
+  }
+  // The same normalisation as the composer's chips (lib/recipients.ts): lower-case, no duplicates, an address in To is not in Cc.
+  const lists = normalizeLists(input);
+  if (lists.to.length === 0) throw new ApprovalsError("invalid");
+  return lists;
+}
 
 /** Default recipient: the sender, unless that is one of the lane's own mailboxes (then empty: the owner types it). */
 export function defaultRecipients(ref: MessageRef, ownMailboxes: readonly string[]): string[] {
@@ -216,6 +285,10 @@ export const PREVIEW_CHARS = 2000;
 
 export type ReplyContext = {
   messageId: string;
+  /** T-350: the mode the defaults are for. */
+  mode: ReplyMode;
+  /** T-350: whether Reply all is offered for this mail (3.4.1), and why not. */
+  replyAll: { offered: boolean; reason?: string };
   /** The signed-in user's id (from the server session): part of the local draft's key only, never trusted for access. */
   userId: string;
   /** "Sends as": the connection's mailbox. */
@@ -227,6 +300,10 @@ export type ReplyContext = {
   /** When the message replied to arrived (metadata, an ISO instant; the drawer shows it in Eastern time). Null when unknown. */
   receivedAt: string | null;
   defaults: { to: string[]; cc: string[] };
+  /** T-350 review: the plain Reply defaults whatever the mode (the composer compares a pending draft's lists with them). Addresses only, computed on the server. */
+  replyDefaults: { to: string[]; cc: string[] };
+  /** T-350 review: the pending proposal for this mail is not an `email.send` (a saved draft): the Mail composer cannot send it from here. */
+  otherDraft: boolean;
   /** Domains of the lane's mailboxes: a recipient outside them is flagged "Outside your company". */
   internalDomains: string[];
   proposal: null | {
@@ -255,7 +332,7 @@ export type ReplyContext = {
 
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-export async function replyContext(ctx: UserCtx, db: Db, approvals: ApprovalsPublicDeps, deps: ReplyDeps, messageId: string): Promise<ReplyContext> {
+export async function replyContext(ctx: UserCtx, db: Db, approvals: ApprovalsPublicDeps, deps: ReplyDeps, messageId: string, mode: ReplyMode = "reply", opts: { preview?: boolean } = {}): Promise<ReplyContext> {
   const ref = await loadMessageRef(ctx, messageId);
   const facts = await assertReplyAllowed(approvals, ctx.laneId, ref); // first: a refused Microsoft row reads nothing else
   const [policy, state, own] = await Promise.all([
@@ -267,22 +344,32 @@ export async function replyContext(ctx: UserCtx, db: Db, approvals: ApprovalsPub
   const proposal = await loadPending(ctx, state, deps.now());
   const blocked = state.blocked;
   const cap = capabilityOf(ctx.laneId, facts, "email.send");
+  const all = replyAllRecipients(ref, facts.mailbox);
+  const replyDefaults = { to: defaultRecipients(ref, own), cc: [] as string[] };
+  const defaults = mode === "reply_all" ? (all.offered ? { to: all.to, cc: all.cc } : { to: [], cc: [] }) : replyDefaults;
   let preview: ReplyContext["preview"] = null;
-  try {
-    const b = await deps.readBody(ctx.laneId, ref.connectionId, ref.messageId, ctx.userId);
-    const text = displayText(b.text);
-    preview = { text: text.slice(0, PREVIEW_CHARS), truncated: b.truncated || text.length > PREVIEW_CHARS };
-  } catch {
-    preview = null; // the drawer still works without it
+  // The Mail composer asks for no preview (`preview: false`): the mail's body is read by the pane alone (rule 6: no extra read of other people's text). Home's drawer reads it as before.
+  if (opts.preview !== false) {
+    try {
+      const b = await deps.readBody(ctx.laneId, ref.connectionId, ref.messageId, ctx.userId);
+      const text = displayText(b.text);
+      preview = { text: text.slice(0, PREVIEW_CHARS), truncated: b.truncated || text.length > PREVIEW_CHARS };
+    } catch {
+      preview = null; // the drawer still works without it
+    }
   }
   return {
     messageId: ref.messageId,
+    mode,
+    replyAll: all.offered ? { offered: true } : { offered: false, reason: all.reason },
     userId: ctx.userId,
     mailbox: facts.mailbox,
     subject: proposal && typeof proposal.payload.subject === "string" ? proposal.payload.subject : replySubject(ref.subject),
     replyingTo: displayText(ref.fromName && ref.fromAddress ? `${ref.fromName} <${ref.fromAddress}>` : (ref.fromAddress ?? ref.fromName ?? "Unknown sender")),
     receivedAt: ref.receivedAt !== "" ? ref.receivedAt : null,
-    defaults: { to: defaultRecipients(ref, own), cc: [] },
+    defaults,
+    replyDefaults,
+    otherDraft: proposal !== null && proposal.actionType !== "email.send",
     internalDomains: [...new Set([...own, facts.mailbox].map((m) => domainOf(m)).filter((d) => d !== ""))],
     proposal: proposal
       ? {
@@ -309,7 +396,7 @@ export async function replyContext(ctx: UserCtx, db: Db, approvals: ApprovalsPub
 
 // ---------------------------------------------------------------------------------------------------------- save (propose or edit)
 
-export type SaveInput = { messageId: string; to: readonly string[]; cc: readonly string[]; bodyText: string; confirmResend?: boolean };
+export type SaveInput = { messageId: string; to: readonly string[]; cc: readonly string[]; bodyText: string; confirmResend?: boolean; /** T-350 review: the hash of the pending proposal the composer LOADED (null: it loaded none). When the field is present and the current pending proposal's hash is not that base, nothing is edited or proposed (`changed`). Absent (Home's drawer): as before. */ baseHash?: string | null; /** T-350: only decides what `derivedFromRetrieved` is compared with (and whether Reply all is offered); nothing else is taken from it. */ mode?: ReplyMode };
 
 /**
  * Creates the owner's email.send proposal for this message, or edits the pending one (supersede when the content changed, the
@@ -320,7 +407,12 @@ export type SaveInput = { messageId: string; to: readonly string[]; cc: readonly
  */
 export async function saveReply(ctx: UserCtx, db: Db, approvals: ApprovalsPublicDeps, deps: Pick<ReplyDeps, "now">, input: SaveInput): Promise<{ id: string; hash: string; unchanged: boolean }> {
   const ref = await loadMessageRef(ctx, input.messageId);
-  await assertReplyAllowed(approvals, ctx.laneId, ref);
+  const facts = await assertReplyAllowed(approvals, ctx.laneId, ref);
+  const mode = input.mode ?? "reply";
+  // T-350: the lists are checked here, not trusted: address rule, lower-case, duplicates, 100 per list, and the sending mailbox is not a recipient.
+  const lists = checkRecipients(input, facts.mailbox);
+  const all = mode === "reply_all" ? replyAllRecipients(ref, facts.mailbox) : null;
+  if (all && !all.offered) throw new ReplyError("reply_all_not_offered");
   const policy = await readReplyPolicy(db, ctx.laneId);
   if (!policy.storesDrafts) throw new ApprovalsError("drafts_not_allowed");
   const state = await loadReplyState(ctx, ref);
@@ -328,21 +420,27 @@ export async function saveReply(ctx: UserCtx, db: Db, approvals: ApprovalsPublic
   if (state.alreadySentAt !== null && input.confirmResend !== true) throw new ReplyError("already_replied");
   const edit = (id: string) =>
     // The subject, thread, mailbox and bcc stay as stored: only what the owner may edit goes in.
-    editEmailProposal(approvals, ctx, id, { to: [...input.to], cc: [...input.cc], bodyText: input.bodyText });
+    editEmailProposal(approvals, ctx, id, { to: lists.to, cc: lists.cc, bodyText: input.bodyText });
   const pending = await loadPending(ctx, state, deps.now());
   // A draft made before the latest reply in this conversation went out cannot be approved (act.approve: already_replied).
   // The owner confirmed another reply, so that stale draft is withdrawn (rejected, with a fixed reason; the history keeps
   // it) and a fresh proposal is made below (T-234 part 3 re-check M1).
   const stale = pending !== null && state.alreadySentAt !== null && Date.parse(pending.createdAt) < Date.parse(state.alreadySentAt);
+  // A saved draft (not an email.send) is never edited or sent from here: it waits in Approvals (a Send would approve a payload the composer never showed).
+  if (pending && pending.actionType !== "email.send") throw new ReplyError("save_draft_pending");
+  // The composer approves only what it showed: a pending proposal that appeared, changed or went away since it loaded is `changed`; nothing is edited or proposed.
+  if (input.baseHash !== undefined && (pending?.payloadSha256 ?? null) !== input.baseHash) throw new ReplyError("changed");
   if (pending && !stale) return edit(pending.id);
   if (pending && stale) await rejectAction(approvals, ctx, pending.id, "Replaced by a new reply after an earlier one was sent");
   const own = await approvals.laneMailboxes(ctx.laneId).catch(() => [] as string[]);
-  const sameAsDefault = JSON.stringify(input.to.map((a) => a.toLowerCase())) === JSON.stringify(defaultRecipients(ref, own));
+  // The server's own comparison with the mode's defaults (the client's word is never used): Reply compares To (as before), Reply all compares To and Cc.
+  // "Came from the email" (rule 9): true while ANY submitted address is one of this mode's default addresses (an edit that keeps one of them still carries mail-derived text into the recipients).
+  const sameAsDefault = derivesFromMail(lists, all && all.offered ? { to: all.to, cc: all.cc } : { to: defaultRecipients(ref, own), cc: [] });
   try {
     const r = await proposeEmailAction(approvals, ctx.laneId, {
       actionType: "email.send",
       connectionId: ref.connectionId,
-      compose: { to: [...input.to], cc: [...input.cc], bcc: [], subject: replySubject(ref.subject), bodyText: input.bodyText, inReplyTo: { threadId: ref.threadId, messageId: ref.messageId } },
+      compose: { to: lists.to, cc: lists.cc, bcc: [], subject: replySubject(ref.subject), bodyText: input.bodyText, inReplyTo: { threadId: ref.threadId, messageId: ref.messageId } },
       sourceRefs: [{ kind: "message", id: ref.messageId }],
       proposerKind: "user",
       proposerUserId: ctx.userId,
@@ -357,6 +455,8 @@ export async function saveReply(ctx: UserCtx, db: Db, approvals: ApprovalsPublic
     if (again.blocked) throw new ReplyError("check_sent_first");
     const winner = await loadPending(ctx, again, deps.now());
     if (!winner) throw e;
+    if (input.baseHash !== undefined) throw new ReplyError("changed"); // the composer never showed that proposal
+    if (winner.actionType !== "email.send") throw new ReplyError("save_draft_pending");
     return edit(winner.id);
   }
 }

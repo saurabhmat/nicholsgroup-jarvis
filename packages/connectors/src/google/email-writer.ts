@@ -10,10 +10,14 @@
 // Before the POST the mailbox is searched for that Message-ID (`rfc822msgid:`); a hit skips the send. The POST itself is
 // never retried by the HTTP client. If it fails in a way that may have been processed (timeout, 5xx, network), the mailbox
 // is searched once more; no hit ends in `OUTCOME_UNKNOWN_MESSAGE` (a human checks the mailbox), never a blind resend.
+//
+// forward (T-352): after the lookup (an earlier copy ends the call) the writer reads the original LIVE (GET only, this connection's token), refuses before any send when it is gone or too long, composes
+// the text in memory (../comms/forward-compose.ts) and sends it like any new message: no In-Reply-To, no References, no threadId. The original's text is never logged, audited, returned or put in an error.
 import { timingSafeEqual } from "node:crypto";
 import type { LaneId } from "@nichols/core";
 import { OUTCOME_UNKNOWN_MESSAGE, VERIFICATION_MISMATCH_MESSAGE } from "../comms/email-write";
-import { EmailComposeSchema, type EmailCompose } from "../comms/schemas";
+import { composeForward, emailTargetKeysOk, FORWARD_MAX_CHARS, forwardNotForwardable, forwardReadFailed, forwardSourceGone, forwardTooLong, formatAddress, type ForwardOriginal } from "../comms/forward-compose";
+import { EmailComposeSchema, emailPayloadSchemaVersion, type EmailCompose } from "../comms/schemas";
 import { ConnectorError, isConnectorError } from "../contract/errors";
 import { assertStatusUsable } from "../contract/guards";
 import { assertLaneBound, type LaneBoundConnection } from "../contract/lane-bound";
@@ -28,8 +32,9 @@ import type { SecretValue } from "../vault/secret";
 import type { GoogleApi } from "./api";
 import { GMAIL_BASE, GMAIL_RATE_LIMIT } from "./constants";
 import { assertGoogleConnection } from "./guard";
-import { cleanText, decodeEncodedWords, MAX_SINGLE_HEADER, parseAddressList } from "./headers";
+import { cleanText, decodeEncodedWords, MAX_SINGLE_HEADER, parseAddressList, parseSubject } from "./headers";
 import { createGoogleHttp } from "./http";
+import { extractText, type GmailPart } from "./mime";
 import { buildRfc822, PORTAL_ACTION_HEADER, portalMessageId, toBase64Url } from "./mime-build";
 import type { GoogleTokenManager } from "./token-manager";
 
@@ -137,14 +142,17 @@ export function createGoogleEmailWriter(deps: GoogleEmailWriterDeps): GoogleEmai
     assertMailAccountAllowed(await readMailPolicy(deps.laneConfig, laneId), mailbox);
     if (typeof row.owner_user_id !== "string" || row.owner_user_id !== action.approved_by) throw new ConnectorError({ kind: "forbidden", message: "Only the mailbox's owner can send from it" });
     const target = action.target as Record<string, unknown> | null;
-    const keys = target && typeof target === "object" ? Object.keys(target).sort() : [];
-    const okKeys = keys.length === 1 ? keys[0] === "mailbox" : keys.length === 2 && keys[0] === "mailbox" && keys[1] === "thread_id";
-    if (!okKeys || String(target?.mailbox).toLowerCase() !== mailbox) throw refused("The approved action targets another mailbox");
+    // The target is exactly {mailbox}, {mailbox, thread_id} or {mailbox, forward_of}; every other key set is refused before any request.
+    if (!emailTargetKeysOk(target) || String(target.mailbox).toLowerCase() !== mailbox) throw refused("The approved action targets another mailbox");
     const parsed = EmailComposeSchema.safeParse(action.payload);
     if (!parsed.success) throw refused("The approved email is not valid");
     const compose: EmailCompose = parsed.data;
     if (compose.fromMailbox.toLowerCase() !== mailbox) throw refused("The sender is not this connection's mailbox");
-    if ((compose.inReplyTo?.threadId ?? undefined) !== (target?.thread_id as string | undefined)) throw refused("The reply thread does not match the target");
+    if ((compose.inReplyTo?.threadId ?? undefined) !== (target.thread_id as string | undefined)) throw refused("The reply thread does not match the target");
+    if ((compose.forwardOf?.messageId ?? undefined) !== (target.forward_of as string | undefined)) throw refused("The forwarded message does not match the target");
+    // Version 2 exactly when the payload is a forward; a forward is only ever sent (never saved as a draft).
+    if (action.payload_schema_version !== emailPayloadSchemaVersion(compose)) throw refused("The approved email has the wrong payload version");
+    if (compose.forwardOf && action.action_type !== "email.send") throw refused("A forward can only be sent");
     return { row, compose, mailbox };
   }
 
@@ -179,6 +187,36 @@ export function createGoogleEmailWriter(deps: GoogleEmailWriterDeps): GoogleEmai
     const res = await deps.api.get<MetaMessage>(laneId, conn, PATH_MESSAGE, { id }, { format: "metadata", metadataHeaders: headers });
     if (!res.data || typeof res.data.id !== "string") throw new ConnectorError({ kind: "provider_error", message: "Gmail message is not valid" });
     return res.data;
+  }
+
+  /**
+   * The original of a forward, read LIVE with this connection's own token through the GET-only API (one `format=full` read: headers and parts). It lives only in the
+   * returned value: nothing here logs it, and every error is a fixed text. Gone (404, or in Trash or Spam as the Mail page treats it) is `forward_source_gone`; longer than
+   * `FORWARD_MAX_CHARS` is `forward_too_long`; any other read failure is a definite "could not be read" (nothing has been created or sent at this point).
+   */
+  async function readOriginal(laneId: LaneId, conn: LaneBoundConnection<string>, messageId: string): Promise<ForwardOriginal> {
+    let data: unknown;
+    try {
+      data = (await deps.api.get<unknown>(laneId, conn, PATH_MESSAGE, { id: messageId }, { format: "full" })).data;
+    } catch (e) {
+      if (isConnectorError(e) && e.info.kind === "not_found") throw forwardSourceGone();
+      if (isConnectorError(e) && DEFINITE_KINDS.has(e.info.kind)) throw e; // e.g. reconnect_required: nothing was sent either, and the person is told to reconnect
+      throw forwardReadFailed();
+    }
+    if (typeof data !== "object" || data === null) throw forwardReadFailed();
+    const m = data as { labelIds?: unknown; internalDate?: unknown; payload?: unknown };
+    if (typeof m.payload !== "object" || m.payload === null) throw forwardReadFailed();
+    if (Array.isArray(m.labelIds) && m.labelIds.some((l) => l === "TRASH" || l === "SPAM")) throw forwardSourceGone();
+    // A draft is never forwarded (the same fixed refusal as Microsoft): a Gmail draft's message id is expected to change when the draft is edited, but that is not something this code can prove.
+    if (Array.isArray(m.labelIds) && m.labelIds.includes("DRAFT")) throw forwardNotForwardable();
+    const payload = m.payload as GmailPart;
+    const { text, truncated } = extractText(payload, FORWARD_MAX_CHARS);
+    if (truncated) throw forwardTooLong();
+    const h = (name: string): string | undefined => payload.headers?.find((x) => x.name?.toLowerCase() === name)?.value;
+    const from = parseAddressList(h("from"), 1, MAX_SINGLE_HEADER)[0];
+    const ms = typeof m.internalDate === "string" && /^\d{1,16}$/.test(m.internalDate) ? Number(m.internalDate) : Date.parse(h("date") ?? "");
+    const render = (raw: string | undefined) => parseAddressList(raw).map((a) => formatAddress(a.name, a.address));
+    return { from: from ? formatAddress(from.name, from.address) : null, date: Number.isFinite(ms) ? new Date(ms).toISOString() : null, subject: parseSubject(h("subject")), to: render(h("to")), cc: render(h("cc")), text };
   }
 
   async function post<T>(laneId: LaneId, conn: LaneBoundConnection<string>, path: string, body: unknown): Promise<ConnectorResponse<T>> {
@@ -227,8 +265,11 @@ export function createGoogleEmailWriter(deps: GoogleEmailWriterDeps): GoogleEmai
       const refs = (header(parent, "References") ?? "").replace(/\s+/g, " ").trim();
       reply = { messageId: parentId.trim(), references: `${refs} ${parentId.trim()}`.trim() };
     }
+    // A forward: read the original now (after the lookup above, so an already-sent forward is still found when its original is gone later), refuse before any send when it is
+    // gone or too long, and compose the text in memory. No `In-Reply-To`, no `References`, no thread: a forward starts its own thread.
+    const bodyText = compose.forwardOf ? composeForward(compose.bodyText, await readOriginal(laneId, row, compose.forwardOf.messageId)) : compose.bodyText;
     const raw = toBase64Url(
-      buildRfc822({ actionId: action.id, from: mailbox, to: compose.to, cc: compose.cc, bcc: compose.bcc, subject: compose.subject, bodyText: compose.bodyText, ...(reply ? { reply } : {}) }),
+      buildRfc822({ actionId: action.id, from: mailbox, to: compose.to, cc: compose.cc, bcc: compose.bcc, subject: compose.subject, bodyText, ...(reply ? { reply } : {}) }),
     );
     const threadId = compose.inReplyTo?.threadId;
     try {
@@ -271,7 +312,7 @@ export function createGoogleEmailWriter(deps: GoogleEmailWriterDeps): GoogleEmai
       const marker = header(m, PORTAL_ACTION_HEADER)?.trim().toLowerCase();
       if (mid !== portalMessageId(action.id, mailbox) && marker !== action.id.toLowerCase()) throw mismatch();
       if (!(m.labelIds ?? []).includes(expectedLabel)) throw mismatch();
-      if (compose.inReplyTo && m.threadId !== compose.inReplyTo.threadId) throw mismatch();
+      if (compose.inReplyTo && m.threadId !== compose.inReplyTo.threadId) throw mismatch(); // a forward has no thread check
       const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
       if (!same(addressSet(header(m, "To")), [...compose.to].sort())) throw mismatch();
       if (!same(addressSet(header(m, "Cc")), [...compose.cc].sort())) throw mismatch();
