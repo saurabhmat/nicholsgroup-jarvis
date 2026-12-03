@@ -3,3 +3,60 @@
 import { laneHref } from "@nichols/ui";
 
 export const inboxHref = (laneId: string, messageId: string): string => laneHref(laneId, `inbox/${encodeURIComponent(messageId)}`);
+
+/**
+ * T-349: whether an address is a mail OPEN in the Mail page's pane: `/{lane}/inbox/<something>`. `/{lane}/inbox` (the list, with or without a query) is not; the group scope has no pane (`/group/...` is never a mail).
+ * Derived from the address, not from a router segment hook (which stayed on the old value after browser Back).
+ */
+export function isMailPath(pathname: string): boolean {
+  const parts = pathname.split("?")[0]?.split("/").filter((p) => p !== "") ?? [];
+  return parts.length >= 3 && parts[0] !== "group" && parts[1] === "inbox";
+}
+
+const LIST_FILTERS = new Set(["unread", "important"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The list's own query (filter, mailbox, view; never the cursor) taken from an address's search params, rebuilt from the values it accepts: what a row link carries and what "Close" returns to. "" when there is none. */
+export function listQueryOf(params: Record<string, string | string[] | undefined>): string {
+  const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : undefined);
+  const q = new URLSearchParams();
+  if (one(params.view) === "waiting") q.set("view", "waiting");
+  else {
+    const f = one(params.filter);
+    if (f && LIST_FILTERS.has(f)) q.set("filter", f);
+    const box = one(params.mailbox);
+    if (box && UUID.test(box)) q.set("mailbox", box.toLowerCase());
+  }
+  return q.toString();
+}
+
+const LIST_PREV_PREFIX = "mail-pane:list-prev:";
+/** The browser-memory note "the previous history entry is this company's list, reached by the row click that opened this mail" (lane to the mail's path). It lives in this document only (a hard load, a reload or another tab never has it) and a pane clears its own note when it stops being shown. */
+const listPrev = new Map<string, string>();
+export const noteListPrev = (laneId: string, mailPath: string): void => void listPrev.set(laneId, mailPath);
+export const dropListPrev = (laneId: string): void => void listPrev.delete(laneId);
+export const listPrevIs = (laneId: string, mailPath: string): boolean => listPrev.get(laneId) === mailPath;
+
+/** Whether an address is the company's list itself (`/{lane}/inbox`, with or without a query). */
+export function isListPath(pathname: string): boolean {
+  const parts = pathname.split("?")[0]?.split("/").filter((p) => p !== "") ?? [];
+  return parts.length === 2 && parts[0] !== "group" && parts[1] === "inbox";
+}
+
+/** The page's scroll position on the phone when a row was tapped (the list is hidden with CSS while a mail is open, which resets the page's scroll). Armed by that tap for that company, used once by the frame when the person closes the mail, and disarmed when the frame is hidden. */
+export const phoneScroll = { armed: false, lane: "", y: 0 };
+
+/** Sign-out: forgets every note (memory, and any `mail-pane:list-prev:*` key an older version wrote to sessionStorage) and the armed scroll. */
+export function clearListPrevNotes(): void {
+  listPrev.clear();
+  phoneScroll.armed = false;
+  try {
+    const store = window.sessionStorage;
+    for (let i = store.length - 1; i >= 0; i--) {
+      const k = store.key(i);
+      if (k?.startsWith(LIST_PREV_PREFIX)) store.removeItem(k);
+    }
+  } catch {
+    // storage refused: nothing to remove
+  }
+}

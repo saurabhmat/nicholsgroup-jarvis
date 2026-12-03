@@ -17,13 +17,23 @@ export function inboxWhen(iso: string, now: Date): string {
   return YMD.format(d) === YMD.format(now) ? TIME.format(d) : DATE.format(d);
 }
 
+const PlainAnchor: RowAnchor = ({ href, prefetch, className, children }) => (
+  <Link href={href} prefetch={prefetch} className={className}>
+    {children}
+  </Link>
+);
+
 /** One row of an Inbox list (the company Inbox and, with `chip`, the group Inbox): metadata only, drawn as text. `chip` (the group page's company chip) is the only difference. */
-export function InboxListRow({ row, href, when: time, chip }: { row: InboxRow; href: string; when: string; chip?: ReactNode }) {
+export type RowAnchor = (props: { href: string; prefetch: false; className: string; children: ReactNode }) => ReactNode;
+
+/** T-349: the company list passes `Anchor` (a client link that marks the open mail); the group list passes none and keeps the plain link. */
+export function InboxListRow({ row, href, when: time, chip, Anchor }: { row: InboxRow; href: string; when: string; chip?: ReactNode; Anchor?: RowAnchor }) {
+  const Open = Anchor ?? PlainAnchor;
   const sender = row.fromName || row.fromAddress ? senderLabel(row.fromName, row.fromAddress) : "(unknown sender)";
   return (
     <li>
       {/* No prefetch: opening a message reads it live from its provider; a list view must not read 50 bodies nobody opened. */}
-      <Link href={href} prefetch={false} className={cn("flex items-start gap-3 px-4 py-3 hover:bg-muted sm:px-5", !row.isRead && "bg-primary-tint/40")}>
+      <Open href={href} prefetch={false} className={cn("flex items-start gap-3 px-4 py-3 hover:bg-muted sm:px-5", !row.isRead && "bg-primary-tint/40")}>
         <span aria-hidden className={cn("mt-2 size-2 shrink-0 rounded-full", row.isRead ? "bg-transparent" : "bg-primary")} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-baseline justify-between gap-3">
@@ -48,7 +58,7 @@ export function InboxListRow({ row, href, when: time, chip }: { row: InboxRow; h
             {chip}
           </span>
         </span>
-      </Link>
+      </Open>
       {/* T-260: outside the row's link (a link cannot hold a link). Present when the list labels its rows (a non-Google mailbox, two or more mailboxes, or the group page); a one-Google-mailbox list has no such line. */}
       {row.source ? (
         <div data-testid="inbox-source" className="flex flex-wrap items-center gap-x-3 px-4 pb-3 pl-9 text-small text-muted-foreground sm:px-5 sm:pl-10">

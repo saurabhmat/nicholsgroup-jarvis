@@ -86,6 +86,16 @@ export function PageSkeleton({ variant = "home" }: { variant?: SkeletonVariant }
   );
 }
 
+/** T-349: the Mail list pane's placeholder (the page's header, "Mail", is the layout's and is already shown): the card column only, with its own single status. */
+export function ListSkeleton() {
+  return (
+    <div role="status" aria-busy="true" aria-live="polite" data-testid="list-skeleton" className="flex min-w-0 flex-col gap-4">
+      <span className="sr-only">Loading</span>
+      <ListGrid />
+    </div>
+  );
+}
+
 /** The streaming body of Home (its header is already shown): same blocks as the page skeleton. */
 export function HomeSkeleton() {
   return (

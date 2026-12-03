@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-import { clearAllDrafts } from "@/lib/reply-draft-store";
+import { endSessionAndLeave } from "@/lib/sign-out";
 import { MenuDismiss } from "./menu-dismiss";
 import { MessagesDot } from "./messages-dot";
 import { ThemeToggle } from "./theme-toggle";
@@ -30,11 +30,8 @@ export function Shell(props: {
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  // Sign-out first removes this tab's unsent drafts (T-234 part 3).
-  const signOut = async (formData: FormData) => {
-    clearAllDrafts();
-    await props.signOut(formData);
-  };
+  // Sign-out first removes this tab's unsent drafts (T-234 part 3) and ends in a full page load (lib/sign-out.ts).
+  const signOut = (formData: FormData) => endSessionAndLeave(props.signOut, formData);
   // T-290: the "new" dot of Teams (T-346: in the side menu under "Messages", on that group's summary while it is closed, and on the iPhone "Messages" tab). Only when the company shows Teams; fetched by the dot itself
   // after this renders. The dot is per company (T-307): the group view has none. The More tab no longer carries it (Teams is not a More row any more).
   const dotLaneId = props.scope.kind === "lane" ? props.scope.laneId : null;

@@ -2,7 +2,7 @@
 // T-230 B: each route's loading skeleton has the shape of its page, so the swap to content does not jump.
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { PageSkeleton } from "./page-skeleton";
+import { ListSkeleton, PageSkeleton } from "./page-skeleton";
 
 afterEach(cleanup);
 
@@ -43,5 +43,14 @@ describe("PageSkeleton", () => {
       expect(s.getAttribute("aria-busy")).toBe("true");
       expect(s.textContent).toBe("Loading");
     }
+  });
+});
+
+describe("ListSkeleton (T-349: the Mail list pane)", () => {
+  it("is the card column only: one status, no header blocks", () => {
+    const { container } = render(<ListSkeleton />);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(container.querySelectorAll("[aria-hidden]")).toHaveLength(3);
+    expect(container.querySelector(".h-8")).toBeNull();
   });
 });

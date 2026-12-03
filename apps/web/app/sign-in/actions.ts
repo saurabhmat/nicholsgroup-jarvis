@@ -65,7 +65,7 @@ export async function verifyCode(formData: FormData) {
   redirect(mfaPath(safeNextPath(pending.next)));
 }
 
-export async function signOut() {
+/** Ends the session on the server and returns; it throws if that failed. It does not redirect: the browser leaves by a full page load of /sign-in (lib/sign-out.ts), so no earlier page stays in the tab. */
+export async function signOut(): Promise<void> {
   await (await auth()).signOut();
-  redirect("/sign-in");
 }

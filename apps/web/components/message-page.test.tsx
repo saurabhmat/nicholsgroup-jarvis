@@ -1,58 +1,169 @@
 // @vitest-environment jsdom
-// T-234 part 2: the thread view Home's "Open" goes to (/[laneId]/inbox/[messageId]). "Open in Gmail" appears only with a usable
-// link (authuser + hex thread id); the body is shown as plain text from the live read; a missing message is a 404.
-import { cleanup, render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+// T-234 part 2 and T-349: the mail the Mail page's right pane shows (/[laneId]/inbox/[messageId]). "Open in Gmail" appears only with a usable link (authuser + hex thread id); the body is shown as plain text from the
+// live read; a mail that is not visible (or a malformed id) is a normal in-pane text, never notFound(), and no provider is called for it.
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resolveServer } from "@/tests/resolve-server";
 
-const m = vi.hoisted(() => ({ view: null as unknown }));
+const USER = "00000000-0000-4000-8000-0000000000a1";
+const m = vi.hoisted(() => ({
+  ref: null as unknown,
+  refCalls: [] as string[],
+  facade: vi.fn(async (...args: unknown[]) => (void args, { text: "", truncated: false })),
+}));
 vi.mock("@/lib/lane-page", () => ({ loadLane: async () => ({ laneId: "PKG", name: "Pub K Group", lanes: [] }) }));
-vi.mock("@/lib/guards", () => ({ guards: async () => ({ requireLane: async () => ({ session: { userId: "00000000-0000-4000-8000-0000000000a1" } }) }) }));
+vi.mock("@/lib/guards", () => ({ guards: async () => ({ requireLane: async () => ({ session: { userId: USER } }) }) }));
 vi.mock("@/lib/timed", () => ({ timed: async <T,>(_n: string, f: () => Promise<T>) => f() }));
-vi.mock("@/lib/inbox", async (orig) => ({ ...(await orig<typeof import("@/lib/inbox")>()), messageFor: async () => m.view }));
-vi.mock("@nichols/connectors/facade", () => ({ readBody: async () => ({ text: "", truncated: false }) }));
-const notFound = vi.hoisted(() => vi.fn(() => { throw new Error("NEXT_NOT_FOUND"); }));
-vi.mock("next/navigation", () => ({ notFound }));
+vi.mock("@/lib/inbox", async (orig) => ({
+  ...(await orig<typeof import("@/lib/inbox")>()),
+  messageRefFor: async (_g: unknown, _l: string, id: string) => (m.refCalls.push(id), m.ref),
+}));
+vi.mock("@nichols/connectors/facade", () => ({ readBody: m.facade }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/PKG/inbox/m1", useRouter: () => ({ back: vi.fn() }) }));
 
 import { MessagePage } from "./message-page";
 
+beforeEach(() => {
+  m.refCalls.length = 0;
+});
 afterEach(() => {
   cleanup();
-  notFound.mockClear();
+  m.facade.mockReset();
+  m.facade.mockResolvedValue({ text: "", truncated: false });
 });
 const meta = (over: Record<string, unknown> = {}) => ({ messageId: "m1", fromName: "Ann", fromAddress: "ann@acme.test", to: ["me@pubk.test"], cc: [], subject: "Capture plan", receivedAt: "2026-11-11T15:00:00Z", mailbox: "box@pubk.test", gmailUrl: "https://mail.google.com/mail/?authuser=box%40pubk.test#all/18c2f0a1b2c3d4e5", ...over });
-const draw = async (id = "m1") => render((await MessagePage({ params: Promise.resolve({ laneId: "PKG", messageId: id }) })) as ReactNode & { type?: unknown } as never);
+const proved = (over: Record<string, unknown> = {}) => ({ meta: meta(over), connectionId: "conn-1" });
+const draw = async (id = "m1", search: Record<string, string | string[] | undefined> = {}) => {
+  const tree = await resolveServer(await MessagePage({ params: Promise.resolve({ laneId: "PKG", messageId: id }), searchParams: Promise.resolve(search) }));
+  return render(tree as never);
+};
 
-describe("MessagePage", () => {
-  it("shows the headers, the live body as plain text and 'Open in Gmail' with the authuser link", async () => {
-    m.view = { state: "ok", meta: meta(), text: "<b>Hello</b> body", truncated: false };
+describe("MessagePage (the pane)", () => {
+  it("shows the headers, the live body as plain text and 'Open in Gmail' with the authuser link; the subject is an h2 (the page's only h1 is the layout's)", async () => {
+    m.ref = proved();
+    m.facade.mockResolvedValue({ text: "<b>Hello</b> body", truncated: false });
     await draw();
-    expect(screen.getByRole("heading", { name: "Capture plan" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Capture plan", level: 2 })).toBeTruthy();
+    expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
     expect(screen.getByTestId("message-body").textContent).toBe("<b>Hello</b> body"); // text, never HTML
     expect(screen.getByText("box@pubk.test", { selector: "dd" })).toBeTruthy();
     const gmail = screen.getByRole("link", { name: "Open in Gmail" });
     expect(gmail.getAttribute("href")).toBe("https://mail.google.com/mail/?authuser=box%40pubk.test#all/18c2f0a1b2c3d4e5");
     expect(gmail.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(m.facade).toHaveBeenCalledWith("PKG", "conn-1", "m1", USER); // the body is read live with the signed-in user's id (the owner check)
   });
 
   it("no 'Open in Gmail' without a usable link; the message still shows", async () => {
-    m.view = { state: "ok", meta: meta({ gmailUrl: null, mailbox: null }), text: "Body", truncated: false };
+    m.ref = proved({ gmailUrl: null, mailbox: null });
+    m.facade.mockResolvedValue({ text: "Body", truncated: false });
     await draw();
     expect(screen.queryByRole("link", { name: "Open in Gmail" })).toBeNull();
     expect(screen.getByTestId("message-body").textContent).toBe("Body");
   });
 
-  it("an unreadable body keeps the header and says why", async () => {
-    m.view = { state: "body_unavailable", meta: meta(), reason: "reconnect" };
+  it("a long mail says so", async () => {
+    m.ref = proved();
+    m.facade.mockResolvedValue({ text: "Start", truncated: true });
     await draw();
-    expect(screen.getByText("The message text could not be loaded")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open in Gmail" })).toBeTruthy();
+    expect(screen.getByText("This message is long; open it in Gmail to read the rest.")).toBeTruthy();
   });
 
-  it("an unknown or invisible message is a 404, and a malformed escape is too", async () => {
-    m.view = { state: "not_found" };
-    await expect(draw()).rejects.toThrow("NEXT_NOT_FOUND");
-    await expect(draw("%E0%A4%A")).rejects.toThrow("NEXT_NOT_FOUND");
-    expect(notFound).toHaveBeenCalledTimes(2);
+  it("an unreadable body keeps the header and says why (reconnect, gone, error)", async () => {
+    m.ref = proved();
+    const kinds: Array<[string, string, string]> = [
+      ["reconnect_required", "The message text could not be loaded", "Google needs to be reconnected in Settings → Connections."],
+      ["not_found", "This message is no longer in Gmail", "It may have been deleted or moved."],
+      ["upstream", "The message text could not be loaded", "Try again in a minute, or open it in Gmail."],
+    ];
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    for (const [kind, title, text] of kinds) {
+      m.facade.mockRejectedValueOnce({ info: { kind } });
+      await draw();
+      expect(screen.getByText(title)).toBeTruthy();
+      expect(screen.getByText(text)).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Open in Gmail" })).toBeTruthy();
+      cleanup();
+    }
+    log.mockRestore();
+  });
+
+  it("a mail that is not visible is the in-pane text with NO body read; a malformed escape is the same and reads nothing", async () => {
+    m.ref = null; // the proof under RLS found nothing: other lane, no mail view, AAL1, unknown id
+    await draw("someone-elses");
+    expect(screen.getByTestId("mail-not-found").textContent).toBe("This mail could not be found.");
+    expect(m.facade).not.toHaveBeenCalled();
+    cleanup();
+    await draw("%E0%A4%A");
+    expect(screen.getByTestId("mail-not-found").textContent).toBe("This mail could not be found.");
+    expect(m.refCalls).toEqual(["someone-elses"]); // the malformed id never reached the proof
+    expect(m.facade).not.toHaveBeenCalled();
+    cleanup();
+    m.ref = proved(); // positive control: the same page for a visible mail does read the body
+    m.facade.mockResolvedValue({ text: "ok", truncated: false });
+    await draw();
+    expect(screen.queryByTestId("mail-not-found")).toBeNull();
+    expect(m.facade).toHaveBeenCalledTimes(1);
+  });
+
+  it("the top line: '← Mail' on the phone and 'Close' on desktop both lead to the list with ITS query (accepted keys only)", async () => {
+    m.ref = proved();
+    m.facade.mockResolvedValue({ text: "x", truncated: false });
+    await draw("m1", { filter: "important", before: "2026-11-01T00:00:00Z", junk: "<script>" });
+    expect(screen.getByTestId("mail-pane-back").getAttribute("href")).toBe("/PKG/inbox?filter=important");
+    expect(screen.getByTestId("mail-pane-close").getAttribute("href")).toBe("/PKG/inbox?filter=important");
+    cleanup();
+    await draw("m1", {});
+    expect(screen.getByTestId("mail-pane-back").getAttribute("href")).toBe("/PKG/inbox");
+  });
+
+  it("the pane has no fixed id attribute (an earlier mail's pane stays in the page, hidden)", async () => {
+    m.ref = proved();
+    m.facade.mockResolvedValue({ text: "x", truncated: false });
+    const { container } = await draw();
+    expect(container.querySelectorAll("[id]")).toHaveLength(0);
+  });
+});
+
+describe("the body is inert text (rule 9)", () => {
+  const HOSTILE = [
+    "Hello <a href=\"https://evil.example.test\">click</a> <img src=\"https://evil.example.test/p.png\"> <script>alert(1)</script>",
+    "<form action=\"https://evil.example.test\"><button>Approve</button></form> javascript:alert(1) [x](javascript:alert(2))",
+    "Bcc: x@evil.example.test‮gnp.exe⁦hidden⁩\u0007\u0000end\tTab",
+  ].join("\n");
+
+  it("HTML, a javascript: link, a form and bidi/control characters stay text; nothing in the body is a link, image, form, script or button", async () => {
+    m.ref = proved();
+    m.facade.mockResolvedValue({ text: HOSTILE, truncated: false });
+    await draw();
+    const body = screen.getByTestId("message-body");
+    const text = body.textContent ?? "";
+    expect(text).toContain('<a href="https://evil.example.test">click</a>');
+    expect(text).toContain("javascript:alert(1)");
+    expect(text).not.toMatch(/[‪-‮⁦-⁩\u0000-\u0008]/);
+    expect(text).toContain("gnp.exehiddenend\tTab");
+    expect(body.querySelectorAll("*")).toHaveLength(0); // only a text node inside the <pre>
+    expect(within(body).queryAllByRole("link")).toHaveLength(0);
+    for (const tag of ["a", "img", "form", "script", "button", "iframe"]) expect(body.querySelector(tag), tag).toBeNull();
+    // the only links in the pane are the portal's own (back, close) and the provider link in the header
+    const links = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
+    expect(links.some((h) => /evil|javascript/.test(h ?? ""))).toBe(false);
+  });
+
+  it("the sender, To and Cc lose bidi and control characters like the subject (lib/inbox.ts openMessageRef)", async () => {
+    const { openMessageRef } = await vi.importActual<typeof import("@/lib/inbox")>("@/lib/inbox");
+    const client = {
+      schema: () => ({
+        rpc: async (fn: string) =>
+          fn === "inbox_message_ref"
+            ? { data: [{ connection_id: "c1", provider: "google", received_at: "2026-11-20T12:00:00Z", from_name: "Ann\u202Egnp.exe\u0007", from_address: "ann@alpha.example.test\u2066", to_recipients: [{ name: "Bo\u202Eb", address: "bo@beta.example.test\u200F" }], cc_recipients: [{ address: "cy\u0000@beta.example.test" }], subject: "Plan\u202E" }], error: null }
+            : { data: [], error: null },
+      }),
+    };
+    const ref = await openMessageRef(client as never, "PKG", "m1");
+    expect(ref?.meta.fromName).toBe("Anngnp.exe");
+    expect(ref?.meta.fromAddress).toBe("ann@alpha.example.test");
+    expect(ref?.meta.to).toEqual(["Bob <bo@beta.example.test>"]);
+    expect(ref?.meta.cc).toEqual(["cy@beta.example.test"]);
+    expect(ref?.meta.subject).toBe("Plan");
   });
 });
