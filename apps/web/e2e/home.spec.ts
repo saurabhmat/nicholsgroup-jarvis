@@ -155,7 +155,9 @@ test("a finance-only viewer sees their own (empty) calendar and nothing of the o
   const body = page.locator("body");
   await expect(body).not.toContainText(MEETING);
   await expect(body).not.toContainText(ALL_DAY);
-  await expect(body).not.toContainText(/unread important/);
+  // The owner's mailbox holds three unread important mails ("3 unread important emails ..."). The view-only person's own count is zero, and the page says so in words: no number may appear.
+  await expect(body).not.toContainText(/\d+\s+unread important/);
+  await expect(body).toContainText("No unread important email in the last 24 hours.");
   await expect(body).not.toContainText("Synthetic subject");
 });
 
