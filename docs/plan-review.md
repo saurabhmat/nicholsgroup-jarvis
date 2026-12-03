@@ -2826,3 +2826,17 @@ Diff `189416e..caaa35f` on `agent/T-352`; fixes in `e207f1d`, `fe88fea`. Connect
 
 **Checks:** builder's final runs after the fixes: typecheck, lint, connectors 3,187 (8 skipped), approvals 281, web 3,667 (1 expected fail, 3 skipped), root scripts 221. The lead ran the approvals suite (281) and three connector files (32) again. Real Gmail and Graph behaviour is not verified by anything here (H-109).
 
+## T-354 (Forward in the portal: composer mode, route, Approvals card): subagent reviews (Dec 3, 2026)
+
+Diff `213ea94..506aaa2` on `agent/T-354`; fixes in `e3aeb09`, `be6035f`, `38a7c40` (the first of these does not typecheck alone: a bad edit had removed `saveReply`, the second restores it; the lead compared `lib/reply.ts` before and after the pass: only the narrowed catch differs). Approvals path: full security and code review.
+
+**Both reviews: no BLOCKER, no HIGH.**
+- MEDIUM (code) and LOW (security), fixed, with one module change decided by the lead: the approvals module did not name the database's `forward_already_pending`, so the app treated any `unavailable` from a proposal as a possible lost race and could show a real outage as "this forward changed". The module now maps the code (`packages/modules/approvals/src/server/errors.ts`), the app reacts to that code only, and an outage stays an outage.
+- MEDIUM (code), fixed: a browser case pressed Send and could leave a pending forward that the spec's cleanup cannot delete (the action's foreign key to the connection is `on delete restrict`), which would have broken every later run. No browser case creates a proposal any more.
+- LOW, fixed: the "lost race without `baseHash` edits the winner" path is now proven through the real module; the `baseHash` reset after a failed send (a real Reply bug the builder found: the next Send answered "changed") is tested for all three modes; the test database twin honours expiry.
+- LOW, accepted and written in the PR note: the pending forward is looked up in the first 100 listed actions (not found: the person is sent to the Approvals page; never a second forward); Forward is offered for no-reply senders and mails without a thread (spec 3.7), so a person who may send can forward a system mail to an outside address, with their own Send, AAL2, a fresh step-up and approval of the exact payload; the lane and mailbox proof is RLS, proven by pgTAP (319, 240), the app tests prove the route passes its own lane; a forward already sent can be forwarded again.
+- Found sound: `forwardOf.messageId` is always the route's own message, proven under RLS before any proposal; the strict body takes no subject, mailbox, thread, Bcc or `forwardOf` from the client; `baseHash` as for replies; an edit cannot change subject, original, mailbox or kind of mail; no gate is browser-only; the Forward context reads no body; "Open the original" is a relative, encoded address; the hidden-copy rules hold for the third mode; Reply and Reply all are unchanged apart from the `baseHash` reset.
+- Deploy order: the "one pending forward" guarantee for two tabs is the T-351 check in the database, so H-108 runs in production BEFORE this PR is merged (first line of the PR note).
+
+**Checks (builder, after the fixes):** typecheck, lint, web 3,755 (1 expected fail, 3 skipped), approvals 281, connectors 3,187 (8 skipped; one unrelated test failed once by chance and passed on the next run: T-356 item 5), root scripts 221. **Browser run: not done yet** (with T-350's; the server's swap is full).
+
