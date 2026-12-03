@@ -7,7 +7,7 @@
 // step-up (a full page load): it is read once (from the page's props) and taken off the address with `history.replaceState`, which Next keeps in sync without a server round trip.
 // Hidden copies: Next keeps earlier routes' slots in the page, hidden. So no fixed element id (`useId`), and nothing here acts (no focus, no request, no draft write) while this component's own mail is not the one the address names.
 // KEEP IN STEP: this send flow (propose, approve, step-up, outcomes, "unknown is never retried") is the same as `reply-drawer.tsx`'s on Home. The two are separate files on purpose (the drawer is in the group structure's pinned reply graph) and are NOT shared:
-// a change to one must be made to the other (the Home drawer does not yet send `baseHash`; known older gap, logged by the lead).
+// a change to one must be made to the other (T-357: the Home drawer sends `baseHash` and handles `changed` the same way).
 // FORWARD (T-354): a third mode. Nothing is filled in (To and Cc start empty), the subject is the server's fixed "Fwd: ...", Send calls `propose_forward` (the server builds the mailbox, subject and `forwardOf`), and the original's text is never read,
 // shown or stored here: the line under the text box only names the sender and the date from metadata (the original is added by the provider's writer when the mail is sent). No "Draft with AI" for a forward.
 import Link from "next/link";

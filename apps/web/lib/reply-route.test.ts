@@ -155,6 +155,28 @@ describe("save and approve use the same hash", () => {
     expect(saved).toMatchObject({ id: "00000000-0000-4000-8000-0000000000ab", hash: "d".repeat(64) });
     expect(mod.propose).not.toHaveBeenCalled();
   });
+
+  it("T-357: the Home drawer's shape (no `mode`) with a stale baseHash is 409 `changed` and stores nothing; with the pending hash as base it edits", async () => {
+    const s = setup();
+    mod.pendingId = ID;
+    const pending = {
+      id: ID, laneId: "PKG", actionType: "email.send", connectionId: CONN, provider: "google", target: {}, payloadSchemaVersion: 1, payloadSha256: "a".repeat(64), rationale: null, sourceRefs: [],
+      proposerKind: "job", proposerUserId: USER, derivedFromRetrieved: true, supersedesId: null, supersededById: null, status: "proposed", expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      approvedBy: null, approvedAt: null, approvedHash: null, executedAt: null, verifiedAt: null, result: {}, failureCode: null, payloadPurgedAt: null, createdAt: "", updatedAt: "",
+      payload: { to: ["dana@sender.example.test"], cc: [], bcc: ["hidden@sender.example.test"], subject: "Re: Quarterly review", bodyText: "old", inReplyTo: { threadId: "t-100", messageId: "m1" } },
+    };
+    mod.get.mockResolvedValue(pending);
+    for (const baseHash of ["b".repeat(64), null]) {
+      const res = await handleApprovals(post({ ...SAVE, baseHash }), "PKG", s.deps);
+      expect(res.status, String(baseHash)).toBe(409);
+      expect((await res.json()).error).toBe("changed");
+    }
+    expect(mod.edit).not.toHaveBeenCalled();
+    expect(mod.propose).not.toHaveBeenCalled();
+    // positive control: the hash of the pending proposal is the right base
+    expect((await handleApprovals(post({ ...SAVE, baseHash: "a".repeat(64) }), "PKG", s.deps)).status).toBe(200);
+    expect(mod.edit).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("fixed refusals", () => {
