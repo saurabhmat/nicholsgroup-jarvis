@@ -36,7 +36,8 @@ const noProposalOfThisMailbox = (): void =>
 test.describe.configure({ mode: "serial" });
 test.beforeAll(() => {
   cleanup();
-  // The mailbox HAS the send permission (gmail_compose) and the local company's policy allows email_send, so the only thing between the person and a send is the go-live switch (approvals_live false in the seed).
+  // The mailbox HAS the send permission (gmail_compose) and the local company's policy allows email_send, so the capability's answer is "not live" (approvals_live is false in the seed), not "not enabled": the cases below pin that exact line.
+  // (The seed's `approvals.allowed_mailboxes` names another mailbox; nothing in the code reads that setting today: T-358.)
   sql(`insert into core.connections (id, lane_id, provider, external_account_id, status, features, last_sync_at, owner_user_id)
        select '${CID}'::uuid, 'PKG', 'google', '${BOX}', 'active', '{"gmail_compose": true}', timestamptz '2026-11-30 12:00:00+00', (select id from auth.users where email = '${OWNER}');
        insert into comms.message_index (lane_id, connection_id, provider, message_id, thread_id, from_address, from_name, to_recipients, cc_recipients, subject, received_at, is_read, is_important, labels, is_auth_pass, folder)
@@ -48,8 +49,12 @@ test.beforeAll(() => {
        from generate_series(1, ${COUNT}) g;`);
 });
 test.afterAll(() => {
-  noProposalOfThisMailbox();
-  cleanup();
+  // The rows are removed even when the check fails. If a proposal really exists, the cleanup fails too (the proposals table refuses the deletion of its connection): the local database then needs a reset (`pnpm e2e:brain` does one).
+  try {
+    noProposalOfThisMailbox();
+  } finally {
+    cleanup();
+  }
 });
 test.beforeEach(async ({ context }, info) => {
   test.skip(info.project.name !== "desktop", "desktop project (the phone width is a viewport of 375 px)");
