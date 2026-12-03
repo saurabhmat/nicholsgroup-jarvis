@@ -2811,3 +2811,18 @@ Diff `9c63b13..f270c3f` on `agent/T-351`, plus the four gitignored part-47 files
 
 **Checks:** pgTAP 348: 39 of 39 (run by the lead after the fixes; the security reviewer ran the earlier 34). `pnpm test:db` 87 files, 5,301 tests (the engineer, before the fixes, which changed only that file). Root scripts 221.
 
+## T-352 and T-353 (Forward: payload, approvals module, Gmail and Microsoft writers): subagent reviews (Dec 3, 2026)
+
+Diff `189416e..caaa35f` on `agent/T-352`; fixes in `e207f1d`, `fe88fea`. Connectors and approvals: full security and code review.
+
+**Both reviews: no BLOCKER, no HIGH.**
+- MEDIUM (both), fixed: a markup-heavy original could be forwarded with its end silently missing. The readers clipped HTML at four times the limit before turning it into text, and Gmail dropped parts past its byte, part and depth limits, without setting `truncated`. Now any dropped content sets `truncated`, which the writers turn into `forward_too_long`; the Mail page's long-mail line shows for those mails too (no web test pinned the old value).
+- MEDIUM (security), fixed: on Microsoft a draft could be a forward's original, and a draft can change between approval and send. Refused when `isDraft` is not exactly `false`; Gmail refuses the `DRAFT` label (the builder could not prove from the code that a Gmail draft keeps its text under one id).
+- MEDIUM (code), recorded as a decision: Microsoft treats only a 404 as gone, Gmail also Trash and Spam.
+- LOW, fixed: a sender's display name could make the "From:" line of the forwarded block show another address; more invisible and direction characters removed from header lines (one shared rule); `editEmailProposal` treats an `undefined` key as not given and compares independent of key order; the Gmail isolation test and the approvals canary test could not fail and now can; `isReplyRow` exported for the app.
+- LOW, recorded (PR note and spec): a Microsoft draft with the forward's text can remain in Outlook Drafts after a failed or unknown send; a marked draft that existed before the run is never sent.
+- For T-354 (in its brief): the route must prove the original belongs to this lane and mailbox (the module does not); the Approvals card's placeholder warning must use `isReplyRow`.
+- Found sound: the hash covers the target's `forward_of` and the payload's `forwardOf`, and `prepare` requires them equal; version 1 payloads hash and execute as before (literal pins); the original is read only with the action's own lane-bound connection through the GET-only client, the id cannot leave the mailbox's path; no error, log, audit row or returned value carries the original's text; the read comes before any create or send, an ambiguous send is "unknown" and never resent; the Microsoft write allow-list is unchanged and pinned; no new scope.
+
+**Checks:** builder's final runs after the fixes: typecheck, lint, connectors 3,187 (8 skipped), approvals 281, web 3,667 (1 expected fail, 3 skipped), root scripts 221. The lead ran the approvals suite (281) and three connector files (32) again. Real Gmail and Graph behaviour is not verified by anything here (H-109).
+
