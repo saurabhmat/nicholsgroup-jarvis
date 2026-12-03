@@ -20,7 +20,7 @@
 import type { LaneId } from "@nichols/core";
 import { z } from "zod";
 import type { MailCapabilities, MailProvider } from "../comms/provider";
-import { EMAIL_PAYLOAD_SCHEMA_VERSION, MailWriteIntentSchema } from "../comms/schemas";
+import { emailPayloadSchemaVersion, MailWriteIntentSchema } from "../comms/schemas";
 import { UntrustedBody } from "../comms/ephemeral";
 import { CommsCursorSchema, CommsSyncOptionsSchema, MailSyncResultSchema, MessageMetaSchema, ProviderIdParamSchema, ReadBodyOptionsSchema, SearchQuerySchema, type MailSyncResult, type MessageMeta, type MessageRemoval, type WatchInfo } from "../comms/schemas";
 import { ProposedPayloadSchema, type ProposedPayload, type SourceResult } from "../contract/schemas";
@@ -420,9 +420,9 @@ export function createMicrosoftMailProvider(deps: MicrosoftMailDeps): MailProvid
         provider: "microsoft",
         connection_id: g.conn.id,
         action_type,
-        target: { mailbox: g.conn.external_account_id, ...(compose.inReplyTo ? { thread_id: compose.inReplyTo.threadId } : {}) },
+        target: { mailbox: g.conn.external_account_id, ...(compose.inReplyTo ? { thread_id: compose.inReplyTo.threadId } : {}), ...(compose.forwardOf ? { forward_of: compose.forwardOf.messageId } : {}) },
         payload: JSON.parse(JSON.stringify(compose)) as ProposedPayload["payload"],
-        payload_schema_version: EMAIL_PAYLOAD_SCHEMA_VERSION,
+        payload_schema_version: emailPayloadSchemaVersion(compose),
         expected_before: null,
       }) as ProposedPayload<"microsoft">;
     },

@@ -14,7 +14,7 @@
 import type { LaneId } from "@nichols/core";
 import type { AuditEntry } from "@nichols/core/audit";
 import { isConnectorError } from "@nichols/connectors";
-import { OUTCOME_UNKNOWN_MESSAGE, VERIFICATION_MISMATCH_MESSAGE } from "@nichols/connectors/write";
+import { FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE, OUTCOME_UNKNOWN_MESSAGE, VERIFICATION_MISMATCH_MESSAGE } from "@nichols/connectors/write";
 import { capabilityOf } from "./capability";
 import { ApprovalsError, NOT_ENABLED_MICROSOFT_MESSAGE, toApprovalsError } from "./errors";
 import { firstRow, hashOfRow, rowsOf } from "./rows";
@@ -33,6 +33,11 @@ export type EmailComposeInput = {
   bodyText: string;
   /** Reply into a thread: Gmail thread id and the id of the message replied to. */
   inReplyTo?: { threadId: string; messageId: string };
+  /**
+   * Forward a message (payload version 2, T-352): the provider's id of the original. Only the id is stored; the writer reads the original live at execute time and
+   * appends its text (never stored). Never together with `inReplyTo`; only for `email.send`.
+   */
+  forwardOf?: { messageId: string };
   fromMailbox?: string;
 };
 
@@ -91,6 +96,8 @@ export async function audit(deps: Pick<ApprovalsPublicDeps, "audit">, laneId: La
 /** Builds the exact stored proposal for an email: sender fixed to the connection's mailbox, canonical hash. */
 async function buildProposal(deps: ApprovalsPublicDeps, laneId: LaneId, actionType: EmailActionType, connectionId: string, compose: EmailComposeInput) {
   if (!EMAIL_ACTION_TYPES.includes(actionType)) throw new ApprovalsError("invalid");
+  // A mail is a reply or a forward, never both; a forward is only ever sent (the original's text is appended at send time, never saved in a draft).
+  if (compose.forwardOf && (compose.inReplyTo || actionType !== "email.send")) throw new ApprovalsError("invalid");
   checkId(connectionId);
   const facts = await deps.readFacts(laneId, connectionId);
   if (facts.mailbox === null) throw new ApprovalsError("invalid");
@@ -109,6 +116,7 @@ async function buildProposal(deps: ApprovalsPublicDeps, laneId: LaneId, actionTy
         subject: compose.subject,
         bodyText: compose.bodyText,
         ...(compose.inReplyTo ? { inReplyTo: { ...compose.inReplyTo } } : {}),
+        ...(compose.forwardOf ? { forwardOf: { ...compose.forwardOf } } : {}),
       },
     });
   } catch (e) {
@@ -203,7 +211,11 @@ async function requireOwner(ctx: UserCtx): Promise<void> {
   if (data !== true) throw new ApprovalsError("forbidden");
 }
 
-export type EmailChanges = Partial<Pick<EmailComposeInput, "to" | "cc" | "bcc" | "subject" | "bodyText">>;
+/**
+ * What an edit may change: recipients, subject (a new mail only) and the person's text. `inReplyTo` and `forwardOf` are listed so a caller that tries to change them
+ * is REFUSED (never silently ignored or corrected): an edit never changes what kind of mail it is (T-351 security review; the database's edit path does not compare the rows).
+ */
+export type EmailChanges = Partial<Pick<EmailComposeInput, "to" | "cc" | "bcc" | "subject" | "bodyText" | "inReplyTo" | "forwardOf">>;
 
 /**
  * An edit is a new proposal that supersedes the old one (which becomes invalidated and loses its body). The recipients and
@@ -219,9 +231,19 @@ export async function editEmailProposal(deps: ApprovalsPublicDeps, ctx: UserCtx,
   const body = old.payload.bodyText;
   if (typeof body !== "string" || old.payloadPurgedAt !== null) throw new ApprovalsError("not_editable");
   const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  // The kind of mail never changes: no `inReplyTo` or `forwardOf` is added, removed or changed by an edit, whatever the caller passes (reply -> forward, forward -> reply,
+  // forward of A -> forward of B, new mail -> forward, and the reverse of each). A value equal to the current one is a no-op.
+  for (const k of ["inReplyTo", "forwardOf"] as const) {
+    if (k in changes && JSON.stringify(changes[k] ?? null) !== JSON.stringify(old.payload[k] ?? null)) throw new ApprovalsError("not_editable");
+  }
+  if (old.payload.inReplyTo && old.payload.forwardOf) throw new ApprovalsError("not_editable");
+  // The stored target must agree with the payload (a reply's thread, a forward's original): an edit never "corrects" a row that does not.
+  const oldThread = (old.payload.inReplyTo as { threadId?: unknown } | undefined)?.threadId;
+  const oldForward = (old.payload.forwardOf as { messageId?: unknown } | undefined)?.messageId;
+  if ((old.target.thread_id ?? null) !== (oldThread ?? null) || (old.target.forward_of ?? null) !== (oldForward ?? null)) throw new ApprovalsError("not_editable");
   // A reply keeps its subject: Gmail files a reply with a different subject in a new thread, the read-back then fails
-  // although the email went out, and a retry would send it twice (T-232 code review H1).
-  if (old.payload.inReplyTo && changes.subject !== undefined && changes.subject.trim() !== String(old.payload.subject ?? "").trim()) {
+  // although the email went out, and a retry would send it twice (T-232 code review H1). A forward's "Fwd: ..." subject is fixed the same way.
+  if ((old.payload.inReplyTo || old.payload.forwardOf) && changes.subject !== undefined && changes.subject.trim() !== String(old.payload.subject ?? "").trim()) {
     throw new ApprovalsError("reply_subject_fixed");
   }
   const compose: EmailComposeInput = {
@@ -231,8 +253,11 @@ export async function editEmailProposal(deps: ApprovalsPublicDeps, ctx: UserCtx,
     subject: changes.subject ?? String(old.payload.subject ?? ""),
     bodyText: changes.bodyText ?? body,
     ...(old.payload.inReplyTo ? { inReplyTo: old.payload.inReplyTo as { threadId: string; messageId: string } } : {}),
+    ...(old.payload.forwardOf ? { forwardOf: old.payload.forwardOf as { messageId: string } } : {}),
   };
   const p = await buildProposal(deps, ctx.laneId, old.actionType, old.connectionId, compose);
+  // Defence in depth: whatever the provider's `prepareWrite` built, the new row has the old row's kind, target keys and payload version.
+  if (p.version !== old.payloadSchemaVersion || (p.target.thread_id ?? null) !== (old.target.thread_id ?? null) || (p.target.forward_of ?? null) !== (old.target.forward_of ?? null)) throw new ApprovalsError("not_editable");
   if (p.hash === old.payloadSha256) return { id: old.id, hash: old.payloadSha256, unchanged: true };
   const sameRecipients = (["to", "cc", "bcc"] as const).every((k) => JSON.stringify((p.payload[k] as unknown[]) ?? []) === JSON.stringify(old.payload[k] ?? []));
   const job = await deps.jobRpc(ctx.laneId);
@@ -274,6 +299,9 @@ function failureOf(e: unknown, stage: "before" | "send" | "verify"): { code: str
   if (isConnectorError(e)) {
     if (e.info.message === OUTCOME_UNKNOWN_MESSAGE) return { code: "outcome_unknown", outcome: "outcome_unknown" };
     if (e.info.message === VERIFICATION_MISMATCH_MESSAGE) return { code: "verification_mismatch", outcome: "mismatch" };
+    // A forward's original is read before anything is created or sent: these two are definite failures (T-352), never "unknown".
+    if (stage !== "verify" && e.info.message === FORWARD_SOURCE_GONE_MESSAGE) return { code: "forward_source_gone", outcome: "error" };
+    if (stage !== "verify" && e.info.message === FORWARD_TOO_LONG_MESSAGE) return { code: "forward_too_long", outcome: "error" };
     // The email may already be in the mailbox: never report a plain failure for a read-back that could not run.
     if (stage === "verify") return { code: "verification_unavailable", outcome: "outcome_unknown" };
     // During the send, only a kind the provider certainly did not act on is a definite failure; anything else (a
@@ -306,7 +334,8 @@ export function hasEmailPlaceholder(payload: { subject?: unknown; bodyText?: unk
   return [isReply ? undefined : payload.subject, payload.bodyText].some((t) => typeof t === "string" && PLACEHOLDER.test(t));
 }
 
-const isReplyRow = (row: { target: Record<string, unknown> }): boolean => typeof row.target.thread_id === "string";
+/** A reply (thread target) or a forward (`forward_of` target): only the person's own text is checked for placeholders; the fixed "Re:" / "Fwd:" subject and the original's text are not. */
+export const isReplyRow = (row: { target: Record<string, unknown> }): boolean => typeof row.target.thread_id === "string" || typeof row.target.forward_of === "string";
 
 class PlaceholderError extends Error {
   override readonly name = "PlaceholderError";

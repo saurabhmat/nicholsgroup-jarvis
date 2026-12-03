@@ -351,6 +351,24 @@ describe("polling mode and prepareWrite", () => {
   });
 });
 
+describe("prepareWrite: forward (T-352)", () => {
+  const compose = { fromMailbox: EXEC, to: ["a@example.test"], cc: [], bcc: [], subject: "Fwd: S", bodyText: "FYI" };
+  it("builds the target {mailbox, forward_of} and payload version 2; a reply and a new mail stay version 1", async () => {
+    const { h, conn } = setup();
+    const f = await h.mail.prepareWrite("PKG", conn, { action_type: "email.send", compose: { ...compose, forwardOf: { messageId: "m-orig" } } });
+    expect(f).toMatchObject({ target: { mailbox: EXEC, forward_of: "m-orig" }, payload_schema_version: 2, payload: { forwardOf: { messageId: "m-orig" } } });
+    expect(Object.keys(f.target).sort()).toEqual(["forward_of", "mailbox"]);
+    const r = await h.mail.prepareWrite("PKG", conn, { action_type: "email.send", compose: { ...compose, inReplyTo: { threadId: "t1", messageId: "m1" } } });
+    expect(r).toMatchObject({ target: { mailbox: EXEC, thread_id: "t1" }, payload_schema_version: 1 });
+    const n = await h.mail.prepareWrite("PKG", conn, { action_type: "email.send", compose });
+    expect(n).toMatchObject({ target: { mailbox: EXEC }, payload_schema_version: 1 });
+  });
+  it("refuses a mail that is both a reply and a forward", async () => {
+    const { h, conn } = setup();
+    await expect(h.mail.prepareWrite("PKG", conn, { action_type: "email.send", compose: { ...compose, forwardOf: { messageId: "m" }, inReplyTo: { threadId: "t1", messageId: "m1" } } })).rejects.toMatchObject({ info: { kind: "invalid_input" } });
+  });
+});
+
 describe("API surface", () => {
   it("the Gmail client exposes GET only", () => {
     const { h } = setup();
