@@ -2769,3 +2769,23 @@ Diff `8ffbab3..171cc83` on `agent/T-349`; fixes in `1a9a4fc`. App code that read
 - Other specs that open a mail or sign out, desktop and phone size: `sign-in`, `mfa`, `shell`: 26 passed, 1 failed (the 300 ms skeleton check, T-356, unreliable on the old code too), the Messages menu case then passed alone. `group-pages`, `group-inbox-mailboxes`, `zz-group-http`, `zz-lane-shell-http`: 26 passed, 0 failed. `group-home` (with test 16: a lost membership still answers 404 on a mail address), `home-reply-draft`, `step-up`: 30 passed, 0 failed. `home`: the owner case (opens a mail from Home) and the phone case passed; "a finance-only viewer…" fails as before (T-356).
 - `home.spec` must run WITHOUT the group fixture: with `GROUP_SEED=1` the company has a second mailbox and named senders, so its "no company part, no mailbox label" checks fail by design. Noted in T-356.
 - Not run: `perf-measure.spec`, `group-perf.spec` (measurement specs), `screenshots.spec`, `group-shots.spec`.
+
+## T-350 (Reply and Reply all from the reading pane): subagent reviews (Dec 3, 2026)
+
+Diff `7f347ab..774c73f` on `agent/T-350` (stacked on `agent/T-349`); fixes in `9a5b98e`. Approvals path (sends mail from a person's mailbox): full security and code review.
+
+**Security review: no BLOCKER, no HIGH; one MEDIUM (fixed), five LOW (fixed).**
+- MEDIUM, fixed: Send approved whatever hash the server returned. If another pending proposal for the same mail appeared or changed between opening the composer and Send (the briefing job's reply, or the person's own edit on the Approvals page, which can set a Bcc), `saveReply` edited that one (To, Cc and text replaced, Bcc and subject kept) and the client approved it at once: a Bcc the composer never showed could be sent. Now `propose_reply` takes `baseHash` (the hash the composer loaded, or null); a different current pending proposal answers `changed` (409), nothing is edited, proposed or approved, and the composer reloads. A pending Bcc is shown read-only.
+- LOW, fixed: the server changed the lists silently (an address in To and Cc); client and server now share one rule (`lib/recipients.ts`). `derivedFromRetrieved` was lost after any edit of a Reply all list; it is now true while any submitted address is one of the mode's defaults (stricter for Home's Reply too). A pending `email.save_draft` could have been approved by Send and reported as "Sent" (no code makes such a proposal today): refused as `save_draft_pending`. Every opening of the composer read 2,000 characters of the mail body for nothing: the composer asks for no preview.
+- Found sound: the lane is always the route's; `core.inbox_message_ref` and `act.approve` check mailbox ownership; default recipients come only from the To and Cc metadata, on the server; subject, thread and sending mailbox never come from the client; the widened message id rule is used only as an SQL parameter and percent-encoded in addresses; every gate (AAL2, role, ownership, fresh step-up, exact hash, `approvals_live`, policy, connection) is in SQL or the route, none only in the browser; the kept text is keyed by lane, user, message and mode and cleared at sign-out; the step-up return path cannot leave the site; a hidden composer does nothing.
+
+**Code review: no BLOCKER, no HIGH; two MEDIUM (fixed), LOW (fixed).**
+- MEDIUM 1, fixed: Reply all pressed on a mail with a saved Reply draft showed the Reply's recipients while the button read pressed. Now: a draft whose lists are still the Reply defaults gets the Reply all people with its text kept; a draft with lists the person chose keeps them with a note.
+- MEDIUM 2, fixed: "executed once, verified, audited, text purged" was not proven for a Reply all shaped mail; a test in the approvals package now runs two To and one Cc through the whole chain.
+- LOW, fixed: `key` by mail on the composer; the debounced draft is written when the composer becomes hidden; one `rawAddresses`, one `ReplyMode`; the browser spec's viewer case and request check; the Home changes listed in the PR note.
+
+**Changes to Home's Reply that come with this task (shared `saveReply`), stated in the PR note:** addresses lower-cased and de-duplicated; the sending mailbox refused as a recipient; the pending-edit path validated; `invalid` answered before `drafts_not_allowed`; the stricter `derivedFromRetrieved`.
+
+**Older gap, not changed (T-357, proposed):** Home's reply drawer does not send `baseHash`.
+
+**Checks (lead):** `apps/web` 3,667 passed (1 expected fail, 3 skipped); `packages/modules/approvals` 253; builder's runs: typecheck, lint, `packages/ui` 429, `packages/connectors` 3,088, root scripts. **Browser run: not done yet** (the server's swap is at 1.9 of 2.0 GB; it needs an editor reload first).

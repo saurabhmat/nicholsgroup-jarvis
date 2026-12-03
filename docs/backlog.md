@@ -2169,6 +2169,7 @@ Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the inte
 
 ### T-350 Mail reading pane: Reply and Reply all, sent through approvals
 - status: approved
+- built: Dec 3, 2026 on `agent/T-350` (stacked on `agent/T-349`): typecheck, lint and unit tests pass; security and code review: no BLOCKER or HIGH, three MEDIUM and the LOW points fixed (`docs/plan-review.md`). The route's id rule refused Microsoft mail ids and now uses the Mail page's rule. NOT done yet: the browser run of `e2e/mail-compose.spec.ts` (written, not run). Stays `approved` until that run has passed. Live use waits for H-107.
 - approved: part of T-347, approved by Saurabh on Dec 2, 2026 (D-104)
 - depends: T-349
 - needs: H-107 answered before live use (not to build); D-111 does not block (default (a) builds)
@@ -2232,6 +2233,13 @@ Requested by Saurabh on Dec 2, 2026 ("We need to make lot of changes in the inte
 - today: (1) `e2e/home.spec.ts` "a finance-only viewer sees no meetings and no mail counts" expects "No calendar to show" for the view-only person; the page says "Nothing scheduled today." and shows no meeting and no mail subject. Decide which is right (did the calendar become each person's own with T-274, so that everyone has a calendar on Home?), then fix the page or the expectation; the checks that no meeting and no mail of others is shown stay. (2) `e2e/shell.spec.ts` "a sidebar click shows the skeleton within 300 ms" passes about one run in four on the build server (measured 346 to 1,023 ms on Dec 2, the same before and after the menu change). Decide: a limit that fits this server, a measurement that does not depend on the machine's load, or a real slowdown to find (T-276 promised a fast click).
 - added Dec 3, 2026 (found during T-349's browser run): (3) the Teams page's two panes have the same shape as the Mail panes had before the fix of `570076e` (an absolutely positioned hidden label inside a pane that scrolls on its own can stretch the window): measure `document.scrollingElement.scrollHeight` against the window on `/PKG/messages` with a long chat list and add `relative` to the panes if it is taller. (4) `e2e/home.spec.ts` passes only without the group fixture (`GROUP_SEED=1` adds a second mailbox and named senders to the company): say so at the top of the spec or scope its checks to its own rows.
 - acceptance: both cases pass three runs in a row on the build server, or are replaced by checks that do, with the reason written in the spec file; no assertion about other people's meetings or mail is weakened.
+
+### T-357 Home's reply drawer: Send must approve only the version it showed
+- status: proposed
+- depends: T-350
+- note: found by the security review of T-350 on Dec 3, 2026; older than that task. The reading pane's composer got the fix; the drawer on Home was left as it is on purpose (the spec of T-347 says the drawer is not refactored in version 1).
+- today: the drawer on Home loads a pending reply (or none), and Send proposes and approves in one step. If another pending proposal for the same mail appears or changes in between (the briefing job's reply, or the person's own edit on the Approvals page, which can set a Bcc), the server edits that one and the drawer approves it at once: a Bcc or text version the drawer never showed can be sent. Only the owner of the mailbox can cause it today, so it is a race with oneself.
+- acceptance: the drawer sends `baseHash` with `propose_reply` as the Mail composer does and handles `changed` (reload, fixed line, nothing approved); a pending Bcc is shown; the pinned reply graph of the group view is unchanged; tests for both paths (company Home and the group Home's drawer). Full security and code review.
 
 ## Open decisions of Phase B15 (asked Dec 2, 2026)
 
