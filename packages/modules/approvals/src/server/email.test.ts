@@ -681,6 +681,11 @@ describe("toApprovalsError: the reply guards (T-234 part 3)", () => {
     expect(e.message).toBe("An earlier reply to this conversation may already have gone out. Check your Sent folder first.");
     expect(e.message).toBe(CHECK_SENT_FIRST_MESSAGE);
     expect(toApprovalsError({ code: "23505", message: "act: reply_already_pending" }).code).toBe("reply_already_pending");
+    // T-354: the forward's own code; an unrelated 23505 is still `unavailable`
+    const f = toApprovalsError({ code: "23505", message: "act: forward_already_pending" });
+    expect(f.code).toBe("forward_already_pending");
+    expect(f.message).toBe("A forward of this mail is already waiting on the Approvals page.");
+    expect(toApprovalsError({ code: "23505", message: "duplicate key value violates unique constraint" }).code).toBe("unavailable");
   });
 });
 

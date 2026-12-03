@@ -81,11 +81,11 @@ export function MailCompose(props: MailComposeProps) {
   return <MailComposeFor key={`${props.laneId}:${props.messageId}`} {...props} />;
 }
 
-function MailComposeFor({ laneId, messageId, replyAll, initialMode, reply = true, forward = false }: MailComposeProps) {
+function MailComposeFor({ laneId, messageId, replyAll, initialMode, reply: replyOffered = true, forward: forwardOffered = false }: MailComposeProps) {
   const pathname = usePathname();
   const active = isMyMailPath(pathname, laneId, messageId);
   // A hand-made `?compose=` for a mode that is not offered for this mail opens nothing.
-  const [mode, setMode] = useState<Mode | null>(initialMode === "forward" ? (forward ? "forward" : null) : initialMode !== null && reply ? initialMode : null);
+  const [mode, setMode] = useState<Mode | null>(initialMode === "forward" ? (forwardOffered ? "forward" : null) : initialMode !== null && replyOffered ? initialMode : null);
   const stripped = useRef(false);
   // Take `?compose=` off the address once, without a server round trip. Only the copy that is the address's mail does it.
   useEffect(() => {
@@ -102,25 +102,25 @@ function MailComposeFor({ laneId, messageId, replyAll, initialMode, reply = true
     }
   }, [active, initialMode]);
   return (
-    <section aria-label={forward && !reply ? "Forward" : "Reply"} data-testid="mail-compose" className="flex flex-col gap-3">
+    <section aria-label={forwardOffered && !replyOffered ? "Forward" : "Reply"} data-testid="mail-compose" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        {reply ? (
+        {replyOffered ? (
           <Button type="button" variant={mode === "reply" ? "default" : "outline"} size="sm" data-testid="mail-compose-reply" aria-pressed={mode === "reply"} onClick={() => setMode(mode === "reply" ? null : "reply")}>
             Reply
           </Button>
         ) : null}
-        {reply && replyAll.offered ? (
+        {replyOffered && replyAll.offered ? (
           <Button type="button" variant={mode === "reply_all" ? "default" : "outline"} size="sm" data-testid="mail-compose-reply-all" aria-pressed={mode === "reply_all"} onClick={() => setMode(mode === "reply_all" ? null : "reply_all")}>
             Reply all
           </Button>
         ) : null}
-        {forward ? (
+        {forwardOffered ? (
           <Button type="button" variant={mode === "forward" ? "default" : "outline"} size="sm" data-testid="mail-compose-forward" aria-pressed={mode === "forward"} onClick={() => setMode(mode === "forward" ? null : "forward")}>
             Forward
           </Button>
         ) : null}
       </div>
-      {reply && !replyAll.offered && replyAll.reason ? (
+      {replyOffered && !replyAll.offered && replyAll.reason ? (
         <p data-testid="mail-compose-reply-all-note" className="text-small text-muted-foreground">
           {replyAll.reason}
         </p>
@@ -200,6 +200,7 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ outcome: ReplyOutcome | "checking"; text: string } | null>(null);
   const [ask, setAsk] = useState(false);
+  const [pendingElsewhere, setPendingElsewhere] = useState(false); // a forward of this mail already waits on the Approvals page
   const [confirmed, setConfirmed] = useState(false);
   const [aiText, setAiText] = useState("");
   const [aiMessage, setAiMessage] = useState<string | null>(null);
@@ -363,6 +364,7 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
     sending.current = true;
     setBusy("send");
     setError(null);
+    setPendingElsewhere(false);
     try {
       // 1. The exact lists and text become the proposal (a new version if it changed, the same one if not): its hash is what is approved.
       // A forward has its own action: the server builds the mailbox, the "Fwd:" subject and `forwardOf` itself (the client names only the message, the people and the text).
@@ -379,6 +381,7 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
         return;
       }
       if (p.status !== 200 || typeof p.data.id !== "string" || typeof p.data.hash !== "string") {
+        setPendingElsewhere(p.data.error === "forward_already_pending");
         setError(errorText(p));
         return;
       }
@@ -585,7 +588,17 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
           ) : null}
           {error ? (
             <Alert variant="alert" role="alert" data-testid="mail-compose-error">
-              <AlertDescription>{error}</AlertDescription>
+              <AlertDescription>
+                {error}
+                {pendingElsewhere ? (
+                  <>
+                    {" "}
+                    <Link data-testid="mail-compose-approvals-link" href={`/${laneId}/approvals`} className="font-medium underline underline-offset-2">
+                      Open Approvals
+                    </Link>
+                  </>
+                ) : null}
+              </AlertDescription>
             </Alert>
           ) : null}
           {result ? (

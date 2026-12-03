@@ -53,7 +53,8 @@ export function ApprovalCard({ laneId, card, canAct }: { laneId: string; card: P
     subject !== card.subject ||
     body !== card.bodyText;
   const isSend = card.actionType === "email.send";
-  const forward = card.forwardOf !== null; // T-354: the subject is fixed ("Fwd: ...") and the original is added when it is sent
+  const forwardOf = card.forwardOf; // narrowed once
+  const forward = forwardOf !== null; // T-354: the subject is fixed ("Fwd: ...") and the original is added when it is sent
   const url = `/api/lanes/${encodeURIComponent(laneId)}/approvals`;
 
   type Resp = { status: number; data: Record<string, unknown> };
@@ -183,10 +184,10 @@ export function ApprovalCard({ laneId, card, canAct }: { laneId: string; card: P
           Message (plain text)
           <textarea id={`${id}-body`} className={cn(control, "min-h-40 font-mono")} rows={8} value={body} onChange={(e) => setBody(e.target.value)} disabled={!canAct} maxLength={100000} />
         </label>
-        {card.forwardOf !== null ? (
+        {forwardOf !== null ? (
           <p data-testid="approval-forward-note" className="text-small text-muted-foreground">
             {FORWARD_CARD_NOTE}{" "}
-            <Link data-testid="approval-forward-open" href={`/${encodeURIComponent(laneId)}/inbox/${encodeURIComponent(card.forwardOf)}`} className="font-medium text-foreground underline underline-offset-2">
+            <Link data-testid="approval-forward-open" href={`/${encodeURIComponent(laneId)}/inbox/${encodeURIComponent(forwardOf)}`} className="font-medium text-foreground underline underline-offset-2">
               Open the original
             </Link>
           </p>

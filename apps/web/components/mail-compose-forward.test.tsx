@@ -427,4 +427,32 @@ describe("after a failed send the next Send proposes afresh (also for Reply: the
     await waitFor(() => expect(s.calls.filter((c) => c.action === "propose_reply")).toHaveLength(2));
     expect(s.calls.filter((c) => c.action === "propose_reply").map((c) => c.baseHash)).toEqual([null, null]);
   });
+  it("Reply all: the same reset after a failed send", async () => {
+    const s = fakeServer({
+      reply_context: (b) => ok({ context: { ...fwdContext(String(b.messageId)), mode: "reply_all", replyAll: { offered: true }, subject: "Re: Quarterly numbers", defaults: { to: ["alice@alpha.example.test", "bob@beta.example.test"], cc: [] } } }),
+      propose_reply: () => ok({ id: PID, hash: HASH }),
+      approve: () => ok({ status: "failed", actionId: PID, failureCode: "execution_refused", outcome: "failed" }),
+    });
+    draw();
+    fireEvent.click(screen.getByTestId("mail-compose-reply-all"));
+    await ready();
+    type("Noted");
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    await screen.findByTestId("mail-compose-result");
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    await waitFor(() => expect(s.calls.filter((c) => c.action === "propose_reply")).toHaveLength(2));
+    expect(s.calls.filter((c) => c.action === "propose_reply").map((c) => c.baseHash)).toEqual([null, null]);
+  });
+  it("forward_already_pending (409, the pending forward is not in the list): the fixed text, the text kept, a link to Approvals, nothing approved", async () => {
+    const s = fakeServer({ ...context(), propose_forward: () => ({ status: 409, data: { error: "forward_already_pending", message: "A forward of this mail is already waiting on the Approvals page." } }), approve: sendOk.approve });
+    draw();
+    await openForward();
+    await fill("Keep me");
+    fireEvent.click(screen.getByTestId("mail-compose-send"));
+    const e = await screen.findByTestId("mail-compose-error");
+    expect(e.textContent).toContain("A forward of this mail is already waiting on the Approvals page.");
+    expect(screen.getByTestId("mail-compose-approvals-link").getAttribute("href")).toBe("/PKG/approvals");
+    expect(body().value).toBe("Keep me");
+    expect(s.calls.map((c) => c.action)).toEqual(["reply_context", "propose_forward"]);
+  });
 });

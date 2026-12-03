@@ -254,8 +254,8 @@ describe("saveForward: baseHash (Send approves only the version the composer sho
     expect(mod.edit).not.toHaveBeenCalled();
     expect(mod.propose).not.toHaveBeenCalled();
   });
-  it("forward_already_pending (a second tab or a double click won the race; the database's 23505 reaches the app as `unavailable`): the pending forward is found again; with a baseHash the composer never showed it (`changed`), without one it is edited", async () => {
-    mod.propose.mockRejectedValue(new ApprovalsError("unavailable"));
+  it("forward_already_pending (a second tab or a double click won the race): the pending forward is found again; with a baseHash the composer never showed it (`changed`), without one it is edited", async () => {
+    mod.propose.mockRejectedValue(new ApprovalsError("forward_already_pending"));
     mod.list.mockResolvedValueOnce([]).mockResolvedValue([pendingRow()]);
     await expect(saveForward(ctxWith(), db(), approvals(), deps(), { ...input, baseHash: null })).rejects.toMatchObject({ code: "changed" });
     expect(mod.edit).not.toHaveBeenCalled();
@@ -264,10 +264,18 @@ describe("saveForward: baseHash (Send approves only the version the composer sho
     expect(mod.edit).toHaveBeenCalledTimes(1);
     expect(mod.edit.mock.calls[0]?.[2]).toBe(PID);
   });
-  it("a real failure of the proposal (nothing pending afterwards) is rethrown, not turned into an edit", async () => {
-    mod.propose.mockRejectedValue(new ApprovalsError("unavailable"));
-    await expect(saveForward(ctxWith(), db(), approvals(), deps(), input)).rejects.toMatchObject({ code: "unavailable" });
+  it("the code arrives but the pending forward is not in the list (expired rows can fill the first 100): the refusal is forward_already_pending (409 on the route, fixed text), never an outage", async () => {
+    mod.propose.mockRejectedValue(new ApprovalsError("forward_already_pending"));
+    await expect(saveForward(ctxWith(), db(), approvals(), deps(), input)).rejects.toMatchObject({ code: "forward_already_pending", message: "A forward of this mail is already waiting on the Approvals page." });
     expect(mod.edit).not.toHaveBeenCalled();
+  });
+  it("a real outage (`unavailable`) is reported as an outage: no lookup, no edit, never `changed`", async () => {
+    mod.propose.mockRejectedValue(new ApprovalsError("unavailable"));
+    mod.list.mockReset().mockResolvedValueOnce([]).mockResolvedValue([pendingRow()]);
+    await expect(saveForward(ctxWith(), db(), approvals(), deps(), { ...input, baseHash: null })).rejects.toMatchObject({ code: "unavailable" });
+    expect(mod.list).toHaveBeenCalledTimes(1); // only the first lookup, before the proposal
+    expect(mod.edit).not.toHaveBeenCalled();
+    mod.list.mockReset().mockResolvedValue([]);
     mod.propose.mockRejectedValue(new ApprovalsError("sender_mismatch"));
     await expect(saveForward(ctxWith(), db(), approvals(), deps(), input)).rejects.toMatchObject({ code: "sender_mismatch" });
   });

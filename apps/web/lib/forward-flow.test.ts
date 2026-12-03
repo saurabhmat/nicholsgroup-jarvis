@@ -60,7 +60,7 @@ function world(over: { policy?: boolean; provider?: "ok" | "gone" | "too_long" |
         const payload = structuredClone(a.p_payload) as Record<string, unknown>;
         const fid = (payload.forwardOf as { messageId?: string } | undefined)?.messageId;
         // act.insert_proposal (T-351): one pending user forward per message and connection; an edit (supersede) is not checked
-        if (!old && a.p_proposer_kind === "user" && fid && [...rows.values()].some((r) => r.lane_id === lane && r.connection_id === a.p_connection && r.status === "proposed" && (r.payload.forwardOf as { messageId?: string } | undefined)?.messageId === fid)) {
+        if (!old && a.p_proposer_kind === "user" && fid && [...rows.values()].some((r) => r.lane_id === lane && r.connection_id === a.p_connection && r.status === "proposed" && Date.parse(String(r.expires_at)) > Date.now() && (r.payload.forwardOf as { messageId?: string } | undefined)?.messageId === fid)) {
           return err("23505", "act: forward_already_pending");
         }
         const id = randomUUID();
@@ -277,6 +277,25 @@ describe("acceptance 11: a double click and two tabs make ONE action and ONE sen
     // the stale version cannot be approved any more
     expect((await call(w, "AA", { action: "approve", id: first.data.id, hashSeen: first.data.hash })).status).toBe(409);
     expect(w.sent).toHaveLength(1);
+  });
+  it("a second request WITHOUT baseHash that loses the race edits the winner through the real module and the twin: two answers 200, one pending forward remains, the other version invalidated", async () => {
+    const noBase = () => {
+      const { baseHash: _b, ...rest } = FWD({ bodyText: "Same text" });
+      void _b;
+      return rest;
+    };
+    const [r1, r2] = await Promise.all([call(w, "AA", noBase()), call(w, "AA", noBase())]);
+    expect([r1.status, r2.status]).toEqual([200, 200]);
+    expect(only(w).filter((r) => r.status === "proposed")).toHaveLength(1);
+    expect(w.proposals).toHaveLength(1); // one proposal; the other request edited it (or found it unchanged)
+  });
+  it("the database ignores an EXPIRED pending forward (still marked proposed): it does not hold the slot", async () => {
+    const first = await call(w, "AA", FWD());
+    (only(w).find((r) => r.id === first.data.id) as Row).expires_at = new Date(Date.now() - 1000).toISOString();
+    const again = await call(w, "AA", FWD({ bodyText: "Fresh" }));
+    // the app's own lookup also ignores the expired row, so a new forward is proposed
+    expect(again.status).toBe(200);
+    expect(w.proposals).toHaveLength(2);
   });
   it("Send approves only the version the composer showed: a forward that changed meanwhile (another hash) is `changed`; nothing is edited", async () => {
     const first = await call(w, "AA", FWD());

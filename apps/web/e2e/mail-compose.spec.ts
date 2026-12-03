@@ -196,29 +196,9 @@ test.describe("the owner", () => {
     await expect(page).toHaveURL(new RegExp(`/PKG/inbox/${SMALL}$`));
   });
 
-  test("(k) T-354: the Approvals page card of a forward (only if the local stack lets a forward be proposed: no provider locally, so the proposal needs sending to be enabled for the local company)", async ({ page }) => {
-    await openMail(page, SMALL);
-    await visible(page, "mail-compose-forward").click();
-    const panel = visible(page, "mail-compose-panel");
-    await expect(panel.getByTestId("mail-compose-sends-as")).toBeVisible({ timeout: 30_000 });
-    const to = panel.getByTestId("mail-compose-to-input");
-    await to.fill("dave@beta.example.test");
-    await to.press("Enter");
-    await panel.getByTestId("mail-compose-body").fill("Synthetic forward for the card");
-    const send = panel.getByTestId("mail-compose-send");
-    test.skip(await send.isDisabled(), "sending is not enabled for the local company: nothing can be proposed here (the card is covered by components/approval-card-forward.test.tsx)");
-    // Send proposes, then tries to approve: with no step-up the person is sent to /mfa; either way a pending forward now exists
-    await send.click();
-    await page.waitForURL(/\/mfa|\/PKG\/inbox\//, { timeout: 30_000 }).catch(() => undefined);
-    await page.goto("/PKG/approvals");
-    const card = page.locator('[data-testid="approval-card"]:visible').filter({ hasText: "Synthetic forward for the card" }).first();
-    await expect(card).toBeVisible({ timeout: 60_000 });
-    await expect(card.getByTestId("approval-forward-title")).toHaveText("Forward");
-    await expect(card.getByLabel(/^Subject/)).toHaveValue("Fwd: T-350 plan for Alpha Co");
-    await expect(card.getByTestId("approval-forward-note")).toContainText("Attachments are not forwarded.");
-    await expect(card.getByTestId("approval-forward-open")).toHaveAttribute("href", `/PKG/inbox/${SMALL}`);
-    await expect(card.getByTestId("placeholder-warning")).toHaveCount(0);
-  });
+  // (k) T-354 review fix: the Approvals card of a forward is NOT an e2e case. Sending would leave a row in act.proposed_actions that this spec's cleanup cannot remove (foreign key to core.connections on delete restrict).
+  // The card is covered by components/approval-card-forward.test.tsx and lib/forward-flow.test.ts. No case of this file creates a proposal: (e) and (h) stop before Send is pressed with a valid form
+  // ((e) only reads whether Send is on; (h) presses Send only with NO recipient, which the screen refuses before any request).
 
   test("(f) phone width (375 px): the list is hidden while a mail is open, the composer is full width under the mail, Send is reachable", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });

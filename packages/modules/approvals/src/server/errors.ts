@@ -21,6 +21,7 @@ export const APPROVALS_ERROR_CODES = [
   "check_sent_first",
   "already_replied",
   "reply_already_pending",
+  "forward_already_pending",
   "placeholder_in_body",
   "qbo_not_enabled",
   "disconnect_pending",
@@ -51,6 +52,9 @@ export const PLACEHOLDER_MESSAGE = "This email still contains a placeholder such
 /** Another email in the same conversation is approved, being sent, or may already have gone out (T-234 part 3). */
 export const CHECK_SENT_FIRST_MESSAGE = "An earlier reply to this conversation may already have gone out. Check your Sent folder first.";
 
+/** A forward of this mail is already waiting (T-354): the person is sent to the Approvals page. */
+export const FORWARD_PENDING_MESSAGE = "A forward of this mail is already waiting on the Approvals page.";
+
 const MESSAGES: Record<ApprovalsErrorCode, string> = {
   invalid: "The approval request is not valid.",
   forbidden: "You can't do that in this company.",
@@ -72,6 +76,7 @@ const MESSAGES: Record<ApprovalsErrorCode, string> = {
   check_sent_first: CHECK_SENT_FIRST_MESSAGE,
   already_replied: "You already replied in this conversation after this draft was made. Edit and save it to send it anyway.",
   reply_already_pending: "A reply to this message is already waiting for approval. Open it to edit it.",
+  forward_already_pending: FORWARD_PENDING_MESSAGE,
   placeholder_in_body: PLACEHOLDER_MESSAGE,
   qbo_not_enabled: QBO_NOT_ENABLED_MESSAGE,
   disconnect_pending: "A disconnect is already waiting for approval for this QuickBooks company.",
@@ -108,6 +113,7 @@ export function toApprovalsError(error: { code?: string | undefined; message?: s
   if (has("check_sent_first")) return new ApprovalsError("check_sent_first");
   if (has("already_replied")) return new ApprovalsError("already_replied");
   if (has("reply_already_pending")) return new ApprovalsError("reply_already_pending");
+  if (has("forward_already_pending")) return new ApprovalsError("forward_already_pending");
   if (has("disconnect_already_pending")) return new ApprovalsError("disconnect_pending");
   if (has("client_request_id_reused")) return new ApprovalsError("request_reused");
   if (has("already waiting for approval")) return new ApprovalsError("already_proposed");
