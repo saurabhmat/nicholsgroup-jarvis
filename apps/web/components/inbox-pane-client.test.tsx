@@ -43,6 +43,8 @@ describe("InboxFrame", () => {
     expect(screen.getByText("reader")).toBeTruthy();
     expect(screen.getByTestId("inbox-list-pane").className.includes("max-lg:hidden")).toBe(open === "true");
     expect(screen.getByTestId("inbox-reader-pane").className.includes("max-lg:hidden")).toBe(open === "false");
+    // both panes contain their absolutely positioned content (hidden labels in rows), so the window never grows to the list's length
+    for (const pane of ["inbox-list-pane", "inbox-reader-pane"]) expect(screen.getByTestId(pane).className.split(" ")).toContain("relative");
   });
 });
 

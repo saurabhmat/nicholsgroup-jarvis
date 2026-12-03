@@ -153,7 +153,8 @@ test("(d) a filter link while a mail is open: the list is re-rendered for the fi
   await settled(page);
   await expect(listUl(page).locator("li")).toHaveCount(COUNT / 2);
   // the earlier mail's pane may still be in the page, hidden (see above): what counts is that nobody can see it
-  await expect(page.locator('[data-testid="inbox-reader-pane"]:visible').getByText(subject(4))).toHaveCount(0);
+  // getByText also matches text inside a HIDDEN earlier slot (the container itself is visible), so count only what is visible.
+  await expect(page.locator('[data-testid="inbox-reader-pane"]:visible').getByText(subject(4)).filter({ visible: true })).toHaveCount(0);
 });
 
 // ---- Stage 2 (T-349): acceptance tests 1 to 5 and 15 of spec 3.8, and the cross-lane case 1 of 3.6. WRITTEN, NOT RUN by the builder.
@@ -192,8 +193,18 @@ for (const width of [1280, 375] as const) {
       await expect(page).toHaveURL(new RegExp(`/PKG/inbox/${id(n)}$`));
       await expect(paneText(page, subject(n))).toBeVisible({ timeout: 60_000 });
       await settled(page);
-      expect(await listUl(page).evaluate((el) => (el as unknown as { __t349?: string }).__t349), "the list was not re-rendered (same node)").toBe("list-node");
-      await expect(rowLink(page, n)).toHaveAttribute("aria-current", "true");
+      if (phone) {
+        // On the phone the list is hidden while a mail is open (still mounted), so it is read from the DOM, not as a visible element.
+        const marked = await page.evaluate((href) => {
+          const lists = [...document.querySelectorAll('[data-testid="inbox-list"]')].filter((el) => (el as unknown as { __t349?: string }).__t349 === "list-node");
+          return { count: lists.length, selected: lists[0]?.querySelector(`a[href*="/${href}"]`)?.getAttribute("aria-current") ?? null };
+        }, id(n));
+        expect(marked.count, "the list was not re-rendered (same node, hidden)").toBe(1);
+        expect(marked.selected).toBe("true");
+      } else {
+        expect(await listUl(page).evaluate((el) => (el as unknown as { __t349?: string }).__t349), "the list was not re-rendered (same node)").toBe("list-node");
+        await expect(rowLink(page, n)).toHaveAttribute("aria-current", "true");
+      }
       if (!phone) {
         expect(Math.abs((await scroller()) - before)).toBeLessThanOrEqual(2);
         await expect(rowLink(page, n)).toBeInViewport();
@@ -241,10 +252,12 @@ for (const width of [1280, 375] as const) {
       await expect(paneText(page, BODY_STATE)).toBeVisible({ timeout: 60_000 });
       for (const bad of ["t349-does-not-exist", "a%2Fb"]) {
         await page.goto(`/PKG/inbox/${bad}`);
-        await expect(listUl(page).locator("li").first()).toBeVisible({ timeout: 60_000 });
+        // the list stays: visible beside the pane on desktop; on the phone hidden under the pane but drawn
+        if (phone) await expect(page.locator('[data-testid="inbox-list"] li').first()).toBeAttached({ timeout: 60_000 });
+        else await expect(listUl(page).locator("li").first()).toBeVisible({ timeout: 60_000 });
         await expect(paneText(page, NOT_FOUND)).toBeVisible({ timeout: 60_000 });
         await settled(page);
-        await expect(page.locator('[data-testid="inbox-reader-pane"]:visible').getByText(BODY_STATE)).toHaveCount(0);
+        await expect(page.locator('[data-testid="inbox-reader-pane"]:visible').getByText(BODY_STATE).filter({ visible: true })).toHaveCount(0);
         await expect(page.locator('[data-testid="message-body"]:visible')).toHaveCount(0);
         expect(await page.title()).not.toMatch(/404|not found/i); // a normal page, not the 404 page
       }
@@ -271,8 +284,8 @@ test("5 and 3.6 case 1: a mail of ANOTHER company's mailbox under /PKG/inbox/ is
   await page.goto("/PKG/inbox/g311-nc1");
   await expect(paneText(page, NOT_FOUND)).toBeVisible({ timeout: 60_000 });
   await settled(page);
-  await expect(page.locator('[data-testid="inbox-reader-pane"]:visible').getByText(BODY_STATE)).toHaveCount(0);
-  await expect(page.locator('[data-testid="inbox-reader-pane"]:visible').getByText("Fixture NC 1")).toHaveCount(0);
+  await expect(page.locator('[data-testid="inbox-reader-pane"]:visible').getByText(BODY_STATE).filter({ visible: true })).toHaveCount(0);
+  await expect(page.locator('[data-testid="inbox-reader-pane"]:visible').getByText("Fixture NC 1").filter({ visible: true })).toHaveCount(0);
   await expect(listUl(page).locator("li").first()).toBeVisible(); // PKG's own list stays
   await page.goto("/NC/inbox/g311-nc1");
   await expect(paneText(page, "Fixture NC 1: term sheet questions")).toBeVisible({ timeout: 60_000 });
@@ -289,7 +302,7 @@ test("15: a row of the group Inbox opens that company's Mail page with the mail 
   await expect(paneText(page, "Fixture PKG 1: evidence package questions")).toBeVisible({ timeout: 60_000 });
   await settled(page);
   await expect(page.locator('[data-testid="inbox-list-pane"] a[href^="/PKG/inbox/g311-pkg1"]')).toHaveAttribute("aria-current", "true");
-  await expect(page.locator('[data-testid="inbox-list-pane"]').getByText("Fixture NC 1:")).toHaveCount(0); // that company's list only
+  await expect(page.locator('[data-testid="inbox-list-pane"]').getByText("Fixture NC 1:").filter({ visible: true })).toHaveCount(0); // that company's list only
 });
 
 test("switching company (a soft navigation) leaves nothing of the old mail VISIBLE; the new company's pane shows its own state and a row click there opens its own mail", async ({ page }) => {
@@ -304,8 +317,8 @@ test("switching company (a soft navigation) leaves nothing of the old mail VISIB
   await expect(listUl(page).locator("li").first()).toBeVisible({ timeout: 60_000 });
   await settled(page);
   await expect(readerEmpty(page)).toHaveText("Select a mail to read it.");
-  await expect(page.locator('[data-testid="inbox-reader-pane"]:visible').getByText("Fixture PKG 1")).toHaveCount(0);
-  await expect(page.locator('[data-testid="inbox-list-pane"]:visible').getByText("Fixture PKG 1")).toHaveCount(0);
+  await expect(page.locator('[data-testid="inbox-reader-pane"]:visible').getByText("Fixture PKG 1").filter({ visible: true })).toHaveCount(0);
+  await expect(page.locator('[data-testid="inbox-list-pane"]:visible').getByText("Fixture PKG 1").filter({ visible: true })).toHaveCount(0);
   await listUl(page).locator('a[href^="/NC/inbox/g311-nc1"]').click();
   await expect(page).toHaveURL(/\/NC\/inbox\/g311-nc1$/);
   await expect(paneText(page, "Fixture NC 1: term sheet questions")).toBeVisible({ timeout: 60_000 });
@@ -330,6 +343,9 @@ test("sign-out is a full page load: after it the page holds NO element with the 
 });
 
 test("desktop: the window itself does not scroll while the list pane does (the pane height fits the shell)", async ({ page }) => {
+  // 900 px high: the page has a minimum height of 44rem (as the Teams page), so a 720 px window scrolls by the difference; that is intended. What must never happen is the
+  // window scrolling by the LIST's length (hidden labels inside the rows once escaped the pane and made the document as tall as the whole list).
+  await page.setViewportSize({ width: 1280, height: 900 });
   await openList(page);
   const m = await page.evaluate(() => ({ over: (document.scrollingElement?.scrollHeight ?? 0) - window.innerHeight }));
   expect(m.over, "the document is no taller than the window").toBeLessThanOrEqual(1);
