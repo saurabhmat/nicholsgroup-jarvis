@@ -45,7 +45,7 @@ const SERVER_NOT_CONFIGURED: Record<string, ConnectResultMessage | undefined> = 
 /** What the page knows about Microsoft for this lane (T-257 review): whether it is enabled, and whether the connect asks for write scopes (null = not known). */
 export type MicrosoftContext = { enabled: boolean; writes: MicrosoftWrites };
 
-/** What the page knows about Teams for this lane: whether the Messages page is switched on for the company (a limited company must list the module; T-278 review C4). */
+/** What the page knows about Teams for this lane: whether the Teams page is switched on for the company (a limited company must list the module; T-278 review C4). */
 export type TeamsContext = {
   messagesShown: boolean;
   /** T-294: the sign-in name of the person's OWN Teams row that a reconnect named (`?conn=<id>`, looked up in the database by the page); null = not known. Never taken from the address. */
@@ -114,7 +114,7 @@ export function connectResultMessage(params: SearchParams, microsoft: MicrosoftC
         return {
           tone: "success",
           title: teamsDetail(params) === "already_connected" ? "That Teams account was already connected" : "Teams connected",
-          description: teamsDetail(params) === "already_connected" ? TEAMS_ALREADY_CONNECTED_TEXT : `Your Teams account is connected. ${teams.messagesShown ? "Open Messages to use it." : "Messages is not switched on for this company yet: ask your administrator."} The portal stores no message text.`,
+          description: teamsDetail(params) === "already_connected" ? TEAMS_ALREADY_CONNECTED_TEXT : `Your Teams account is connected. ${teams.messagesShown ? "Open Teams to use it." : "Teams is not switched on for this company yet: ask your administrator."} The portal stores no message text.`,
         };
       }
       if (baseName === "Composio") return { tone: "success", title: `${name} connected`, description: "The account was checked and saved. If it replaced an earlier account, the earlier one stays in Composio until it is removed by hand. Mail and calendar keep syncing through the Google connection until this company is switched to Composio." };

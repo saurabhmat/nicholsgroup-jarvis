@@ -319,7 +319,7 @@ describe("group Inbox page (rows, filter, states)", () => {
     const { container } = await draw([ALPHA, BETA], {}, d.deps);
     const notice = screen.getByTestId("group-lane-notice");
     expect(notice.textContent).toContain("Alpha Co");
-    expect(within(notice).getByRole("link", { name: "Open its Inbox" }).getAttribute("href")).toBe("/AA/inbox");
+    expect(within(notice).getByRole("link", { name: "Open its Mail" }).getAttribute("href")).toBe("/AA/inbox");
     expect(listIds()).toEqual(["/BB/inbox/BB-000", "/BB/inbox/BB-001"]);
     expect(container.textContent).not.toContain("Reply");
     warn.mockRestore();

@@ -1,9 +1,9 @@
 // iPhone "More" tab: the menu entries that have no tab of their own, and sign-out. A tab page, so no back link.
+// T-346: Teams is no longer a row here (the Messages tab covers it, with the switch at the top of its pages), so the "new" dot left this page too.
 // T-271: Get started / AI brain, Approvals and Assistant are reached from Settings (the last row here), as on the desktop.
 import { SignOutForm } from "@/components/sign-out-form";
 import Link from "next/link";
 import { Button, laneHref, MORE_ITEMS, navItem, PageHeader } from "@nichols/ui";
-import { MessagesDot } from "@/components/messages-dot";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { loadLane } from "@/lib/lane-page";
 import { hiddenNavKeys, laneGate } from "@/lib/lane-modules";
@@ -26,8 +26,6 @@ async function More({ params }: { params: Promise<{ laneId: string }> }) {
             <li key={key}>
               <Link className="flex items-center gap-2 px-4 py-3 text-body" href={laneHref(lane.laneId, item.segment)}>
                 {item.label}
-                {/* T-290: the "new messages" dot, fetched in the browser after the page rendered (nothing is read here) */}
-                {key === "messages" ? <MessagesDot laneId={lane.laneId} /> : null}
               </Link>
             </li>
           );

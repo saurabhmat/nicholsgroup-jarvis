@@ -1,7 +1,7 @@
 // Home (D-20 batch 1, p3 and p6; T-234 layout; T-237 part C redesign, docs/design/home/*.png). Desktop order: header (greeting, sync status,
-// Ask Jarvis), approvals banner (hidden at 0), KPI row, two columns 2:1 (left "Needs your attention"; right Today, then GovCon news),
-// the Finance section (md and up only), then the slim Projects card. Phone (below md), in the iPhone design's order: approvals,
-// attention, Today, KPIs, news, projects (Finance hidden). One DOM, one render of each section: the phone order is CSS `order`.
+// Ask Jarvis), approvals banner (hidden at 0), two columns 2:1 (left "Needs your attention"; right Today, then GovCon news),
+// then the slim Projects card. Phone (below md): approvals, attention, Today, news, projects. One DOM, one render of each section: the phone order is CSS `order`.
+// T-345 (D-102 (a)): Home draws no QuickBooks figure and starts no finance read; the Finance pages keep them.
 // The grid items are placed explicitly from md (row/column starts) so DOM order stays the desktop reading order.
 // T-234 part 5: HomeAutoRefresh re-reads this page every 5 minutes with router.refresh() only. A render of this page
 // reads stored data and starts nothing: no AI briefing (the summary starts from the client's one call on mount, never from a render), no news fetch (stored digest; Refresh is a button),
@@ -9,12 +9,12 @@
 // T-231b: "Needs your attention" shows subject (figures masked), sender and mailbox to callers who may read the lane's mail
 // (comms view, AAL2); never a body.
 import Link from "next/link";
-import { cache, Suspense, type ComponentProps } from "react";
+import { Suspense, type ComponentProps } from "react";
 import { Alert, AlertDescription, AlertTitle, buttonVariants, homeHeading, laneHref, PageHeader, PageSection } from "@nichols/ui";
 import { eyebrowDate } from "@/lib/format-date";
 import { guards } from "@/lib/guards";
 import { cookies } from "next/headers";
-import { composeBriefing, homeFor, type HomeView } from "@/lib/home";
+import { composeBriefing, homeFor } from "@/lib/home";
 import { briefingFor, lastFailureReason, latestBriefing, loadRunState, withSummaryApplied } from "@/lib/briefing";
 import { aiSetupFailure } from "@/lib/briefing-setup";
 import { adminHint } from "@nichols/briefing/hints";
@@ -25,7 +25,6 @@ import { AttentionSection, CalendarSections } from "./home-briefing";
 import { HomeCoverageDot } from "./coverage-dot";
 import { JobFailureBanner } from "./job-failure-banner";
 import { jobFailureBannerFor } from "@/lib/job-failures";
-import { KpiStrip } from "./kpi-strip";
 import { GovConNews } from "./home-news";
 import { loadNewsCard } from "@/lib/news";
 import { ProjectsGlance } from "./home-projects";
@@ -33,7 +32,6 @@ import { TimezoneCookie } from "./timezone-cookie";
 import { loadLane } from "@/lib/lane-page";
 import { emailWriteAllowed, laneGate } from "@/lib/lane-modules";
 import { firstNameFor } from "@/lib/first-name";
-import { HomeFinanceSection } from "./home-finance-section";
 import { HomeScope, PersistedDetails } from "./home-scope";
 import { HomeAutoRefresh } from "./home-auto-refresh";
 import { BriefingAuto } from "./briefing-auto";
@@ -41,12 +39,9 @@ import { approvalsDeps } from "@nichols/approvals/wire";
 import { replyableMicrosoftConnections } from "@/lib/reply-microsoft-rows";
 import { ApprovalsWaiting } from "./approvals-waiting";
 import { OnboardingBanner } from "./onboarding-entry";
-import { HomeSkeleton, KpiStripSkeleton } from "./page-skeleton";
+import { HomeSkeleton } from "./page-skeleton";
 import { onboardingFor } from "@/lib/onboarding-progress";
 import { timed } from "@/lib/timed";
-import { hasFinanceView, homeFinanceFor } from "@/lib/home-finance";
-import { homeFinanceDetailFor } from "@/lib/home-finance-detail";
-import { kpiTiles, quickbooksStrip } from "@/lib/home-kpi-tiles";
 import { freshWindowText } from "@/lib/fresh-window";
 
 /** Home's display zone: always Eastern, never the tz cookie (the cookie is still refreshed for other pages). The one shared constant, also used by the group Home. */
@@ -54,9 +49,6 @@ import { HOME_TZ } from "@/lib/home-tz";
 
 export async function HomePage({ params }: { params: Promise<{ laneId: string }> }) {
   const laneParam = (await params).laneId;
-  // T-276: the Finance reads start as soon as the company's module list says Finance is used (they used to start only after every other Home read had answered).
-  // Each finance read still opens the lane through the guards first; a refused lane is a 404 from loadLane below, whatever this started.
-  startFinance(laneParam);
   // T-276: the header waits only for the lane check. The module list (T-265; the layout reads it too, one read per request) is read where it is needed:
   // the Ask Jarvis button and the sections below.
   const lane = await loadLane(laneParam);
@@ -99,10 +91,10 @@ export async function HomePage({ params }: { params: Promise<{ laneId: string }>
       <Suspense fallback={null}>
         <ApprovalsWaiting laneId={lane.laneId} />
       </Suspense>
-      {/* The grid items are the KPI row (its own boundary) and the sections of HomeSections. From md every item has an explicit
-          row/column (see GRID_*), so a hidden item (no approvals, no finance) leaves a zero-height row and no gap (items carry their own bottom margin).
+      {/* The grid items are the sections of HomeSections. From md every item has an explicit
+          row/column (see GRID_*), so a hidden item (no approvals, no news, no Tasks) leaves a zero-height row and no gap (items carry their own bottom margin).
           Phone: one column, `order` classes give the iPhone design's order. */}
-      <div data-testid="home-grid" className="grid grid-cols-1 gap-5 md:grid-cols-3 md:grid-rows-[auto_auto_auto_auto_1fr_auto_auto] md:gap-x-5 md:gap-y-0">
+      <div data-testid="home-grid" className="grid grid-cols-1 gap-5 md:grid-cols-3 md:grid-rows-[auto_auto_auto_1fr_auto] md:gap-x-5 md:gap-y-0">
         <Suspense fallback={<HomeSkeleton />}>
           <HomeSections laneId={lane.laneId} now={now} />
         </Suspense>
@@ -174,7 +166,7 @@ async function HomeSections({ laneId, now }: { laneId: string; now: Date }) {
     timed("load.briefing_run_state", async () => loadRunState(await laneClient(), laneId)),
     // Scheduled functions that failed 3 times in a row (T-238 E): owner and admin_technical only, null for everyone else or when unreadable.
     timed("load.job_failures", () => jobFailureBannerFor(g, laneId)),
-    // T-265: which parts of Home this company uses (finance, projects, news). One read, shared with the layout.
+    // T-265: which parts of Home this company uses (projects, news). One read, shared with the layout.
     laneGate(laneId),
   ]);
   // T-265: a limited company whose policy allows no email write has no Reply (nothing could be saved or sent). Any other company: unchanged.
@@ -207,15 +199,7 @@ async function HomeSections({ laneId, now }: { laneId: string; now: Date }) {
           ) : null}
         </div>
       ) : null}
-      {/* KPI row: directly under the approvals banner on desktop, after Today on the phone. Its own boundary: a slow QuickBooks read never holds the rest back. */}
-      <div data-testid="home-kpi-slot" className={`${GRID_FULL} order-3 min-w-0 empty:hidden md:order-none md:row-start-2 md:mb-5`}>
-        {gate.visible("finance") ? (
-          <Suspense fallback={<KpiStripSkeleton />}>
-            <KpiSection laneId={laneId} feeds={view.feeds} canConnect={isAdmin} now={now} />
-          </Suspense>
-        ) : null}
-      </div>
-      <div data-testid="home-attention-slot" className="order-1 flex min-w-0 flex-col gap-5 md:order-none md:col-span-2 md:col-start-1 md:row-span-3 md:row-start-3 md:mb-5">
+      <div data-testid="home-attention-slot" className="order-1 flex min-w-0 flex-col gap-5 md:order-none md:col-span-2 md:col-start-1 md:row-span-3 md:row-start-2 md:mb-5">
         <PageSection title="Needs your attention" note={`Top 5 from the last ${freshWindowText(brief.config.attention.fresh_hours)}`}>
           <AiBriefing laneId={laneId} brief={saved} fallbackLines={view.unavailable ? [] : composeBriefing(view, now)} tz={brief.viewerTz} controls={isOwner && brief.mail.access ? <BriefingAuto laneId={laneId} preparedAt={saved && saved.status !== "failed" ? saved.preparedAt : null} initial={runState} tz={brief.viewerTz} /> : null} now={now} failure={failure} failureHint={failureHint} staleLine={brief.unavailable ? null : staleDataLine(brief.coverage, now, saved && saved.status !== "failed" ? saved.preparedAt : null)} />
           {replyCheck ? (
@@ -236,21 +220,13 @@ async function HomeSections({ laneId, now }: { laneId: string; now: Date }) {
           ) : null}
         </PageSection>
       </div>
-      <div data-testid="home-calendar-slot" className="order-2 flex min-w-0 flex-col gap-5 md:order-none md:col-start-3 md:row-start-3 md:mb-5">
+      <div data-testid="home-calendar-slot" className="order-2 flex min-w-0 flex-col gap-5 md:order-none md:col-start-3 md:row-start-2 md:mb-5">
         <CalendarSections view={brief} now={now} />
       </div>
-      <div data-testid="home-news-slot" className="order-4 min-w-0 md:order-none md:col-start-3 md:row-start-4 md:mb-5">
+      <div data-testid="home-news-slot" className="order-3 min-w-0 empty:hidden md:order-none md:col-start-3 md:row-start-3 md:mb-5">
         {gate.newsShown ? <GovConNews laneId={laneId} card={newsCard} tz={brief.viewerTz} now={now} /> : null}
       </div>
-      {/* Finance: md and up only (the iPhone design omits it); hidden entirely when QuickBooks is not connected or for no_access. */}
-      <div data-testid="home-finance-slot" className={`${GRID_FULL} hidden min-w-0 empty:hidden md:row-start-6 md:mb-5 md:block`}>
-        {gate.visible("finance") ? (
-          <Suspense fallback={null}>
-            <FinanceSlot laneId={laneId} now={now} />
-          </Suspense>
-        ) : null}
-      </div>
-      <div data-testid="home-projects-slot" className={`${GRID_FULL} order-5 min-w-0 md:order-none md:row-start-7`}>
+      <div data-testid="home-projects-slot" className={`${GRID_FULL} order-4 min-w-0 empty:hidden md:order-none md:row-start-5`}>
         {gate.visible("projects") ? <ProjectsGlance laneId={laneId} canConnect={isAdmin} /> : null}
       </div>
     </>
@@ -265,32 +241,4 @@ type AttentionProps = Omit<ComponentProps<typeof AttentionSection>, "microsoftRe
 /** The attention rows once the Microsoft reply check has answered (T-276: streamed behind the same rows without Microsoft Reply). */
 async function AttentionWithReply({ reply, ...props }: AttentionProps & { reply: Promise<ReadonlySet<string>> }) {
   return <AttentionSection {...props} microsoftReply={await reply} />;
-}
-
-/** Both finance reads, once per request (React `cache`): the KPI row and the Finance section share them. */
-const loadFinance = cache(async (laneId: string) => {
-  const g = await guards();
-  const [finance, detail] = await Promise.all([timed("load.home_finance", async () => homeFinanceFor(g, laneId)), timed("load.home_finance_detail", async () => homeFinanceDetailFor(g, laneId))]);
-  // An outage is shown only to a caller who holds the lane's finance view; anyone else sees no finance UI at all (the check runs only during an outage).
-  if ((finance.state === "unavailable" || detail.state === "unavailable") && !(await hasFinanceView(g, laneId))) {
-    return [finance.state === "unavailable" ? ({ state: "no_access" } as const) : finance, detail.state === "unavailable" ? ({ state: "no_access" } as const) : detail] as const;
-  }
-  return [finance, detail] as const;
-});
-
-/** Starts the Finance reads when the company uses Finance (the shared `loadFinance` memo: the KPI row and the Finance section then find them under way). Never throws or rejects unhandled. */
-function startFinance(laneId: string): void {
-  void laneGate(laneId)
-    .then((gate) => (gate.visible("finance") ? loadFinance(laneId) : undefined))
-    .catch(() => undefined);
-}
-
-async function KpiSection({ laneId, feeds, canConnect, now }: { laneId: string; feeds: HomeView["feeds"]; canConnect: boolean; now: Date }) {
-  const [finance, detail] = await loadFinance(laneId);
-  return <KpiStrip laneId={laneId} tiles={kpiTiles(finance, detail, feeds, now)} strip={quickbooksStrip(finance, canConnect)} />;
-}
-
-async function FinanceSlot({ laneId, now }: { laneId: string; now: Date }) {
-  const [finance, detail] = await loadFinance(laneId);
-  return <HomeFinanceSection laneId={laneId} finance={finance} detail={detail} now={now} />;
 }

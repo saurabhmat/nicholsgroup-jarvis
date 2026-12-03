@@ -158,7 +158,7 @@ export function TeamsNotes({ view }: { view: TeamsSectionView }) {
       <p>
         {TEAMS_CONNECTS_TEXT} Each Teams account belongs to the person who connected it, and you sign in to your own. <span className="font-medium text-foreground">Removing the portal&apos;s access:</span> {TEAMS_REMOVE_ACCESS_TEXT}
       </p>
-      {view.maxAccounts > 1 ? <p data-testid="teams-several-note">You can connect up to {view.maxAccounts} Teams accounts for this company. Each is your own and is shown in Messages under its own label.</p> : null}
+      {view.maxAccounts > 1 ? <p data-testid="teams-several-note">You can connect up to {view.maxAccounts} Teams accounts for this company. Each is your own and is shown in Teams under its own label.</p> : null}
       {view.needsAdminConsent ? <p data-testid="teams-admin-consent">If Microsoft says an administrator must approve the app: {TEAMS_ADMIN_CONSENT_TEXT}</p> : null}
     </div>
   );

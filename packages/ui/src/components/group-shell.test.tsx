@@ -29,9 +29,10 @@ describe("nav helpers", () => {
     expect(activeKeyFor(GROUP_SCOPE, "/group/contacts")).toBe("contacts");
     expect(activeKeyFor({ kind: "lane", laneId: "AA" }, "/AA/finance")).toBe("finance");
   });
-  it("the group has Home and Contacts in version 1, and Calendar (T-312), Messages (T-315), Inbox (T-313) and Finance (T-314) in side menu order", () => {
-    expect(GROUP_PAGES).toEqual(["home", "inbox", "calendar", "finance", "contacts", "messages"]);
-    expect(groupSegments()).toEqual(["", "inbox", "calendar", "finance", "contacts", "messages"]);
+  it("the group has Home and Contacts in version 1, and Calendar (T-312), Teams (T-315), Mail (T-313), Finance (T-314) and the Messages placeholder (T-346) in side menu order", () => {
+    expect(GROUP_PAGES).toEqual(["home", "inbox", "messages", "texts", "calendar", "finance", "contacts"]);
+    expect(groupSegments()).toEqual(["", "inbox", "messages", "texts", "calendar", "finance", "contacts"]);
+    expect(GROUP_FIXED_PAGES).toEqual(["home", "texts", "contacts"]);
   });
 });
 
@@ -97,12 +98,13 @@ describe("AppShell, group scope", () => {
       </AppShell>,
     );
 
-  it("side menu: only the group's pages (Home, Inbox, Calendar, Finance, Contacts, Messages), linked under /group, plus the note about the company-only pages (test 21)", () => {
+  it("side menu: only the group's pages (Home, Messages with Mail, Teams and Messages under it, Calendar, Finance, Contacts), linked under /group, plus the note about the company-only pages (test 21)", () => {
     const { container } = groupShell();
     const nav = screen.getByRole("navigation", { name: "Main" });
     const links = within(nav).getAllByRole("link");
-    expect(links.map((l) => l.textContent)).toEqual(["Home", "Inbox", "Calendar", "Finance", "Contacts", "Messages"]);
-    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/inbox", "/group/calendar", "/group/finance", "/group/contacts", "/group/messages"]);
+    expect(links.map((l) => l.textContent)).toEqual(["Home", "Mail", "Teams", "Messages", "Calendar", "Finance", "Contacts"]);
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/inbox", "/group/messages", "/group/texts", "/group/calendar", "/group/finance", "/group/contacts"]);
+    expect(nav.querySelector("details[data-slot=nav-group] > summary")?.textContent).toBe("Messages");
     expect(links[0]?.getAttribute("aria-current")).toBe("page");
     expect(container.querySelector('[data-slot="group-menu-note"]')?.textContent).toBe("Settings, approvals and the assistant are in each company.");
     for (const absent of ["Claude", "ChatGPT", "Tasks", "Settings"]) expect(within(nav).queryByRole("link", { name: absent })).toBeNull();
@@ -114,11 +116,11 @@ describe("AppShell, group scope", () => {
     expect(within(nav).getAllByRole("link").filter((l) => l.hasAttribute("aria-current")).map((l) => l.textContent)).toEqual(["Contacts"]);
   });
 
-  it("iPhone tabs: Home, Inbox, Calendar and More; More is selected on /group/more, /group/finance, /group/contacts and /group/messages", () => {
-    for (const [path, selected] of [["/group", "Home"], ["/group/inbox", "Inbox"], ["/group/calendar", "Calendar"], ["/group/more", "More"], ["/group/finance", "More"], ["/group/contacts", "More"], ["/group/messages", "More"]] as const) {
+  it("iPhone tabs: Home, Messages, Calendar and More; Messages is selected on /group/inbox, /group/messages and /group/texts; More on /group/more, /group/finance and /group/contacts", () => {
+    for (const [path, selected] of [["/group", "Home"], ["/group/inbox", "Messages"], ["/group/messages", "Messages"], ["/group/texts", "Messages"], ["/group/calendar", "Calendar"], ["/group/more", "More"], ["/group/finance", "More"], ["/group/contacts", "More"]] as const) {
       const { unmount } = groupShell({ pathname: path });
       const tabs = screen.getByRole("navigation", { name: "Tabs" });
-      expect(within(tabs).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Inbox", "Calendar", "More"]);
+      expect(within(tabs).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Messages", "Calendar", "More"]);
       expect(within(tabs).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/inbox", "/group/calendar", "/group/more"]);
       expect(within(tabs).getAllByRole("link").filter((l) => l.hasAttribute("aria-current")).map((l) => l.textContent)).toEqual([selected]);
       unmount();
@@ -141,10 +143,45 @@ describe("AppShell, group scope", () => {
     expect(container.querySelectorAll('[data-slot="lane-switcher"] a[aria-current="true"][href="/group"]')).toHaveLength(2);
   });
 
-  it("Messages is a group page (T-315) with no mark of its own: the app passes no navAccessory in the group scope (no Messages dot)", () => {
+  it("T-346 review: the group's Messages entry follows navigation in the group view (closed by hand on Mail then Teams: open; opened by hand on Home then Calendar: closed)", () => {
+    const view = (pathname: string) => (
+      <AppShell brand={BRAND} lanes={TWO} scope={GROUP_SCOPE} pathname={pathname} signOut={noop}>
+        <h1>Content</h1>
+      </AppShell>
+    );
+    const details = () => screen.getByRole("navigation", { name: "Main" }).querySelector("details[data-slot=nav-group]") as HTMLDetailsElement;
+    const { rerender } = render(view("/group/inbox"));
+    details().open = false;
+    rerender(view("/group/messages"));
+    expect(details().open).toBe(true);
+    rerender(view("/group"));
+    details().open = true;
+    rerender(view("/group/calendar"));
+    expect(details().open).toBe(false);
+  });
+
+  it("Teams is a group page (T-315) with no mark of its own: the app passes no navAccessory in the group scope (no Teams dot)", () => {
     groupShell();
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getByRole("link", { name: "Messages" }).textContent).toBe("Messages");
+    expect(within(nav).getByRole("link", { name: "Teams" }).textContent).toBe("Teams");
+  });
+
+  it("T-346: the group Messages entry is open on /group/inbox, /group/messages and /group/texts (the matching child selected), closed elsewhere, and the phone switch uses /group links", () => {
+    for (const [path, label] of [["/group/inbox", "Mail"], ["/group/messages", "Teams"], ["/group/texts", "Messages"]] as const) {
+      const { unmount } = groupShell({ pathname: path });
+      const nav = screen.getByRole("navigation", { name: "Main" });
+      expect((nav.querySelector("details") as HTMLDetailsElement).open).toBe(true);
+      expect(within(nav).getAllByRole("link").filter((l) => l.hasAttribute("aria-current")).map((l) => l.textContent)).toEqual([label]);
+      const sw = screen.getByRole("main").querySelector("[data-slot=group-switch]") as HTMLElement;
+      expect(within(sw).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/group/inbox", "/group/messages", "/group/texts"]);
+      unmount();
+    }
+    for (const path of ["/group", "/group/calendar", "/group/finance"]) {
+      const { unmount } = groupShell({ pathname: path });
+      expect((screen.getByRole("navigation", { name: "Main" }).querySelector("details") as HTMLDetailsElement).open).toBe(false);
+      expect(screen.getByRole("main").querySelector("[data-slot=group-switch]")).toBeNull();
+      unmount();
+    }
   });
 });
 
@@ -163,46 +200,48 @@ describe("AppShell, group scope with the optional pages arriving later (T-325)",
     let release: (pages: readonly NavKey[]) => void = () => undefined;
     await late(new Promise((resolve) => (release = resolve)));
     expect(screen.getByRole("heading", { name: "Content" })).toBeTruthy();
-    expect(names("Main")).toEqual(["Home", "Contacts"]);
-    expect(names("Tabs")).toEqual(["Home", "More"]);
+    expect(names("Main")).toEqual(["Home", "Messages", "Contacts"]); // the fixed child of the Messages group (T-346) and the fixed pages
+    expect(names("Tabs")).toEqual(["Home", "Messages", "More"]);
     await act(async () => release(["inbox", "finance"]));
-    expect((await screen.findAllByRole("link", { name: "Inbox" })).length).toBe(2);
-    expect(names("Main")).toEqual(["Home", "Inbox", "Finance", "Contacts"]);
-    expect(names("Tabs")).toEqual(["Home", "Inbox", "More"]);
+    expect((await screen.findAllByRole("link", { name: "Mail" })).length).toBe(1);
+    expect(names("Main")).toEqual(["Home", "Mail", "Messages", "Finance", "Contacts"]);
+    expect(names("Tabs")).toEqual(["Home", "Messages", "More"]);
     expect(screen.getByRole("heading", { name: "Content" })).toBeTruthy();
   });
 
   // M1: every optional entry has its slot in its FINAL place from the first paint (an aria-hidden placeholder, never a link), so nothing moves when the list arrives.
   const slots = (label: string) => {
     const nav = screen.getByRole("navigation", { name: label });
-    return [...nav.children].map((c) => (c.getAttribute("aria-hidden") === "true" ? "placeholder" : c.tagName === "A" ? (c.textContent ?? "") : "?"));
+    // (the Messages group is a disclosure: its entries are listed in place of it, in order)
+    const one = (c: Element): string[] => (c.getAttribute("aria-hidden") === "true" ? ["placeholder"] : c.tagName === "A" ? [c.textContent ?? ""] : c.tagName === "DETAILS" ? [...c.querySelectorAll("li > *")].flatMap(one) : ["?"]);
+    return [...nav.children].flatMap(one);
   };
   it("the fallback and the settled state have the same number of menu rows and tab slots, in the same order, when every module is shown; placeholders are aria-hidden and not links", async () => {
     let release: (pages: readonly NavKey[]) => void = () => undefined;
     await late(new Promise((resolve) => (release = resolve)));
     const menuBefore = slots("Main");
     const tabsBefore = slots("Tabs");
-    expect(menuBefore).toEqual(["Home", "placeholder", "placeholder", "placeholder", "Contacts", "placeholder"]);
-    expect(tabsBefore).toEqual(["Home", "placeholder", "placeholder", "More"]);
-    for (const label of ["Main", "Tabs"]) for (const c of screen.getByRole("navigation", { name: label }).children) if (c.getAttribute("aria-hidden") === "true") {
+    expect(menuBefore).toEqual(["Home", "placeholder", "placeholder", "Messages", "placeholder", "placeholder", "Contacts"]);
+    expect(tabsBefore).toEqual(["Home", "Messages", "placeholder", "More"]);
+    for (const label of ["Main", "Tabs"]) for (const c of screen.getByRole("navigation", { name: label }).querySelectorAll('[aria-hidden="true"]')) if (c.tagName !== "svg" && c.closest("svg") === null) {
       expect(c.tagName).not.toBe("A");
       expect(c.querySelector("a, button, [tabindex]")).toBeNull();
       expect(c.textContent).toBe("");
     }
     await act(async () => release(["inbox", "calendar", "finance", "messages"]));
-    await screen.findAllByRole("link", { name: "Inbox" });
+    await screen.findAllByRole("link", { name: "Mail" });
     expect(slots("Main")).toHaveLength(menuBefore.length);
     expect(slots("Tabs")).toHaveLength(tabsBefore.length);
-    expect(slots("Main")).toEqual(["Home", "Inbox", "Calendar", "Finance", "Contacts", "Messages"]);
-    expect(slots("Tabs")).toEqual(["Home", "Inbox", "Calendar", "More"]);
-    expect(screen.getByRole("navigation", { name: "Main" }).querySelector('[aria-hidden="true"]')).toBeNull();
+    expect(slots("Main")).toEqual(["Home", "Mail", "Teams", "Messages", "Calendar", "Finance", "Contacts"]);
+    expect(slots("Tabs")).toEqual(["Home", "Messages", "Calendar", "More"]);
+    expect([...screen.getByRole("navigation", { name: "Main" }).querySelectorAll('[aria-hidden="true"]')].filter((e) => e.tagName.toLowerCase() !== "svg")).toEqual([]);
   });
 
   it("a module no company shows loses its slot after settling (the only jump); the fixed entries stay where they were", async () => {
     await late(Promise.resolve(["inbox"]));
-    await screen.findAllByRole("link", { name: "Inbox" });
-    expect(slots("Main")).toEqual(["Home", "Inbox", "Contacts"]);
-    expect(slots("Tabs")).toEqual(["Home", "Inbox", "More"]);
+    await screen.findAllByRole("link", { name: "Mail" });
+    expect(slots("Main")).toEqual(["Home", "Mail", "Messages", "Contacts"]);
+    expect(slots("Tabs")).toEqual(["Home", "Messages", "More"]);
   });
 
   it("the placeholder of the page being drawn is neutral: nothing is marked current until the list says the entry exists", async () => {
@@ -213,12 +252,43 @@ describe("AppShell, group scope with the optional pages arriving later (T-325)",
         </AppShell>,
       );
     });
-    expect(document.querySelectorAll('nav[aria-label="Main"] [aria-current], nav[aria-label="Tabs"] [aria-current]')).toHaveLength(0);
+    expect(document.querySelectorAll('nav[aria-label="Main"] [aria-current]')).toHaveLength(0); // Mail is still a placeholder (its group is open around it)
+    // the Messages tab is real from the first paint (its fixed page needs no module), so it is the one tab marked
+    expect([...document.querySelectorAll('nav[aria-label="Tabs"] [aria-current]')].map((e) => e.textContent)).toEqual(["Messages"]);
+  });
+
+  it("T-346 review: while the list is pending the Messages tab and the group's children never point at an optional page; after it arrives the tab opens Mail, or Teams when only Teams is shown", async () => {
+    let release: (pages: readonly NavKey[]) => void = () => undefined;
+    await late(new Promise((resolve) => (release = resolve)));
+    const tabHref = () => within(screen.getByRole("navigation", { name: "Tabs" })).getByRole("link", { name: "Messages" }).getAttribute("href");
+    expect(tabHref()).toBe("/group/texts");
+    for (const l of within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link")) expect(["/group", "/group/texts", "/group/contacts"]).toContain(l.getAttribute("href")); // placeholders are not links
+    await act(async () => release(["inbox", "messages"]));
+    await screen.findAllByRole("link", { name: "Mail" });
+    expect(tabHref()).toBe("/group/inbox");
+  });
+
+  it("T-346 review: with mail hidden and Teams shown the settled tab opens Teams", async () => {
+    await late(Promise.resolve(["messages"]));
+    await screen.findAllByRole("link", { name: "Teams" });
+    expect(within(screen.getByRole("navigation", { name: "Tabs" })).getByRole("link", { name: "Messages" }).getAttribute("href")).toBe("/group/messages");
+  });
+
+  it("T-346 review: the phone switch draws placeholders, not links, for the optional pages while the list is pending", async () => {
+    await act(async () => {
+      render(
+        <AppShell brand={BRAND} lanes={TWO} scope={groupScope("Sample Group", GROUP_FIXED_PAGES)} latePages={new Promise(() => undefined)} pathname="/group/texts" signOut={noop}>
+          <h1>Content</h1>
+        </AppShell>,
+      );
+    });
+    const sw = screen.getByRole("main").querySelector("[data-slot=group-switch]") as HTMLElement;
+    expect([...sw.children].map((c) => (c.tagName === "A" ? c.textContent : "placeholder"))).toEqual(["placeholder", "placeholder", "Messages"]);
   });
 
   it("an empty settled list leaves exactly the fixed entries (an entry appears only when a company shows its module)", async () => {
     await late(Promise.resolve([]));
-    expect(names("Main")).toEqual(["Home", "Contacts"]);
+    expect(names("Main")).toEqual(["Home", "Messages", "Contacts"]); // Messages (the placeholder) is a fixed page of the group (D-109 (a))
   });
 });
 
@@ -230,7 +300,7 @@ describe("AppShell, company scope with the group offered", () => {
       </AppShell>,
     );
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Inbox", "Calendar", "Claude", "ChatGPT", "Finance", "Tasks", "Contacts", "Messages", "Settings"]);
+    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Mail", "Teams", "Messages", "Calendar", "Claude", "ChatGPT", "Finance", "Tasks", "Contacts", "Settings"]);
     expect(container.querySelector('[data-slot="group-menu-note"]')).toBeNull();
     for (const s of container.querySelectorAll('[data-slot="lane-switcher"] summary')) expect(s.textContent).toBe("Company: Alpha Co");
     expect(container.querySelectorAll('[data-slot="lane-switcher"] ul li a')[0]?.getAttribute("href")).toBe("/group/contacts");

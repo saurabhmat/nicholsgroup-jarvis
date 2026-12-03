@@ -119,7 +119,7 @@ export function MessagesTabs({ laneId, tab, hideOnPhone }: { laneId: string; tab
     </Link>
   );
   return (
-    <nav aria-label="Messages" data-testid="messages-tabs" className={`flex gap-2 ${hideOnPhone ? "hidden lg:flex" : ""}`}>
+    <nav aria-label="Teams" data-testid="messages-tabs" className={`flex gap-2 ${hideOnPhone ? "hidden lg:flex" : ""}`}>
       {item("chats", "Chats", base)}
       {item("channels", "Channels", `${base}?tab=channels`)}
     </nav>

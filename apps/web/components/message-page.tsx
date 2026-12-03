@@ -45,7 +45,7 @@ export async function MessagePage({ params }: { params: Promise<{ laneId: string
   return (
     <div className="flex flex-col gap-6">
       <Link href={laneHref(lane.laneId, "inbox")} className="text-body font-medium text-primary hover:underline">
-        ← Inbox
+        ← Mail
       </Link>
       <PageHeader eyebrow={lane.name} title={m.subject ?? "(no subject)"} />
       <article className="flex flex-col gap-4 rounded-card border border-border bg-card p-5 sm:p-6">

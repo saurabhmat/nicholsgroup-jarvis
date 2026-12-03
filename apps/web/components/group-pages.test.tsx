@@ -14,7 +14,6 @@ vi.mock("@/lib/guards", () => ({ guards: async () => ({ marker: "guards" }) }));
 // The page starts one read per member through readBriefings (proved in lib/group-home.test.ts); here it answers "nothing readable" for every member.
 const readBriefings = vi.fn();
 const readApprovals = vi.fn();
-const readFinance = vi.fn();
 const readCalendars = vi.fn();
 const readMessages = vi.fn();
 const readGroupModules = vi.fn();
@@ -24,7 +23,6 @@ vi.mock("@/lib/group-home", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/group-home")>()),
   readBriefings: (...a: unknown[]) => readBriefings(...a),
   readApprovals: (...a: unknown[]) => readApprovals(...a),
-  readFinance: (...a: unknown[]) => readFinance(...a),
   readCalendars: (...a: unknown[]) => readCalendars(...a),
   readMessages: (...a: unknown[]) => readMessages(...a),
   readGroupModules: (...a: unknown[]) => readGroupModules(...a),
@@ -35,17 +33,16 @@ vi.mock("@/lib/group-home", async (importActual) => ({
 const calendarProps = vi.fn();
 const messagesProps = vi.fn();
 vi.mock("@/components/group-calendar-page", () => ({ GroupCalendar: (p: { read: unknown }) => (calendarProps(p), <section data-testid="stub-calendar" aria-label="Calendar" />) }));
-vi.mock("@/components/group-messages-page", () => ({ GroupMessages: (p: { results: unknown }) => (messagesProps(p), <section data-testid="stub-messages" aria-label="Messages" />) }));
+vi.mock("@/components/group-messages-page", () => ({ GroupMessages: (p: { results: unknown }) => (messagesProps(p), <section data-testid="stub-messages" aria-label="Mail" />) }));
 // The sections are async server components; here a stub records what each was given (each is tested on its own: group-home-*.test.tsx).
 // T-313 / T-314: the Inbox and Finance bodies are async server components, tested on their own (group-inbox-page.test.tsx, group-finance-page.test.tsx); here a stub records what each was given.
 const inboxProps = vi.fn();
 const financeProps = vi.fn();
-vi.mock("@/components/group-inbox-page", () => ({ GroupInbox: (p: { read: unknown }) => (inboxProps(p), <section data-testid="stub-inbox" aria-label="Messages" />) }));
+vi.mock("@/components/group-inbox-page", () => ({ GroupInbox: (p: { read: unknown }) => (inboxProps(p), <section data-testid="stub-inbox" aria-label="Mail" />) }));
 vi.mock("@/components/group-finance-page", () => ({ GroupFinanceBody: (p: { read: unknown }) => (financeProps(p), <section data-testid="stub-finance" aria-label="Finance by company" />) }));
 const attentionProps = vi.fn();
 vi.mock("@/components/group-home-attention", () => ({ GroupAttention: (p: { results: unknown[] }) => (attentionProps(p), <section data-testid="stub-attention" aria-label="Needs your attention" />) }));
 const stubSections = { calendar: vi.fn(), approvals: vi.fn() };
-vi.mock("@/components/group-home-money", () => ({ GroupMoney: () => <section data-testid="stub-money" aria-label="Money by company" /> }));
 vi.mock("@/components/group-home-combined-summary", () => ({ GroupCombinedSummary: () => <section data-testid="stub-summary" aria-label="Today at a glance" /> }));
 vi.mock("@/components/group-home-calendar", () => ({ GroupToday: () => <section data-testid="stub-today" aria-label="Today" />, GroupAhead: () => <section data-testid="stub-ahead" aria-label="Next 7 days" /> }));
 vi.mock("@/components/group-home-approvals", () => ({ GroupApprovalLine: (p: { result: unknown }) => (stubSections.approvals(p), <span data-testid="stub-approval-line" />) }));
@@ -70,7 +67,6 @@ beforeEach(() => {
   loadGroup.mockReset().mockResolvedValue(GROUP);
   firstNameFor.mockReset().mockResolvedValue("Sam");
   readApprovals.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "ok", value: 1 })));
-  readFinance.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "hidden" })));
   greetingProps.mockClear();
   attentionProps.mockClear();
   calendarProps.mockClear();
@@ -106,18 +102,18 @@ describe("group Home", () => {
     expect(readBriefings).toHaveBeenCalledTimes(1);
     expect(readBriefings.mock.calls[0]?.[0]).toBe(GROUP); // the members come from loadGroup, nothing else
     expect(readApprovals.mock.calls[0]?.[0]).toBe(GROUP);
-    expect(readFinance.mock.calls[0]?.[0]).toBe(GROUP);
-    expect(screen.getByTestId("stub-money")).toBeTruthy();
+    expect(container.querySelector('[aria-label="Money by company"]')).toBeNull(); // T-345: no money section on group Home
+    expect(container.querySelector('[data-testid="group-money-slot"]')).toBeNull();
     expect(screen.getAllByTestId("stub-summary")).toHaveLength(1); // ONE combined card (T-319), no per-company summary cards
     expect(loadGroup).toHaveBeenCalled(); // the page re-checks access itself
   });
 
-  it("phone order (one DOM, CSS order): approvals, the combined card, attention, Today and Next 7 days, money; the section ids and test ids carry no company", async () => {
+  it("phone order (one DOM, CSS order): approvals, the combined card, attention, Today and Next 7 days; the section ids and test ids carry no company", async () => {
     const { default: Page } = await import("../app/group/page");
     const { container } = render(await Page());
     const orderOf = (id: string) => /(?:^|\s)order-(\d)(?:\s|$)/.exec(container.querySelector(`[data-testid="${id}"]`)?.className ?? "")?.[1];
-    // The combined card sits at the top of the attention slot (one DOM), so on a phone it comes before attention, Today, Next 7 days and money.
-    expect(["group-attention-slot", "group-calendar-slot", "group-money-slot"].map(orderOf)).toEqual(["2", "3", "4"]);
+    // The combined card sits at the top of the attention slot (one DOM), so on a phone it comes before attention, Today, Next 7 days.
+    expect(["group-attention-slot", "group-calendar-slot"].map(orderOf)).toEqual(["2", "3"]);
     expect(container.querySelector('[data-testid="group-summaries-slot"]')).toBeNull();
     const dom = [...container.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
     expect(dom.indexOf("group-approvals")).toBeLessThan(dom.indexOf("group-home-grid"));
@@ -174,7 +170,7 @@ describe("group Contacts", () => {
 });
 
 describe("group More (iPhone)", () => {
-  it("lists Finance, Contacts and Messages (Inbox and Calendar have a tab), then 'Open a company' with one link per member, then theme and sign-out", async () => {
+  it("lists Finance and Contacts (Mail, Teams, Messages and Calendar are covered by a tab), then 'Open a company' with one link per member, then theme and sign-out", async () => {
     const { default: Page } = await import("../app/group/more/page");
     const { container } = render(await Page());
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("More");
@@ -182,7 +178,6 @@ describe("group More (iPhone)", () => {
     expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
       ["Finance", "/group/finance"],
       ["Contacts", "/group/contacts"],
-      ["Messages", "/group/messages"],
       ["Alpha Co", "/AA"],
       ["Beta Co", "/BB"],
     ]);
@@ -193,7 +188,7 @@ describe("group More (iPhone)", () => {
     expect(screen.getByTestId("sign-out")).toBeTruthy();
   });
 
-  it("Messages is listed only when a member shows it (T-315)", async () => {
+  it("Teams is never a More row (T-346: the Messages tab covers Mail, Teams and Messages), whether or not a member shows it", async () => {
     readGroupModules.mockResolvedValue({ inbox: true, calendar: true, finance: true, messages: false });
     const { default: Page } = await import("../app/group/more/page");
     render(await Page());
@@ -222,6 +217,20 @@ describe("group Calendar page (T-312)", () => {
   });
 });
 
+describe("group Messages placeholder (T-346, D-109 (a))", () => {
+  it("is the same placeholder every company shows: the header, the 'not set up yet' card, no company read, access re-checked", async () => {
+    const { default: Page } = await import("../app/group/texts/page");
+    const { container } = render(await Page());
+    expect(loadGroup).toHaveBeenCalled();
+    expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Messages");
+    expect(container.textContent).toContain("Messages are not set up yet");
+    expect(container.textContent).toContain("Messages from a phone number, such as WhatsApp, will appear here once one is connected.");
+    expect(readMessages).not.toHaveBeenCalled();
+    expect(readBriefings).not.toHaveBeenCalled();
+  });
+});
+
 describe("group Messages page (T-315)", () => {
   it("starts one read per verified group, takes no address, and draws the header and the list", async () => {
     const { default: Page } = await import("../app/group/messages/page");
@@ -230,7 +239,7 @@ describe("group Messages page (T-315)", () => {
     expect(readMessages).toHaveBeenCalledTimes(1);
     expect(readMessages.mock.calls[0]).toEqual([GROUP]);
     expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Messages");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Teams");
     expect(messagesProps).toHaveBeenCalledTimes(1);
   });
 });
@@ -245,7 +254,7 @@ describe("group Inbox page (T-313)", () => {
     expect(readInbox.mock.calls[0]?.[0]).toBe(GROUP);
     expect(readInbox.mock.calls[0]).toHaveLength(2);
     expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Inbox");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Mail");
     expect(inboxProps).toHaveBeenCalledTimes(1);
   });
 });

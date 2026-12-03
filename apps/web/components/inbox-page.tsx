@@ -41,7 +41,7 @@ export async function InboxPage({ params, searchParams }: { params: Promise<{ la
   // T-230 A: the header shows as soon as the lane is verified; the mail list streams in behind it.
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader eyebrow={lane.name} title="Inbox" />
+      <PageHeader eyebrow={lane.name} title="Mail" />
       <Suspense fallback={<CardSkeleton />}>
         <InboxList laneId={lane.laneId} searchParams={searchParams} />
       </Suspense>
@@ -68,7 +68,7 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
         ) : waiting.rows.length === 0 ? (
           <EmptyState title="Nothing older is waiting" description="Older threads that need a reply show here." />
         ) : (
-          <section aria-label="Messages" className="overflow-hidden rounded-card border border-border bg-card">
+          <section aria-label="Mail" className="overflow-hidden rounded-card border border-border bg-card">
             <ul data-testid="inbox-list" className="divide-y divide-border">
               {waiting.rows.map((r) => (
                 <Row key={r.messageId} row={r} href={`${base}/${encodeURIComponent(r.messageId)}`} when={when(r.receivedAt, now)} />
@@ -133,7 +133,7 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
           description="Mail appears here once a mailbox is connected and synced, and only for roles that include mail."
         />
       ) : (
-        <section aria-label="Messages" className="overflow-hidden rounded-card border border-border bg-card">
+        <section aria-label="Mail" className="overflow-hidden rounded-card border border-border bg-card">
           <ul data-testid="inbox-list" className="divide-y divide-border">
             {view.rows.map((r) => (
               <Row key={r.messageId} row={r} href={`${base}/${encodeURIComponent(r.messageId)}`} when={when(r.receivedAt, now)} />

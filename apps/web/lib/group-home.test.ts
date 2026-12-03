@@ -29,7 +29,7 @@ import { dayWindow } from "@nichols/briefing/domain";
 import { eventsWindow } from "./briefing";
 import { AuthError } from "@nichols/core/auth";
 import type { LaneGate } from "./lane-modules";
-import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readCombined, readCombinedWith, readFinance, readFinanceWith, readFinancePage, readFinancePageWith, readGroupModules, readGroupModulesWith, offeredGroupPages, readInbox, readInboxWith, readMessages, readMessagesWith, settled, type GroupDeps, type GroupMember } from "./group-home";
+import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readCombined, readCombinedWith, readFinancePage, readFinancePageWith, readGroupModules, readGroupModulesWith, offeredGroupPages, readInbox, readInboxWith, readMessages, readMessagesWith, settled, type GroupDeps, type GroupMember } from "./group-home";
 import { HOME_TZ } from "./home-tz";
 import { isLoadedGroup, loadGroup } from "./group-page";
 
@@ -367,55 +367,6 @@ describe("readApprovalsWith: waitingCount once per member with that member's lan
   });
 });
 
-describe("readFinanceWith: homeFinanceFor once per member with that member's lane id", () => {
-  it("called once per member with the guards and exactly that member's lane id; never a lane outside the members, 'group', an array or undefined; the detail read is not made", async () => {
-    const { deps, calls } = fakeDeps();
-    const out = await settled(readFinanceWith(group, deps));
-    expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "ok"], ["BB", "ok"]]);
-    expect(calls.homeFinanceFor.map((c) => c[1])).toEqual(["AA", "BB"]);
-    for (const c of calls.homeFinanceFor) {
-      expect(c).toHaveLength(2);
-      expect(typeof c[1]).toBe("string");
-      expect(c[1]).not.toBe("group");
-      expect(c[1]).not.toBe("CC");
-    }
-    expect(calls.hasFinanceView).toEqual([]); // only asked during an outage
-    // The company's own role answer: requireRole is called exactly once per member, with exactly that member's lane id and the two admin roles, never a lane outside the members or "group".
-    expect(lanesOf(calls.requireRole)).toEqual(["AA", "BB"]);
-    expect(calls.requireRole.every((c) => c.length === 2 && JSON.stringify(c[1]) === JSON.stringify(["owner", "admin_technical"]))).toBe(true);
-    expect(lanesOf(calls.laneGate)).toEqual(["AA", "BB"]);
-    expect(lanesOf(calls.requireLane)).toEqual([]); // finance opens no company through requireLane
-  });
-  it("a company that hides Finance is hidden (its figures are dropped: T-325 starts the SQL read beside the gate); the other is complete", async () => {
-    const { deps, calls } = fakeDeps({ laneGate: async (id: string) => (id === "AA" ? { limited: true, visible: (m: string) => m !== "finance", newsShown: false } : allVisible) });
-    const out = await settled(readFinanceWith(group, deps));
-    expect(out.map((r) => r.state)).toEqual(["hidden", "ok"]);
-    expect(out[0]).toEqual({ laneId: "AA", laneName: "First Co", state: "hidden" });
-    expect(calls.homeFinanceFor.map((c) => c[1])).toEqual(["AA", "BB"]);
-  });
-  it("a role without the finance view (no_access) is no_access, and an outage is shown only to a holder of the view (hasFinanceView, asked for THAT company)", async () => {
-    const { deps, calls } = fakeDeps({ homeFinanceFor: async (_g: unknown, id: string) => (id === "AA" ? { state: "no_access" } : { state: "unavailable" }) } as unknown as Partial<GroupDeps>);
-    const out = await settled(readFinanceWith(group, deps));
-    expect(out.map((r) => r.state)).toEqual(["no_access", "no_access"]); // BB: unavailable, and the fake says the caller has no finance view in BB
-    expect(calls.hasFinanceView.map((c) => c[1])).toEqual(["BB"]);
-    const { deps: d2 } = fakeDeps({ homeFinanceFor: async () => ({ state: "unavailable" }), hasFinanceView: async (_g: unknown, id: string) => id === "BB" } as unknown as Partial<GroupDeps>);
-    const out2 = await settled(readFinanceWith(group, d2));
-    expect(out2.map((r) => r.state)).toEqual(["no_access", "ok"]);
-  });
-  it("one company's read failing is that company's unavailable and the other is complete", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const { deps } = fakeDeps({ homeFinanceFor: async (_g: unknown, id: string) => { if (id === "BB") throw new Error("x"); return { state: "not_connected", lastSyncAt: null }; } } as unknown as Partial<GroupDeps>);
-    const out = await settled(readFinanceWith(group, deps));
-    expect(out.map((r) => r.state)).toEqual(["ok", "unavailable"]);
-  });
-  it("the value carries that company's own admin answer", async () => {
-    const { deps } = fakeDeps();
-    const [a, b] = await settled(readFinanceWith(group, deps));
-    expect(a).toMatchObject({ value: { isAdmin: true } });
-    expect(b).toMatchObject({ value: { isAdmin: false } });
-  });
-});
-
 describe("readBriefingsWith keeps which parts a failed company shows", () => {
   it("a whole-read failure carries the gate's flags (mail and calendar), so each section draws a line only for a company that belongs to it", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -490,7 +441,6 @@ describe("loadGroup's result is the only thing the public readers accept", () =>
   it.each([
     ["readBriefings", (g: never) => readBriefings(g, NOW)],
     ["readApprovals", (g: never) => readApprovals(g)],
-    ["readFinance", (g: never) => readFinance(g)],
     ["groupFirstName", (g: never) => groupFirstName(g)],
   ] as const)("%s throws (never an empty list) for a hand-built list, a spread copy and the wider lane list, and calls no loader", async (name, run) => {
     const { deps, calls } = fakeDeps();
@@ -520,7 +470,6 @@ describe("loadGroup's result is the only thing the public readers accept", () =>
     ];
     for (const [what, change] of changes) expect(change, what).toThrow(TypeError);
     expect(g.members.map((m) => m.laneId)).toEqual(["AA", "BB"]);
-    await settled(readFinance(g));
     await settled(readApprovals(g));
     expect(isLoadedGroup(g)).toBe(true);
     const laneArgs = Object.values(calls).flat(2).filter((a): a is string => typeof a === "string" && /^[A-Z]{1,8}$/.test(a));
@@ -569,18 +518,6 @@ describe("readApprovals (public): waitingCount once per member with that member'
     expect(lanesOf(calls.waitingCount, 1)).toEqual(["AA", "BB"]);
   });
 });
-describe("readFinance (public): homeFinanceFor once per member with that member's lane id", () => {
-  it("one finance read per member, never a lane outside the members", async () => {
-    const { deps, calls } = fakeDeps();
-    const g = await loadedGroup(deps);
-    const out = await settled(readFinance(g));
-    expect(out.map((r) => r.laneId)).toEqual(["AA", "BB"]);
-    expect(lanesOf(calls.homeFinanceFor, 1)).toEqual(["AA", "BB"]);
-    expect(lanesOf(calls.homeFinanceFor, 1)).not.toContain("CC");
-  });
-});
-
-
 // ---------------------------------------------------------------------------------------------------------------- T-312 Calendar, T-315 Messages, the menu
 // Their loaders are faked here with their own recorders (the table above stays the Home loaders). A fake returns the company it was asked for in its answer, so a read that crossed lanes shows.
 

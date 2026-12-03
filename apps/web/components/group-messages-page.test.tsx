@@ -67,15 +67,15 @@ describe("group Messages (test 26)", () => {
   it("per-company states link to THAT company's Messages page, and the other company's chats stay", async () => {
     await draw([ok("AA", "Alpha Co", { kind: "not_connected" }), ok("BB", "Beta Co", chats([chat("b1", T(9), { conn: CB })]))]);
     const notice = screen.getAllByTestId("group-lane-notice");
-    expect(notice.map(text)).toEqual(["Alpha Co: Teams is not connected. Sign in to Teams in Messages"]);
+    expect(notice.map(text)).toEqual(["Alpha Co: Teams is not connected. Sign in to Teams"]);
     expect(notice[0]?.querySelector("a")?.getAttribute("href")).toBe("/AA/messages");
     expect(rowsOf()).toHaveLength(1);
     cleanup();
     for (const [value, expected] of [
-      [{ kind: "reconnect" }, "Alpha Co: Your Teams sign-in expired. Reconnect in Messages"],
-      [{ kind: "paused" }, "Alpha Co: Teams is paused for this company. Open its Messages"],
-      [{ kind: "no_chats" }, "Alpha Co: Chats are not available for your Teams account. Open its Messages"],
-      [{ kind: "unavailable" }, "Alpha Co: Teams could not be reached. Reload in a minute. Open its Messages"],
+      [{ kind: "reconnect" }, "Alpha Co: Your Teams sign-in expired. Reconnect in Teams"],
+      [{ kind: "paused" }, "Alpha Co: Teams is paused for this company. Open its Teams"],
+      [{ kind: "no_chats" }, "Alpha Co: Chats are not available for your Teams account. Open its Teams"],
+      [{ kind: "unavailable" }, "Alpha Co: Teams could not be reached. Reload in a minute. Open its Teams"],
     ] as const) {
       await draw([ok("AA", "Alpha Co", value), ok("BB", "Beta Co", chats([chat("b1", T(9), { conn: CB })]))]);
       expect(screen.getAllByTestId("group-lane-notice").map(text)).toEqual([expected]);
@@ -87,7 +87,7 @@ describe("group Messages (test 26)", () => {
 
   it("a read that threw (per-company failure) is that company's line; the other company's chats are complete, and its error is never in the other's rows", async () => {
     await draw([st("AA", "Alpha Co", "unavailable"), ok("BB", "Beta Co", chats([chat("b1", T(9), { conn: CB })]))]);
-    expect(screen.getAllByTestId("group-lane-notice").map(text)).toEqual(["Alpha Co: Teams could not be reached. Reload in a minute. Open its Messages"]);
+    expect(screen.getAllByTestId("group-lane-notice").map(text)).toEqual(["Alpha Co: Teams could not be reached. Reload in a minute. Open its Teams"]);
     expect(rowsOf().map((r) => r.getAttribute("data-lane"))).toEqual(["BB"]);
     expect(text(rowsOf()[0] as HTMLElement)).not.toContain("Alpha");
   });
@@ -95,9 +95,9 @@ describe("group Messages (test 26)", () => {
   it("an account that did not answer, and more chats than shown, are lines of that company", async () => {
     await draw([ok("AA", "Alpha Co", chats([chat("a1", T(10))], { notes: [{ label: "alpha.example.test", kind: "reconnect" }, { label: "other.example.test", kind: "busy" }], more: true })), ok("BB", "Beta Co", chats([]))]);
     expect(screen.getAllByTestId("group-lane-notice").map(text)).toEqual([
-      "Alpha Co: alpha.example.test: your Teams sign-in expired. Reconnect in Messages",
-      "Alpha Co: other.example.test: Teams is busy. Try again in a minute. Open its Messages",
-      "Alpha Co: There are more chats than are shown here. Open its Messages",
+      "Alpha Co: alpha.example.test: your Teams sign-in expired. Reconnect in Teams",
+      "Alpha Co: other.example.test: Teams is busy. Try again in a minute. Open its Teams",
+      "Alpha Co: There are more chats than are shown here. Open its Teams",
     ]);
   });
 

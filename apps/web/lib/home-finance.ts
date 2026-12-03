@@ -140,10 +140,6 @@ export function readAsOfLine(dataReadAt: string | null | undefined): string {
 export function bookBalanceAsOfLine(dataReadAt: string | null | undefined): string {
   return validTime(dataReadAt) ? `Book balance ${lower(AS_OF_WORDS)} ${formatAsOf(dataReadAt)}` : `Book balance: ${lower(READ_TIME_MISSING)}`;
 }
-/** The Home Finance section note: "QuickBooks, book figures as of {t}" or "QuickBooks book figures; read time not recorded yet". */
-export function homeSectionAsOfLine(dataReadAt: string | null | undefined): string {
-  return validTime(dataReadAt) ? `QuickBooks, book figures ${lower(AS_OF_WORDS)} ${formatAsOf(dataReadAt)}` : `QuickBooks book figures; ${lower(READ_TIME_MISSING)}`;
-}
 /** The part of a report note after the business date (Receivables, Weekly): " · data from {t}" or " · read time not recorded yet". */
 export function dataFromNote(dataReadAt: string | null | undefined): string {
   return validTime(dataReadAt) ? ` \u00b7 data from ${formatAsOf(dataReadAt)}` : ` \u00b7 ${lower(READ_TIME_MISSING)}`;

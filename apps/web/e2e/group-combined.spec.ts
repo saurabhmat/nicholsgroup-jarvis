@@ -327,8 +327,8 @@ test.describe("combined paragraph at 375 px", () => {
     }
     const overflow = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
     expect(overflow.scrollWidth, `no horizontal scroll: ${JSON.stringify(overflow)}`).toBeLessThanOrEqual(overflow.innerWidth);
-    // the order group-home.spec.ts test 18 expects: approvals, the combined card, attention, Today, Next 7 days, money; and inside the card the paragraph comes before Part A
-    const order = ["group-approvals-line", "group-combined-summary", "group-attention", "group-today", "group-ahead", "group-money"];
+    // the order group-home.spec.ts test 18 expects: approvals, the combined card, attention, Today, Next 7 days; and inside the card the paragraph comes before Part A
+    const order = ["group-approvals-line", "group-combined-summary", "group-attention", "group-today", "group-ahead"];
     const ys: number[] = [];
     for (const id of order) ys.push((await page.getByTestId(id).first().boundingBox())?.y ?? Number.NaN);
     for (const y of ys) expect(Number.isNaN(y)).toBe(false);

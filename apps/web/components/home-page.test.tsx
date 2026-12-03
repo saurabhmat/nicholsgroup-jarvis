@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-// T-230 B / T-234 part 1 / T-237 part C: the Home grid. Desktop: KPI row, attention 2/3 | Today then GovCon news 1/3, Finance, Projects; the phone
-// reorders the same DOM with CSS `order` (attention, Today, KPIs, news, projects; no Finance). The phone-only setup banner has a reserved slot while it loads.
+// T-230 B / T-234 part 1 / T-237 part C / T-345: the Home grid. Desktop: attention 2/3 | Today then GovCon news 1/3, Projects; the phone
+// reorders the same DOM with CSS `order` (attention, Today, news, projects). Home draws no QuickBooks figure and starts no finance read (T-345, D-102 (a)).
+// The phone-only setup banner has a reserved slot while it loads.
 // Data comes from lib (mocked here); only structure is checked.
 import { cloneElement, isValidElement, Suspense, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import type { HomeView } from "@/lib/home";
 
-const m = vi.hoisted(() => ({ jobFailures: null as unknown, briefCoverage: [] as unknown[], financeView: false, owner: false, mail: { access: false } as { access: boolean; attention?: unknown[]; more?: number; money?: unknown[]; mailboxOf?: Record<string, string>; sourceOf?: Record<string, { provider: string }> }, gateHold: null as Promise<void> | null, spans: [] as string[], financeReads: 0, replyChecks: [] as unknown[], replyFails: false, coverage: { items: [], unavailable: false } as unknown, view: null as unknown, progress: null as unknown, detail: { state: "no_access" } as unknown, userName: undefined as string | undefined, cookieTz: undefined as string | undefined, briefingTz: [] as string[], freshHours: 48, finance: { state: "not_connected", asOf: null, lastSyncAt: null, connectionStatus: null, cash: { reason: null, total: null, asOf: null, accounts: [], unmapped: 0 }, ar: { reason: null, over30: null, invoices: 0, unmapped: 0 }, pnl: { reason: null, income: null, expenses: null, net: null, start: null, end: null, method: null, partial: false, asOf: null } } as unknown }));
+const m = vi.hoisted(() => ({ jobFailures: null as unknown, briefCoverage: [] as unknown[], financeView: false, financeViewReads: 0, detailReads: 0, owner: false, mail: { access: false } as { access: boolean; attention?: unknown[]; more?: number; money?: unknown[]; mailboxOf?: Record<string, string>; sourceOf?: Record<string, { provider: string }> }, gateHold: null as Promise<void> | null, spans: [] as string[], financeReads: 0, replyChecks: [] as unknown[], replyFails: false, coverage: { items: [], unavailable: false } as unknown, view: null as unknown, progress: null as unknown, detail: { state: "no_access" } as unknown, userName: undefined as string | undefined, cookieTz: undefined as string | undefined, briefingTz: [] as string[], freshHours: 48, finance: { state: "not_connected", asOf: null, lastSyncAt: null, connectionStatus: null, cash: { reason: null, total: null, asOf: null, accounts: [], unmapped: 0 }, ar: { reason: null, over30: null, invoices: 0, unmapped: 0 }, pnl: { reason: null, income: null, expenses: null, net: null, start: null, end: null, method: null, partial: false, asOf: null } } as unknown }));
 // T-276: React cache() memoises per render; a test is one render, so it is memoised here by argument identity and cleared before every test.
 const memo = vi.hoisted(() => ({ roots: [] as Map<unknown, unknown>[] }));
 vi.mock("react", async (orig) => ({
@@ -56,8 +57,8 @@ vi.mock("@/lib/reply-microsoft-rows", () => ({
     return new Set<string>(["c-ms"]);
   },
 }));
-vi.mock("@/lib/home-finance", async (orig) => ({ ...(await orig<typeof import("@/lib/home-finance")>()), homeFinanceFor: async () => (m.financeReads++, m.finance), hasFinanceView: async () => m.financeView }));
-vi.mock("@/lib/home-finance-detail", async (orig) => ({ ...(await orig<typeof import("@/lib/home-finance-detail")>()), homeFinanceDetailFor: async () => m.detail }));
+vi.mock("@/lib/home-finance", async (orig) => ({ ...(await orig<typeof import("@/lib/home-finance")>()), homeFinanceFor: async () => (m.financeReads++, m.finance), hasFinanceView: async () => (m.financeViewReads++, m.financeView) }));
+vi.mock("@/lib/home-finance-detail", async (orig) => ({ ...(await orig<typeof import("@/lib/home-finance-detail")>()), homeFinanceDetailFor: async () => (m.detailReads++, m.detail) }));
 vi.mock("@/lib/home", async (orig) => ({ ...(await orig<typeof import("@/lib/home")>()), homeFor: async () => m.view }));
 
 import { HomePage } from "./home-page";
@@ -127,6 +128,8 @@ afterEach(() => {
   m.jobFailures = null;
   m.gateHold = null;
   m.financeReads = 0;
+  m.financeViewReads = 0;
+  m.detailReads = 0;
   m.replyChecks = [];
   m.replyFails = false;
 });
@@ -144,30 +147,33 @@ describe("Home display zone (T-237 polish)", () => {
 describe("Home layout (T-234 part 1)", () => {
   const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-  const detailRow = { state: "ok", as_of: "2026-11-11T20:00:00Z", bills_due_14_total: 410.5, bills_due_14_count: 2, aging: [{ bucket: "current", total: 100, count: 1 }, { bucket: "1_30", total: 50, count: 1 }, { bucket: "31_60", total: 0, count: 0 }, { bucket: "61_90", total: 20, count: 1 }, { bucket: "90_plus", total: 10, count: 1 }], oldest: [{ customer: "Customer A", balance: 10, days_overdue: 94 }], unmapped_invoices: 0, unmapped_bills: 0 };
-
-  it("desktop order: KPI row, then attention | calendar and news (right column), Finance, Projects; the grid items are placed explicitly from md", async () => {
-    m.finance = toHomeFinance([okRow]);
-    m.detail = toHomeFinanceDetail([detailRow]);
+  it("desktop order: attention | calendar and news (right column), Projects; the grid items are placed explicitly from md (rows as T-345 1.3)", async () => {
     m.view = view({ feeds: allFeeds as HomeView["feeds"] });
     await draw();
     const grid = screen.getByTestId("home-grid");
     expect(grid.className).toMatch(/md:grid-cols-3/);
-    const kpiSlot = screen.getByTestId("home-kpi-slot");
+    expect(grid.className).toContain("md:grid-rows-[auto_auto_auto_1fr_auto]");
     const attentionSlot = screen.getByTestId("home-attention-slot");
     const calendarSlot = screen.getByTestId("home-calendar-slot");
     const newsSlot = screen.getByTestId("home-news-slot");
-    const financeSlot = screen.getByTestId("home-finance-slot");
     const projectsSlot = screen.getByTestId("home-projects-slot");
     // DOM = desktop reading order
-    const order = [kpiSlot, attentionSlot, calendarSlot, newsSlot, financeSlot, projectsSlot];
+    const order = [attentionSlot, calendarSlot, newsSlot, projectsSlot];
     order.forEach((el, i) => {
       const prev = order[i - 1];
       if (prev) expect(follows(prev, el)).toBe(true);
     });
     expect(attentionSlot.className).toMatch(/md:col-span-2/);
+    expect(attentionSlot.className).toMatch(/md:row-span-3/);
+    expect(attentionSlot.className).toMatch(/md:row-start-2/);
     expect(calendarSlot.className).toMatch(/md:col-start-3/);
+    expect(calendarSlot.className).toMatch(/md:row-start-2/);
     expect(newsSlot.className).toMatch(/md:col-start-3/);
+    expect(newsSlot.className).toMatch(/md:row-start-3/);
+    expect(projectsSlot.className).toMatch(/md:row-start-5/);
+    // No empty band: the news and Tasks slots hide when empty, as the alerts slot does.
+    expect(newsSlot.className).toMatch(/empty:hidden/);
+    expect(projectsSlot.className).toMatch(/empty:hidden/);
     expect(within(attentionSlot).getByRole("region", { name: "Needs your attention" })).toBeTruthy();
     const today = within(calendarSlot).getByRole("region", { name: "Today's calendar" });
     // T-237 part E: the visible heading is "Today" with an "Eastern time" note; the region keeps its accessible name.
@@ -176,30 +182,46 @@ describe("Home layout (T-234 part 1)", () => {
     const next7 = within(calendarSlot).getByTestId("next-7-days");
     expect(today.contains(next7)).toBe(true); // the footer row of the Today card
     expect(next7.getAttribute("data-open")).toBe("false"); // collapsed by default
-    const kpis = within(kpiSlot).getByTestId("home-kpis");
-    expect(kpis.className).toContain("auto-fit");
-    expect(kpis.querySelectorAll("[data-slot=kpi-tile]")).toHaveLength(5);
     expect(within(newsSlot).getByRole("region", { name: "GovCon news" })).toBeTruthy(); // slim "off" card here too
     expect(newsSlot.textContent).toContain("GovCon news is off");
-    expect(within(financeSlot).getByRole("region", { name: "Finance" })).toBeTruthy();
     expect(within(projectsSlot).getByRole("region", { name: "Tasks at a glance" })).toBeTruthy();
   });
 
-  it("phone order by CSS `order` classes on the one DOM: attention, Today, KPIs, news, projects; Finance is hidden below md", async () => {
-    m.finance = toHomeFinance([okRow]);
-    m.detail = toHomeFinanceDetail([detailRow]);
+  it("phone order by CSS `order` classes on the one DOM: attention, Today, news, Tasks", async () => {
     m.view = view({ feeds: allFeeds as HomeView["feeds"] });
     await draw();
     const ord = (id: string) => Number(/(?:^|\s)order-(\d)(?:\s|$)/.exec(screen.getByTestId(id).className)?.[1] ?? "0");
-    const phone = ["home-attention-slot", "home-calendar-slot", "home-kpi-slot", "home-news-slot", "home-projects-slot"].map(ord);
-    expect(phone).toEqual([...phone].sort((a, b) => a - b));
-    expect(new Set(phone).size).toBe(5);
-    for (const id of ["home-attention-slot", "home-calendar-slot", "home-kpi-slot", "home-news-slot", "home-projects-slot"]) expect(screen.getByTestId(id).className).toMatch(/md:order-none/);
-    expect(screen.getByTestId("home-finance-slot").className).toMatch(/(^|\s)hidden(\s|$)/);
-    expect(screen.getByTestId("home-finance-slot").className).toMatch(/md:block/);
+    const ids = ["home-attention-slot", "home-calendar-slot", "home-news-slot", "home-projects-slot"];
+    expect(ids.map(ord)).toEqual([1, 2, 3, 4]);
+    for (const id of ids) expect(screen.getByTestId(id).className).toMatch(/md:order-none/);
+    // the removed slots are not there at all
+    expect(screen.queryByTestId("home-kpi-slot")).toBeNull();
+    expect(screen.queryByTestId("home-finance-slot")).toBeNull();
     // nothing is rendered twice
     expect(screen.getAllByRole("region", { name: "Needs your attention" })).toHaveLength(1);
-    expect(screen.getAllByTestId("home-kpis")).toHaveLength(1);
+  });
+
+  it("T-345: Home shows no QuickBooks figure and starts no finance read, whatever the finance reads would answer", async () => {
+    // Synthetic rows that WOULD draw tiles and a Finance section if Home still read them.
+    const synthetic = { ...okRow, cash_total: 12345.67, ar_over_30: 2345.67, pnl_net: 45.67 };
+    m.finance = toHomeFinance([synthetic]);
+    m.detail = toHomeFinanceDetail([{ state: "ok", as_of: "2026-11-11T20:00:00Z", bills_due_14_total: 345.67, bills_due_14_count: 2, aging: [], oldest: [], unmapped_invoices: 0, unmapped_bills: 0 }]);
+    m.view = view({ feeds: allFeeds as HomeView["feeds"] });
+    m.owner = true;
+    await draw();
+    for (const id of ["kpi-tile", "qb-strip", "kpi-connect", "home-kpis", "home-finance", "home-kpi-slot", "home-finance-slot"]) expect(screen.queryAllByTestId(id), id).toHaveLength(0);
+    const text = document.body.textContent ?? "";
+    for (const amount of ["12345.67", "12,345.67", "2345.67", "2,345.67", "345.67", "45.67"]) expect(text, amount).not.toContain(amount);
+    for (const words of [/book balance/i, /Key figures/, /QuickBooks is not connected/, /Connect it to see cash/]) expect(text).not.toMatch(words);
+    expect([m.financeReads, m.detailReads, m.financeViewReads]).toEqual([0, 0, 0]);
+    // an outage never starts the finance-view check from Home either
+    cleanup();
+    m.finance = { state: "unavailable" };
+    m.detail = { state: "unavailable" };
+    await draw();
+    expect([m.financeReads, m.detailReads, m.financeViewReads]).toEqual([0, 0, 0]);
+    expect(m.spans).not.toContain("load.home_finance");
+    expect(m.spans).not.toContain("load.home_finance_detail");
   });
 
   it("T-240: the section note says 'Top 5 from the last 2 days' (the configured window), never 'metadata only'", async () => {
@@ -241,33 +263,6 @@ describe("Home layout (T-234 part 1)", () => {
     expect(screen.getByRole("link", { name: "Ask Jarvis" })).toBeTruthy();
   });
 
-  it("Finance is hidden when QuickBooks is not connected and for a role without the finance view", async () => {
-    m.view = view();
-    await draw();
-    expect(screen.queryByTestId("home-finance")).toBeNull(); // the default mock is not_connected
-    cleanup();
-    m.finance = { state: "no_access" };
-    await draw();
-    expect(screen.queryByTestId("home-finance")).toBeNull();
-    expect(screen.queryAllByTestId("kpi-tile")).toHaveLength(0);
-  });
-
-  it("a finance outage is shown only to a caller with the finance view; anyone else sees no finance section and no 'Could not load' tile", async () => {
-    m.view = view();
-    m.finance = { state: "unavailable" };
-    m.detail = { state: "unavailable" };
-    m.financeView = false;
-    await draw();
-    expect(screen.queryByTestId("home-finance")).toBeNull();
-    expect(screen.queryAllByTestId("kpi-tile")).toHaveLength(0);
-    expect(screen.queryByText(/Could not load/)).toBeNull();
-    cleanup();
-    m.financeView = true;
-    await draw();
-    expect(screen.getByTestId("finance-unavailable")).toBeTruthy();
-    expect(screen.getAllByText("Could not load. Reload in a minute.").length).toBeGreaterThan(0);
-  });
-
   it("the briefing, Money and Coverage cards are gone from Home; the briefing's summary lives inside 'Needs your attention'", async () => {
     m.view = view();
     await draw();
@@ -276,25 +271,8 @@ describe("Home layout (T-234 part 1)", () => {
     expect(screen.queryByRole("region", { name: "Coverage" })).toBeNull();
     expect(screen.queryByTestId("coverage-strip")).toBeNull();
     expect(screen.queryByTestId("coverage-line")).toBeNull();
-    expect(screen.queryByTestId("home-finance")).toBeNull();
     const attention = screen.getByRole("region", { name: "Needs your attention" });
     expect(within(attention).getByTestId("ai-briefing")).toBeTruthy();
-  });
-
-  it("KPI tiles: Cash book balance, AR, bills, net income from the finance reads; MRR only when Stripe is connected", async () => {
-    m.finance = toHomeFinance([okRow]);
-    m.view = view({ feeds: [{ provider: "quickbooks", status: "active" }] as HomeView["feeds"] });
-    await draw();
-    const tiles = screen.getAllByTestId("kpi-tile");
-    expect(tiles.map((t) => t.getAttribute("data-kpi"))).toEqual(["cash", "ar30", "bills14", "pnl"]);
-    expect(within(tiles[0] as HTMLElement).getByText("Book balance")).toBeTruthy();
-  });
-
-  it("nothing connected: no tiles; a caller who cannot connect (not owner / admin in this mock) sees no banner either", async () => {
-    m.view = view();
-    await draw();
-    expect(screen.queryAllByTestId("kpi-tile")).toHaveLength(0);
-    expect(screen.queryByTestId("home-kpis-banner")).toBeNull(); // the banner for owner / admin is in home-widgets.test.tsx
   });
 
   it("the header sync status shows when a source is connected, inside the header, linking to Settings -> Connections; nothing with no source", async () => {
@@ -338,10 +316,9 @@ describe("Home layout (T-234 part 1)", () => {
   });
 
   it("cards use the shared card look: 12px radius token, subtle shadow", async () => {
-    m.finance = toHomeFinance([okRow]);
     m.view = view();
     await draw();
-    for (const el of [screen.getByRole("region", { name: "Needs your attention" }), screen.getByRole("region", { name: "GovCon news" }), screen.getAllByTestId("kpi-tile")[0] as HTMLElement]) {
+    for (const el of [screen.getByRole("region", { name: "Needs your attention" }), screen.getByRole("region", { name: "GovCon news" })]) {
       expect(el.className).toMatch(/rounded-card/);
       expect(el.className).toMatch(/shadow-card/);
     }
@@ -357,7 +334,7 @@ describe("Home layout (T-234 part 1)", () => {
     expect(screen.getByTestId("onboarding-banner").className).toMatch(/h-\[3\.25rem\]/);
   });
 
-  it("the streaming fallback of the cards has the same grid as the page (2/3 + 1/3, one slim KPI bar, two slim blocks)", async () => {
+  it("the streaming fallback of the cards has the same grid as the page (2/3 + 1/3, no KPI bar, two slim blocks)", async () => {
     m.view = view();
     const fallbacks = await draw();
     cleanup();
@@ -366,7 +343,8 @@ describe("Home layout (T-234 part 1)", () => {
     render(<>{skeleton}</>);
     const root = screen.getByTestId("card-skeleton");
     expect(root.querySelector(".lg\\:grid-cols-5")).toBeNull();
-    expect(screen.getByTestId("kpi-skeleton").className).toMatch(/\bh-10\b/);
+    expect(screen.queryByTestId("kpi-skeleton")).toBeNull();
+    expect(root.querySelectorAll(".h-10")).toHaveLength(0);
     expect(root.querySelectorAll(".lg\\:grid-cols-3")).toHaveLength(1);
     const row3 = screen.getByTestId("news-skeleton-row");
     expect(row3.className).toMatch(/\bmd:grid-cols-2\b/);
@@ -400,17 +378,6 @@ describe("faster navigation (T-276)", () => {
     m.gateHold = new Promise<void>(() => undefined); // the module list never answers
     const page = await Promise.race([HomePage({ params: Promise.resolve({ laneId: "PKG" }) }), new Promise<"slow">((r) => setTimeout(() => r("slow"), 300))]);
     expect(page).not.toBe("slow");
-  });
-
-  it("the Finance reads start with the page, not after every other Home read, and are read once for the KPI row and the Finance section together", async () => {
-    m.view = view({ feeds: allFeeds as HomeView["feeds"] });
-    m.finance = toHomeFinance([okRow]);
-    const page = HomePage({ params: Promise.resolve({ laneId: "PKG" }) });
-    await page;
-    await new Promise((r) => setTimeout(r, 20));
-    expect(m.financeReads).toBe(1); // under way although none of the sections has been rendered yet
-    await resolve(await page, []);
-    expect(m.financeReads).toBe(1);
   });
 
   it("the Microsoft reply check starts for an owner with a Microsoft row, never for Google-only rows, and a failed check leaves the rows drawn without Microsoft Reply", async () => {

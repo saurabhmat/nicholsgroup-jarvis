@@ -197,6 +197,7 @@ const PAGES: Record<string, () => Promise<{ default: (p: never) => unknown }>> =
   claude: () => import("@/app/[laneId]/claude/page"),
   chatgpt: () => import("@/app/[laneId]/chatgpt/page"),
   contacts: () => import("@/app/[laneId]/contacts/page"),
+  texts: () => import("@/app/[laneId]/texts/page"),
   messages: () => import("@/app/[laneId]/messages/page"),
 };
 const params = () => Promise.resolve({ laneId: "PKG" });
@@ -287,6 +288,7 @@ describe("round trips and sequential levels per menu page (T-276)", () => {
     ["claude", "claude"],
     ["chatgpt", "chatgpt"],
     ["contacts", "contacts"],
+    ["texts", "texts"], // T-346: the Messages placeholder reads nothing beyond the lane check, like Contacts
   ])("%s: no gate, the lane check and the list in one level (audit: 2 reads in 1 level; unchanged), and the heading is drawn without any read", async (_n, dir) => {
     const { default: Page } = await (PAGES[dir] as NonNullable<(typeof PAGES)[string]>)();
     const tree = Page({ params: params() } as never) as ReactNode;
@@ -608,11 +610,11 @@ describe("the Messages dot adds no server read and no level (T-290)", () => {
     expect(t.reader.calls.map((c) => c.fn).sort()).toEqual(["listChats", "listMessages", "openChat"]); // the page's own three reads; nothing for notices
   });
 
-  it("More: the dot is IN the server tree and reads nothing there (its fetch is in the browser); the page asks what it always asked", async () => {
+  it("More: no dot any more (T-346: Teams is not a More row); the page asks what it always asked", async () => {
     t.answers["from:connections"] = { data: [TEAMS_ROW], error: null };
     const { default: More } = await import("@/app/[laneId]/more/page");
     await resolve(More({ params: params() } as never) as ReactNode);
-    expect(t.rendered).toContain("MessagesDot");
+    expect(t.rendered).not.toContain("MessagesDot");
     expect(activityCalls()).toEqual([]);
     expect(t.calls.map((c) => c.name).sort()).toEqual(["from:lane_config_current", "lane.check", "lane.list"]);
     expect(maxLevel()).toBeLessThanOrEqual(2);
@@ -651,7 +653,7 @@ describe("the gate stays in charge (T-276)", () => {
 
   it("a refused lane is a 404 on every page, and nothing but the lane check is asked of the database", async () => {
     t.laneError = new AuthError("forbidden");
-    for (const dir of ["inbox", "calendar", "finance", "projects", "claude", "contacts"]) {
+    for (const dir of ["inbox", "calendar", "finance", "projects", "claude", "contacts", "texts"]) {
       for (const r of t.roots) r.clear();
       t.calls = [];
       guardsObj = makeGuards();
@@ -676,13 +678,37 @@ describe("the gate stays in charge (T-276)", () => {
 });
 
 describe("Home with a refused lane (T-276 review)", () => {
-  it("is a 404 and the early Finance start asks the database for nothing beyond the lane check (real loaders, recording client)", async () => {
+  it("is a 404 and Home asks the database for nothing beyond the lane check (real loaders, recording client)", async () => {
     t.laneError = new AuthError("forbidden");
     const { HomePage } = await import("@/components/home-page");
     await expect(resolve(HomePage({ params: params() }) as unknown as ReactNode)).rejects.toThrow("NOT_FOUND");
-    await new Promise((r) => setTimeout(r, 40)); // let the early finance start run to its end
+    await new Promise((r) => setTimeout(r, 40)); // anything Home had started in the background would have run to its end by now
     const other = t.calls.filter((c) => c.name !== "lane.check" && c.name !== "lane.list");
     expect(other).toEqual([]);
     expect(t.rendered).not.toContain("HomeSections");
+  });
+
+  it("T-345: a normal Home render records no finance read (no rpc:home_finance, no rpc:home_finance_detail, no allowed_lanes with the finance view), even when the answers say an outage", async () => {
+    t.answers["rpc:home_finance"] = { data: null, error: { message: "down" } };
+    t.answers["rpc:home_finance_detail"] = { data: null, error: { message: "down" } };
+    t.answers["rpc:home_calendar_status"] = { data: "connected", error: null };
+    t.answers["rpc:calendar_events"] = { data: [], error: null };
+    t.answers["rpc:inbox_messages"] = { data: [], error: null };
+    t.answers["rpc:briefing_coverage"] = { data: [], error: null };
+    const { HomePage } = await import("@/components/home-page");
+    // The page's tree holds client components (hooks) that this node harness cannot run: find the data-bearing async section in it and resolve that.
+    const find = (n: ReactNode): ReactElement | null => {
+      if (Array.isArray(n)) return n.map(find).find(Boolean) ?? null;
+      if (!isValidElement(n)) return null;
+      if ((n.type as { name?: string }).name === "HomeSections") return n;
+      return find((n.props as { children?: ReactNode }).children);
+    };
+    const sections = find((await HomePage({ params: params() })) as ReactNode);
+    expect(sections).not.toBeNull();
+    await (sections?.type as (p: unknown) => Promise<ReactNode>)(sections?.props); // every Home read starts in this body (the nested parts are client components or boundaries)
+    await new Promise((r) => setTimeout(r, 40));
+    expect(t.calls.some((c) => c.name === "rpc:briefing_coverage" || c.name === "rpc:home_calendar_status"), "Home did read its own data").toBe(true);
+    const names = t.calls.map((c) => c.name);
+    expect(names.filter((n) => /home_finance|allowed_lanes/.test(n))).toEqual([]);
   });
 });

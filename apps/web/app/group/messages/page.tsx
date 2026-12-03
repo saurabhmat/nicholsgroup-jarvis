@@ -12,7 +12,7 @@ export default async function Page() {
   const results = readMessages(group);
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader eyebrow={group.name} title="Messages" />
+      <PageHeader eyebrow={group.name} title="Teams" />
       <Suspense fallback={<CardSkeleton />}>
         <GroupMessages results={results} />
       </Suspense>

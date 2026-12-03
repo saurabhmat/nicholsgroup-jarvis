@@ -2,7 +2,7 @@
 // T-265: Home of a mail-only company (lane_config limits itself to comms, calendar, briefing). Synthetic. The stored row is read through the
 // real gate (lib/lane-modules.ts), so this shows what a company with mail and calendar only sees: its mail and calendar sections, and none
 // of the finance tiles, the QuickBooks strip, the approvals banner, the Projects and GovCon news cards, Ask Jarvis or the setup banner.
-// The same page with a company that does not limit itself is the control: there the QuickBooks strip, the cards and Ask Jarvis are drawn.
+// The same page with a company that does not limit itself is the control: there the cards and Ask Jarvis are drawn, and (T-345) still no QuickBooks strip or read.
 import { cloneElement, isValidElement, Suspense, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -80,7 +80,7 @@ describe("Home of a mail-only company (T-265)", () => {
     await draw();
     expect(screen.getByTestId("home-attention-slot")).toBeTruthy();
     expect(screen.getByTestId("home-calendar-slot")).toBeTruthy();
-    for (const id of ["home-kpi-slot", "home-finance-slot", "home-news-slot", "home-projects-slot"]) expect(screen.getByTestId(id).childElementCount, id).toBe(0);
+    for (const id of ["home-news-slot", "home-projects-slot"]) expect(screen.getByTestId(id).childElementCount, id).toBe(0);
     expect(screen.queryByTestId("qb-strip")).toBeNull();
     expect(screen.queryByTestId("home-kpis")).toBeNull();
     expect(screen.queryByText(/QuickBooks/)).toBeNull();
@@ -92,23 +92,23 @@ describe("Home of a mail-only company (T-265)", () => {
     expect(m.financeCalls, "no QuickBooks read at all").toBe(0);
   });
 
-  it("a company that does not limit itself still shows the QuickBooks strip, the cards, Ask Jarvis and the approvals banner (nothing changes for it)", async () => {
+  it("a company that does not limit itself shows the cards, Ask Jarvis and the approvals banner (nothing changes for it)", async () => {
     m.row = UNLIMITED;
     await draw();
-    expect(screen.getByTestId("qb-strip")).toBeTruthy();
+    expect(screen.queryByTestId("qb-strip")).toBeNull(); // T-345: no QuickBooks strip on Home for anyone
     expect(screen.getByTestId("projects-notice")).toBeTruthy();
     expect(screen.getByTestId("news-empty")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Ask Jarvis" })).toBeTruthy();
     expect(screen.getByTestId("approvals-waiting")).toBeTruthy();
     expect(screen.getByTestId("onboarding-banner")).toBeTruthy();
-    expect(m.financeCalls).toBeGreaterThan(0);
+    expect(m.financeCalls, "T-345: Home starts no QuickBooks read for any company").toBe(0);
   });
 
   it("an unreadable config row never hides anything (it only draws less when the row says so)", async () => {
     m.row = null;
     await draw();
     expect(screen.getByRole("link", { name: "Ask Jarvis" })).toBeTruthy();
-    expect(screen.getByTestId("qb-strip")).toBeTruthy();
+    expect(screen.queryByTestId("qb-strip")).toBeNull();
   });
 
   it("a limited company that lists approvals, projects and news shows them", async () => {

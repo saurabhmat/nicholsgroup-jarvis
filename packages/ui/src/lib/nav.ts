@@ -1,11 +1,12 @@
 // Navigation as data (T-023; T-024 adjusts this table, not the components). Labels are generic: no company names.
-// T-271 (Saurabh, Nov 23, 2026): one side menu for every company, in the order Home, Inbox, Calendar, Claude, ChatGPT, Finance, Tasks,
-// Contacts, Messages, Settings. "Tasks" is the Projects page renamed (its URL segment stays `projects`). Get started / AI brain,
+// T-271 (Saurabh, Nov 23, 2026): one side menu for every company. "Tasks" is the Projects page renamed (its URL segment stays `projects`). Get started / AI brain,
 // Approvals and Assistant keep their pages but have no menu entry: they are reached from Settings (SETTINGS_PAGES) until their final
-// place is decided. Claude and ChatGPT open the vendors' own chat; Contacts and Messages are placeholders (Messages = Teams, later).
+// place is decided. Claude and ChatGPT open the vendors' own chat; Contacts is a placeholder.
+// T-346 (Saurabh, Dec 2, 2026, D-103 (b)): the entry "Inbox" becomes the parent "Messages" with Mail (`inbox`), Teams (`messages`) and Messages (`texts`, phone
+// numbers such as WhatsApp later) under it. The parent is not a page (MENU_GROUPS); every address stays as it was, `/texts` is new.
 // Search and Commitments stay hidden in the pilot, so they have no entry here and no route.
 
-export type NavKey = "home" | "inbox" | "calendar" | "claude" | "chatgpt" | "finance" | "projects" | "contacts" | "messages" | "settings" | "onboarding" | "approvals" | "assistant";
+export type NavKey = "home" | "inbox" | "messages" | "texts" | "calendar" | "claude" | "chatgpt" | "finance" | "projects" | "contacts" | "settings" | "onboarding" | "approvals" | "assistant";
 
 export type NavItem = {
   key: NavKey;
@@ -21,41 +22,89 @@ export type NavItem = {
 /** Every page of a lane: the side menu entries in menu order, then the pages reached from Settings. */
 export const NAV_ITEMS: readonly NavItem[] = [
   { key: "home", label: "Home", segment: "", placeholder: { title: "Home is not set up yet", description: "Your daily briefing will appear here once the company is connected." }, heading: { lead: "Good morning" } },
-  { key: "inbox", label: "Inbox", segment: "inbox", placeholder: { title: "Inbox is not set up yet", description: "Priority mail appears here once a mailbox is connected." }, heading: { lead: "Inbox" } },
+  { key: "inbox", label: "Mail", segment: "inbox", placeholder: { title: "Mail is not set up yet", description: "Mail appears here once a mailbox is connected." }, heading: { lead: "Mail" } },
+  { key: "messages", label: "Teams", segment: "messages", placeholder: { title: "Teams is not set up yet", description: "Microsoft Teams chats appear here once Teams is connected." }, heading: { lead: "Teams" } },
+  { key: "texts", label: "Messages", segment: "texts", placeholder: { title: "Messages are not set up yet", description: "Messages from a phone number, such as WhatsApp, will appear here once one is connected." }, heading: { lead: "Messages" } },
   { key: "calendar", label: "Calendar", segment: "calendar", placeholder: { title: "Calendar is not set up yet", description: "Upcoming events appear here once a calendar is connected." }, heading: { lead: "Calendar" } },
   { key: "claude", label: "Claude", segment: "claude", placeholder: { title: "Claude is not set up yet", description: "Claude opens from here." }, heading: { lead: "Claude" } },
   { key: "chatgpt", label: "ChatGPT", segment: "chatgpt", placeholder: { title: "ChatGPT is not set up yet", description: "ChatGPT opens from here." }, heading: { lead: "ChatGPT" } },
   { key: "finance", label: "Finance", segment: "finance", placeholder: { title: "Finance is not set up yet", description: "Figures appear here once the accounting, payments and subscriber sources are connected." }, heading: { lead: "Finance", accent: "at a glance" } },
   { key: "projects", label: "Tasks", segment: "projects", placeholder: { title: "Tasks are not set up yet", description: "Tasks appear here, read-only, once the project board is connected." }, heading: { lead: "Tasks" } },
   { key: "contacts", label: "Contacts", segment: "contacts", placeholder: { title: "Contacts are not set up yet", description: "Your contacts will appear here once a contacts source is connected." }, heading: { lead: "Contacts" } },
-  { key: "messages", label: "Messages", segment: "messages", placeholder: { title: "Messages are not set up yet", description: "Microsoft Teams messages will appear here once Teams is connected." }, heading: { lead: "Messages" } },
   { key: "settings", label: "Settings", segment: "settings", placeholder: { title: "Settings are not set up yet", description: "Preferences and connection health will appear here." }, heading: { lead: "Settings" } },
   { key: "onboarding", label: "Get started", segment: "onboarding", placeholder: { title: "Setup is not available", description: "The guided setup is for the owner of this company." }, heading: { lead: "Set up your", accent: "brain" } },
   { key: "approvals", label: "Approvals", segment: "approvals", placeholder: { title: "Approvals are not set up yet", description: "Nothing is sent or changed until you approve it." }, heading: { lead: "Approvals", accent: "waiting for you" } },
   { key: "assistant", label: "Assistant", segment: "assistant", placeholder: { title: "Assistant is not set up yet", description: "Ask questions about this company once its sources are connected." }, heading: { lead: "Assistant" } },
 ];
 
-/** Desktop side menu, in order (T-271). The same list for every company; a company's lane_config can still hide a module it does not use. */
-export const SIDE_MENU: readonly NavKey[] = ["home", "inbox", "calendar", "claude", "chatgpt", "finance", "projects", "contacts", "messages", "settings"];
+/** A side menu entry that has entries under it (T-346). `children` are NavKeys, in menu order. The parent is not a page: it has no address. */
+export type MenuGroupId = "conversations";
+export type MenuGroup = { id: MenuGroupId; label: string; children: readonly NavKey[] };
+export const MENU_GROUPS: readonly MenuGroup[] = [{ id: "conversations", label: "Messages", children: ["inbox", "messages", "texts"] }];
+
+/** Leaf order of the desktop side menu (T-271, T-346); a group's children are consecutive and take the group's place. The same list for every company; a company's lane_config can still hide a module it does not use. */
+export const SIDE_MENU: readonly NavKey[] = ["home", "inbox", "messages", "texts", "calendar", "claude", "chatgpt", "finance", "projects", "contacts", "settings"];
+
+export type MenuEntry = { kind: "item"; key: NavKey } | { kind: "group"; group: MenuGroup; children: readonly NavKey[] };
+
+/**
+ * The entries to draw for the keys that are shown, in `order`: a group takes the place of its first child in the order; a group with no shown child is left out; a group keeps only its shown children
+ * (in the group's own order). A key that is not shown is not drawn.
+ */
+export function menuEntries(shown: (key: NavKey) => boolean, order: readonly NavKey[] = SIDE_MENU): MenuEntry[] {
+  const out: MenuEntry[] = [];
+  const done = new Set<MenuGroupId>();
+  for (const key of order) {
+    const group = menuGroupOf(key);
+    if (!group) {
+      if (shown(key)) out.push({ kind: "item", key });
+      continue;
+    }
+    if (done.has(group.id)) continue;
+    done.add(group.id);
+    const children = group.children.filter((c) => order.includes(c) && shown(c));
+    if (children.length > 0) out.push({ kind: "group", group, children });
+  }
+  return out;
+}
+
+/** The group a key belongs to, or null. */
+export function menuGroupOf(key: NavKey | "more" | null): MenuGroup | null {
+  if (key === null || key === "more") return null;
+  return MENU_GROUPS.find((g) => g.children.includes(key)) ?? null;
+}
 
 /** Pages with no menu entry of their own, reached from Settings (T-271). While one of them is open, Settings is the selected entry. */
 export const SETTINGS_PAGES: readonly NavKey[] = ["onboarding", "approvals", "assistant"];
 
 /** Rows listed on the iPhone "More" page: the side menu entries that have no tab of their own, in menu order. */
-export const MORE_ITEMS: readonly NavKey[] = ["chatgpt", "finance", "projects", "contacts", "messages", "settings"];
+export const MORE_ITEMS: readonly NavKey[] = ["chatgpt", "finance", "projects", "contacts", "settings"];
 
 export type TabIconName = "home" | "mail" | "calendar" | "chat" | "more";
 
-export type MobileTab = { key: NavKey | "more"; label: string; segment: string; icon: TabIconName; covers: readonly NavKey[] };
+export type MobileTab = {
+  key: NavKey | "more";
+  label: string;
+  segment: string;
+  icon: TabIconName;
+  covers: readonly NavKey[];
+  /** T-346: the side menu group this tab stands for (it is drawn when any of its children is shown, and links to the first shown one). */
+  group?: MenuGroupId;
+};
 
-/** iPhone bottom tabs (T-271): the first four side menu entries, then "More" for the rest and the pages under Settings. No back link on tabs. */
+/** iPhone bottom tabs (T-271, T-346): Home, Messages (Mail, Teams and Messages: the switch at the top of those pages), Calendar, Claude, then "More" for the rest and the pages under Settings. No back link on tabs. */
 export const MOBILE_TABS: readonly MobileTab[] = [
   { key: "home", label: "Home", segment: "", icon: "home", covers: ["home"] },
-  { key: "inbox", label: "Inbox", segment: "inbox", icon: "mail", covers: ["inbox"] },
+  { key: "inbox", label: "Messages", segment: "inbox", icon: "mail", covers: ["inbox", "messages", "texts"], group: "conversations" },
   { key: "calendar", label: "Calendar", segment: "calendar", icon: "calendar", covers: ["calendar"] },
   { key: "claude", label: "Claude", segment: "claude", icon: "chat", covers: ["claude"] },
   { key: "more", label: "More", segment: "more", icon: "more", covers: [...MORE_ITEMS, ...SETTINGS_PAGES] },
 ];
+
+/** Whether a tab other than More stands for `key` (the group More page lists only the pages no tab covers). */
+export function coveredByTab(key: NavKey): boolean {
+  return MOBILE_TABS.some((tab) => tab.key !== "more" && tab.covers.includes(key));
+}
 
 /** The side menu entry that is selected for a page: its own, or Settings for a page reached from Settings. */
 export function menuKeyFor(key: NavKey | "more" | null): NavKey | "more" | null {
@@ -126,11 +175,11 @@ export function groupScope(name: string, pages: readonly NavKey[] = GROUP_PAGES)
 /** The URL path of the combined view. A reserved lower-case segment that can never be a lane code (lane codes are upper case). */
 export const GROUP_BASE = "/group";
 
-/** The pages the group view has, in side menu order (the order of SIDE_MENU). Version 1: Home, Contacts; T-312 adds Calendar, T-315 Messages, T-313 Inbox, T-314 Finance. */
-export const GROUP_PAGES: readonly NavKey[] = ["home", "inbox", "calendar", "finance", "contacts", "messages"];
+/** The pages the group view has, in side menu order (the order of SIDE_MENU). Version 1: Home, Contacts; T-312 adds Calendar, T-315 Teams, T-313 Mail, T-314 Finance; T-346 adds the Messages placeholder. */
+export const GROUP_PAGES: readonly NavKey[] = ["home", "inbox", "messages", "texts", "calendar", "finance", "contacts"];
 
 /** T-325: the group pages that need no company module (always in the menu); the others are drawn once the modules of the companies are known. */
-export const GROUP_FIXED_PAGES: readonly NavKey[] = ["home", "contacts"];
+export const GROUP_FIXED_PAGES: readonly NavKey[] = ["home", "texts", "contacts"];
 
 /** The URL segments of the group's pages ("" = its Home), for the company switcher's "keep the page" rule. */
 export function groupSegments(pages: readonly NavKey[] = GROUP_PAGES): string[] {

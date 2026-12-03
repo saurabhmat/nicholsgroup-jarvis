@@ -2,6 +2,7 @@
 // the processing time or the connection's last sync; the behind notice compares two read times; a figure without a read time says so. Against the LOCAL stack with the SYNTHETIC group fixture
 // (e2e/fixtures/group-home.sql: PKG's QuickBooks connection, one bank account, one invoice, one processing run whose data_read_at is the start of a succeeded scheduled sync).
 // WRITTEN, NOT RUN by the builder: the lead runs Playwright once.
+// T-345: the two Home cases (Home Finance section note; group Home money cells) are gone with those Home parts; the Finance page cases stay.
 // Run: E2E_GROUP_VIEW=1 GROUP_SEED=1 E2E_SPECS=e2e/finance-read-time.spec.ts pnpm e2e:brain --project=desktop   (and --project=iphone for 375 px).
 //
 // What the fixture holds (every time relative to now(), four different minutes so a page can be told which time it draws):
@@ -13,10 +14,10 @@
 // The expected texts are built from what the SQL holds (the same New York wording the page uses), never from the clock of the test. Rows this spec adds are tagged `"e2e":"finance-read-time"`
 // in `counts` (runs) or `params` (the cached P&L) and removed again by the spec (also when a test fails); core.lane_config is not touched (it is insert-only).
 // The page streams its cards (Suspense): every read waits until no `template[id^="B:"]` and no `div[hidden][id^="S:"]` is left. At 375 px a few texts are in the DOM but not visible (the Cash tab's
-// column headings, the Home Finance section), so those checks read the text, not the visibility.
+// column headings), so those checks read the text, not the visibility.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { sql, sqlValue } from "../scripts/e2e-sql.mjs";
-import { makeSignIn, openGroup, OWNER } from "./group-session";
+import { makeSignIn, OWNER } from "./group-session";
 
 const signInAs = makeSignIn(process.env.E2E_SUPABASE_PUBLISHABLE_KEY ?? "");
 const CONN = "00000000-0000-4000-8000-0000003110b1";
@@ -197,27 +198,5 @@ test.describe("Finance: one true as-of time per figure", () => {
       await expect(page.getByRole("region", { name: region })).toContainText("read time not recorded yet", { timeout: 60_000 });
       await expect(page.getByRole("region", { name: region })).not.toContainText("data from");
     }
-  });
-
-  test("Home: the Finance section note says 'book figures as of {read time}'", async ({ page }) => {
-    const { read } = latestRun();
-    await open(page, "/PKG", page.getByTestId("finance-as-of"));
-    await expect(page.getByTestId("finance-as-of")).toContainText(said(`QuickBooks, book figures as of ${fmt(read)}`), { timeout: 60_000 });
-    addRun("null");
-    await open(page, "/PKG", page.getByTestId("finance-as-of"));
-    await expect(page.getByTestId("finance-as-of")).toContainText("QuickBooks book figures; read time not recorded yet");
-  });
-
-  test("group Home: the money cells of Pub K Group say 'As of {read time}'; without a read time they say so", async ({ page }) => {
-    const { read } = latestRun();
-    await openGroup(page);
-    const row = page.getByTestId("money-row").first();
-    await expect(row.getByTestId("money-cash")).toContainText(said(`As of ${fmt(read)}`), { timeout: 60_000 });
-    await expect(row.getByTestId("money-ar30")).toContainText(said(`As of ${fmt(read)}`));
-    addRun("null");
-    await openGroup(page);
-    const none = page.getByTestId("money-row").first();
-    await expect(none.getByTestId("money-cash")).toContainText("Read time not recorded yet", { timeout: 60_000 });
-    await expect(none.getByTestId("money-ar30")).toContainText("Read time not recorded yet");
   });
 });

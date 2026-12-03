@@ -1,15 +1,30 @@
 // T-023 in the browser: the app shell, the company switcher and the lane in the URL, on desktop and iPhone viewports.
-import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { expect, test, type Page } from "@playwright/test";
 import { completeMfa, expectLaneHome, nextTotpWindow, signInWithEmailCode } from "./helpers";
 import { clearMailbox } from "./mailpit";
 import { personas } from "./personas";
+
+const AXE = readFileSync(path.resolve(process.cwd(), "node_modules/axe-core/axe.min.js"), "utf8");
+/** axe on the whole page (WCAG 2 A/AA); fails with the rule ids and the first nodes (as e2e/onboarding.spec.ts). */
+async function expectNoAxeViolations(page: Page): Promise<void> {
+  await page.addScriptTag({ content: AXE });
+  const violations = await page.evaluate(async () => {
+    const axe = (window as unknown as { axe: { run: (c: Document, o: unknown) => Promise<{ violations: { id: string; nodes: { target: unknown }[] }[] }> } }).axe;
+    const r = await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] } });
+    return r.violations.map((v) => ({ id: v.id, nodes: v.nodes.slice(0, 3).map((n) => n.target) }));
+  });
+  expect(violations).toEqual([]);
+}
+const setTheme = (page: Page, theme: "light" | "dark") => page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
 
 test.describe.configure({ mode: "serial" });
 test.setTimeout(120_000);
 
 // T-235 part 5 review: the four main pages fit a 390 px phone (no sideways scroll). The phone project's member is finance_operator,
-// who can open Inbox, Finance, Approvals and Settings (the first three are visited by the test above; Settings by settings-google.spec.ts).
-test("phone: Settings, Approvals, Finance and Inbox do not scroll sideways at 390 px", async ({ page }, info) => {
+// who can open Mail, Finance, Approvals and Settings (the first three are visited by the test above; Settings by settings-google.spec.ts).
+test("phone: Settings, Approvals, Finance and Mail do not scroll sideways at 390 px", async ({ page }, info) => {
   test.skip(info.project.name === "desktop", "phone viewport only");
   const { member } = personas(info);
   await clearMailbox();
@@ -21,7 +36,7 @@ test("phone: Settings, Approvals, Finance and Inbox do not scroll sideways at 39
     ["settings", /Settings/],
     ["approvals", /Approvals/],
     ["finance", /Finance/],
-    ["inbox", /Inbox/],
+    ["inbox", /Mail/],
   ] as const) {
     await page.goto(`/PKG/${path}`);
     await expect(page.getByRole("heading", { level: 1 }).first()).toContainText(heading, { timeout: 30_000 });
@@ -45,28 +60,33 @@ test("a member sees the shell, a switcher with only the allowed lane, and a 404 
 
   if (isMobile) {
     const tabs = page.getByRole("navigation", { name: "Tabs" });
-    await expect(tabs.getByRole("link")).toHaveText(["Home", "Inbox", "Calendar", "Claude", "More"]); // T-271
-    await tabs.getByRole("link", { name: "Inbox" }).click();
+    await expect(tabs.getByRole("link")).toHaveText(["Home", "Messages", "Calendar", "Claude", "More"]); // T-271, T-346
+    await tabs.getByRole("link", { name: "Messages" }).click();
   } else {
     const menu = page.getByRole("navigation", { name: "Main" });
-    await expect(menu.getByRole("link")).toHaveText(["Home", "Inbox", "Calendar", "Claude", "ChatGPT", "Finance", "Tasks", "Contacts", "Messages", "Settings"]); // T-271: one menu for every company; Get started, Approvals and Assistant are opened from Settings
-    await menu.getByRole("link", { name: "Inbox" }).click();
+    // T-346: the Messages disclosure is closed on Home and role queries skip the content of a closed details: first the list without its three pages, then open it
+    await expect(menu.getByRole("link")).toHaveText(["Home", "Calendar", "Claude", "ChatGPT", "Finance", "Tasks", "Contacts", "Settings"]); // T-271: one menu for every company; Get started, Approvals and Assistant are opened from Settings
+    await menu.locator("details[data-slot=nav-group] > summary").click(); // Mail sits under the Messages disclosure
+    await expect(menu.getByRole("link")).toHaveText(["Home", "Mail", "Teams", "Messages", "Calendar", "Claude", "ChatGPT", "Finance", "Tasks", "Contacts", "Settings"]);
+    await menu.getByRole("link", { name: "Mail" }).click();
   }
   await expect(page).toHaveURL(/\/PKG\/inbox$/, { timeout: 30_000 }); // first visit compiles the route in next dev
-  await expect(page.getByRole("heading", { name: "Inbox", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Mail", level: 1 })).toBeVisible();
   await expect(page.getByText("Sample data")).toHaveCount(0);
   await expect(page.locator("[data-slot=page-eyebrow]:visible")).toContainText("Pub K Group"); // from the lane record
 
   // Page structure per the signed-off prototype (D-20): shared header, sections as empty states, no figures.
   await page.goto("/PKG/finance");
   await expect(page.getByRole("heading", { name: "Finance at a glance", level: 1 })).toBeVisible();
-  await expect(page.getByRole("group", { name: "Period" }).getByRole("button")).toHaveText(["This week (Sat–Fri)", "Month to date", "Year to date"]);
+  // The period choice is a navigation of four links since T-333 ("Last month" was added; each period has its own address).
+  const period = page.getByRole("navigation", { name: "Period" });
+  await expect(period.getByRole("link")).toHaveText(["This week (Sat–Fri)", "Month to date", "Last month", "Year to date"]);
   for (const title of ["Subscriptions", "Receivables aging", "Cash by account", "Controls", "Reports"]) {
     await expect(page.getByRole("heading", { name: title, level: 2 })).toBeVisible();
   }
   await expect(page.getByText("Book balance").first()).toBeVisible();
-  await page.getByRole("button", { name: "Year to date" }).click();
-  await expect(page.getByRole("button", { name: "Year to date" })).toHaveAttribute("aria-pressed", "true");
+  await period.getByRole("link", { name: "Year to date" }).click();
+  await expect(period.getByRole("link", { name: "Year to date" })).toHaveAttribute("aria-current", "page");
 
   await page.goto("/PKG/approvals");
   await expect(page.getByRole("heading", { name: "Approvals waiting for you", level: 1 })).toBeVisible();
@@ -85,14 +105,9 @@ test("a member sees the shell, a switcher with only the allowed lane, and a 404 
   await expect(page.getByRole("region", { name: "GovCon news" })).toContainText("GovCon news is off");
   await expect(page.getByRole("region", { name: "Tasks at a glance" })).toContainText("No task board connected");
   await expect(page.getByRole("button", { name: /Next 7 days/ })).toHaveAttribute("aria-expanded", "false"); // T-234: collapsed by default
-  // T-237 part B: nothing connected -> one Connect QuickBooks tile, not empty tiles. The tile is for roles that can connect sources: the desktop
-  // member is the owner (sees it); the phone member is finance-operator (by design: no banner and no empty tiles).
-  if (isMobile) {
-    await expect(page.getByTestId("kpi-connect")).toHaveCount(0);
-    await expect(page.getByTestId("kpi-tile")).toHaveCount(0);
-  } else {
-    await expect(page.getByTestId("kpi-connect")).toBeVisible();
-  }
+  // T-345 (D-102 (a)): Home draws no QuickBooks figure row and no Connect QuickBooks tile, on either device.
+  await expect(page.getByTestId("kpi-tile")).toHaveCount(0);
+  await expect(page.getByTestId("kpi-connect")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Ask Jarvis" })).toHaveAttribute("href", "/PKG/assistant");
   if (isMobile) {
     const band = page.locator("[data-slot=mobile-header]");
@@ -165,4 +180,88 @@ test("a sidebar click shows the skeleton within 300 ms while the page is still l
   await expect(menu).toBeVisible();
   await expect(page.getByRole("heading", { name: "Calendar", level: 1 })).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId("page-skeleton")).toHaveCount(0);
+});
+
+// T-346 (D-103 (b)): "Messages" in the menu with Mail, Teams and Messages under it, on desktop, on the phone and in the group view. WRITTEN, NOT RUN by the builder: the lead runs Playwright.
+// The pages stream (Suspense): the checks wait for the page's own heading and read links inside their container.
+test("Messages menu: the disclosure, the three pages, the phone tab and switch, no Teams row under More, and the same under /group", async ({ page, isMobile }, info) => {
+  const { member } = personas(info);
+  await clearMailbox();
+  await signInWithEmailCode(page, member);
+  await nextTotpWindow(page);
+  await completeMfa(page, member);
+  await expectLaneHome(page);
+  const settled = async () => {
+    // wait until no streamed boundary is left (see attentionSettled in e2e/group-session.ts)
+    await expect(page.locator('template[id^="B:"]')).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.locator('div[hidden][id^="S:"]')).toHaveCount(0, { timeout: 30_000 });
+  };
+
+  if (!isMobile) {
+    const menu = page.getByRole("navigation", { name: "Main" });
+    const group = menu.locator("details[data-slot=nav-group]");
+    await expect(group).toHaveCount(1);
+    expect(await group.evaluate((e) => (e as HTMLDetailsElement).open), "closed on Home").toBe(false);
+    await group.locator("summary").click(); // the summary opens the disclosure
+    expect(await group.evaluate((e) => (e as HTMLDetailsElement).open)).toBe(true);
+    await expect(group.getByRole("link")).toHaveText(["Mail", "Teams", "Messages"]);
+    for (const [name, path] of [["Mail", "/PKG/inbox"], ["Teams", "/PKG/messages"], ["Messages", "/PKG/texts"]] as const) {
+      if (!(await group.evaluate((e) => (e as HTMLDetailsElement).open))) await group.locator("summary").click();
+      await group.getByRole("link", { name, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`${path}(\\?.*)?$`), { timeout: 30_000 });
+      await expect(page.getByRole("heading", { level: 1, name })).toBeVisible({ timeout: 30_000 });
+      expect(await group.evaluate((e) => (e as HTMLDetailsElement).open), `${path}: the group is open`).toBe(true);
+      await expect(group.locator('a[aria-current="page"]')).toHaveText([name]); // the selected leaf only
+      await expect(group.locator("summary")).not.toHaveAttribute("aria-current", /.+/);
+      await settled();
+    }
+    // a mail opened from the list keeps Mail selected (the address /PKG/inbox/<id>)
+    await page.goto("/PKG/inbox");
+    await settled();
+    const first = page.locator('main a[href^="/PKG/inbox/"]').first();
+    if ((await first.count()) > 0) {
+      await first.click();
+      await expect(page).toHaveURL(/\/PKG\/inbox\/[A-Za-z0-9_-]+/, { timeout: 30_000 });
+      await expect(page.locator('nav[aria-label="Main"] a[aria-current="page"]')).toHaveText(["Mail"]);
+    }
+    // another page closes it again
+    await page.goto("/PKG/calendar");
+    expect(await page.locator("details[data-slot=nav-group]").evaluate((e) => (e as HTMLDetailsElement).open)).toBe(false);
+    // axe: the group closed (Calendar) and open (Mail), light and dark
+    for (const p of ["/PKG/calendar", "/PKG/inbox"]) {
+      await page.goto(p);
+      await settled();
+      await expectNoAxeViolations(page);
+      await setTheme(page, "dark");
+      await expectNoAxeViolations(page);
+      await setTheme(page, "light");
+    }
+  } else {
+    const tabs = page.getByRole("navigation", { name: "Tabs" });
+    await expect(tabs.getByRole("link", { name: "Messages" })).toHaveAttribute("href", "/PKG/inbox");
+    for (const [name, path] of [["Mail", "/PKG/inbox"], ["Teams", "/PKG/messages"], ["Messages", "/PKG/texts"]] as const) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 }).first()).toContainText(name, { timeout: 30_000 });
+      await expect(tabs.getByRole("link", { name: "Messages" })).toHaveAttribute("aria-current", "page");
+      const sw = page.getByRole("navigation", { name: "Messages" }).and(page.locator("[data-slot=group-switch]"));
+      await expect(sw.getByRole("link")).toHaveText(["Mail", "Teams", "Messages"]);
+      await expect(sw.locator('a[aria-current="page"]')).toHaveText([name]);
+      for (const l of await sw.getByRole("link").all()) expect(Math.round((await l.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${path} scrolls sideways`).toBe(true);
+      await settled();
+    }
+    // the mail open full screen has no switch
+    await page.goto("/PKG/inbox");
+    await settled();
+    const first = page.locator('main a[href^="/PKG/inbox/"]').first();
+    if ((await first.count()) > 0) {
+      await first.click();
+      await expect(page).toHaveURL(/\/PKG\/inbox\/[A-Za-z0-9_-]+/, { timeout: 30_000 });
+      await expect(page.locator("[data-slot=group-switch]")).toHaveCount(0);
+    }
+    await page.goto("/PKG/more");
+    const more = page.locator("main");
+    await expect(more.getByRole("link", { name: "Teams" })).toHaveCount(0);
+    await expect(more.getByRole("link", { name: "Messages" })).toHaveCount(0);
+  }
 });

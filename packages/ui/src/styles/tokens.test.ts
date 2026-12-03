@@ -277,9 +277,9 @@ describe("components use tokens only", () => {
     walk(join(webRoot, "components"));
     walk(join(webRoot, "app"));
     expect(files.length).toBeGreaterThan(10);
-    // The Home KPI tile label is a KPI label. T-237 (docs/design/home/*.png): the Finance column titles and the Reply drawer's
-    // "Draft by Jarvis" caption are small uppercase section labels too (text-label size).
-    const ALLOWED = ["components/kpi-strip.tsx", "components/home-finance-section.tsx", "components/reply-drawer.tsx"];
+    // T-237 (docs/design/home/*.png): the Reply drawer's "Draft by Jarvis" caption is a small uppercase section label (text-label size).
+    // T-345: the Home KPI tiles and the Home Finance section (the other two former users) are gone.
+    const ALLOWED = ["components/reply-drawer.tsx"];
     const users = files.filter((f) => /\buppercase\b/.test(readFileSync(f, "utf8"))).map((f) => f.slice(webRoot.length + 1));
     expect(users.filter((f) => !ALLOWED.includes(f))).toEqual([]);
   });

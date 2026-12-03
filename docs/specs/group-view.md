@@ -169,6 +169,8 @@ One instant `now` is taken per render after `loadGroup()`, and every lane's load
 
 ### 9.1 Layout (desktop, md and up)
 
+*Removed from group Home on Dec 2, 2026 (T-345, D-102 (a)); group Finance unchanged.*
+
 1. Header: eyebrow `{date} · {group name}`, greeting with first name, auto-refresh (`HomeAutoRefresh`, reused: `router.refresh()` every 5 minutes, which re-runs every check). There is no "Ask Jarvis" button (the assistant stays per company).
 2. Approvals waiting, one line per company that has any (§9.3).
 3. Two columns 2:1. Left: "Needs your attention" (§9.4). Right: "Today" and "Next 7 days" (§9.5).
@@ -242,6 +244,8 @@ A small text chip with the company name from the lane record (`LaneSummary.name`
 
 ### 9.7 Money by company
 
+*Removed from group Home on Dec 2, 2026 (T-345, D-102 (a)); group Finance unchanged.*
+
 **Reads:** per member with `laneGate(laneId).visible("finance")`, the two reads company Home makes (`loadFinance`, `apps/web/components/home-page.tsx:271-279`):
 - `homeFinanceFor(g, laneId)` (`apps/web/lib/home-finance.ts:235`);
 - `homeFinanceDetailFor(g, laneId)` (`apps/web/lib/home-finance-detail.ts:87`); **as built (T-310, Nov 29, 2026): not called, because the table shows none of its figures; see `docs/plan-review.md`;**
@@ -267,6 +271,8 @@ The options are D-72 for Robert. T-317 builds his answer if it is "yes".
 **One company with finance, one without** (today's case): the table has one row (Pub K Group) and the caption. Nothing is drawn for Nichols Capital, and the layout has no empty column.
 
 ### 9.7.1 Sum of the companies shown (D-72, T-317)
+
+*Removed from group Home on Dec 2, 2026 (T-345, D-102 (a)); group Finance unchanged.*
 
 Saurabh, Nov 29, 2026, answering D-72 (verbatim): "D72 - total". Taken as option (b) of Q-R2. This reverses "No total row in version 1" above for one row only. It is a sum of the figures shown, not a consolidation: no intercompany amounts are removed (option (c) stays a finance project of its own).
 
@@ -353,6 +359,8 @@ The sum is done in whole cents with `BigInt` from those texts (never `Number`, `
 - No Messages "new" dot in the group view (`MessagesDot` is per lane, `apps/web/components/shell.tsx:35`).
 
 ### 10.4 iPhone
+
+*Removed from group Home on Dec 2, 2026 (T-345, D-102 (a)); group Finance unchanged.*
 
 - Header band: the switcher chip shows the group name, and the page title as today.
 - Bottom tabs: the `MOBILE_TABS` entries that have a group page (version 1: Home), then More. More (`/group/more`) lists the group pages and then "Open a company" with one link per member.

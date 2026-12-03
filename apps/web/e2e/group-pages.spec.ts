@@ -77,7 +77,7 @@ test.describe("group Calendar and Messages for the owner (member of NC and PKG)"
     test.skip(!isDesktop(), "content checks run once, on the desktop project");
     const seen = watch(page);
     await page.goto("/group/messages");
-    await expect(page.getByRole("heading", { level: 1, name: "Messages" })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole("heading", { level: 1, name: "Teams" })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText("No messages to show")).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId("group-chat-row")).toHaveCount(0);
     await expect(page.getByTestId("group-lane-notice")).toHaveCount(0);
@@ -93,7 +93,7 @@ test.describe("group Calendar and Messages for the owner (member of NC and PKG)"
     test.skip(!isDesktop(), "content checks run once, on the desktop project");
     const seen = watch(page);
     await page.goto("/group/inbox");
-    await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Mail" })).toBeVisible();
     const list = page.getByTestId("group-inbox-list");
     await expect(list).toBeVisible({ timeout: 60_000 });
     const rows = list.locator("li");
@@ -135,7 +135,7 @@ test.describe("group Calendar and Messages for the owner (member of NC and PKG)"
     await expect(nav.getByRole("link", { name: "Unread" })).toHaveAttribute("href", "/group/inbox?filter=unread");
     await nav.getByRole("link", { name: "Still waiting" }).click();
     await expect(page).toHaveURL(/\/group\/inbox\?view=waiting$/);
-    await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Mail" })).toBeVisible();
     await expect(page.getByTestId("group-inbox-older")).toHaveCount(0);
   });
 
@@ -165,34 +165,70 @@ test.describe("group Calendar and Messages for the owner (member of NC and PKG)"
     expectReadOnly(seen);
   });
 
-  test("10.3: the side menu has Inbox, Calendar, Finance and Messages as group pages (under /group; Finance because PKG shows it), and no company-only page", async ({ page }) => {
+  test("10.3: the side menu has Messages (Mail, Teams, Messages), Calendar, Finance and Contacts as group pages (under /group; Finance because PKG shows it), and no company-only page", async ({ page }) => {
     test.skip(!isDesktop(), "content checks run once, on the desktop project");
     await page.goto("/group");
     const menu = page.getByRole("navigation", { name: "Main" });
     // the optional entries join after the shell is drawn (T-325): wait for them
     await expect(menu.getByRole("link", { name: "Finance" })).toBeVisible({ timeout: 30_000 });
+    // T-346: the group "Messages" is closed on Home; the person opens it (native details)
+    const group = menu.locator("details[data-slot=nav-group]");
+    await expect(group).toHaveCount(1);
+    expect(await group.evaluate((e) => (e as HTMLDetailsElement).open)).toBe(false);
+    await group.locator("summary").click();
+    await expect(group.getByRole("link")).toHaveText(["Mail", "Teams", "Messages"]);
     const links = (await menu.getByRole("link").allInnerTexts()).map((t) => t.trim()).filter(Boolean);
-    expect(links).toEqual(["Home", "Inbox", "Calendar", "Finance", "Contacts", "Messages"]);
+    expect(links).toEqual(["Home", "Mail", "Teams", "Messages", "Calendar", "Finance", "Contacts"]);
     for (const forbidden of ["Approvals", "Projects", "Settings", "Claude"]) expect(links, forbidden).not.toContain(forbidden);
-    await expect(menu.getByRole("link", { name: "Inbox" })).toHaveAttribute("href", "/group/inbox");
+    await expect(menu.getByRole("link", { name: "Mail" })).toHaveAttribute("href", "/group/inbox");
+    await expect(menu.getByRole("link", { name: "Teams" })).toHaveAttribute("href", "/group/messages");
+    await expect(menu.getByRole("link", { name: "Messages", exact: true })).toHaveAttribute("href", "/group/texts");
     await expect(menu.getByRole("link", { name: "Calendar" })).toHaveAttribute("href", "/group/calendar");
     await expect(menu.getByRole("link", { name: "Finance" })).toHaveAttribute("href", "/group/finance");
-    await expect(menu.getByRole("link", { name: "Messages" })).toHaveAttribute("href", "/group/messages");
   });
 
-  test("10.4: on the phone the tabs are Home, Inbox, Calendar and More, and More lists Finance, Contacts and Messages", async ({ page }) => {
+  test("10.4: on the phone the tabs are Home, Messages, Calendar and More, and More lists Finance and Contacts (no Teams row)", async ({ page }) => {
     test.skip(isDesktop(), "phone layout, run on the iphone project");
     await page.goto("/group");
     const tabs = page.getByRole("navigation", { name: "Tabs" });
-    await expect(tabs.getByRole("link", { name: "Inbox" })).toBeVisible({ timeout: 30_000 });
-    await expect(tabs.getByRole("link")).toHaveText(["Home", "Inbox", "Calendar", "More"]);
-    await expect(tabs.getByRole("link", { name: "Inbox" })).toHaveAttribute("href", "/group/inbox");
+    await expect(tabs.getByRole("link", { name: "Calendar" })).toBeVisible({ timeout: 30_000 });
+    await expect(tabs.getByRole("link")).toHaveText(["Home", "Messages", "Calendar", "More"]);
+    await expect(tabs.getByRole("link", { name: "Messages" })).toHaveAttribute("href", "/group/inbox");
     await expect(tabs.getByRole("link", { name: "Calendar" })).toHaveAttribute("href", "/group/calendar");
     await page.goto("/group/more");
     const more = page.getByRole("list", { name: "Group pages" });
     await expect(more.getByRole("link", { name: "Finance" })).toHaveAttribute("href", "/group/finance");
-    await expect(more.getByRole("link", { name: "Messages" })).toHaveAttribute("href", "/group/messages");
+    await expect(more.getByRole("link", { name: "Contacts" })).toHaveAttribute("href", "/group/contacts");
+    await expect(more.getByRole("link", { name: "Messages" })).toHaveCount(0);
+    await expect(more.getByRole("link", { name: "Teams" })).toHaveCount(0);
   });
+  test("T-346: /group/texts is the Messages placeholder; the group's Messages entry is open on Mail, Teams and Messages with the matching one selected, and the phone switch uses /group links", async ({ page }) => {
+    await page.goto("/group/texts");
+    await expect(page.getByRole("heading", { level: 1, name: "Messages" })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText("Messages are not set up yet")).toBeVisible();
+    await expect(page.locator("main")).not.toContainText("Pub K Group");
+    if (isDesktop()) {
+      const menu = page.getByRole("navigation", { name: "Main" });
+      await expect(menu.getByRole("link", { name: "Finance" })).toBeVisible({ timeout: 30_000 });
+      const group = menu.locator("details[data-slot=nav-group]");
+      expect(await group.evaluate((e) => (e as HTMLDetailsElement).open)).toBe(true);
+      await expect(group.locator('a[aria-current="page"]')).toHaveText(["Messages"]);
+      for (const [name, path] of [["Mail", "/group/inbox"], ["Teams", "/group/messages"]] as const) {
+        await group.getByRole("link", { name, exact: true }).click();
+        await expect(page).toHaveURL(new RegExp(`${path}(\\?.*)?$`), { timeout: 30_000 });
+        await expect(page.getByRole("heading", { level: 1, name })).toBeVisible({ timeout: 60_000 });
+        await expect(group.locator('a[aria-current="page"]')).toHaveText([name]);
+      }
+    } else {
+      const sw = page.locator("nav[data-slot=group-switch]");
+      await expect(sw.getByRole("link", { name: "Messages", exact: true })).toHaveAttribute("href", "/group/texts", { timeout: 30_000 });
+      await expect(sw.getByRole("link", { name: "Mail" })).toHaveAttribute("href", "/group/inbox");
+      await expect(sw.getByRole("link", { name: "Teams" })).toHaveAttribute("href", "/group/messages");
+      await expect(sw.locator('a[aria-current="page"]')).toHaveText(["Messages"]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    }
+  });
+
   test("T-325 M1: nothing in the menu or the tab bar moves or changes width when the optional entries arrive (sampled from the first paint to the settled state)", async ({ page }) => {
     // Samples the geometry on every animation frame and every DOM change, from before the page's own script runs. Contacts' top (menu) and every tab's width (tab bar) must be the same in every sample taken
     // once the slot exists, and the slot count must not change; a jump would show as two different values.
@@ -220,7 +256,7 @@ test.describe("group Calendar and Messages for the owner (member of NC and PKG)"
     });
     await page.goto("/group", { waitUntil: "commit" });
     const nav = page.getByRole("navigation", { name: isDesktop() ? "Main" : "Tabs" });
-    await expect(nav.getByRole("link", { name: "Inbox" })).toBeVisible({ timeout: 60_000 });
+    await expect(nav.getByRole("link", { name: "Calendar" })).toBeVisible({ timeout: 60_000 }); // the settled optional entry (Mail sits in the closed Messages group on /group)
     await page.waitForTimeout(1_500);
     const samples = await page.evaluate(() => (window as unknown as { __navSamples: { contactsTop: number | null; menuRows: number; tabWidths: number[] }[] }).__navSamples);
     expect(samples.length).toBeGreaterThan(1);

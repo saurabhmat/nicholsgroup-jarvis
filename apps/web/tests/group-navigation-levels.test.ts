@@ -185,6 +185,15 @@ describe("group pages: levels of reads per open (T-325)", () => {
     expect(new Set(names).size, `duplicate: ${names.join(", ")}`).toBe(names.length);
   });
 
+  it("T-345: group Home makes no home_finance read for either company (it never reads finance; the Finance page does)", async () => {
+    t.answers["rpc:home_finance"] = { data: [], error: null };
+    const { default: Page } = await import("@/app/group/page");
+    await resolve(await (Page as (p: unknown) => Promise<ReactNode>)({ searchParams: sp() }));
+    expect(t.calls.filter((c) => c.name === "rpc:home_finance" || c.name === "rpc:home_finance_detail")).toEqual([]);
+    expect(t.calls.some((c) => c.lane === "AA" && c.name !== "lane.list"), "Home did read each company's own data").toBe(true);
+    expect(t.calls.some((c) => c.lane === "BB" && c.name !== "lane.list")).toBe(true);
+  });
+
   // The number of levels per page, as built (recorded here so a change shows up as a visible edit): the access check (1), the lane check (2), then ONE level (3) in which each company's module list and first reads start.
   // Home is 4 because the company's own briefing loader reads its coverage, events and threads after its first step, as company Home does. "Still waiting" is 4 for the same reason (it is the briefing's ranking).
   // Messages is 3 for a company that is not connected; a connected person adds the Microsoft Graph chat-list read, which starts only after the connect state and the module list have answered (nothing external is
@@ -272,13 +281,22 @@ describe("group pages: the heading and the skeleton come before any company's da
     expect(text).toMatch(/PageHeader|page-header|"title"/);
   });
 
-  it("every group page has a loading.tsx (the skeleton a click shows at once), and Contacts and More read nothing", async () => {
+  it("every group page has a loading.tsx (the skeleton a click shows at once), and Contacts, Messages (texts) and More read nothing", async () => {
     const { existsSync } = await import("node:fs");
     const { join } = await import("node:path");
-    for (const dir of ["", "calendar", "inbox", "finance", "messages", "contacts", "more"]) expect(existsSync(join(__dirname, "..", "app/group", dir, "loading.tsx")) || dir === "", dir).toBe(true);
+    for (const dir of ["", "calendar", "inbox", "finance", "messages", "texts", "contacts", "more"]) expect(existsSync(join(__dirname, "..", "app/group", dir, "loading.tsx")) || dir === "", dir).toBe(true);
     expect(existsSync(join(__dirname, "..", "app/group/loading.tsx"))).toBe(true);
     const { default: Contacts } = await import("@/app/group/contacts/page");
     await resolve(await Contacts());
+    expect(t.calls.map((c) => c.name)).toEqual(["lane.list"]);
+    expect(maxLevel()).toBe(1);
+    // T-346: the Messages placeholder (texts) reads nothing either, like Contacts
+    t.calls = [];
+    t.done = 0;
+    for (const r of t.roots) r.clear();
+    guardsObj = makeGuards();
+    const { default: Texts } = await import("@/app/group/texts/page");
+    await resolve(await Texts());
     expect(t.calls.map((c) => c.name)).toEqual(["lane.list"]);
     expect(maxLevel()).toBe(1);
   });
@@ -295,8 +313,8 @@ describe("group layout: the shell does not wait for the optional menu entries (T
     const shell = (await (suspense.type as (p: unknown) => Promise<ReactElement<{ latePages: Promise<string[]>; scope: { pages: string[] } }>>)(suspense.props));
     expect(performance.now() - started).toBeLessThan(100); // it did not wait the 120 ms the module list takes
     expect(t.finished).not.toContain("from:lane_config_current");
-    expect(shell.props.scope.pages).toEqual(["home", "contacts"]); // the fixed entries, at once
-    expect(await shell.props.latePages).toEqual(["home", "inbox", "finance", "contacts"]); // then the companies' own lists decide the rest (the one helper offeredGroupPages: the pages offered, in menu order)
+    expect(shell.props.scope.pages).toEqual(["home", "texts", "contacts"]); // the fixed entries, at once
+    expect(await shell.props.latePages).toEqual(["home", "inbox", "texts", "finance", "contacts"]); // then the companies' own lists decide the rest (the one helper offeredGroupPages: the pages offered, in menu order)
   });
 
   it("the layout reads the module list ONCE per company, shared with the page's own read in the same request", async () => {

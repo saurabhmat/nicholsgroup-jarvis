@@ -44,7 +44,7 @@ test.beforeEach(() => {
 });
 test.afterAll(cleanup);
 
-test("owner: today's calendar, Next 7 days, the KPI strip and the rule-based attention list", async ({ page }, info) => {
+test("owner: today's calendar, Next 7 days, the rule-based attention list (no KPI strip, T-345)", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "owner persona is the desktop project's member");
   test.setTimeout(150_000);
   // The timed meeting must still be today in New York when the page loads.
@@ -66,10 +66,12 @@ test("owner: today's calendar, Next 7 days, the KPI strip and the rule-based att
   const attention = page.getByRole("region", { name: "Needs your attention" });
   await expect(attention.getByText("Synthetic subject 1")).toBeVisible();
   // T-235 part 2: the sender's name and domain (never the raw "to <mailbox>" with one mailbox), the glance panel on top.
-  await expect(attention.getByTestId("attention-company").first()).toContainText("example.test");
+  // The synthetic sender has no display name, so the name IS the address and no separate company part is drawn (stale line fixed with T-345).
+  await expect(attention.getByTestId("attention-sender").first()).toContainText("sender@example.test");
+  await expect(attention.getByTestId("attention-company")).toHaveCount(0);
   await expect(attention.getByTestId("attention-mailbox")).toHaveCount(0);
   await expect(attention.getByRole("region", { name: "Today at a glance" })).toBeVisible();
-  await expect(attention.getByTestId("attention-view-all")).toContainText(/^View all in Inbox · \d+ need attention/);
+  await expect(attention.getByTestId("attention-view-all")).toContainText(/^View all in Mail · \d+ need attention/);
   // T-234 part 2: each item has Reply and Open; Open goes to the thread in Jarvis (never a Google page).
   const firstItem = attention.getByTestId("attention-item").first();
   await expect(firstItem.getByTestId("attention-reply")).toBeVisible(); // the owner's Reply is a drawer button (T-235 part 3)
@@ -101,7 +103,7 @@ test("owner: today's calendar, Next 7 days, the KPI strip and the rule-based att
   const readItem = attention.getByTestId("attention-item").filter({ hasText: "Synthetic subject 4" });
   await expect(readItem).toHaveCount(1);
   await expect(readItem).toContainText("Waiting on you");
-  // T-234 part 1: Coverage is no longer on Home (Settings -> Connections); Next 7 days is collapsed until clicked; five KPI tiles.
+  // T-234 part 1: Coverage is no longer on Home (Settings -> Connections); Next 7 days is collapsed until clicked.
   await expect(page.getByTestId("coverage-line")).toHaveCount(0);
   const next7 = page.getByRole("button", { name: /Next 7 days/ });
   await expect(next7).toHaveAttribute("aria-expanded", "false");
@@ -127,12 +129,13 @@ test("owner: today's calendar, Next 7 days, the KPI strip and the rule-based att
   await page.reload();
   await expect(page.getByRole("button", { name: /Next 7 days/ })).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByTestId("home-updated")).toHaveText("Updated just now");
-  // T-237 part B, T-240 part 3f: QuickBooks is not connected in this fixture: no QuickBooks tiles, one slim strip line with the Connect action for the owner.
+  // T-345 (D-102 (a)): Home draws no QuickBooks figure, strip or Connect line, whatever the connection state; the Finance page has them.
   await expect(page.getByTestId("kpi-tile")).toHaveCount(0);
-  await expect(page.getByTestId("qb-strip")).toContainText("QuickBooks is not connected. Connect it to see cash, AR and bills.");
-  const connect = page.getByTestId("kpi-connect");
-  await expect(connect).toHaveAccessibleName("Connect QuickBooks in Settings");
-  await expect(connect).toHaveAttribute("href", "/PKG/settings#connections");
+  await expect(page.getByTestId("qb-strip")).toHaveCount(0);
+  await expect(page.getByTestId("kpi-connect")).toHaveCount(0);
+  await expect(page.getByTestId("home-kpi-slot")).toHaveCount(0);
+  await expect(page.getByTestId("home-finance-slot")).toHaveCount(0);
+  await expect(page.locator("main")).not.toContainText(/book balance/i);
 });
 
 test("a finance-only viewer sees no meetings and no mail counts", async ({ page }, info) => {
@@ -150,7 +153,7 @@ test("a finance-only viewer sees no meetings and no mail counts", async ({ page 
   await expect(body).not.toContainText("Synthetic subject");
 });
 
-test("phone: Home fits 390 px (no horizontal scroll), 44 px row targets, no empty KPI tiles", async ({ page }, info) => {
+test("phone: Home fits 390 px (no horizontal scroll), 44 px row targets, no figure row", async ({ page }, info) => {
   test.skip(info.project.name === "desktop", "phone viewport only");
   test.setTimeout(150_000);
   await signIn(page, personas(info).member);
@@ -167,10 +170,10 @@ test("phone: Home fits 390 px (no horizontal scroll), 44 px row targets, no empt
     }
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  // Nothing connected: never five empty tiles. The "Connect …" banner is only for roles that can connect sources AND see finance
-  // (the owner; covered on desktop and in kpi-strip tests); the phone member (finance_operator) cannot connect, so no banner.
+  // T-345: no figure row on Home at all (no tiles, no Connect line, no row slot).
   await expect(page.getByTestId("kpi-tile")).toHaveCount(0);
   await expect(page.getByTestId("kpi-connect")).toHaveCount(0);
+  await expect(page.getByTestId("home-kpi-slot")).toHaveCount(0);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 });
