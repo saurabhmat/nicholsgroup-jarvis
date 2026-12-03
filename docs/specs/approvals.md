@@ -125,6 +125,15 @@ The execute function is configured with **Inngest retries = 0**: a failed or tim
 
 `lane_config.approvals_live` defaults to false. While false: proposals can be created and viewed with a "Not live" banner; `act.approve`, the approve API **and** `action.execute` each refuse (defence in depth). Flipping it needs owner + step-up and is audited. Humans flip it for PKG only after T-170 passes.
 
+## 7a. Which mailboxes may send (written Dec 3, 2026 for T-358, after reading the code)
+
+The rule that is enforced is the company's **mail policy**, not `approvals.allowed_mailboxes`:
+
+- `lane_config.mail.allowed_domains`: the domains whose accounts may be connected (an empty list allows nothing), and `lane_config.mailboxes`: an optional exact list (when it is not empty, the address must be on it too). One function decides: `mailAccountAllowed` in `packages/connectors/src/mail-policy.ts`.
+- It is applied when a mailbox is connected (Google and Microsoft providers), on every use of a connection (the Google and Microsoft guards: a mailbox that is no longer allowed cannot be read or written), when an email is proposed (the approvals module: `deps.mailboxAllowed`, refused as `sender_mismatch`), and again at execution inside both email writers, before any provider call.
+- It is not checked inside the database functions `act.approve` and `act.claim_execution`; the execution-time check is the writers'. Nothing can be sent except through a writer (rules 4 and 5).
+- `lane_config.approvals.allowed_mailboxes` is accepted by the configuration schema and read by nothing. It is a leftover second name for the same idea. Open decision of T-358: retire it (recommended), or give it a meaning of its own (a list of mailboxes that may SEND, narrower than the mailboxes that may be connected and read).
+
 ## 8. Action types (Release A)
 
 - **email.send / email.save_draft** (provider per D-1, same interface): payload `{fromMailbox, to[], cc[], bcc[], subject, bodyText, inReplyTo?: {threadId, messageId}}` where `bodyText` is **only the composed text**. Quoted thread text is never stored and never hashed: the detail page renders the quote live from the connector at view time (labelled "as of view time, not covered by this approval"), and the executor uses the provider's native reply (which attaches the thread quote at send time). Because rule 6 sets `store_content_bodies = false` for PKG, creating any `email.*` proposal requires the separate lane policy flag `store_outbound_drafts` (default false; **true for PKG per D-19**, which allows storing the composed body only while the action is pending and deletes it on any terminal state); with the flag false `act.propose` refuses email types and monday proposals still work; no attachments; no HTML in the pilot (plain text rendered as text). The UI flags recipients not in the thread ("new recipient"), external domains, and any bcc. Saving a draft in the mailbox is itself an external write, so it is also a proposal.
