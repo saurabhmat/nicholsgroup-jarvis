@@ -2374,6 +2374,7 @@ Review (fast track, as in Phase B16): T-366 is presentation and gets none. T-367
 ### T-367 Claire reads mail: search, the text of a mail, and Home's "needs your attention"
 - status: approved
 - approved: asked for by Saurabh on Dec 5, 2026
+- built: Dec 5, 2026 on `agent/T-366` (commits `830549b`, `495ed9b`, `580c82b`, `9226c47`, and the review fixes): `search_mail`, `read_mail`, `list_attention_mail` in `apps/web/lib/claire-tools.ts`; two locks before any provider call; the text cut to 6,000 characters, 5 reads per question; unread mails bold in the list. Security review: no BLOCKER or HIGH (see `docs/plan-review.md`, Phase B17). Verified with fakes only: no real mailbox, no browser.
 - his words: "anyone can just query that chatbot, and the chatbot knowledge base is going to be the emails" "Any other thing, any other query, based on the AI implementation as well, which it can figure from the emails"
 - depends: T-366 (same branch)
 - today: the assistant sees only the newest 25 rows of the mail list (sender, subject, time, flags) and never a mail's text.
@@ -2383,6 +2384,7 @@ Review (fast track, as in Phase B16): T-366 is presentation and gets none. T-367
 ### T-368 Claire reads Teams chats (off until the company's AI policy allows it)
 - status: approved
 - approved: asked for by Saurabh on Dec 5, 2026
+- built: Dec 5, 2026 on `agent/T-366` (commits `f475d28`, `fba9d2b`, `ac144f5`, and the review fixes): `list_teams_chats`, `read_teams_chat` in `apps/web/lib/claire-teams-tools.ts`; migration `20261214100000_teams_policy_category.sql` (the constraint and `core.ai_tool_gate` accept `teams`; no company gets it) with pgTAP `349_teams_policy.test.sql`; the in-app link may carry `conn` and `chat`. Security review: no BLOCKER or HIGH. Verified with fakes only: no real Teams account, no browser. OFF in production until the SQL part is run (H-115).
 - his words: "which it can figure from the emails as well as the Teams messages. That's going to be the knowledge base for the chatbot."
 - depends: T-367 (same pattern, same review)
 - note: this reverses the answer of Nov 24, 2026 to Q-M13 / D-69 in `docs/specs/messages.md` ("no Teams text goes to a model"), by Saurabh's words above; recorded as D-114. Drafting or sending Teams replies stays out.
