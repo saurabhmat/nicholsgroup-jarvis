@@ -13,7 +13,9 @@ const source = readFileSync(join(__dirname, "..", "components", "shell-fallback.
 
 describe("the lane layout's fallback (T-276)", () => {
   it("is used by the layout instead of nothing", () => {
-    expect(layout).not.toMatch(/<Suspense fallback=\{null\}>/);
+    // The shell's own Suspense is never null; the only null one is Claire's button (T-366), which must not hold back the shell.
+    expect(layout).not.toMatch(/<Suspense fallback=\{null\}>\s*<LaneShell/);
+    expect(layout).toMatch(/<Suspense fallback=\{null\}>\s*<ClaireMount params=\{params\} \/>/);
     expect(layout).toMatch(/<Suspense fallback=\{<ShellFallback \/>\}>/);
   });
   it("renders with no props: the side-menu block and the page skeleton, and no lane text", () => {

@@ -10,7 +10,8 @@
     "./types": "./src/types.ts",
     "./tools": "./src/tools/index.ts",
     "./chat": "./src/chat.ts",
-    "./prompts": "./src/prompts/index.ts"
+    "./prompts": "./src/prompts/index.ts",
+    "./assistant-name": "./src/assistant-name.ts"
   },
   "scripts": {
     "typecheck": "tsc -b",

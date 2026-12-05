@@ -27,7 +27,7 @@ export const chatRequestSchema = z.strictObject({
 });
 export type ChatRequest = z.infer<typeof chatRequestSchema>;
 
-export type Citation = { kind: string; label: string; url: string | null; asOf: string; freshness: "live" | "cached" | "stale"; tool: string };
+export type Citation = { kind: string; label: string; url: string | null; detail?: string; asOf: string; freshness: "live" | "cached" | "stale"; tool: string };
 export type Grounding = { status: "passed" | "failed" | "not_applicable"; unverified: string[] };
 
 export type ChatEvent =
@@ -97,7 +97,7 @@ export function citationsOf(results: ToolLoopResult["results"]): Citation[] {
       const key = `${s.kind}:${s.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ kind: s.kind, label: s.label ?? s.kind, url: s.url ?? null, asOf: r.result.asOf, freshness: r.result.freshness, tool: r.tool.name });
+      out.push({ kind: s.kind, label: s.label ?? s.kind, url: s.url ?? null, ...(s.detail !== undefined ? { detail: s.detail.slice(0, 200) } : {}), asOf: r.result.asOf, freshness: r.result.freshness, tool: r.tool.name });
     }
   }
   return out.slice(0, 20);
