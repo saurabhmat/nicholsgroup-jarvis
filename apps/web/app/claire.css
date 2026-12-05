@@ -1,0 +1,368 @@
+/*
+ * Claire's button and window (T-371): Saurabh's design of Dec 5, 2026, taken from the "Ask Claire" widget
+ * (navy, gold line, cream ground, tan lines, brick-red links and errors, Georgia title).
+ *
+ * One fixed palette in light and dark: inside .claire-skin the portal's semantic names (bg-card, border-border,
+ * bg-primary …) are given Claire's values, so the chat's own parts (mail rows, source chips, alerts) follow without
+ * a raw colour in a component. Re-colour everything by changing --claire-navy.
+ */
+.claire-skin {
+  --claire-navy: #14274e;
+  --claire-navy-deep: color-mix(in srgb, var(--claire-navy) 70%, #000);
+  --claire-gold: #b8963a;
+  --claire-cream: #f7f2e6;
+  --claire-tan: #e4dcc8;
+  --claire-red: #a23b2c;
+  --claire-text: #1e293b;
+  --claire-online: #4ade80;
+  --claire-serif: Georgia, "Iowan Old Style", "Times New Roman", Times, serif;
+  --claire-sans: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
+  --background: var(--claire-cream);
+  --foreground: var(--claire-text);
+  --card: #ffffff;
+  --card-foreground: var(--claire-text);
+  --border: var(--claire-tan);
+  --input: var(--claire-tan);
+  --divider: #efe8d6;
+  --muted: #efe8d6;
+  --muted-foreground: #475569;
+  --primary: var(--claire-navy);
+  --primary-foreground: #ffffff;
+  --primary-hover: var(--claire-navy-deep);
+  --primary-tint: #e6eaf2;
+  --secondary: #e6eaf2;
+  --secondary-foreground: var(--claire-navy);
+  --accent: #e6eaf2;
+  --accent-foreground: var(--claire-navy);
+  --ring: var(--claire-navy);
+  --gold: var(--claire-gold);
+  --alert: var(--claire-red);
+  --alert-foreground: var(--claire-red);
+  --alert-surface: #fbeeeb;
+  --danger: var(--claire-red);
+  --destructive: var(--claire-red);
+  --destructive-foreground: #ffffff;
+  --success: #166534;
+  --success-surface: #dcfce7;
+
+  color-scheme: light;
+  color: var(--claire-text);
+  font-family: var(--claire-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+/* The chat's shared parts use the portal's type classes: inside the window they are the widget's 14px and 12.5px. */
+.claire-skin .text-body {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.claire-skin .text-small {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.claire-ai {
+  color: var(--claire-gold);
+}
+
+/* The button: a navy pill with the headshot and the name; the photo alone on a phone. */
+.claire-launch {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  height: 62px;
+  padding: 4px;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  background: linear-gradient(135deg, var(--claire-navy), var(--claire-navy-deep));
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.3);
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.claire-launch img {
+  width: 54px;
+  height: 54px;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid rgb(255 255 255 / 0.4);
+}
+.claire-launch-label {
+  display: none;
+  color: #ffffff;
+  font-family: var(--claire-serif);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+.claire-launch:hover {
+  transform: translateY(-2px) scale(1.05);
+  box-shadow: 0 10px 26px rgb(0 0 0 / 0.35);
+}
+.claire-launch:focus-visible,
+.claire-head-btn:focus-visible,
+.claire-send:focus-visible,
+.claire-chip:focus-visible {
+  outline: 2px solid var(--claire-gold);
+  outline-offset: 2px;
+}
+@media (min-width: 640px) {
+  .claire-launch {
+    height: 74px;
+    padding: 6px 20px 6px 6px;
+    gap: 11px;
+  }
+  .claire-launch img {
+    width: 62px;
+    height: 62px;
+  }
+  .claire-launch-label {
+    display: inline;
+  }
+}
+
+/* The window: the whole screen on a phone, 384 x 560 with round corners from 640px. */
+.claire-window {
+  background: #ffffff;
+}
+@media (min-width: 640px) {
+  .claire-window {
+    border-radius: 12px;
+    box-shadow: 0 12px 48px rgb(15 23 42 / 0.25);
+    animation: claire-pop 0.22s ease;
+  }
+}
+@keyframes claire-pop {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.claire-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 11px;
+  /* On a phone the window fills the screen: the header clears the notch. */
+  padding: max(14px, env(safe-area-inset-top)) 16px 14px;
+  color: #ffffff;
+  background: linear-gradient(135deg, var(--claire-navy), var(--claire-navy-deep));
+  border-bottom: 3px solid var(--claire-gold);
+}
+.claire-ava {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid rgb(255 255 255 / 0.35);
+}
+.claire-title {
+  font-family: var(--claire-serif);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.2px;
+  color: #ffffff;
+}
+.claire-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+.claire-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--claire-online);
+}
+/* 44px to touch on a phone, the widget's 30px from 640px. */
+.claire-head-btn {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 9px;
+  color: #ffffff;
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  background: rgb(255 255 255 / 0.14);
+  transition: background 0.15s;
+}
+.claire-head-btn:hover {
+  background: rgb(255 255 255 / 0.28);
+}
+.claire-head-icon {
+  font-size: 18px;
+}
+@media (min-width: 640px) {
+  .claire-head-btn {
+    min-width: 30px;
+    height: 30px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+}
+
+.claire-msgs {
+  padding: 16px 14px;
+  background: var(--claire-cream);
+  scrollbar-width: thin;
+  scrollbar-color: var(--claire-tan) transparent;
+}
+.claire-bubble {
+  padding: 10px 13px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  animation: claire-up 0.2s ease;
+}
+@keyframes claire-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.claire-bot {
+  color: var(--claire-text);
+  background: #ffffff;
+  border: 1px solid var(--claire-tan);
+  border-bottom-left-radius: 4px;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.05);
+}
+.claire-user {
+  color: #ffffff;
+  background: linear-gradient(135deg, var(--claire-navy), color-mix(in srgb, var(--claire-navy) 78%, #000));
+  border-bottom-right-radius: 4px;
+}
+.claire-chip {
+  padding: 6px 13px;
+  border: 1px solid var(--claire-tan);
+  border-radius: 999px;
+  color: #334155;
+  background: #ffffff;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    color 0.15s;
+}
+.claire-chip:hover {
+  border-color: var(--claire-navy);
+  color: var(--claire-navy);
+}
+
+.claire-form {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #ffffff;
+  border-top: 1px solid var(--claire-tan);
+}
+/* 16px on a phone: a smaller box makes the iPhone zoom the page when it is tapped. */
+.claire-input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 16px;
+  border: 1.5px solid var(--claire-tan);
+  border-radius: 999px;
+  outline: none;
+  color: var(--claire-text);
+  background: #ffffff;
+  font-family: inherit;
+  font-size: 16px;
+  transition: border-color 0.15s;
+}
+.claire-input::placeholder {
+  color: #64748b;
+}
+.claire-input:focus {
+  border-color: var(--claire-navy);
+}
+@media (min-width: 640px) {
+  .claire-input {
+    font-size: 14px;
+  }
+}
+.claire-send {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 50%;
+  color: #ffffff;
+  background: var(--claire-navy);
+  cursor: pointer;
+  transition:
+    transform 0.15s,
+    opacity 0.15s;
+}
+.claire-send:hover:not(:disabled) {
+  transform: scale(1.08);
+}
+.claire-send:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.claire-send svg {
+  width: 17px;
+  height: 17px;
+  fill: #ffffff;
+}
+@media (min-width: 640px) {
+  .claire-send {
+    width: 40px;
+    height: 40px;
+  }
+}
+.claire-foot {
+  flex: none;
+  padding: 6px 8px max(9px, env(safe-area-inset-bottom));
+  color: #7a7466;
+  background: #ffffff;
+  font-size: 10.5px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .claire-window,
+  .claire-bubble {
+    animation: none;
+  }
+  .claire-launch,
+  .claire-send {
+    transition: none;
+  }
+  .claire-launch:hover,
+  .claire-send:hover:not(:disabled) {
+    transform: none;
+  }
+}

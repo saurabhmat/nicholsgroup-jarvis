@@ -36,7 +36,7 @@ describe("Claire's button", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open Claire" }));
     const dialog = await screen.findByRole("dialog", { name: "Claire" });
-    expect(dialog.textContent).toContain("Your mail and calendar");
+    expect(dialog.textContent).toContain("Online · mail and calendar");
     expect(screen.getByRole("button", { name: "Close Claire" }).getAttribute("aria-expanded")).toBe("true");
     const box = (await screen.findByPlaceholderText("Ask Claire…")) as HTMLInputElement;
     await waitFor(() => expect(document.activeElement).toBe(box));
@@ -169,5 +169,60 @@ describe("mail rows", () => {
     link2.addEventListener("click", (e) => e.preventDefault());
     fireEvent.click(link2);
     expect(screen.getByRole("dialog", { name: "Claire" })).toBeTruthy();
+  });
+});
+
+describe("Claire's look (T-371)", () => {
+  it("three sources are a short comma list in the header, with Teams spelled as a name", async () => {
+    render(<ClaireLauncher laneId="PKG" sources={["Email", "Calendar", "Teams"]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open Claire" }));
+    const dialog = await screen.findByRole("dialog", { name: "Claire" });
+    expect(dialog.querySelector(".claire-sub")?.textContent?.trim()).toBe("Online · mail, calendar, Teams");
+  });
+
+  it("the button carries the headshot and the name with its two gold letters, and keeps its spoken name", () => {
+    render(ui());
+    const button = screen.getByRole("button", { name: "Open Claire" });
+    expect(button.className).toContain("claire-skin");
+    expect(button.className).toContain("claire-launch");
+    const img = button.querySelector("img");
+    expect(img?.getAttribute("src")).toBe("/claire-avatar.jpg");
+    expect(img?.getAttribute("alt")).toBe("");
+    expect(button.querySelector(".claire-launch-label [aria-hidden='true']")?.textContent).toBe("Ask ClAIre");
+    expect(button.querySelector(".claire-ai")?.textContent).toBe("AI");
+    expect(button.querySelector(".sr-only")?.textContent).toBe("Ask Claire");
+  });
+
+  it("the window has the navy header with the headshot, the Online line, and the round Ask button under a cream message area", async () => {
+    render(ui());
+    fireEvent.click(screen.getByRole("button", { name: "Open Claire" }));
+    const dialog = await screen.findByRole("dialog", { name: "Claire" });
+    expect(dialog.className).toContain("claire-skin");
+    expect(dialog.className).toContain("sm:w-[384px]");
+    expect(dialog.className).toContain("sm:h-[560px]");
+    const head = dialog.querySelector("header.claire-head");
+    expect(head?.querySelector("img.claire-ava")?.getAttribute("src")).toBe("/claire-avatar.jpg");
+    expect(head?.querySelector("h2 [aria-hidden='true']")?.textContent).toBe("Ask ClAIre");
+    expect(head?.querySelector(".claire-dot")).toBeTruthy();
+    const box = await screen.findByPlaceholderText("Ask Claire…");
+    expect(box.className).toBe("claire-input");
+    expect(dialog.querySelector(".claire-msgs")).toBeTruthy();
+    expect(dialog.querySelector(".claire-msgs .claire-bubble.claire-bot")?.textContent).toContain("Claire reads email and calendar for this company");
+    const ask = screen.getByRole("button", { name: "Ask" }) as HTMLButtonElement;
+    expect(ask.className).toBe("claire-send");
+    expect(ask.disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "My important emails" }).className).toBe("claire-chip");
+    expect(dialog.querySelector(".claire-foot")?.textContent).toContain("It can make mistakes");
+  });
+
+  it("a question and its answer are drawn as the navy and the white bubble", async () => {
+    vi.stubGlobal("fetch", async () => sse([{ type: "message.start" }, { type: "text.delta", text: "Hello." }, { type: "message.done", stop: "completed" }]));
+    render(ui());
+    fireEvent.click(screen.getByRole("button", { name: "Open Claire" }));
+    fireEvent.change(await screen.findByPlaceholderText("Ask Claire…"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    const dialog = screen.getByRole("dialog", { name: "Claire" });
+    await waitFor(() => expect(dialog.querySelector(".claire-bubble.claire-bot")?.textContent).toContain("Hello."));
+    expect(dialog.querySelector(".claire-bubble.claire-user")?.textContent).toBe("hi");
   });
 });
