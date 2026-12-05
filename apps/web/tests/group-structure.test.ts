@@ -35,9 +35,11 @@ export const REQUEST_TOKEN_ALLOW: Readonly<Record<string, readonly string[]>> = 
   // the address: a key for any other code is never looked at; `company` and `mailbox` are only LOOKED UP, see the test "a company code or a connection id from the address is only looked up"). The ONE place a lane code is built into an address key in the group view. T-314: the group Finance reads `period` only.
   "app/group/inbox/page.tsx": ["searchParams"],
   "app/group/finance/page.tsx": ["searchParams"],
+  // T-372: the group Messages page passes the address to GroupMessages, which looks at `company` and `account` only, through lib/group-messages-address.ts: each value is LOOKED UP in what the reads returned (a company that shows chats; a connection of a returned row) and never written into a link otherwise.
+  "app/group/messages/page.tsx": ["searchParams"],
 };
 /** Pages under app/group that may take a prop besides `children`, by path, with the names. Only the group Calendar, Inbox and Finance pages, for `searchParams` (see REQUEST_TOKEN_ALLOW). */
-export const PAGE_PROP_ALLOW: Readonly<Record<string, readonly string[]>> = { "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"] };
+export const PAGE_PROP_ALLOW: Readonly<Record<string, readonly string[]>> = { "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"], "app/group/messages/page.tsx": ["searchParams"] };
 /**
  * Connector entry points a file REACHED from a group file may import (T-315: the Messages chat list is a live Microsoft Graph read behind the company page's own loaders, `lib/teams-chats.ts`
  * and the connect state `lib/teams-connection.ts`). By file, with the exact specifiers: a group file itself still imports no connector (BANNED), and any other reached file that imports one is
@@ -806,7 +808,7 @@ describe("the scanner catches each known evasion", () => {
     ["the Calendar page taking props", "app/group/calendar/page.tsx", "export default async function P(props: any) { return props.searchParams; }"],
     ["the Calendar page taking searchParams AND children", "app/group/calendar/page.tsx", "export default async function P({ searchParams, children }: any) { return children; }\nexport const x = (n: any) => n;\nexport const y = ({ params }: any) => params;", "request or storage token params"],
     ["the Calendar page reading headers", "app/group/calendar/page.tsx", 'import { headers } from "next/headers";\nexport default async function P({ searchParams }: any) { return (await headers()).get("x"); }'],
-    ["the Messages page taking searchParams", "app/group/messages/page.tsx", "export default async function P({ searchParams }: { searchParams: Promise<unknown> }) { return searchParams; }", "a page or layout under app/group takes more than children"],
+    ["the Messages page taking searchParams", "app/group/contacts/page.tsx", "export default async function P({ searchParams }: { searchParams: Promise<unknown> }) { return searchParams; }", "a page or layout under app/group takes more than children"],
     ["a group component taking the address", "components/group-calendar-page.tsx", "export const C = ({ searchParams }: any) => searchParams;", "request or storage token searchParams"],
     ["a Teams loader imported by a component", "components/group-x.tsx", 'import { loadChatLists } from "@/lib/teams-chats";\nexport const X = loadChatLists;'],
     ["calendarFor imported by a component", "components/group-x.tsx", 'import { calendarFor } from "@/lib/calendar-page";\nexport const X = calendarFor;'],
@@ -1178,8 +1180,8 @@ describe("the scanner catches each known evasion", () => {
   it("the allow-lists are pinned: request tokens and fetch are empty, the one company opener is the fan-out file", () => {
     // T-312, T-313, T-314: exactly three files read the address, and they are the only pages that take a prop besides children: Calendar (`view`, `date`), Inbox (`filter`, `view` and the member companies'
     // cursor keys `c.<CODE>`: the one place a lane code takes part in an address key, built from the access check's members) and Finance (`period`).
-    expect(REQUEST_TOKEN_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"] });
-    expect(PAGE_PROP_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"] });
+    expect(REQUEST_TOKEN_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"], "app/group/messages/page.tsx": ["searchParams"] });
+    expect(PAGE_PROP_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"], "app/group/messages/page.tsx": ["searchParams"] });
     // T-315: the connector entry points that files REACHED from the group may import (the company Messages loaders), by file and specifier.
     expect(CONNECTOR_REACH_ALLOW).toEqual({
       "lib/teams-chats.ts": {
@@ -1296,7 +1298,8 @@ describe("a company code or a connection id from the address is only looked up, 
   /** The violations in one file's text; the same rules are applied to the BAD samples below, which must fail. */
   const violations = (rel: string, text: string): string[] => {
     const out: string[] = [];
-    if (rel !== "lib/group-home.ts" && entries(text).length > 0) out.push("an address value is read outside the reader");
+    // T-372: lib/group-messages-address.ts is the second place an address value is looked up (Teams' company and account, in what the reads returned); it is tested by its own unit test.
+    if (rel !== "lib/group-home.ts" && rel !== "lib/group-messages-address.ts" && entries(text).length > 0) out.push("an address value is read outside the reader");
     if (rel === "lib/group-home.ts") {
       // the company value is compared with the members' codes and only the member's own code is kept
       if (!/group\.members\.find\(\(m\) =>[^\n]*m\.laneId === wanted\)/.test(text)) out.push("the company value is not looked up among the members");

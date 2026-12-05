@@ -11,7 +11,7 @@ vi.mock("@/components/group-messages-page", () => ({ GroupMessages: () => null }
 describe("group Messages: a link prefetch reads nothing", () => {
   it("with the group's access check still pending no reader is called; it is called once the check has answered", async () => {
     const { default: Page } = await import("@/app/group/messages/page");
-    const pending = Page();
+    const pending = Page({ searchParams: Promise.resolve({}) });
     await new Promise((r) => setTimeout(r, 30));
     expect(readMessages).not.toHaveBeenCalled();
     release({ name: "Group", members: [] });
