@@ -9,7 +9,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 import { laneHref } from "@nichols/ui";
 import { createChatMemory, memoryKey, type ChatMemory } from "@/lib/chat-memory";
 import { viewOf, type MessagesTab, type MessagesView } from "@/lib/messages-view-state";
-import { OpenChatContext, type OpenChatApi, type Opening } from "./messages-open";
+import { OpenChatContext, type OpenChatApi, type Opening } from "./messages-open-context";
 
 /** The visual viewport must be shorter than the window by more than this (px) to count as "the keyboard is up" (a collapsing address bar is about 50 px; a keyboard is 250 or more). */
 const KEYBOARD_MIN_PX = 120;

@@ -155,6 +155,14 @@ vi.mock("@/components/messages-scope", async (orig) => ({
 }));
 // T-288: the Send box (state scope, bubbles, composer) is client-only too; the server draws its children
 vi.mock("@/components/messages-send", () => ({ SendScope: ({ children }: { children: ReactNode }) => children, Composer: () => null, PendingBubbles: () => null }));
+// T-363: the Calendar's card and links are client components (their own tests: components/calendar-nav.test.tsx); the server draws their children.
+vi.mock("@/components/calendar-nav", async () => {
+  const { createElement } = await import("react");
+  return { CalendarFrame: ({ header, children }: { header: ReactNode; children: ReactNode }) => createElement("div", null, header, children), NavLink: ({ children }: { children: ReactNode }) => children };
+});
+// T-362: the chat's placeholder stage and its "arrived" marker are client components (their own tests: components/messages-open.test.tsx); the server draws the page's own part.
+vi.mock("@/components/messages-opening", () => ({ ChatStage: ({ children }: { children: ReactNode }) => children }));
+vi.mock("@/components/messages-open", () => ({ ChatSettled: () => null, ChatRowLink: () => null }));
 vi.mock("@/components/messages-dot", () => ({ MessagesDot: () => null, useMessagesDot: () => false }));
 // T-349: the pane's top line is a client component with a hook (its own tests: components/inbox-pane-client.test.tsx); the server draws nothing of the mail in it.
 vi.mock("@/components/mail-pane-top", () => ({ MailPaneTop: () => null }));

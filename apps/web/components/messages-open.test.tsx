@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // T-362: a chat opens at once. The memory (cap, per page, nothing stored), the row marking itself open on the click before the page navigates, the placeholder / remembered copy over the page, and the end of it.
+import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
@@ -11,7 +12,8 @@ import { encodeChatKey } from "@/lib/teams-chat-key";
 import type { ChatRowView, MessageView } from "@/lib/teams-chats";
 import { clockTime, dayKey, fullTime } from "@/lib/teams-format";
 import { ConversationMessages } from "./messages-client";
-import { ChatSettled, useOpenChat } from "./messages-open";
+import { ChatSettled } from "./messages-open";
+import { useOpenChat } from "./messages-open-context";
 import { ChatStage } from "./messages-opening";
 import { MessagesScope, useMessagesView } from "./messages-scope";
 import { ChatListRows } from "./messages-view";
@@ -61,9 +63,12 @@ function Rows() {
   const v = useMessagesView();
   return <ChatListRows rows={[row(KEY, "Project chat"), row(KEY2, "Other chat")]} selectedKey={v?.open ? v.chatKey : null} hrefFor={(k) => `/PKG/messages?chat=${k}`} />;
 }
-let api: ReturnType<typeof useOpenChat> = null;
+const h: { api: ReturnType<typeof useOpenChat> } = { api: null };
 function Probe() {
-  api = useOpenChat();
+  const a = useOpenChat();
+  useEffect(() => {
+    h.api = a;
+  });
   return null;
 }
 const screenWith = (laneId = "PKG", search = "") => {
@@ -138,48 +143,51 @@ describe("T-362 a chat opens at once", () => {
 
   it("a chat shown before in this visit is drawn from memory with the box not usable and 'Updating…'; the server's conversation replaces it", () => {
     screenWith();
-    act(() => api?.remember(CONN, KEY, remembered()));
+    act(() => h.api?.remember(CONN, KEY, remembered()));
     fireEvent.click(screen.getAllByTestId("chat-row")[0] as HTMLElement);
     expect(screen.getByTestId("conversation-opening").getAttribute("data-remembered")).toBe("true");
     expect(screen.getByTestId("opening-messages").textContent).toContain("remembered text");
     expect(screen.getByTestId("opening-updating").textContent).toBe("Updating…");
     expect((screen.getByTestId("opening-composer") as HTMLTextAreaElement).disabled).toBe(true);
-    act(() => api?.settle(CONN, KEY));
+    act(() => h.api?.settle(CONN, KEY));
     expect(screen.queryByTestId("conversation-opening")).toBeNull();
   });
 
   it("another chat, another account or another company is never shown from memory; a second screen starts empty", () => {
     screenWith();
-    act(() => api?.remember(CONN, KEY, remembered()));
-    expect(api?.recall(CONN, KEY2)).toBeUndefined();
-    expect(api?.recall("00000000-0000-4000-8000-0000000000c2", KEY)).toBeUndefined();
-    expect(api?.recall(CONN, KEY)?.title).toBe("Project chat");
+    act(() => h.api?.remember(CONN, KEY, remembered()));
+    expect(h.api?.recall(CONN, KEY2)).toBeUndefined();
+    expect(h.api?.recall("00000000-0000-4000-8000-0000000000c2", KEY)).toBeUndefined();
+    expect(h.api?.recall(CONN, KEY)?.title).toBe("Project chat");
     cleanup();
     screenWith("PKG"); // a new mounted screen (a reload, a sign-out, another company's page)
-    expect(api?.recall(CONN, KEY)).toBeUndefined();
-    act(() => api?.remember(CONN, KEY, remembered()));
+    expect(h.api?.recall(CONN, KEY)).toBeUndefined();
+    act(() => h.api?.remember(CONN, KEY, remembered()));
     cleanup();
     screenWith("NCG");
-    expect(api?.recall(CONN, KEY)).toBeUndefined();
+    expect(h.api?.recall(CONN, KEY)).toBeUndefined();
   });
 
   it("two screens at once do not share a memory", () => {
-    const seen: (typeof api)[] = [];
-    function P() {
-      seen.push(useOpenChat());
+    const seen: { current: ReturnType<typeof useOpenChat> }[] = [{ current: null }, { current: null }];
+    function P({ into }: { into: (a: ReturnType<typeof useOpenChat>) => void }) {
+      const a = useOpenChat();
+      useEffect(() => {
+        into(a);
+      });
       return null;
     }
     render(
       <>
         <MessagesScope laneId="PKG" chatConns={[CONN]}>
-          <P />
+          <P into={(a) => void (seen[0] = { current: a })} />
         </MessagesScope>
         <MessagesScope laneId="PKG" chatConns={[CONN]}>
-          <P />
+          <P into={(a) => void (seen[1] = { current: a })} />
         </MessagesScope>
       </>,
     );
-    const [a, b] = [seen[0], seen[seen.length - 1]];
+    const [a, b] = [seen[0]?.current, seen[1]?.current];
     act(() => a?.remember(CONN, KEY, remembered()));
     expect(a?.recall(CONN, KEY)).toBeDefined();
     expect(b?.recall(CONN, KEY)).toBeUndefined();
@@ -189,9 +197,9 @@ describe("T-362 a chat opens at once", () => {
     const local = vi.spyOn(Storage.prototype, "setItem");
     const cookie = vi.spyOn(document, "cookie", "set");
     screenWith();
-    act(() => api?.remember(CONN, KEY, remembered()));
+    act(() => h.api?.remember(CONN, KEY, remembered()));
     fireEvent.click(screen.getAllByTestId("chat-row")[0] as HTMLElement);
-    act(() => api?.settle(CONN, KEY));
+    act(() => h.api?.settle(CONN, KEY));
     expect(local).not.toHaveBeenCalled();
     expect(cookie).not.toHaveBeenCalled();
   });
@@ -204,7 +212,7 @@ describe("T-362 a chat opens at once", () => {
         <ConversationMessages laneId="PKG" chatKey={KEY} conn={CONN} initial={[message]} nextBefore={null} group={false} facts={{ title: "Project chat", subtitle: "2 people", account: null, accountName: null, openUrl: "https://teams.microsoft.com/l/chat/x/conversations" }} />
       </MessagesScope>,
     );
-    const got = api?.recall(CONN, KEY);
+    const got = h.api?.recall(CONN, KEY);
     expect(got?.title).toBe("Project chat");
     expect(got?.messages.map((m) => m.id)).toEqual(["m1"]);
   });

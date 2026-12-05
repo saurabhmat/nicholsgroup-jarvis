@@ -9,7 +9,7 @@ import { Button, cn } from "@nichols/ui";
 import { hrefFor } from "@/lib/messages-href";
 import type { RememberedChat } from "@/lib/chat-memory";
 import { AccountBadge, MessageList } from "./messages-view";
-import { useOpenChat, type Opening } from "./messages-open";
+import { useOpenChat, type Opening } from "./messages-open-context";
 
 function Bar({ className }: { className?: string }) {
   return <div aria-hidden className={cn("rounded-control bg-muted motion-safe:animate-pulse", className)} />;

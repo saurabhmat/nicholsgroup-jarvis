@@ -5,23 +5,8 @@
 //   - `ChatSettled`: drawn by the server's conversation section when it has arrived: ends the "being opened" state.
 // The address stays the source of truth. Nothing here is stored in the browser (no storage, no cookie) or on the server; chat text only ever lives in the page's own memory.
 import Link from "next/link";
-import { createContext, useContext, useEffect, type ReactNode } from "react";
-import type { RememberedChat } from "@/lib/chat-memory";
-
-/** What the row knows about a chat that is being opened. `conn` is the account named in the address (null with one account); `rowConn` is always the row's own connection (the memory's key). */
-export type Opening = { key: string; conn: string | null; rowConn: string; title: string; account: string | null; accountName: string | null };
-
-export type OpenChatApi = {
-  opening: Opening | null;
-  begin(o: Opening): void;
-  /** The server's conversation (or its failure card) for this chat is on screen. */
-  settle(conn: string, chatKey: string): void;
-  recall(conn: string, chatKey: string): RememberedChat | undefined;
-  remember(conn: string, chatKey: string, value: RememberedChat): void;
-};
-
-export const OpenChatContext = createContext<OpenChatApi | null>(null);
-export const useOpenChat = (): OpenChatApi | null => useContext(OpenChatContext);
+import { useEffect, type ReactNode } from "react";
+import { useOpenChat, type Opening } from "./messages-open-context";
 
 /** A plain left click: no modifier key, not a new-tab or download link. */
 const plainClick = (e: React.MouseEvent<HTMLAnchorElement>): boolean => !e.defaultPrevented && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;

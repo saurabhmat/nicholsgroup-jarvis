@@ -15,7 +15,7 @@ import type { CallState, MessageView } from "@/lib/teams-chats";
 import type { RememberedChat } from "@/lib/chat-memory";
 import { callUnavailableText, MESSAGES_NO_OLDER_TEXT, MESSAGES_REFRESH_FAILED_TEXT, messagesBusyText, messagesRefreshWaitText } from "@/lib/teams-wording";
 import { useMessagesLive, useOnLiveRefetch } from "./messages-live";
-import { useOpenChat } from "./messages-open";
+import { useOpenChat } from "./messages-open-context";
 import { MessageList } from "./messages-view";
 import { PendingBubbles } from "./messages-send";
 

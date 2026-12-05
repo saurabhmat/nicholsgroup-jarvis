@@ -8,8 +8,13 @@ const mock = vi.hoisted(() => ({ pending: null as string | null }));
 vi.mock("next/link", async () => {
   const React = await import("react");
   const Here = React.createContext("");
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const Link = ({ href, children, scroll: _scroll, ...rest }: { href: string; children: React.ReactNode; scroll?: boolean } & Record<string, unknown>) => React.createElement(Here.Provider, { value: href }, React.createElement("a", { href, ...rest }, children));
-  return { default: Link, useLinkStatus: () => ({ pending: mock.pending !== null && mock.pending === React.useContext(Here) }) };
+  return { default: Link, useLinkStatus: () => {
+      const here = React.useContext(Here);
+      return { pending: mock.pending !== null && mock.pending === here };
+    },
+  };
 });
 
 import { CalendarFrame } from "./calendar-nav";
