@@ -2917,3 +2917,11 @@ Fast track as in Phase B16: T-366 (the window) had no review; T-367 (mail tools)
 - Builder notes: Gmail matched several words only as one exact phrase (fixed with the review round); `list_attention_mail` did not apply Home's "no reply needed" removal (looked at in the review round); a mail outside the portal's list has no sender or time in `read_mail`'s answer; the Teams chat list is the first page only (the newest 20), so an older chat is not found; message ids with `=` or `+` get no in-app link.
 - The machine: the server froze and restarted once more (about 11:13 UTC) while a reviewer ran beside a builder with swap full. From then on one agent at a time.
 - Not verified anywhere: a real mailbox, a real Teams account, a browser. Only Saurabh can confirm those on the live portal.
+
+## T-369 (Dec 5, 2026): Claire answers fast: what was changed without a review, and what is not known
+
+- Fast track, no review: the lead read the diff of `packages/ai/src/tools/loop.ts`, `chat.ts` and `anthropic.ts` (the gate call, `toolResultContent`, the counters and the grounding rule are unchanged; a step's lookups now run side by side with answers in tool-use order).
+- Where the time went, as read from the code (nothing was timed): two to four model calls per question with the text held until each call ended; no effort set for the chat; sources sent only at the end; three reads in a row before the first call; lookups one by one.
+- Not known: seconds before and after (no run against the real model; no spend was approved), and whether answers at effort `low` are as good (no eval exists). The `[assistant] timing` log line gives the first real numbers after the deploy.
+- Not done, possible next steps if it is still slow: a smaller model for the chat (a model change, to be decided with the production model's name); the gate's four database calls per lookup; the portal and database regions (H-113, unanswered).
+- While streaming, a figure in the answer is on screen before the grounding check runs at the end of the turn (the "Unverified figure" mark then appears as before). Recorded as LOW.

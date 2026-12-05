@@ -10,10 +10,15 @@ import { runToolLoop, type ToolLoopResult } from "./tools/loop";
 import type { PolicyGate } from "./tools/gate";
 import type { ToolCategory, ToolRegistry } from "./tools/registry";
 import { TOOL_CATEGORIES } from "./tools/registry";
-import type { LLMMessage, LLMProvider, LLMSystemBlock } from "./types";
+import type { LLMMessage, LLMProvider, LLMSystemBlock, LLMUsage } from "./types";
 import { assemblePrompt, withUserContext, type AssembledPrompt, type PromptInput } from "./prompts";
 
 export const MAX_TURNS = 20;
+/**
+ * Effort of every model call of a chat turn. Chosen for speed on Dec 5, 2026 (Saurabh: "it shud be fast"); answer quality
+ * was not measured (no eval exists). Raise to "medium" if answers get thin. `thinking` stays unset (the model's default).
+ */
+export const CHAT_EFFORT = "low" as const;
 export const MAX_TURN_CHARS = 4000;
 
 export const chatRequestSchema = z.strictObject({
@@ -136,6 +141,9 @@ export async function runChatTurn(input: {
   emit: (e: ChatEvent) => void;
   signal?: AbortSignal;
   maxTokens?: number;
+  /** T-369: timing observers (numbers only; no text). Called as each model call and each tool call ends. */
+  onModelCall?: (info: { step: number; ms: number; firstTextMs: number | null; usage: LLMUsage }) => void;
+  onToolDone?: (info: { tool: string; outcome: string; ms: number }) => void;
   /** Receives the assembly result (dropped pages etc.) for the run log. */
   onPrompt?: (p: Pick<AssembledPrompt, "blocks" | "dropped" | "truncated" | "brainTokens">) => void;
 } & WithBrain): Promise<void> {
@@ -155,7 +163,11 @@ export async function runChatTurn(input: {
     prompt.userContext,
   );
   input.emit({ type: "message.start" });
-  let wrote = false;
+  let wrote = false; // any answer text has been sent
+  let textStep = 0; // the step whose text was last sent (a later step starts a new paragraph)
+  let deltaStep = 0; // the last step that sent at least one delta
+  // Successful lookups so far, in the order they ended: the sources go out as soon as each one has answered.
+  const soFar: ToolLoopResult["results"] = [];
   const out = await runToolLoop({
     provider: input.provider,
     gate: input.gate,
@@ -166,16 +178,35 @@ export async function runChatTurn(input: {
     messages,
     categories,
     maxTokens: input.maxTokens ?? 2048,
+    effort: CHAT_EFFORT,
     maxSteps: 6,
     ...(input.signal ? { signal: input.signal } : {}),
     hooks: {
-      // Each model step's text is a separate paragraph (a short preamble before a tool call must not run into the answer).
-      onText: (text) => {
+      // The answer goes out as the model writes it. Each model step's text is a separate paragraph (a short preamble
+      // before a tool call must not run into the answer).
+      onTextDelta: (text, step) => {
+        input.emit({ type: "text.delta", text: wrote && textStep !== step ? `\n\n${text}` : text });
+        wrote = true;
+        textStep = step;
+        deltaStep = step;
+      },
+      // A provider that sent no pieces for a step still gets its text out, whole.
+      onText: (text, step) => {
+        if (deltaStep === step) return;
         input.emit({ type: "text.delta", text: wrote ? `\n\n${text}` : text });
         wrote = true;
+        textStep = step;
       },
+      onModelCall: (info) => input.onModelCall?.(info),
       onToolStart: (c) => input.emit({ type: "tool.start", tool: c.name }),
-      onToolResult: (c) => input.emit({ type: "tool.result", tool: c.name, outcome: c.outcome }),
+      onToolResult: (c, result, extra) => {
+        input.emit({ type: "tool.result", tool: c.name, outcome: c.outcome });
+        input.onToolDone?.({ tool: c.name, outcome: c.outcome, ms: extra?.ms ?? 0 });
+        if (c.outcome === "ok" && extra?.tool && result) {
+          soFar.push({ tool: extra.tool, toolUseId: c.toolUseId, result: result });
+          input.emit({ type: "citations", citations: citationsOf(soFar) });
+        }
+      },
     },
   });
   input.emit({ type: "citations", citations: citationsOf(out.results) });

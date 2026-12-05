@@ -82,7 +82,7 @@ describe("runToolLoop", () => {
     });
     const out = await runToolLoop(input);
     expect(out).toMatchObject({ stop: "completed", text: "Let me check. Done.", steps: 2 });
-    expect(events).toEqual(["text:Let me check. ", "start:a", "result:a:ok", "start:b", "result:b:ok", "text:Done."]);
+    expect(events).toEqual(["text:Let me check. ", "start:a", "start:b", "result:a:ok", "result:b:ok", "text:Done."]);
     expect(s.runs()).toBe(2);
   });
 

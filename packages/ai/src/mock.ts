@@ -4,7 +4,18 @@ import { buildParams } from "./anthropic";
 import { LLMProviderError } from "./types";
 import type { LLMCitation, LLMContentBlock, LLMProvider, LLMRequest, LLMResult, LLMWebSearchHit, ModelTier } from "./types";
 
-export type MockReply = LLMResult | LLMProviderError | ((req: LLMRequest) => LLMResult | LLMProviderError);
+export type MockReply = LLMResult | LLMProviderError | ((req: LLMRequest) => LLMResult | LLMProviderError | Promise<LLMResult | LLMProviderError>);
+
+/** A mock reply that writes `pieces` through `req.onTextDelta` (awaiting `between` after each) and ends with `result`. */
+export function streamingReply(pieces: string[], result: LLMResult, between: () => Promise<void> = async () => {}): MockReply {
+  return async (req) => {
+    for (const p of pieces) {
+      req.onTextDelta?.(p);
+      await between();
+    }
+    return result;
+  };
+}
 
 export interface MockLLMProvider extends LLMProvider {
   readonly calls: LLMRequest[];
@@ -64,12 +75,22 @@ export function createMockProvider(
     async complete(req) {
       // Same request validation as the real provider, so tests cannot pass with requests the API would reject.
       buildParams(req, models[req.tier]);
-      calls.push(structuredClone({ ...req, signal: undefined }));
+      const { onTextDelta: _cb, ...recordable } = req; // a function cannot be cloned; the request is otherwise recorded as before
+      void _cb;
+      calls.push(structuredClone({ ...recordable, signal: undefined }));
       const next: MockReply = replies[Math.min(i++, replies.length - 1)] ?? textResult("mock");
-      const r = typeof next === "function" ? next(req) : next;
+      // T-369: like the real provider, a request with `onTextDelta` gets the text as deltas. A reply function may call
+      // `req.onTextDelta` itself (several pieces, with waits between); otherwise each text block arrives as one piece.
+      let delivered = false;
+      const sink = req.onTextDelta;
+      const watched: LLMRequest = sink ? { ...req, onTextDelta: (t) => { delivered = true; sink(t); } } : req;
+      const r = typeof next === "function" ? await next(watched) : next;
       if (r instanceof LLMProviderError) throw r;
       // Same fail-closed rule as the real provider: a server-side block without the opt-in is drift.
       if (!req.serverTools?.webSearch && hasServerBlock(r)) throw new LLMProviderError("unknown");
+      if (sink && !delivered && !(r instanceof LLMProviderError)) {
+        for (const b of r.content) if (b.type === "text" && b.text) sink(b.text);
+      }
       return { ...r, model: models[req.tier] };
     },
   };

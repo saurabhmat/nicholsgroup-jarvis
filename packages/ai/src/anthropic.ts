@@ -39,7 +39,15 @@ type RequestOpts = { signal?: AbortSignal; timeout?: number };
 export interface AnthropicLike {
   messages: {
     create(params: Params, options?: RequestOpts): PromiseLike<Msg>;
-    stream(params: Params, options?: RequestOpts): { finalMessage(): Promise<Msg>; readonly request_id?: string | null | undefined };
+    stream(
+      params: Params,
+      options?: RequestOpts,
+    ): {
+      finalMessage(): Promise<Msg>;
+      readonly request_id?: string | null | undefined;
+      /** The SDK's `text` event: one text delta (text blocks only; thinking and tool input have their own events). */
+      on?(event: "text", listener: (textDelta: string, textSnapshot: string) => void): unknown;
+    };
   };
 }
 
@@ -471,8 +479,21 @@ export function createAnthropicProvider(opts: AnthropicProviderOptions): LLMProv
           const params = buildParams(req, model, resume);
           let message: Msg;
           let streamRequestId: string | null = null;
-          if (req.stream || req.maxTokens > STREAM_ABOVE_MAX_TOKENS) {
+          if (req.stream || req.onTextDelta || req.maxTokens > STREAM_ABOVE_MAX_TOKENS) {
             const s = c.messages.stream(params, options);
+            const onDelta = req.onTextDelta;
+            // Registered right after the stream object exists, before any event flows. A callback that throws, or a delta
+            // after an abort, never reaches the caller and never breaks the call.
+            if (onDelta) {
+              s.on?.("text", (delta) => {
+                if (!delta || req.signal?.aborted) return;
+                try {
+                  onDelta(delta);
+                } catch {
+                  // the observer's problem; the call goes on
+                }
+              });
+            }
             message = await s.finalMessage();
             // finalMessage() is a snapshot without _request_id; the stream object carries it.
             streamRequestId = s.request_id ?? null;

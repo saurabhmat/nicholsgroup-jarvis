@@ -92,6 +92,13 @@ export type LLMRequest = {
   outputSchema?: LLMOutputSchema;
   /** Force streaming. Streaming is used automatically for large maxTokens. */
   stream?: boolean;
+  /**
+   * T-369: called with each piece of answer TEXT as the model writes it (text blocks only; never thinking, never tool
+   * input). Setting it makes the call streamed. The final result is the same as without it. Pieces already delivered are
+   * never repeated: the provider does not retry a call after its first piece (the SDK retries only a request that failed
+   * before any response began).
+   */
+  onTextDelta?: (text: string) => void;
   signal?: AbortSignal;
 };
 
