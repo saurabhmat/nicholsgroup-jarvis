@@ -19,7 +19,7 @@ import { replaceAccountRows } from "@/lib/teams-row-order";
 import { MESSAGES_ACCOUNT_CHANGED_TEXT, MESSAGES_EMPTY_LIST_TEXT, MESSAGES_REFRESH_FAILED_TEXT, messagesAccountBusyText, messagesAccountExpiredText, messagesAccountUnreachableText, messagesReconnectAccountLabel, messagesRefreshWaitSecondsText, messagesRefreshWaitText } from "@/lib/teams-wording";
 import { Button, EmptyState } from "@nichols/ui";
 import { ChatListRows, SignIn } from "./messages-view";
-import { useMessagesView } from "./messages-scope";
+import { useAccountFilter, useMessagesView } from "./messages-scope";
 
 export type LiveReason = "notice" | "refresh" | "focus";
 export type LiveApi = {
@@ -317,6 +317,7 @@ export function ChatListLive({
 }) {
   const live = useMessagesLive();
   const view = useMessagesView();
+  const accountFilter = useAccountFilter();
   // only a conversation that REALLY opened (the address names a chat that one of the person's accounts opens) is "the open chat": the highlight, the cleared dot and the `chat` / `open` of a re-read
   // follow it, not just a well-formed key in the address (two accounts and no `conn`, or a `conn` that is not theirs, open nothing)
   const selectedKey = view?.open ? view.chatKey : null;
@@ -504,7 +505,10 @@ export function ChatListLive({
   };
 
   const hrefOf = (key: string, conn: string | null): string => hrefFor(laneId, key, null, conn);
-  const rows = state.rows.map((r) => (r.unread && opened.some((o) => o.key === r.key && (o.conn === null || o.conn === r.conn)) ? { ...r, unread: false } : r));
+  const unmarked = state.rows.map((r) => (r.unread && opened.some((o) => o.key === r.key && (o.conn === null || o.conn === r.conn)) ? { ...r, unread: false } : r));
+  // T-364: the account chosen in the bar narrows the rows at once, here in the browser (every row carries its account; "More chats" rows obey it too). The other accounts' rows are only not drawn: nothing is read or dropped.
+  const chosen = accountFilter?.account ?? null;
+  const rows = chosen === null ? unmarked : unmarked.filter((r) => r.conn === chosen);
   return (
     <div className="flex min-w-0 flex-col" data-testid="chat-list-live">
       {/* T-362: the list card's own header row (sticky at the top of the pane's scroll): the title and Refresh. The notes, the rows and "More chats" follow inside the same card. */}
@@ -527,7 +531,7 @@ export function ChatListLive({
           {MESSAGES_REFRESH_FAILED_TEXT}
         </p>
       ) : null}
-      {rows.length === 0 ? <EmptyState title="No chats" description={MESSAGES_EMPTY_LIST_TEXT} /> : <ChatListRows rows={rows} selectedKey={selectedKey} selectedConn={selectedConn} hrefFor={hrefOf} />}
+      {rows.length === 0 ? chosen !== null ? <EmptyState title="No chats for this account yet." description="Chats of the other accounts are shown under All." /> : <EmptyState title="No chats" description={MESSAGES_EMPTY_LIST_TEXT} /> : <ChatListRows rows={rows} selectedKey={selectedKey} selectedConn={selectedConn} hrefFor={hrefOf} />}
       {paging.later !== null || state.moreCursor ? (
         <div className="flex flex-wrap items-center gap-3 border-t border-border p-3 text-small">
           {paging.later !== null ? (

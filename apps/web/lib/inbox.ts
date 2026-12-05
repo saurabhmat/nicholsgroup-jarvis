@@ -190,7 +190,7 @@ export async function loadInbox(client: Db, laneId: string, filter: InboxFilter,
   const mailboxes = mailboxList(tags);
   // D-86: this company's own Inbox names the mailbox when a mailbox is not Google's or when there are two or more; the group page asks for every label and decides itself.
   const labelled = needsSourceLabels((mailboxes ?? []).map((m) => m.provider)) || (mailboxes?.length ?? 0) >= 2;
-  const rows = toRows(data, tags, { source: labelled || opts.allSources === true, id: opts.allSources === true });
+  const rows = toRows(data, tags, { source: labelled || opts.allSources === true, id: opts.allSources === true || (mailboxes?.length ?? 0) >= 2 });
   const last = rows[rows.length - 1];
   return {
     filter,

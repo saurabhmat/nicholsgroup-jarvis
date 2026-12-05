@@ -278,8 +278,7 @@ describe.each(WIDTHS)("the connection line at %ipx (T-297)", (width) => {
     const accounts = [acct(ID, "robert@pubkgroup.com", "pubkgroup.com"), acct(ID2, "robert@pub-k.org", "pub-k.org", { usable: false })];
     render(<MessagesScreen laneId="PKG" state={connected({ accounts: accounts as never, multi: false })} />);
     const row = screen.getByTestId("messages-connection-row");
-    expect(within(row).getAllByTestId("messages-account")).toHaveLength(2);
-    expect(within(row).getAllByTestId("account-badge").map((b) => b.textContent)).toEqual(["pubkgroup.com", "pub-k.org"]);
+    expect(within(row).getAllByTestId("messages-account-choice").map((b) => b.textContent)).toEqual(["All", "pubkgroup.com", "pub-k.org"]);
     expect(screen.getByTestId("messages-account-problems").textContent).toContain("pub-k.org: Your Teams sign-in expired.");
     cleanup();
     render(<MessagesScreen laneId="PKG" state={connected({ degraded: true })} />);

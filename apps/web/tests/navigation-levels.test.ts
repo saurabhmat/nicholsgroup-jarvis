@@ -165,6 +165,12 @@ vi.mock("@/components/messages-opening", () => ({ ChatStage: ({ children }: { ch
 vi.mock("@/components/messages-open", () => ({ ChatSettled: () => null, ChatRowLink: () => null }));
 vi.mock("@/components/messages-dot", () => ({ MessagesDot: () => null, useMessagesDot: () => false }));
 // T-349: the pane's top line is a client component with a hook (its own tests: components/inbox-pane-client.test.tsx); the server draws nothing of the mail in it.
+// T-364, T-365: the Teams account control, the Mail bar and the Mail scope are client components too
+vi.mock("@/components/messages-account-bar", () => ({ MessagesAccountControl: () => null }));
+vi.mock("@/components/inbox-bar", () => ({ InboxBar: () => null }));
+vi.mock("@/components/inbox-scope", () => ({ InboxScope: ({ children }: { children: ReactNode }) => children }));
+vi.mock("@/components/selectable-row-link", () => ({ SelectableRowLink: ({ children }: { children: ReactNode }) => children }));
+vi.mock("@/components/inbox-settled", () => ({ MailSettled: () => null }));
 vi.mock("@/components/mail-pane-top", () => ({ MailPaneTop: () => null }));
 // T-350: the composer is a client component (its own tests: components/mail-compose.test.tsx); the server draws it as a stand-in and it reads nothing here.
 vi.mock("@/components/mail-compose", () => ({ MailCompose: () => null }));
