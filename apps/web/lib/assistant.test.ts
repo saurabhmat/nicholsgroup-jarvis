@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createMockProvider } from "@nichols/ai/testing";
 import { LLMProviderError } from "@nichols/ai";
 import { AuthError } from "@nichols/core/auth";
@@ -81,7 +81,7 @@ describe("assistant chat route", () => {
     expect(res.headers.get("content-type")).toContain("text/event-stream");
     const text = await res.text();
     const events = text.split("\n\n").filter(Boolean).map((f) => JSON.parse(f.split("\n")[1]?.slice(6) ?? "{}") as { type: string });
-    expect(events.map((e) => e.type)).toEqual(["message.start", "tool.start", "tool.result", "text.delta", "citations", "grounding", "message.done"]);
+    expect(events.map((e) => e.type)).toEqual(["message.start", "tool.start", "tool.result", "citations", "text.delta", "citations", "grounding", "message.done"]);
     expect(text).toContain('"url":"/PKG/inbox/m_1"');
     expect(audits.map((a) => a.action)).toEqual(["assistant.tool_call.requested", "assistant.tool_call.succeeded"]);
   });
@@ -124,5 +124,102 @@ describe("tool categories only (T-220 security M2)", () => {
     expect(await takeChatTurn(rpc({ allowed: true, categories: ["email", "brain_import"] }), "PKG")).toEqual({ allowed: true, categories: ["email"] });
     expect(await toolCategories(rpc(["brain_import", "calendar"]), "PKG")).toEqual(["calendar"]);
     expect(await toolCategories(rpc(["brain_import"]), "PKG")).toEqual([]);
+  });
+});
+
+describe("T-369: reads before the first model call, and the timing line", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const MARK = "ZEBRAMARKER-5521";
+
+  it("the turn check, the company list and the brain context start together; a refused check still answers with no model call", async () => {
+    for (const turn of [{ allowed: true, reason: null, categories: ["email"] }, { allowed: false, reason: "rate_limited", categories: [] }, { allowed: false, reason: "forbidden", categories: [] }, { allowed: true, reason: null, categories: [] }]) {
+      const { d, provider } = deps({ turn });
+      const events: string[] = [];
+      let lanes = 0;
+      const rpc = async (fn: string) => {
+        if (fn === "ai_chat_turn") {
+          events.push("turn:start");
+          await sleep(30);
+          events.push("turn:end");
+          return { data: turn, error: null };
+        }
+        return { data: [], error: null };
+      };
+      const client = { schema: () => ({ rpc }) };
+      const g = await d.guards();
+      d.guards = async () => ({
+        ...g,
+        requireLane: async () => {
+          lanes++;
+          if (lanes > 1) {
+            events.push("brain:start");
+            await sleep(30);
+            events.push("brain:end");
+          }
+          return { session: { userId: USER }, laneId: "PKG", client } as never;
+        },
+        listLanes: async () => {
+          events.push("lanes:start");
+          await sleep(30);
+          events.push("lanes:end");
+          return [{ laneId: "PKG", name: "Pub K Group", dataPlane: "core" as const }];
+        },
+      });
+      const res = await handleChat(req(good), "PKG", d);
+      await res.text();
+      const firstEnd = events.findIndex((e) => e.endsWith(":end"));
+      expect(events.slice(0, firstEnd).sort()).toEqual(["brain:start", "lanes:start", "turn:start"]);
+      if (!turn.allowed || turn.categories.length === 0) {
+        expect(res.status).toBeGreaterThanOrEqual(403);
+        expect(res.headers.get("content-type")).not.toContain("event-stream");
+        expect(provider.calls).toHaveLength(0);
+      } else {
+        expect(res.status).toBe(200);
+      }
+    }
+  });
+
+  it("logs one timing line of numbers and fixed words, never the question, a mail subject or the answer", async () => {
+    const spy = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const { d } = deps({
+      replies: [
+        { status: "tool_use", stopReason: "tool_use", content: [{ type: "tool_use", id: "t1", name: "list_recent_mail", input: {} }, { type: "tool_use", id: "t2", name: `x_${MARK.toLowerCase().replace(/[^a-z0-9]/g, "")}`, input: {} }], usage, model: "m", requestId: null, latencyMs: 0 },
+        { status: "completed", stopReason: "end_turn", content: [{ type: "text", text: `The answer holds ${MARK}.` }], usage: { inputTokens: 7, outputTokens: 3, cacheReadInputTokens: 2, cacheCreationInputTokens: 1 }, model: "m", requestId: null, latencyMs: 0 },
+      ],
+    });
+    const g = await d.guards();
+    const baseLane = g.requireLane;
+    d.guards = async () => ({
+      ...g,
+      requireLane: async (l: string) => {
+        const r = (await baseLane(l)) as { client: { schema: () => { rpc: (fn: string, a: unknown) => Promise<unknown> } } };
+        const rpc = r.client.schema().rpc;
+        return { ...r, client: { schema: () => ({ rpc: async (fn: string, a: unknown) => (fn === "inbox_messages" ? { data: [{ message_id: "m_1", from_name: "Dana", subject: `Subject ${MARK}`, received_at: "2026-11-10T13:05:00Z", is_read: false, is_important: true }], error: null } : rpc(fn, a)) }) } } as never;
+      },
+    });
+    const res = await handleChat(req({ messages: [{ role: "user", text: `What about ${MARK}?` }] }), "PKG", d);
+    expect(res.status).toBe(200);
+    await res.text();
+    const lines = spy.mock.calls.filter((c) => c[0] === "[assistant] timing");
+    spy.mockRestore();
+    expect(lines).toHaveLength(1);
+    const logged = JSON.stringify(lines[0]);
+    expect(logged).not.toContain(MARK);
+    expect(logged).not.toContain(MARK.toLowerCase());
+    const t = lines[0]?.[1] as { result: string; steps: number; tools: { tool: string; outcome: string; ms: number }[]; tokens: Record<string, number>; calls: unknown[]; checks_ms: number; total_ms: number };
+    expect(t).toMatchObject({ result: "ok", steps: 2, tokens: { input: 8, output: 4, cache_read: 2, cache_write: 1 } });
+    expect(t.tools.map((x) => x.tool).sort()).toEqual(["list_recent_mail", "unknown"]);
+    expect(t.tools.every((x) => typeof x.ms === "number")).toBe(true);
+    expect(typeof t.checks_ms).toBe("number");
+    expect(typeof t.total_ms).toBe("number");
+    // Only numbers and fixed words at every level.
+    const fixed = /^(ok|error|unknown|[a-z_]+)$/;
+    const walk = (v: unknown): void => {
+      if (v === null || typeof v === "number") return;
+      if (typeof v === "string") return void expect(v).toMatch(fixed);
+      if (Array.isArray(v)) return v.forEach(walk);
+      Object.values(v as object).forEach(walk);
+    };
+    walk(t);
   });
 });

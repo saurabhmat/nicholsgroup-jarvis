@@ -14,6 +14,8 @@ type Turn = {
   role: "user" | "assistant";
   text: string;
   tools?: string[];
+  /** Lookups that have answered (the status line says "Writing…" once all started lookups have). */
+  toolsDone?: number;
   citations?: Citation[];
   grounding?: { status: string; unverified: string[] };
   error?: string;
@@ -203,6 +205,7 @@ export function AssistantChat({
       const apply = (e: { type: string; [k: string]: unknown }) => {
         if (e.type === "text.delta") update((t) => ({ ...t, text: t.text + String(e.text) }));
         else if (e.type === "tool.start") update((t) => ({ ...t, tools: [...(t.tools ?? []), String(e.tool)] }));
+        else if (e.type === "tool.result") update((t) => ({ ...t, toolsDone: (t.toolsDone ?? 0) + 1 }));
         else if (e.type === "citations") update((t) => ({ ...t, citations: e.citations as Citation[] }));
         else if (e.type === "grounding") update((t) => ({ ...t, grounding: e.grounding as Turn["grounding"] }));
         else if (e.type === "error") {
@@ -287,12 +290,21 @@ export function AssistantChat({
                 <div className="flex w-full max-w-[95%] flex-col gap-2 rounded-card border border-border bg-card px-4 py-3 text-body">
                   {t.pending && !t.text ? (
                     <p className="text-muted-foreground" data-testid="assistant-progress" aria-live="polite">
-                      {t.tools?.length ? `${TOOL_LABEL[t.tools[t.tools.length - 1] ?? ""] ?? "Working"}…` : "Thinking…"}
+                      {t.tools?.length
+                        ? (t.toolsDone ?? 0) >= t.tools.length
+                          ? "Writing…"
+                          : `${TOOL_LABEL[t.tools[t.tools.length - 1] ?? ""] ?? "Working"}…`
+                        : "Thinking…"}
                     </p>
                   ) : null}
                   {t.text ? (
                     <div className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
                       <Rich text={t.text} />
+                      {t.pending ? (
+                        <span aria-hidden="true" className="ml-0.5 inline-block animate-pulse text-muted-foreground">
+                          ▍
+                        </span>
+                      ) : null}
                     </div>
                   ) : null}
                   {t.link ? (

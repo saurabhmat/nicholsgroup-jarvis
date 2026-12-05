@@ -107,6 +107,7 @@ export async function handleChat(request: Request, laneId: string, deps: ChatDep
   let g: Awaited<ReturnType<ChatDeps["guards"]>>;
   let client: Awaited<ReturnType<Guards["requireLane"]>>["client"];
   let userId: string;
+  const authStarted = Date.now();
   try {
     g = await deps.guards();
     const lane = await g.requireLane(laneId);
@@ -119,18 +120,8 @@ export async function handleChat(request: Request, laneId: string, deps: ChatDep
     return json(503, { error: "unavailable" });
   }
 
-  // Before any model work: who may chat here, with which tool categories, within the turn limit.
-  const turn = await takeChatTurn(client as unknown as Rpc, laneId);
-  if (!turn.allowed) {
-    if (turn.reason === "rate_limited") return json(429, { error: "rate_limited" });
-    if (turn.reason === "forbidden") return json(403, { error: "forbidden" });
-    return json(503, { error: "unavailable" });
-  }
-  const categories = turn.categories;
-  const p = deps.provider();
-  if (!p.configured) return json(503, { error: "not_configured" });
-  const laneName = (await g.listLanes().catch(() => [])).find((l) => l.laneId === laneId)?.name ?? laneId;
-
+  // T-369: three independent reads start together and are awaited together. The turn check still decides first: when it
+  // refuses, nothing of the other two is used (no model work, no stream).
   // Brain context (T-212): the caller's own About-Me and Preferences (home lane, D-28) and this lane's own pages, read
   // through the session-bound lane client. Any failure only means fewer notes, never a failed turn. The employee
   // block belongs to employee runs (T-213), not to this chat.
@@ -145,7 +136,24 @@ export async function handleChat(request: Request, laneId: string, deps: ChatDep
     return c;
   };
   const brainStore = createBrainStore({ clientFor, laneSettingsFor: async () => null });
-  const brainCtx = await withTimeout(loadBrainPromptContext(brainStore, { userId, lanes: [laneId] }), deps.brainTimeoutMs ?? 1500);
+  const checksStarted = Date.now();
+  const authMs = checksStarted - authStarted;
+  const [turn, lanes, brainCtx] = await Promise.all([
+    // Before any model work: who may chat here, with which tool categories, within the turn limit.
+    takeChatTurn(client as unknown as Rpc, laneId),
+    g.listLanes().catch(() => []),
+    withTimeout((async () => loadBrainPromptContext(brainStore, { userId, lanes: [laneId] }))(), deps.brainTimeoutMs ?? 1500),
+  ]);
+  const checksMs = Date.now() - checksStarted;
+  if (!turn.allowed) {
+    if (turn.reason === "rate_limited") return json(429, { error: "rate_limited" });
+    if (turn.reason === "forbidden") return json(403, { error: "forbidden" });
+    return json(503, { error: "unavailable" });
+  }
+  const categories = turn.categories;
+  const p = deps.provider();
+  if (!p.configured) return json(503, { error: "not_configured" });
+  const laneName = lanes.find((l) => l.laneId === laneId)?.name ?? laneId;
   const brain: BrainPromptContext =
     brainCtx.ok ? brainCtx.value : { brainUser: null, laneBrain: {}, notes: [brainCtx.reason] };
   if (brain.notes.some((n) => n !== "no_home_lane")) console.info("[assistant] brain context notes:", brain.notes.join(","));
@@ -162,6 +170,11 @@ export async function handleChat(request: Request, laneId: string, deps: ChatDep
     requireLane: (l) => g.requireLane(l),
   });
 
+  // T-369: one timing line per question: numbers and fixed words only (no lane, user, question, answer or mail text).
+  const turnStarted = authStarted;
+  const calls: { step: number; ms: number; first_text_ms: number | null }[] = [];
+  const toolTimes: { tool: string; outcome: string; ms: number }[] = [];
+  const tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -174,6 +187,7 @@ export async function handleChat(request: Request, laneId: string, deps: ChatDep
           open = false;
         }
       };
+      let result = "ok";
       try {
         await runChatTurn({
           provider: p.provider,
@@ -188,14 +202,25 @@ export async function handleChat(request: Request, laneId: string, deps: ChatDep
           signal: request.signal,
           userId,
           brain: { brainUser: brain.brainUser, laneBrain: brain.laneBrain, brainNotes: brain.notes },
+          onModelCall: (m) => {
+            calls.push({ step: m.step, ms: m.ms, first_text_ms: m.firstTextMs });
+            tokens.input += m.usage.inputTokens;
+            tokens.output += m.usage.outputTokens;
+            tokens.cache_read += m.usage.cacheReadInputTokens;
+            tokens.cache_write += m.usage.cacheCreationInputTokens;
+          },
+          // The tool name is logged only when it is one the registry knows (a model-chosen name is never written down).
+          onToolDone: (t) => toolTimes.push({ tool: registry.get(t.tool) ? t.tool : "unknown", outcome: t.outcome, ms: t.ms }),
           onPrompt: (p) => {
             if (p.dropped.length || p.truncated.length) console.info("[assistant] brain blocks trimmed:", p.dropped.length, p.truncated.join(","));
           },
         });
       } catch (e) {
+        result = "error";
         console.error("[assistant] turn failed:", e instanceof LLMProviderError ? e.code : e instanceof Error ? e.name : typeof e);
         emit({ type: "error", code: errorCode(e) });
       } finally {
+        console.info("[assistant] timing", { result, auth_ms: authMs, checks_ms: checksMs, total_ms: Date.now() - turnStarted, steps: calls.length, calls, tools: toolTimes, tokens });
         open = false;
         try {
           controller.close();

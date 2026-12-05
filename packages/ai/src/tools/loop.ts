@@ -8,7 +8,7 @@
 // - the system prompt always carries UNTRUSTED_DATA_RULE and never contains wrapped (retrieved) content.
 import type { LaneId } from "@nichols/core";
 import { LLMProviderError } from "../types";
-import type { LLMContentBlock, LLMMessage, LLMProvider, LLMResult, LLMSystemBlock, ModelTier } from "../types";
+import type { Effort, LLMContentBlock, LLMMessage, LLMProvider, LLMResult, LLMSystemBlock, LLMUsage, ModelTier } from "../types";
 import { containsUntrustedTag, UNTRUSTED_DATA_RULE, wrapExcept, wrapUntrusted } from "../untrusted";
 import { DENY_MESSAGES, type AllowedProposal, type DenyReason, type PolicyGate } from "./gate";
 import type { ToolCategory, ToolDescriptor, ToolRegistry, ToolResult } from "./registry";
@@ -18,8 +18,16 @@ export type LoopDenyReason = DenyReason;
 /** Event hooks for streaming (T-105 maps them to SSE). They observe; they cannot change what runs. */
 export type ToolLoopHooks = {
   onText?(text: string, step: number): void;
+  /**
+   * T-369: each piece of the step's answer text as the model writes it (text blocks only). Setting it makes the model call
+   * streamed; the pieces of one step joined equal the `onText` text of that step.
+   */
+  onTextDelta?(text: string, step: number): void;
+  /** T-369: one model call ended: its duration, the time to its first text piece (null when none) and its token counts. */
+  onModelCall?(info: { step: number; ms: number; firstTextMs: number | null; usage: LLMUsage }): void;
   onToolStart?(call: { name: string; toolUseId: string }): void;
-  onToolResult?(call: ToolCallRecord, result: ToolResult<unknown> | null): void;
+  /** `extra.tool` is the tool's descriptor when it answered (null otherwise); `extra.ms` the time the call took. */
+  onToolResult?(call: ToolCallRecord, result: ToolResult<unknown> | null, extra?: { tool: ToolDescriptor | null; ms: number }): void;
 };
 
 const MAX_STEPS = 10;
@@ -39,6 +47,8 @@ export type ToolLoopInput = {
   /** The lane's llm_allowed_categories: only these tools are offered (the gate checks again). */
   categories: readonly ToolCategory[];
   maxTokens: number;
+  /** Effort sent on every model call of the turn (T-369). Unset: the model's default. */
+  effort?: Effort;
   /** Model calls per turn. Default 6. */
   maxSteps?: number;
   /**
@@ -116,15 +126,29 @@ export async function runToolLoop(input: ToolLoopInput): Promise<ToolLoopResult>
 
   for (let step = 1; ; step++) {
     if (input.signal?.aborted) throw new LLMProviderError("aborted");
+    const callStarted = Date.now();
+    let firstTextMs: number | null = null;
+    const onDelta = hooks.onTextDelta;
     const r = await input.provider.complete({
       laneId: input.laneId,
       tier: input.tier,
       system,
       messages,
       maxTokens: input.maxTokens,
+      ...(input.effort ? { effort: input.effort } : {}),
       ...(tools.length ? { tools } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
+      ...(onDelta
+        ? {
+            onTextDelta: (piece: string) => {
+              if (!piece) return;
+              firstTextMs ??= Date.now() - callStarted;
+              onDelta(piece, step);
+            },
+          }
+        : {}),
     });
+    hooks.onModelCall?.({ step, ms: Date.now() - callStarted, firstTextMs, usage: r.usage });
     const toolUses = r.content.filter((b): b is Extract<LLMContentBlock, { type: "tool_use" }> => b.type === "tool_use");
     // Only a tool_use turn may carry tool_use blocks into history (they must be answered next).
     const kept = r.status === "tool_use" ? r.content : r.content.filter((b) => b.type !== "tool_use");
@@ -146,11 +170,10 @@ export async function runToolLoop(input: ToolLoopInput): Promise<ToolLoopResult>
       return { stop: "max_steps", text, steps: step, toolCalls, results, messages };
     }
 
-    const answers: LLMContentBlock[] = [];
-    for (const b of toolUses) {
-      if (input.signal?.aborted) throw new LLMProviderError("aborted");
-      const name = TOOL_NAME.test(b.name) ? b.name : "invalid";
-      hooks.onToolStart?.({ name, toolUseId: b.id });
+    // One tool use, exactly as it always ran: name check, the one allowed proposal, the gate, the wrapped content, the record.
+    type Done = { record: ToolCallRecord; answer: LLMContentBlock; tool: ToolDescriptor | null; result: ToolResult<unknown> | null };
+    const runOne = async (b: (typeof toolUses)[number], name: string): Promise<Done> => {
+      const startedAt = Date.now();
       // The one allowed proposal, once.
       const proposal = input.proposal && !proposalUsed && b.name === input.proposal.toolName ? input.proposal : undefined;
       // The server's laneId; the model's arguments go to the strict schema as they are.
@@ -172,18 +195,43 @@ export async function runToolLoop(input: ToolLoopInput): Promise<ToolLoopResult>
           content = null;
         }
       }
+      let done: Done;
       if (out.ok && content !== null) {
         record = { name, toolUseId: b.id, outcome: "ok", auditIncomplete: out.auditIncomplete };
-        results.push({ tool: out.tool, toolUseId: b.id, result: out.result });
-        answers.push({ type: "tool_result", toolUseId: b.id, content });
+        done = { record, answer: { type: "tool_result", toolUseId: b.id, content }, tool: out.tool, result: out.result };
       } else {
         const reason: DenyReason = out.ok ? "tool_failed" : out.reason;
         record = { name, toolUseId: b.id, outcome: reason, auditIncomplete: false };
         // Fixed text only: nothing from the gate or the tool is forwarded.
-        answers.push({ type: "tool_result", toolUseId: b.id, content: JSON.stringify({ error: DENY_MESSAGES[reason] }), isError: true });
+        done = { record, answer: { type: "tool_result", toolUseId: b.id, content: JSON.stringify({ error: DENY_MESSAGES[reason] }), isError: true }, tool: null, result: null };
       }
-      toolCalls.push(record);
-      hooks.onToolResult?.(record, out.ok ? out.result : null);
+      hooks.onToolResult?.(record, out.ok ? out.result : null, { tool: out.ok ? out.tool : null, ms: Date.now() - startedAt });
+      return done;
+    };
+    const nameOf = (b: (typeof toolUses)[number]) => (TOOL_NAME.test(b.name) ? b.name : "invalid");
+    // T-369: the lookups of one step run side by side, answers kept in the order of the tool uses. A step that names the
+    // one allowed proposal stays one by one, so that proposal is still used once.
+    const sideBySide = toolUses.length > 1 && !(input.proposal && toolUses.some((b) => b.name === input.proposal?.toolName));
+    let dones: Done[];
+    if (sideBySide) {
+      if (input.signal?.aborted) throw new LLMProviderError("aborted");
+      for (const b of toolUses) hooks.onToolStart?.({ name: nameOf(b), toolUseId: b.id });
+      dones = await Promise.all(toolUses.map((b) => runOne(b, nameOf(b))));
+    } else {
+      dones = [];
+      for (const b of toolUses) {
+        if (input.signal?.aborted) throw new LLMProviderError("aborted");
+        hooks.onToolStart?.({ name: nameOf(b), toolUseId: b.id });
+        dones.push(await runOne(b, nameOf(b)));
+      }
+    }
+    const answers: LLMContentBlock[] = [];
+    for (const d of dones) {
+      toolCalls.push(d.record);
+      if (d.tool && d.result) {
+        results.push({ tool: d.tool, toolUseId: d.record.toolUseId, result: d.result });
+      }
+      answers.push(d.answer);
     }
     // Last allowed step next: ask for the answer instead of more tool calls (server text, after the results).
     if (step + 1 >= maxSteps) answers.push({ type: "text", text: FINAL_STEP_NOTE });

@@ -221,15 +221,17 @@ describe("runChatTurn", () => {
       "message.start",
       "tool.start",
       "tool.result",
+      "citations",
       "tool.start",
       "tool.result",
+      "citations",
       "text.delta",
       "citations",
       "grounding",
       "message.done",
     ]);
     expect(events.filter((e) => e.type === "tool.result").map((e) => (e as { outcome: string }).outcome)).toEqual(["ok", "ok"]);
-    const cites = events.find((e) => e.type === "citations") as Extract<ChatEvent, { type: "citations" }>;
+    const cites = events.filter((e) => e.type === "citations").at(-1) as Extract<ChatEvent, { type: "citations" }>;
     expect(cites.citations.map((c) => c.url)).toEqual(["/PKG/inbox/m_1", "/PKG/calendar"]);
     // The model saw the subject wrapped, with the fake closing tag escaped.
     const seen = JSON.stringify(s.provider.calls[1]?.messages);
