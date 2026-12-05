@@ -126,7 +126,7 @@ const res = (status: LLMResult["status"], content: LLMContentBlock[]): LLMResult
 const tick = () => new Promise<void>((r) => setTimeout(r, 5));
 const USER = "00000000-0000-4000-8000-000000000001";
 
-function loopSetup(opts: { delayMs?: number } = {}) {
+function loopSetup() {
   const reg = createToolRegistry();
   const log: string[] = [];
   const mk = (name: string, effect: "read" | "propose" = "read") =>

@@ -192,7 +192,7 @@ describe("T-369: reads before the first model call, and the timing line", () => 
     d.guards = async () => ({
       ...g,
       requireLane: async (l: string) => {
-        const r = (await baseLane(l)) as { client: { schema: () => { rpc: (fn: string, a: unknown) => Promise<unknown> } } };
+        const r = (await baseLane(l)) as unknown as { client: { schema: () => { rpc: (fn: string, a: unknown) => Promise<unknown> } } };
         const rpc = r.client.schema().rpc;
         return { ...r, client: { schema: () => ({ rpc: async (fn: string, a: unknown) => (fn === "inbox_messages" ? { data: [{ message_id: "m_1", from_name: "Dana", subject: `Subject ${MARK}`, received_at: "2026-11-10T13:05:00Z", is_read: false, is_important: true }], error: null } : rpc(fn, a)) }) } } as never;
       },
