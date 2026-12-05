@@ -232,10 +232,10 @@ describe("group Messages placeholder (T-346, D-109 (a))", () => {
 });
 
 describe("group Messages page (T-315)", () => {
-  it("starts one read per verified group, takes no address, and draws the header and the list", async () => {
+  it("starts one read per verified group, takes only the address's query (T-372), and draws the header and the list", async () => {
     const { default: Page } = await import("../app/group/messages/page");
-    expect(Page.length).toBe(0); // no props: no address, no lane
-    const { container } = render(await Page());
+    expect(Page.length).toBe(1); // T-372: one prop, `searchParams` (company and account, looked up); never a lane
+    const { container } = render(await Page({ searchParams: Promise.resolve({}) }));
     expect(readMessages).toHaveBeenCalledTimes(1);
     expect(readMessages.mock.calls[0]).toEqual([GROUP]);
     expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
