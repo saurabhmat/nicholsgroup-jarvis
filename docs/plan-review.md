@@ -2877,3 +2877,23 @@ The reviewer read the code and ran nothing; it could not confirm where the local
 - The new Teams pane test proves the four files it scans (double-quoted class strings), not every possible pane; that limit is written here on purpose.
 
 **Checks after the fixes (builder, one after the other):** typecheck 18 of 18, lint 18 of 18, `apps/web` 3,786 passed (1 expected fail, 3 skipped), root scripts 221. Before the fixes also `packages/connectors` 3,187 (8 skipped). The lead ran the 12 Teams component files (390 tests) after the pane change. **Browser runs (the lead, Dec 3, 2026, after an editor reload; local stack, synthetic rows; a fresh build of this branch): `home-reply-draft`, `group-home` (with the drawer on a group row), `mail-compose` and `shell` with the group fixture: 43 passed, none failed. The skeleton case three times in a row: 3 of 3. `e2e/home.spec.ts` on the plain seed three times in a row: 6 of 6 (the owner case and the view-only case, each three times).** One more correction came out of the first Home run: the view-only case also asserted that the words "unread important" are absent, but that person's own Home now says "No unread important email in the last 24 hours." (their own count, zero). Nothing of the owner's was shown (no meeting, no all-day event, no subject). The check is now exact: no NUMBER of unread important mails (the owner has three) and the zero sentence is there.
+
+## Phase B16 (Dec 5, 2026): fast-track batch T-359 to T-363
+
+Process used (Saurabh asked for speed; the fast-track rule is recorded as a proposal in the backlog and not yet confirmed by him): no planner spec, one builder at a time with a brief each, no code review; ONE security review, for T-361 only.
+
+### T-361 security review (mail shown as cleaned HTML in a sandboxed frame): no BLOCKER, no HIGH
+The reviewer attacked the cleaner with probe scripts (style and tag breakouts, obfuscated schemes, namespace tricks, CSS escapes): nothing ran script, nothing reached the portal page, nothing was requested before "Show pictures". Not run in a real browser by the reviewer.
+- M1 (fixed): cleaning time grew with the square of the tag count (a 499 KB mail of bare tags: about 9 to 10 s on the request). Size bound lowered and a tag-count guard added; above it the mail is drawn as text.
+- M2 (fixed): the frame's height had no limit and a viewport-relative height could make it grow without end. Height capped; viewport units removed by the cleaner.
+- M3 (fixed): after "Show pictures" each picture request carried the portal's origin as referrer. `no-referrer` set in the frame document and on kept pictures.
+- L2 (fixed): direction-override characters survived in the HTML view.
+- L1 (recorded): `?pictures=1` on a mail's address turns its pictures on, so a link to that address does it without the button. It does not carry to other mails. A signed short-lived value would close it.
+- L3 (recorded): a mail can draw fake buttons INSIDE its own frame (phishing only: it cannot draw outside the frame, and its links open in a new tab).
+- Not checked by anyone yet: whether any portal GET address does something when a mail link opens it in a new tab; advisories against `sanitize-html` newer than 2.18.2.
+
+### Recorded from the builders (not fixed)
+- T-359: `core.finance_overview` still computes fields only the removed cards used (needs a migration).
+- T-360: which file's `maxDuration` the platform uses for a route with slots is not stated in the Next docs; it is set on the layout and the pane page.
+- T-362: an unsent Teams draft is kept in browser storage since T-288 (`reply-draft-store`); unchanged. It is the person's own text, not chat content read from Microsoft; to be decided if it should stay.
+- T-362, T-363: no reading ahead (see the backlog entries).
