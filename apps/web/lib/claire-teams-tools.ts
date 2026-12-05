@@ -22,9 +22,9 @@ import type { LaneId } from "@nichols/core";
 import type { LaneClient } from "@nichols/core/lane-router";
 import { clip, DATE_TIME, TIMED_OUT } from "./claire-tools";
 import { displayText } from "./display-text";
-import { loadLaneGate } from "./lane-modules";
+import { loadLaneGateStrict } from "./lane-modules";
 import { isConnId } from "./teams-accounts";
-import { decodeChatKey } from "./teams-chat-key";
+import { decodeChatKey, encodeChatKey } from "./teams-chat-key";
 import { loadChatLists, loadConversation, type ChatRowView } from "./teams-chats";
 import { teamsSectionFor, type TeamsConnectionView } from "./teams-connection";
 import { messagesStateOf, type MessagesAccount } from "./teams-messages";
@@ -40,6 +40,8 @@ export const PREVIEW_CHARS = 200;
 export const MESSAGE_CHARS = 1_000;
 export const RESULT_CHARS = 8_000;
 export const MAX_TEAMS_READS_PER_QUESTION = 3;
+/** Per question (per request): at most this many chat lists; a refused call counts and makes no provider call. */
+export const MAX_TEAMS_LISTS_PER_QUESTION = 2;
 /** Fixed words: the same for "not yours", "another company", "unknown", "malformed" and "refused by the owner check". */
 export const TEAMS_NOT_FOUND = "not found";
 export const TEAMS_LIMIT_REACHED = "limit reached for this question";
@@ -50,7 +52,7 @@ export type ClaireTeamsDeps = {
   /** The real guard (lib/guards): the page's own role check runs inside `teamsSectionFor`. */
   requireRole: Guards["requireRole"];
   now?: () => Date;
-  /** Whether the company shows the `messages` module (default: the lane gate the Messages page uses). */
+  /** Whether the company shows the `messages` module (default: the lane gate the Messages page uses, read STRICTLY: a config that cannot be read means "not available", L5). */
   moduleVisible?: (client: Db, laneId: string) => Promise<boolean>;
   /** The two reads of `teamsSectionFor` (defaults: the page's own `loadTeamsRows` and the lane's Teams settings). */
   load?: (client: Db, laneId: string, userId: string) => Promise<TeamsConnectionView[]>;
@@ -68,7 +70,7 @@ type Own = { kind: "ok"; accounts: MessagesAccount[] } | { kind: "not_available"
 /** Checks 2 to 5: the person's own usable Teams accounts of this company that can read chats, or why there are none. */
 async function ownChatAccounts(deps: ClaireTeamsDeps, ctx: { laneId: LaneId; userId: string; client: Db }): Promise<Own> {
   try {
-    const visible = await (deps.moduleVisible ?? (async (c, l) => (await loadLaneGate(c, l)).visible("messages")))(ctx.client, ctx.laneId);
+    const visible = await (deps.moduleVisible ?? (async (c, l) => (await loadLaneGateStrict(c, l))?.visible("messages") === true))(ctx.client, ctx.laneId);
     if (!visible) return { kind: "not_available" };
     const view = await teamsSectionFor({ requireRole: deps.requireRole }, ctx.laneId, deps.load, deps.lane, { keepEmpty: true });
     const state = messagesStateOf(view);
@@ -100,19 +102,25 @@ export function chatLink(laneId: string, conn: string, key: string): string | un
 /** A source id that is short and the same for the same chat of the same account: a hash of the pair (the key itself can be long). */
 const sourceId = (conn: string, key: string): string => `${conn}:${createHash("sha256").update(`${conn}\u0000${key}`).digest("hex").slice(0, 40)}`;
 
+/** True when the key decodes with the page's key function and encodes back to itself. */
+const keyRoundTrips = (key: string): boolean => {
+  const id = decodeChatKey(key);
+  return id !== null && encodeChatKey(id) === key;
+};
+
 const timeLabel = (iso: string | null): string | null => {
   const t = iso === null ? Number.NaN : Date.parse(iso);
   return Number.isNaN(t) ? null : DATE_TIME.format(new Date(t));
 };
 
-export function listTeamsChatsTool(deps: ClaireTeamsDeps) {
+export function listTeamsChatsTool(deps: ClaireTeamsDeps, counter: { lists: number } = { lists: 0 }) {
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? defaultLog;
   return {
     name: "list_teams_chats",
     description:
       "List this person's own Microsoft Teams chats in this company, newest first: title, last activity, whether unread, and a short preview of the last message. " +
-      "Use it to find which chat to read with read_teams_chat (pass back its account and chat exactly). Only when Teams is in the tool categories available.",
+      "Use it to find which chat to read with read_teams_chat (pass back its account and chat exactly). Only when Teams is in the tool categories available. At most 2 per question.",
     category: "teams",
     effect: "read",
     requiredView: "own_mail",
@@ -122,12 +130,18 @@ export function listTeamsChatsTool(deps: ClaireTeamsDeps) {
     }),
     resultStore: "refs_only",
     // `account` is a connection uuid and `chat` an encoded chat id (checked by decodeChatKey); read_teams_chat needs both back exactly. Titles, previews and account names are wrapped.
-    trustedFields: ["status", "count", "chats[].account", "chats[].chat", "chats[].last_activity", "chats[].last_activity_display", "chats[].unread"],
+    trustedFields: ["status", "message", "count", "chats[].account", "chats[].chat", "chats[].last_activity", "chats[].last_activity_display", "chats[].unread"],
     async run(ctx, args) {
       const t = now();
       const notes: string[] = [];
       const env = sourceEnvelope(t);
       const none = (status: string, message: string) => ({ data: { status, message, count: 0, chats: [] as never[] }, sources: [], ...env, notes });
+      // At most two per question, counted before anything else (every call, including the refused ones): the third makes no provider call.
+      counter.lists += 1;
+      if (counter.lists > MAX_TEAMS_LISTS_PER_QUESTION) {
+        log("list_teams_chats", "limit_reached");
+        return none("limit_reached", TEAMS_LIMIT_REACHED);
+      }
       const own = await ownChatAccounts(deps, ctx);
       if (own.kind !== "ok") {
         log("list_teams_chats", own.kind);
@@ -154,7 +168,8 @@ export function listTeamsChatsTool(deps: ClaireTeamsDeps) {
       if (failed > 0) notes.push(failed === 1 ? "One Teams account could not be read." : `${String(failed)} Teams accounts could not be read.`);
       let rows: ChatRowView[] = answers.flatMap((a) => a ?? []).sort(compareRows);
       if (args.unread_only === true) rows = rows.filter((r) => r.unread);
-      rows = rows.slice(0, args.limit);
+      // A row whose account is not a connection id, or whose chat key does not survive the page's own encode/decode, is not given out (L6; chatLink checks the same).
+      rows = rows.filter((r) => isConnId(r.conn) && accounts.some((a) => a.connectionId === r.conn) && keyRoundTrips(r.key)).slice(0, args.limit);
       const chats = rows.map((r) => {
         const at = r.at !== null && !Number.isNaN(Date.parse(r.at)) ? new Date(Date.parse(r.at)).toISOString() : null;
         return {
@@ -311,8 +326,8 @@ export function readTeamsChatTool(deps: ClaireTeamsDeps, counter: { reads: numbe
 
 /** Registers the two tools. Call once per request: the `read_teams_chat` counter belongs to the registry it is registered in (one question), so two requests never share it. */
 export function registerClaireTeamsTools(registry: ToolRegistry, deps: ClaireTeamsDeps): ToolRegistry {
-  const counter = { reads: 0 };
-  registry.register(listTeamsChatsTool(deps) as unknown as ToolDescriptor);
+  const counter = { reads: 0, lists: 0 };
+  registry.register(listTeamsChatsTool(deps, counter) as unknown as ToolDescriptor);
   registry.register(readTeamsChatTool(deps, counter) as unknown as ToolDescriptor);
   return registry;
 }

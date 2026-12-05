@@ -75,15 +75,36 @@ const value = (s: string) => {
   return Number.isFinite(n) ? String(n) : s;
 };
 
+/** Text read from a mail or a chat is never support for a figure (rule 7): an amount in it is what someone wrote, not a book figure. */
+const UNGROUNDED_CATEGORIES: ReadonlySet<string> = new Set(["email", "teams"]);
+
+/** The strings a tool computed itself (its trustedFields; same path syntax as wrapExcept). Everything else is external text and no support. */
+function trustedStrings(data: unknown, trusted: readonly string[]): string[] {
+  const set = new Set(trusted);
+  const out: string[] = [];
+  const walk = (v: unknown, pattern: string, depth: number): void => {
+    if (depth > 12) return;
+    if (typeof v === "string") {
+      if (set.has(pattern)) out.push(v);
+    } else if (Array.isArray(v)) {
+      for (const x of v) walk(x, `${pattern}[]`, depth + 1);
+    } else if (v && typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) walk(x, pattern ? `${pattern}.${k}` : k, depth + 1);
+    }
+  };
+  walk(data, "", 0);
+  return out;
+}
+
 /**
  * Numeric grounding (rule 7): every money amount or percentage in the answer must appear, as a money amount or
- * percentage, in this turn's tool data or in the conversation the user sent (a figure repeated from earlier). Ids,
+ * percentage, in this turn's tool data (the tool's own computed fields; never text from a mail or chat) or in the conversation the user sent (a figure repeated from earlier). Ids,
  * timestamps and other digit runs never count as support. Flagged only; retry-and-replace is still open (T-105).
  */
 export function checkGrounding(answer: string, results: ToolLoopResult["results"], history = ""): Grounding {
   const figures = [...new Set(answer.match(FIGURE) ?? [])];
   if (figures.length === 0) return { status: "not_applicable", unverified: [] };
-  const sources = `${JSON.stringify(results.map((r) => r.result.data))} ${history}`;
+  const sources = `${JSON.stringify(results.filter((r) => !UNGROUNDED_CATEGORIES.has(r.tool.category)).map((r) => trustedStrings(r.result.data, r.tool.trustedFields)))} ${history}`;
   const known = new Set((sources.match(FIGURE) ?? []).map((f) => `${f.includes("%") ? "%" : "$"}${value(f)}`));
   const unverified = figures.filter((f) => !known.has(`${f.includes("%") ? "%" : "$"}${value(f)}`));
   return { status: unverified.length ? "failed" : "passed", unverified };

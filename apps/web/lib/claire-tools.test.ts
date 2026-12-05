@@ -38,6 +38,7 @@ function world(
     index?: Record<string, { connection_id: string; provider: string; from_name?: string; from_address?: string; subject?: string; received_at: string }>;
     owners?: Record<string, string>;
     briefing?: ClaireToolDeps["briefing"];
+    saved?: ClaireToolDeps["saved"];
     deny?: { category?: boolean; view?: boolean };
   } = {},
 ) {
@@ -97,6 +98,7 @@ function world(
     mailboxes: mailboxes as never,
     log: (...a) => void logs.push(a),
     ...(opts.briefing ? { briefing: opts.briefing } : {}),
+    ...(opts.saved ? { saved: opts.saved } : {}),
     searchLimitMs: 40,
     readLimitMs: 40,
   };
@@ -178,7 +180,8 @@ describe("search_mail", () => {
     for (const c of w.searchCalls) {
       expect(c.query.query).not.toMatch(/["'`\\\u0000-\u001F​-‏‪-‮]/);
       expect(c.query.query.length).toBeLessThanOrEqual(200);
-      expect(Object.keys(c.query).sort()).toEqual(["limit", "query"]);
+      expect(Object.keys(c.query).sort()).toEqual(["limit", "match", "query"]);
+      expect(c.query.match).toBe("all_words");
     }
     expect(plainQuery(`"""\\\\ ' `)).toBe("");
     expect(plainQuery("a".repeat(500)).length).toBe(200);
@@ -214,7 +217,7 @@ describe("search_mail", () => {
     // 2026-12-03 in New York is 05:00Z to 05:00Z the next day.
     expect(r.data.messages.map((m: { id: string }) => m.id)).toEqual(["m_in", "g_in"]);
     // A filter asks the provider for more than `limit` (the connectors take plain text only).
-    expect(w.searchCalls.every((c) => c.query.limit === 50)).toBe(true);
+    expect(w.searchCalls.every((c) => c.query.limit === 25)).toBe(true);
     w.restore();
   });
 
@@ -366,6 +369,37 @@ describe("read_mail", () => {
     second.restore();
   });
 
+  it("search limit per question: the fourth search answers limit reached without a provider call; refused calls count; a second request has its own counter", async () => {
+    const w = world({ search: { [BOX_G]: [meta("g1", T1)] } });
+    for (let i = 0; i < 3; i++) expect((await w.data("search_mail", { words: "x" })).data.status).toBe("ok");
+    const calls = w.searchCalls.length;
+    const fourth = await w.data("search_mail", { words: "x" });
+    expect(fourth.data).toMatchObject({ status: "limit_reached", message: "limit reached for this question", count: 0, messages: [] });
+    expect(w.searchCalls).toHaveLength(calls);
+    // Refused calls (no words) count too.
+    const g = world();
+    for (let i = 0; i < 3; i++) await g.data("search_mail", { words: '" "' });
+    expect((await g.data("search_mail", { words: "x" })).data.status).toBe("limit_reached");
+    expect(g.searchCalls).toHaveLength(0);
+    const second = world({ search: { [BOX_G]: [meta("g1", T1)] } });
+    expect((await second.data("search_mail", { words: "x" })).data.status).toBe("ok");
+    w.restore();
+    g.restore();
+    second.restore();
+  });
+
+  it("search with a sender sends the sender's words too (every word must match), asks for 25 per mailbox, and still filters the answers by sender", async () => {
+    const w = world({ search: { [BOX_G]: [meta("g_in", T1), meta("g_other", T1, { from_name: "Pat", from_address: "pat@example.test" })] } });
+    const r = await w.data("search_mail", { words: "contract renewal", from: "Dana" });
+    expect(w.searchCalls[0]?.query).toEqual({ query: "contract renewal Dana", limit: 25, match: "all_words" });
+    expect(r.data.messages.map((m: { id: string }) => m.id)).toEqual(["g_in"]);
+    const plain = world();
+    await plain.data("search_mail", { words: "contract renewal", limit: 7 });
+    expect(plain.searchCalls[0]?.query).toEqual({ query: "contract renewal", limit: 7, match: "all_words" });
+    w.restore();
+    plain.restore();
+  });
+
   it("time limit: a slow provider answers a fixed word, not a failure", async () => {
     const w = world({ bodies: { m1: "hang" }, index });
     const r = await w.data("read_mail", { id: "m1", mailbox: BOX_G });
@@ -441,6 +475,33 @@ describe("list_attention_mail", () => {
     expect((await down.data("list_attention_mail", {})).data.status).toBe("unavailable");
     none.restore();
     down.restore();
+  });
+
+  it("the attention list takes off the rows the saved summary marked no reply needed, as Home does", async () => {
+    const saved = { status: "ready", refs: [{ ref: "r1", connectionId: BOX_G, messageId: "a2", threadKey: "t_a2" }], content: { attention: [{ ref: "r1", needsReply: false, what: "", why: "", next: "" }] } };
+    const flags = { vip: false, money: null, deadline: false, waitingOnYou: false };
+    const plain = (id: string) => ({ ...thread(id), kind: "waiting" as const, flags });
+    const m2 = { access: true, attention: [plain("a1"), plain("a2")], more: 0, fresh: [plain("a1"), plain("a2")], stillWaiting: [] };
+    const w = world({ briefing: (async () => ({ mail: m2 })) as never, saved: (async () => saved) as never });
+    const r = await w.data("list_attention_mail", {});
+    expect(r.data.top.map((t: { id: string }) => t.id)).toEqual(["a1"]);
+    const none = world({ briefing: (async () => ({ mail: m2 })) as never, saved: (async () => null) as never });
+    expect((await none.data("list_attention_mail", {})).data.top.map((t: { id: string }) => t.id)).toEqual(["a1", "a2"]);
+    w.restore();
+    none.restore();
+  });
+
+  it("attention limit per question: the third call answers limit reached without reading; a second request has its own counter", async () => {
+    const briefing = vi.fn(async () => ({ mail: { access: true, attention: [thread("a1")], more: 0, stillWaiting: [] } }) as never);
+    const w = world({ briefing: briefing as never });
+    for (let i = 0; i < 2; i++) expect((await w.data("list_attention_mail", {})).data.status).toBe("ok");
+    const third = await w.data("list_attention_mail", {});
+    expect(third.data).toMatchObject({ status: "limit_reached", message: "limit reached for this question", top: [] });
+    expect(briefing).toHaveBeenCalledTimes(2);
+    const second = world({ briefing: briefing as never });
+    expect((await second.data("list_attention_mail", {})).data.status).toBe("ok");
+    w.restore();
+    second.restore();
   });
 
   it("the reason line of a row is untrusted text: wrapped for the model", async () => {

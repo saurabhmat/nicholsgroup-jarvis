@@ -56,6 +56,7 @@ function world(
     module?: boolean;
     lane?: { enabled: boolean; cloudSupported: boolean; features: string[] } | null;
     deny?: { category?: boolean };
+    gateRead?: "unreadable";
     markers?: { connection_id: string; chat_id: string; read_through: string }[];
   } = {},
 ) {
@@ -111,7 +112,7 @@ function world(
       return { session: { userId: ME }, laneId: "PKG", client };
     }) as never,
     now: () => NOW,
-    moduleVisible: async () => opts.module !== false,
+    ...(opts.gateRead === "unreadable" ? {} : { moduleVisible: async () => opts.module !== false }),
     load: async () => rows,
     lane: async () => (opts.lane === undefined ? { enabled: true, cloudSupported: true, features: ["chat_read"], needsAdminConsent: false, maxAccountsPerPerson: 5 } : opts.lane) as never,
     log: (...a) => void logs.push(a),
@@ -188,21 +189,61 @@ describe("list_teams_chats", () => {
   });
 
   it("unread follows the page's own rule including the portal's read markers; unread_only keeps those only; limit cuts", async () => {
-    w = world({
+    const mk = () => world({
       lists: { [ACC_A]: { chats: [chat(CHAT_1, T1), chat(CHAT_2, T2), chat(CHAT_3, T3)], nextCursor: null, self } },
       rows: [{ id: ACC_A, account: "robert@pubkgroup.com", state: "connected", mine: true, has: ["chat_read"] }],
       markers: [{ connection_id: ACC_A, chat_id: CHAT_2, read_through: T2 }],
     });
+    w = mk();
     const all = await w.data("list_teams_chats", { limit: 20 });
     expect(all.data.chats.map((c) => [c.chat, c.unread])).toEqual([[K1, true], [K2, false], [K3, true]]);
     const unread = await w.data("list_teams_chats", { unread_only: true });
     expect(unread.data.chats.map((c) => c.chat)).toEqual([K1, K3]);
-    const one = await w.data("list_teams_chats", { limit: 1 });
+    // A fresh question (the per-question cap is two lists).
+    const w2 = mk();
+    const one = await w2.data("list_teams_chats", { limit: 1 });
     expect(one.data.count).toBe(1);
+    w2.restore();
     // The markers were read for the person's own connection only, by the page's own query.
     const m = w.rpcCalls.find((c) => c.fn === "teams_chat_reads_list")?.args ?? w.rpcCalls.find((c) => c.fn === "teams_chat_reads_list_many")?.args;
     expect(JSON.stringify(m)).toContain(ACC_A);
     expect(JSON.stringify(m)).not.toContain(ACC_OTHER_PERSON);
+  });
+
+  it("list limit per question: the third list answers limit reached without a reader call; refused calls count; a second request has its own counter", async () => {
+    w = world({ lists: { [ACC_A]: { chats: [chat(CHAT_1, T1)], nextCursor: null, self } } });
+    for (let i = 0; i < 2; i++) expect((await w.data("list_teams_chats", {})).data.status).toBe("ok");
+    const before = w.allReads();
+    const third = await w.data("list_teams_chats", {});
+    expect(third.data).toMatchObject({ status: "limit_reached", message: "limit reached for this question", count: 0 });
+    expect(w.allReads()).toBe(before);
+    w.restore();
+    w = world({ module: false });
+    for (let i = 0; i < 2; i++) expect((await w.data("list_teams_chats", {})).data.status).toBe("not_available");
+    expect((await w.data("list_teams_chats", {})).data.status).toBe("limit_reached");
+    w.restore();
+    w = world({ lists: { [ACC_A]: { chats: [chat(CHAT_1, T1)], nextCursor: null, self } } });
+    expect((await w.data("list_teams_chats", {})).data.status).toBe("ok");
+  });
+
+  it("a chat whose key does not survive the page's key functions is not given out", async () => {
+    w = world({
+      lists: { [ACC_A]: { chats: [chat(CHAT_1, T1), chat("not a chat id !!", T2)], nextCursor: null, self } },
+      rows: [{ id: ACC_A, account: "robert@pubkgroup.com", state: "connected", mine: true, has: ["chat_read"] }],
+    });
+    const r = await w.data("list_teams_chats", {});
+    expect(r.data.chats.map((c) => c.chat)).toEqual([K1]);
+    expect(r.data.count).toBe(1);
+  });
+
+  it("an unreadable company config means Teams is not available (the module check fails closed), for both tools", async () => {
+    // No moduleVisible override: the default reads the lane gate strictly; this test client cannot read lane_config.
+    w = world({ gateRead: "unreadable" });
+    const list = await w.data("list_teams_chats", {});
+    expect(list.data.status).toBe("not_available");
+    const read = await w.data("read_teams_chat", { account: ACC_A, chat: K1 });
+    expect(read.data.status).toBe("not_found"); // the read tool answers its one fixed word
+    expect(w.allReads()).toBe(0);
   });
 
   it("asks for the smallest member reads and the first page only", async () => {

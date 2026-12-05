@@ -133,6 +133,23 @@ export function quoteGmailQuery(query: string): string {
   return `"${phrase}"`;
 }
 
+/** The most words `all_words` sends. */
+export const MAX_ALL_WORDS = 8;
+
+/**
+ * Gmail `q` for `match: "all_words"`: the text split on whitespace into at most MAX_ALL_WORDS words, each one quoted on its own, so every word must
+ * appear and no word can act as an operator (a quoted term is literal, as in quoteGmailQuery). Quotes and backslashes are removed per word; empty words are dropped.
+ * Null when no word is left.
+ */
+export function quoteGmailWords(query: string): string | null {
+  const words = query
+    .split(/\s+/)
+    .map((w) => cleanText(w.replace(/["\\]/g, " ")).slice(0, 100).trim())
+    .filter((w) => w !== "")
+    .slice(0, MAX_ALL_WORDS);
+  return words.length === 0 ? null : words.map((w) => `"${w}"`).join(" ");
+}
+
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
@@ -338,7 +355,7 @@ export function createGmailProvider(deps: GmailProviderDeps): MailProvider<"goog
       const c = await guard(laneId, conn, { mailbox: true });
       const q = SearchQuerySchema.safeParse(query);
       if (!q.success) throw invalid("Invalid search query");
-      const res = await deps.api.get(laneId, c, PATH_MESSAGES, undefined, { q: quoteGmailQuery(q.data.query), maxResults: q.data.limit });
+      const res = await deps.api.get(laneId, c, PATH_MESSAGES, undefined, { q: q.data.match === "all_words" ? (quoteGmailWords(q.data.query) ?? quoteGmailQuery(q.data.query)) : quoteGmailQuery(q.data.query), maxResults: q.data.limit });
       const list = MessageRefsSchema.safeParse(res.data);
       if (!list.success) throw new ConnectorError({ kind: "provider_error", message: "Gmail message list is not valid" });
       const { metas } = await metaFor(laneId, c, (list.data.messages ?? []).slice(0, q.data.limit).map((x) => x.id));

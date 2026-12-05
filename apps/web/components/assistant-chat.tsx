@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ASSISTANT_NAME } from "@nichols/ai/assistant-name";
 import { Alert, AlertDescription, Badge, Button, cn, FreshnessBadge } from "@nichols/ui";
-import { asOfLabel, buildMessages, createSseParser, groupCitations, isInAppPath, type Citation } from "@/lib/assistant-client";
+import { asOfLabel, buildMessages, createSseParser, groupCitations, isAllowedExternalUrl, isInAppPath, type Citation } from "@/lib/assistant-client";
 import { isInterviewRequest } from "@/lib/brain-interview-client";
 import { BrainInterview } from "@/components/brain-interview";
 
@@ -72,8 +72,6 @@ function splitDetail(detail: string | undefined): { sender: string; time: string
   return i < 0 ? { sender: detail, time: "" } : { sender: detail.slice(0, i), time: detail.slice(i + 3) };
 }
 
-const isHttpsUrl = (u: string | null): boolean => typeof u === "string" && u.startsWith("https://");
-
 /** The mails of an answer: one row each, the whole row a link that opens the mail in the Inbox pane (never prefetched). */
 function MailRows({ rows, onOpen }: { rows: Citation[]; onOpen?: (() => void) | undefined }) {
   return (
@@ -97,7 +95,7 @@ function MailRows({ rows, onOpen }: { rows: Citation[]; onOpen?: (() => void) | 
                 <Link href={c.url} prefetch={false} onClick={onOpen} className="flex min-h-11 items-center gap-3 px-3 py-2 transition-colors hover:bg-muted">
                   {body}
                 </Link>
-              ) : isHttpsUrl(c.url) ? (
+              ) : isAllowedExternalUrl(c.url) ? (
                 // The provider's own link (a mail that is not in the portal's list): a new tab, no referrer.
                 <a href={c.url ?? undefined} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center gap-3 px-3 py-2 transition-colors hover:bg-muted">
                   {body}

@@ -4,7 +4,7 @@
 -- (cross-lane: a member of another company never sees it; AAL1, viewer, admin_technical and outsider get nothing).
 -- Not run by the builder (T-368): the lead runs `pnpm test:db`.
 begin;
-select plan(19);
+select plan(21);
 \ir helpers/lane_rls.psql
 
 update core.lanes set enabled = true where code in ('APK', 'PKI');
@@ -76,6 +76,13 @@ select is(pg_temp.cats('owner@example.test', 'APK'), '{}'::text[], 'cross-lane: 
 select is(pg_temp.cats('owner@example.test', 'PKG', 'aal1'), '{}'::text[], 'AAL1 gets none');
 select is(pg_temp.cats('viewer@example.test', 'PKG'), '{}'::text[], 'a viewer gets none');
 select is(pg_temp.cats('admin-technical@example.test', 'PKG'), '{}'::text[], 'admin_technical gets none');
+
+-- ---------------------------------------------------------------- the category is per company, not per membership
+-- The same person is a member of BOTH companies (owner of PKG and of APK); only APK lists teams. The gate answers per company.
+insert into core.memberships (user_id, lane_id, role) values (pg_temp.uid('owner@example.test'), 'APK', 'owner');
+update core.lane_policies set llm_allowed_categories = array['email'] where lane_id = 'PKG';
+select is(pg_temp.gate('owner@example.test', 'PKG', 'own_mail', 'teams'), 'category_denied', 'a member of both companies: PKG does not list teams, so its gate says category_denied');
+select is(pg_temp.gate('owner@example.test', 'APK', 'own_mail', 'teams'), 'allowed', 'the same person in APK, which lists teams: allowed (the category follows the company, not the membership)');
 
 select * from finish();
 rollback;

@@ -256,6 +256,8 @@ export type CommsSyncOptions = z.infer<typeof CommsSyncOptionsSchema>;
 export const SearchQuerySchema = z.strictObject({
   query: z.string().min(1).max(500).refine(noCtrl, "control characters"),
   limit: z.int().min(1).max(100).default(25),
+  /** "phrase" (default): the text is one exact phrase. "all_words" (T-367): every word must appear, in any order (Gmail: each word quoted on its own, at most 8). */
+  match: z.enum(["phrase", "all_words"]).default("phrase"),
 });
 export type SearchQuery = z.input<typeof SearchQuerySchema>;
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { asOfLabel, buildMessages, createSseParser, groupCitations, isInAppPath, type ClientTurn } from "./assistant-client";
+import { OUTLOOK_WEB_HOSTS } from "../../../packages/connectors/src/microsoft/constants";
+import { asOfLabel, buildMessages, createSseParser, EXTERNAL_LINK_HOSTS, groupCitations, isAllowedExternalUrl, isInAppPath, type ClientTurn } from "./assistant-client";
 
 const u = (text: string): ClientTurn => ({ role: "user", text });
 const a = (text: string, error?: string): ClientTurn => ({ role: "assistant", text, ...(error ? { error } : {}) });
@@ -57,5 +58,19 @@ describe("helpers", () => {
     expect(isInAppPath("/PKG/messages?conn=11111111-1111-4111-8111-111111111111&chat=MTk6YWFhMTExQHRocmVhZC52Mg")).toBe(true);
     expect(isInAppPath("/PKG/messages?next=https://evil.example")).toBe(false);
     for (const bad of ["//evil.example", "javascript:alert(1)", "https://x", "/\\evil", "/..%2f", null]) expect(isInAppPath(bad)).toBe(false);
+  });
+});
+
+describe("external links of a mail row (L1)", () => {
+  it("the browser's host list is Gmail plus exactly the Outlook hosts the connector allow-lists", () => {
+    expect([...EXTERNAL_LINK_HOSTS].sort()).toEqual(["mail.google.com", ...OUTLOOK_WEB_HOSTS.commercial].sort());
+  });
+  it("only https on an allowed host, with no credentials or port, gets a link", () => {
+    expect(isAllowedExternalUrl("https://mail.google.com/mail/?authuser=a%40b.test#all/abc")).toBe(true);
+    expect(isAllowedExternalUrl("https://outlook.office.com/mail/id/abc")).toBe(true);
+    expect(isAllowedExternalUrl("https://outlook.office365.com/owa/?ItemID=x")).toBe(true);
+    for (const bad of ["https://evil.example.test/x", "https://mail.google.com.evil.test/x", "https://evilmail.google.com/x", "http://mail.google.com/x", "https://user:pw@mail.google.com/x", "https://mail.google.com:8443/x", "javascript:alert(1)", "//mail.google.com/x", "/PKG/inbox/a", "", null]) {
+      expect(isAllowedExternalUrl(bad)).toBe(false);
+    }
   });
 });

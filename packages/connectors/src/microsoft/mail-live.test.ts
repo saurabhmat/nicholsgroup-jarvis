@@ -276,6 +276,13 @@ describe("search (spec §8.3, V-14)", () => {
     expect(env.mail.searchValues).toHaveLength(1);
   });
 
+  it("match all_words changes nothing for Microsoft: the same single quoted plain-words clause (operators keep their handling)", async () => {
+    const env = setup();
+    await env.m.provider.search("PKG", env.conn, { query: "contract OR renewal from:x", match: "all_words" });
+    await env.m.provider.search("PKG", env.conn, { query: "contract OR renewal from:x" });
+    expect(env.mail.searchValues).toEqual(['"contract or renewal from x"', '"contract or renewal from x"']);
+  });
+
   const longWord = "x".repeat(197);
   it.each([
     // (a) the cut is on a word boundary FIRST; lower-casing comes after, so a cut can never leave an upper-case operator

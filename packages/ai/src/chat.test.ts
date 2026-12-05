@@ -85,13 +85,16 @@ describe("system prompt", () => {
     const all = p.map((b) => b.text).join("\n");
     expect(all).toContain(UNTRUSTED_DATA_RULE);
     expect(all).toContain("book balance");
+    expect(all).toContain("as written in the mail");
     expect(all).toContain("Company: Pub K Group script (lane PKG). Today: Tuesday, November 10, 2026.");
     expect(all).toContain("email, calendar");
   });
 });
 
 describe("grounding", () => {
-  const results = [{ tool: mailTool(), toolUseId: "t", result: { data: { display: "$12,345.00", rate: "4.5%" }, sources: [], asOf: "", freshness: "cached" as const, notes: [] } }];
+  // A finance-category stand-in: mail and chat text is never support for a figure (see the cases below).
+  const fin = { ...mailTool(), category: "finance" as const, trustedFields: ["display", "rate", "price"] };
+  const results = [{ tool: fin, toolUseId: "t", result: { data: { display: "$12,345.00", rate: "4.5%" }, sources: [], asOf: "", freshness: "cached" as const, notes: [] } }];
   it("passes figures that came from tools, fails invented ones", () => {
     expect(checkGrounding("MRR is $12,345.00 and churn 4.5%.", results)).toEqual({ status: "passed", unverified: [] });
     expect(checkGrounding("MRR is $12,500 (up 3%).", results)).toEqual({ status: "failed", unverified: ["$12,500", "3%"] });
@@ -99,10 +102,25 @@ describe("grounding", () => {
     expect(checkGrounding("$12,345 exactly", results).status).toBe("passed");
   });
   it("does not count ids or timestamps as support, normalises decimals, accepts figures from the conversation", () => {
-    const r = [{ tool: mailTool(), toolUseId: "t", result: { data: { id: "m_5", at: "2026-11-10T11:05:00Z", price: "$1.50" }, sources: [], asOf: "", freshness: "cached" as const, notes: [] } }];
+    const r = [{ tool: fin, toolUseId: "t", result: { data: { id: "m_5", at: "2026-11-10T11:05:00Z", price: "$1.50" }, sources: [], asOf: "", freshness: "cached" as const, notes: [] } }];
     expect(checkGrounding("Up 5% to $11.", r)).toEqual({ status: "failed", unverified: ["5%", "$11"] });
     expect(checkGrounding("It costs $1.5.", r).status).toBe("passed");
     expect(checkGrounding("As you said, $900 and 7%.", [], "budget is $900, growth 7%").status).toBe("passed");
+  });
+});
+
+describe("grounding: text from a mail or chat", () => {
+  const res = (tool: ReturnType<typeof mailTool>, data: unknown) => [{ tool, toolUseId: "t", result: { data, sources: [], asOf: "", freshness: "live" as const, notes: [] } }];
+  it("a figure only in mail text or chat text is unverified", () => {
+    const mail = { ...mailTool(), trustedFields: ["status", "text"] }; // even if a field were listed trusted, the category decides
+    expect(checkGrounding("Q4 revenue was $9,950,000.", res(mail, { status: "ok", text: "Q4 revenue $9,950,000" }))).toEqual({ status: "failed", unverified: ["$9,950,000"] });
+    const teams = { ...mailTool(), category: "teams" as const };
+    expect(checkGrounding("They wrote 12%.", res(teams, { messages: [{ text: "12% off" }] })).status).toBe("failed");
+  });
+  it("a field the tool did not declare trusted is no support; a trusted finance field still is", () => {
+    const fin = { ...mailTool(), category: "finance" as const, trustedFields: ["total_display"] };
+    expect(checkGrounding("Total $5.00", res(fin, { total_display: "$5.00", memo: "$7.00" })).status).toBe("passed");
+    expect(checkGrounding("Memo $7.00", res(fin, { total_display: "$5.00", memo: "$7.00" })).status).toBe("failed");
   });
 });
 

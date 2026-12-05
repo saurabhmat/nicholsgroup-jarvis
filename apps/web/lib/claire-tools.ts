@@ -10,7 +10,7 @@ import { z } from "zod";
 import { nyMidnight, type ToolDescriptor, type ToolRegistry } from "@nichols/ai/tools";
 import { gmailThreadUrl } from "@nichols/connectors/comms";
 import type { MessageMeta } from "@nichols/connectors/comms";
-import { briefingFor, type BriefingView } from "./briefing";
+import { briefingFor, latestBriefing, withSummaryApplied, type BriefingView, type SavedBriefingView } from "./briefing";
 import { displayText } from "./display-text";
 import { HOME_TZ } from "./home-tz";
 import { isMessageId, mailboxesOfClient, type MailboxTag } from "./inbox";
@@ -21,6 +21,11 @@ export const SEARCH_LIMIT_MS = 10_000;
 export const READ_LIMIT_MS = 15_000;
 export const READ_TEXT_CHARS = 6_000;
 export const MAX_READS_PER_QUESTION = 5;
+/** Per question (per request): at most this many searches, and this many looks at the attention list. A refused call counts and makes no provider call. */
+export const MAX_SEARCHES_PER_QUESTION = 3;
+export const MAX_ATTENTION_LISTS_PER_QUESTION = 2;
+/** What one mailbox is asked for when sender or dates are filtered here (was 50). */
+export const FILTERED_ASK = 25;
 /** Fixed words: the same for "not yours", "another company", "unknown" and "refused by the owner check". */
 export const NOT_FOUND = "not found";
 export const LIMIT_REACHED = "limit reached for this question";
@@ -39,7 +44,7 @@ type Db = Parameters<typeof mailboxesOfClient>[0];
 
 /** The facade's two reads with the owner argument REQUIRED (the facade's own parameter is optional; here a call without the person cannot be written). */
 export type ClaireMailReaders = {
-  search(laneId: string, connectionId: string, query: { query: string; limit: number }, ownerUserId: string): Promise<{ data: MessageMeta[] }>;
+  search(laneId: string, connectionId: string, query: { query: string; limit: number; match?: "phrase" | "all_words" }, ownerUserId: string): Promise<{ data: MessageMeta[] }>;
   readBody(laneId: string, connectionId: string, messageId: string, ownerUserId: string): Promise<{ text: string; truncated: boolean }>;
 };
 
@@ -50,6 +55,8 @@ export type ClaireToolDeps = {
   mailboxes?: (client: Db, laneId: string) => Promise<MailboxTag[] | undefined>;
   /** Home's loader (default: briefingFor, the function Home calls). */
   briefing?: (client: Db, laneId: string, now: Date, tz: string) => Promise<BriefingView>;
+  /** The person's latest saved daily summary (default: latestBriefing, what Home reads); Home takes the rows it marked "no reply needed" off, and so does the attention list. */
+  saved?: (client: Db, laneId: string) => Promise<SavedBriefingView | null>;
   /** Tool name and an outcome word only. Never a value. */
   log?: (tool: string, outcome: string) => void;
   searchLimitMs?: number;
@@ -95,14 +102,17 @@ const inAppLink = (laneId: string, id: string): string | undefined => {
 
 const sourceEnvelope = (now: Date) => ({ asOf: now.toISOString() });
 
-export function searchMailTool(deps: ClaireToolDeps) {
+export type ClaireCounters = { reads: number; searches: number; attention: number };
+export const newCounters = (): ClaireCounters => ({ reads: 0, searches: 0, attention: 0 });
+
+export function searchMailTool(deps: ClaireToolDeps, counter: ClaireCounters = newCounters()) {
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? defaultLog;
   return {
     name: "search_mail",
     description:
-      "Search this person's own mail in this company by words, optionally by sender and dates (YYYY-MM-DD, New York days). Returns metadata only (sender, subject, time, mailbox, id); " +
-      "use read_mail with an id and mailbox from here to read one mail's text. Search before saying a mail does not exist.",
+      "Search this person's own mail in this company by 2 to 4 key words (not a sentence; every word must appear), optionally by sender and dates (YYYY-MM-DD, New York days). Returns metadata only (sender, subject, time, mailbox, id); " +
+      "use read_mail with an id and mailbox from here to read one mail's text. Search before saying a mail does not exist. At most 3 searches per question.",
     category: "email",
     effect: "read",
     requiredView: "own_mail",
@@ -115,13 +125,21 @@ export function searchMailTool(deps: ClaireToolDeps) {
     }),
     resultStore: "refs_only",
     // `id` is a provider-made id checked against the message-id pattern (read_mail needs it back exactly); `mailbox` is a uuid. Everything else from a mail is wrapped.
-    trustedFields: ["count", "messages[].id", "messages[].mailbox", "messages[].received_at", "messages[].received_display", "messages[].unread", "status"],
+    trustedFields: ["count", "messages[].id", "messages[].mailbox", "messages[].received_at", "messages[].received_display", "messages[].unread", "status", "message"],
     async run(ctx, args) {
       const t = now();
       const notes: string[] = [];
       const empty = (status: string) => ({ data: { status, count: 0, messages: [] as never[] }, sources: [], ...sourceEnvelope(t), freshness: "live" as const, notes });
-      const query = plainQuery(args.words);
-      if (query === "") return empty("no_words");
+      // At most three per question, counted before anything else (every call, including the refused ones): the fourth makes no provider call.
+      counter.searches += 1;
+      if (counter.searches > MAX_SEARCHES_PER_QUESTION) {
+        log("search_mail", "limit_reached");
+        return { ...empty("limit_reached"), data: { status: "limit_reached", message: LIMIT_REACHED, count: 0, messages: [] as never[] } };
+      }
+      // With a sender, the sender's words go to the provider too (it matches the name or address in the header); the tool's own `from` filter still applies to the answers.
+      const fromWords = args.from !== undefined ? plainQuery(args.from) : "";
+      const query = plainQuery(fromWords === "" ? args.words : `${args.words} ${fromWords}`);
+      if (plainQuery(args.words) === "") return empty("no_words");
       const all = await (deps.mailboxes ?? mailboxesOfClient)(ctx.client, ctx.laneId);
       const owned = (all ?? []).filter((m) => UUID.test(m.connectionId));
       if (owned.length === 0) {
@@ -133,11 +151,11 @@ export function searchMailTool(deps: ClaireToolDeps) {
       if (owned.length > MAX_MAILBOXES) notes.push(`Only ${String(MAX_MAILBOXES)} of your ${String(owned.length)} mailboxes were searched.`);
       const filtered = args.from !== undefined || args.after !== undefined || args.before !== undefined;
       // The connectors take plain text only (they quote it themselves; neither accepts operators), so sender and dates are applied here, to the answers: ask for more when a filter is set.
-      const ask = filtered ? 50 : args.limit;
+      const ask = filtered ? FILTERED_ASK : args.limit;
       const answers = await Promise.all(
         boxes.map(async (box) => {
           try {
-            const r = await withTimeout(deps.readers.search(ctx.laneId, box.connectionId, { query, limit: ask }, ctx.userId), deps.searchLimitMs ?? SEARCH_LIMIT_MS, TIMED_OUT);
+            const r = await withTimeout(deps.readers.search(ctx.laneId, box.connectionId, { query, limit: ask, match: "all_words" }, ctx.userId), deps.searchLimitMs ?? SEARCH_LIMIT_MS, TIMED_OUT);
             return r === TIMED_OUT ? null : r.data.map((meta) => ({ meta, box }));
           } catch {
             return null;
@@ -308,22 +326,27 @@ export function readMailTool(deps: ClaireToolDeps, counter: { reads: number }) {
   } satisfies ToolDescriptor<{ id: string; mailbox: string }>;
 }
 
-export function attentionMailTool(deps: ClaireToolDeps) {
+export function attentionMailTool(deps: ClaireToolDeps, counter: ClaireCounters = newCounters()) {
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? defaultLog;
   return {
     name: "list_attention_mail",
     description:
       "The mail that needs this person's attention, by the same rules as Home's \"Needs your attention\" (the top rows, and what is still waiting), each with the rule's reason. " +
-      "Use for \"what is important\", \"what needs me\". For \"what came in\" use list_recent_mail.",
+      "Use for \"what is important\", \"what needs me\". For \"what came in\" use list_recent_mail. At most 2 per question.",
     category: "email",
     effect: "read",
     requiredView: "own_mail",
     args: z.strictObject({}),
     resultStore: "refs_only",
-    trustedFields: ["status", "more", "top[].id", "top[].mailbox", "top[].kind", "top[].received_at", "top[].received_display", "still_waiting[].id", "still_waiting[].mailbox", "still_waiting[].kind", "still_waiting[].received_at", "still_waiting[].received_display"],
+    trustedFields: ["status", "message", "more", "top[].id", "top[].mailbox", "top[].kind", "top[].received_at", "top[].received_display", "still_waiting[].id", "still_waiting[].mailbox", "still_waiting[].kind", "still_waiting[].received_at", "still_waiting[].received_display"],
     async run(ctx) {
       const t = now();
+      counter.attention += 1;
+      if (counter.attention > MAX_ATTENTION_LISTS_PER_QUESTION) {
+        log("list_attention_mail", "limit_reached");
+        return { data: { status: "limit_reached", message: LIMIT_REACHED, top: [], still_waiting: [], more: 0 }, sources: [], ...sourceEnvelope(t), freshness: "live" as const, notes: [] };
+      }
       // The same function Home calls, with the person's own lane client: the lane's rules come from lane_config there, none is re-implemented here.
       const view = await (deps.briefing ?? briefingFor)(ctx.client, ctx.laneId, t, HOME_TZ);
       const env = { ...sourceEnvelope(t), freshness: "live" as const };
@@ -331,7 +354,10 @@ export function attentionMailTool(deps: ClaireToolDeps) {
         log("list_attention_mail", view.mail.unavailable ? "unavailable" : "no_access");
         return { data: { status: view.mail.unavailable ? "unavailable" : "no_access", top: [], still_waiting: [], more: 0 }, sources: [], ...env, notes: [] };
       }
-      const mail = view.mail;
+      // Home takes off the rows the saved daily summary marked "no reply needed" (T-243, withSummaryApplied, one more read); the same function here, so Claude's list equals Home's.
+      const saved = await (deps.saved ?? latestBriefing)(ctx.client, ctx.laneId).catch(() => null);
+      const mail = withSummaryApplied(view.mail, saved);
+      if (!mail.access) return { data: { status: "no_access", top: [], still_waiting: [], more: 0 }, sources: [], ...env, notes: [] };
       const row = (a: (typeof mail.attention)[number]) => {
         const th = a.thread;
         const at = Date.parse(th.receivedAt);
@@ -362,9 +388,9 @@ export function attentionMailTool(deps: ClaireToolDeps) {
 
 /** Registers the three tools. Call once per request: the `read_mail` counter belongs to the registry it is registered in (one question), so two requests never share it. */
 export function registerClaireTools(registry: ToolRegistry, deps: ClaireToolDeps): ToolRegistry {
-  const counter = { reads: 0 };
-  registry.register(searchMailTool(deps) as unknown as ToolDescriptor);
+  const counter = newCounters();
+  registry.register(searchMailTool(deps, counter) as unknown as ToolDescriptor);
   registry.register(readMailTool(deps, counter) as unknown as ToolDescriptor);
-  registry.register(attentionMailTool(deps) as unknown as ToolDescriptor);
+  registry.register(attentionMailTool(deps, counter) as unknown as ToolDescriptor);
   return registry;
 }
