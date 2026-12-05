@@ -9,7 +9,7 @@ import { Alert, AlertDescription, AlertTitle, Card, CardDescription, CardHeader,
 import { guards } from "@/lib/guards";
 import { messagesStateOf, type MessagesState } from "@/lib/teams-messages";
 import { teamsSectionFor } from "@/lib/teams-connection";
-import { MESSAGES_ACCOUNT_STATE_DEGRADED, MESSAGES_ACCOUNT_STATE_OK, MESSAGES_ACCOUNT_STATE_RECONNECT, messagesAccountFeatureText, messagesReconnectAccountLabel, reconnectToAddText, TEAMS_ADMIN_CONSENT_TEXT, TEAMS_CONNECT_ANOTHER_TEXT, TEAMS_CLOUD_UNSUPPORTED_PAGE_TEXT, TEAMS_CONNECTS_TEXT, TEAMS_NOT_SET_UP_TEXT, TEAMS_PAUSED_PAGE_TEXT } from "@/lib/teams-wording";
+import { messagesAccountFeatureText, messagesReconnectAccountLabel, reconnectToAddText, TEAMS_ADMIN_CONSENT_TEXT, TEAMS_CONNECT_ANOTHER_TEXT, TEAMS_CLOUD_UNSUPPORTED_PAGE_TEXT, TEAMS_CONNECTS_TEXT, TEAMS_NOT_SET_UP_TEXT, TEAMS_PAUSED_PAGE_TEXT } from "@/lib/teams-wording";
 import { LaneEyebrow } from "./module-page";
 import { ChatListColumn, ConversationSide, ConversationSkeleton } from "./messages-chats";
 import { ByTab, LiveTabs, MessagesScope } from "./messages-scope";
@@ -18,7 +18,8 @@ import { MessagesLiveProvider } from "./messages-live";
 import { ChatStage } from "./messages-opening";
 import { ChannelsUnavailable, ChannelsWorkspace } from "./messages-channels";
 import { channelsAvailability } from "@/lib/teams-messages";
-import { AccountBadge, SignIn } from "./messages-view";
+import { SignIn } from "./messages-view";
+import { MessagesAccountControl } from "./messages-account-bar";
 import { CardSkeleton } from "./page-skeleton";
 
 /** One read per request and lane, shared by the gate's early start and the body (React cache). */
@@ -55,7 +56,7 @@ async function MessagesFrame({ params, children }: { params: Promise<{ laneId: s
   const state = await messagesState(laneId);
   if (state.kind !== "connected") return <MessagesScreen laneId={laneId} state={state} />;
   return (
-    <MessagesScope laneId={laneId} chatConns={state.accounts.filter((a) => a.usable).map((a) => a.connectionId)} className="flex min-h-0 min-w-0 flex-col lg:flex-1">
+    <MessagesScope laneId={laneId} accountIds={state.accounts.map((a) => a.connectionId)} chatConns={state.accounts.filter((a) => a.usable).map((a) => a.connectionId)} className="flex min-h-0 min-w-0 flex-col lg:flex-1">
       <MessagesScreen laneId={laneId} state={state} workspace={<ConnectedFrame laneId={laneId} state={state}>{children}</ConnectedFrame>} />
     </MessagesScope>
   );
@@ -179,7 +180,7 @@ export function MessagesScreen({ laneId, state, workspace = null }: { laneId: st
 }
 
 /**
- * T-297: the connection line is ONE slim row (the account, or with several accounts their labels, and the link to Settings), not a card. Connect states that need action keep their full cards
+ * T-297: the connection line is ONE slim row (the account, or with several accounts T-364's account control, and the link to Settings), not a card. Connect states that need action keep their full cards
  * (not connected, reconnect, paused, unavailable) and the alerts below it (feature missing, degraded, a problem of one account).
  */
 function ConnectionRow({ laneId, state, className }: { laneId: string; state: Connected; className?: string }) {
@@ -193,17 +194,8 @@ function ConnectionRow({ laneId, state, className }: { laneId: string; state: Co
     <div data-testid="messages-connection-row" className={cn("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-0 px-1 text-small text-muted-foreground", className)}>
       {state.accounts.length > 1 ? (
         <>
-          <span className="font-medium text-foreground">Connected accounts</span>
-          <ul className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="messages-accounts">
-            {state.accounts.map((a) => (
-              <li key={a.connectionId} data-testid="messages-account" className="flex min-w-0 items-center gap-2">
-                <AccountBadge label={a.label} name={a.account} />
-                <span className="min-w-0 [overflow-wrap:anywhere]">{a.account}</span>
-                <span className="text-muted-foreground">{!a.usable ? MESSAGES_ACCOUNT_STATE_RECONNECT : a.degraded ? MESSAGES_ACCOUNT_STATE_DEGRADED : MESSAGES_ACCOUNT_STATE_OK}</span>
-              </li>
-            ))}
-          </ul>
-          {settingsLink("Manage them in Settings")}
+          <MessagesAccountControl accounts={state.accounts.map((a) => ({ connectionId: a.connectionId, label: a.label, account: a.account }))} />
+          <div className="ml-auto flex items-center gap-3">{settingsLink("Manage in Settings")}</div>
         </>
       ) : (
         <>
@@ -212,7 +204,7 @@ function ConnectionRow({ laneId, state, className }: { laneId: string; state: Co
         </>
       )}
       {state.canAddAnother ? (
-        <div className="ml-auto" data-testid="messages-connect-another">
+        <div className={state.accounts.length > 1 ? undefined : "ml-auto"} data-testid="messages-connect-another">
           <SignIn laneId={laneId} label={TEAMS_CONNECT_ANOTHER_TEXT} size="sm" />
         </div>
       ) : null}

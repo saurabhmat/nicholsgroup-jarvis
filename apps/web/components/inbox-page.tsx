@@ -3,23 +3,15 @@
 // T-260: a viewer with a Microsoft mailbox sees Google and Microsoft mail together, each row with its provider and account and "Open in Gmail" / "Open in Outlook".
 import Link from "next/link";
 import { cache, Suspense } from "react";
-import { Alert, AlertDescription, AlertTitle, cn, EmptyState, laneHref } from "@nichols/ui";
+import { Alert, AlertDescription, AlertTitle, EmptyState, laneHref } from "@nichols/ui";
 import { guards } from "@/lib/guards";
-import { inboxFor, INBOX_FILTERS, isWaitingView, waitingFor, type InboxFilter, type InboxView, type WaitingView } from "@/lib/inbox";
+import { inboxFor, isWaitingView, waitingFor, type InboxFilter, type InboxView, type WaitingView } from "@/lib/inbox";
 import { loadLane } from "@/lib/lane-page";
 import { freshWindowText } from "@/lib/fresh-window";
 import { InboxListRow as Row, inboxWhen as when } from "./inbox-row";
 import { SelectableRowLink } from "./selectable-row-link";
 import { CardSkeleton } from "./page-skeleton";
 import { timed } from "@/lib/timed";
-
-/** T-361: the filters and the mailbox chooser are JOINED controls (like the Finance period control): one bordered strip, hairlines between the cells (they stay clean when the strip wraps on a phone). */
-const STRIP = "inline-flex max-w-full flex-wrap gap-px overflow-hidden rounded-control border border-border bg-border";
-const CELL = "px-3 py-1.5 text-body font-medium transition-colors";
-const CELL_ON = "bg-primary font-semibold text-primary-foreground";
-const CELL_OFF = "bg-card text-foreground hover:bg-accent";
-/** The list pane's header: sticky at the top of the pane's own scroll, with the pane's background. */
-const TOOLBAR = "sticky top-0 z-10 flex flex-col gap-2 border-b border-border bg-card px-3 py-3 sm:px-4";
 
 const FILTER_LABEL: Record<InboxFilter, string> = { all: "All", unread: "Unread", important: "Important" };
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -65,12 +57,6 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
   if (waiting) {
     return (
       <>
-        <div data-testid="inbox-toolbar" className={TOOLBAR}>
-          <nav aria-label="Filter mail" className={STRIP}>
-            <Link href={base} className={cn(CELL, CELL_OFF)}>All mail</Link>
-            <Link href={`${base}?view=waiting`} aria-current="page" className={cn(CELL, CELL_ON)}>Still waiting</Link>
-          </nav>
-        </div>
         <p data-testid="inbox-waiting-note" className="px-4 pt-3 text-body text-muted-foreground sm:px-5">Threads that still need you, with no new message in the last {freshWindowText(waiting.freshHours)}. Newest first.</p>
         {waiting.unavailable ? (
           <Alert variant="alert">
@@ -101,34 +87,6 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
   const listQuery = new URLSearchParams({ ...(view.filter === "all" ? {} : { filter: view.filter }), ...(mailbox ? { mailbox } : {}) }).toString();
   return (
     <>
-      <div data-testid="inbox-toolbar" className={TOOLBAR}>
-        <nav aria-label="Filter mail" className={STRIP}>
-          {INBOX_FILTERS.map((f) => (
-            <Link key={f} href={addressOf(f, mailbox)} aria-current={view.filter === f ? "page" : undefined} className={cn(CELL, view.filter === f ? CELL_ON : CELL_OFF)}>
-              {FILTER_LABEL[f]}
-            </Link>
-          ))}
-          <Link href={`${base}?view=waiting`} className={cn(CELL, CELL_OFF)}>Still waiting</Link>
-        </nav>
-        {view.mailboxes && view.mailboxes.length >= 2 ? (
-          <nav aria-label="Mailbox" data-testid="inbox-mailbox-chips" className={STRIP}>
-            {[{ connectionId: null, account: "All" }, ...view.mailboxes].map((m) => {
-              const current = mailbox === m.connectionId;
-              return (
-                <Link
-                  key={m.connectionId ?? "all"}
-                  data-testid="inbox-mailbox-chip"
-                  href={addressOf(view.filter, m.connectionId)}
-                  aria-current={current ? "page" : undefined}
-                  className={cn(CELL, "max-w-full whitespace-normal text-left [overflow-wrap:anywhere]", current ? CELL_ON : CELL_OFF)}
-                >
-                  {m.account}
-                </Link>
-              );
-            })}
-          </nav>
-        ) : null}
-      </div>
       {view.unavailable ? (
         <div className="p-4">
           <Alert variant="alert">

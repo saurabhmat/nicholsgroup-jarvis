@@ -21,9 +21,10 @@ describe("D-86: the company Inbox names the mailbox with two or more mailboxes, 
   it("two Google mailboxes: every row says which one; one Google mailbox: no label (unchanged)", async () => {
     const two = await loadInbox(client(TWO_GOOGLE, [], [row("m-1", C1), row("m-2", C2)]) as never, "AA", "all", null);
     expect(two.rows.map((r) => r.source?.label)).toEqual(["Gmail · one@alpha.example.test", "Gmail · two@alpha.example.test"]);
-    expect(two.rows.every((r) => !("connectionId" in r))).toBe(true); // the company page draws nothing more than before
+    expect(two.rows.map((r) => r.connectionId)).toEqual([C1, C2]); // T-365: the row's own mailbox id rides on the row (data-mailbox: the filter preview hides rows of other mailboxes); never drawn
     const one = await loadInbox(client([cov(C1, "one@alpha.example.test")], [], [row("m-1", C1)]) as never, "AA", "all", null);
     expect(one.rows[0]?.source).toBeUndefined();
+    expect("connectionId" in (one.rows[0] ?? {})).toBe(false); // one mailbox: nothing more than before
     expect(one.labelled).toBeUndefined();
   });
 

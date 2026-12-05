@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Badge, cn } from "@nichols/ui";
 import { senderLabel } from "@nichols/briefing/domain";
 import type { InboxRow } from "@/lib/inbox";
+import type { OpenMail } from "./inbox-open-context";
 
 const TZ = "America/New_York";
 const TIME = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: TZ });
@@ -24,17 +25,19 @@ const PlainAnchor: RowAnchor = ({ href, prefetch, className, children }) => (
 );
 
 /** One row of an Inbox list (the company Inbox and, with `chip`, the group Inbox): metadata only, drawn as text. `chip` (the group page's company chip) is the only difference. */
-export type RowAnchor = (props: { href: string; prefetch: false; className: string; children: ReactNode }) => ReactNode;
+export type RowAnchor = (props: { href: string; prefetch: false; className: string; children: ReactNode; /** T-365: what the row knows about its mail (the company list uses it to show the pane's header at the click). */ open?: OpenMail }) => ReactNode;
 
 /** T-349: the company list passes `Anchor` (a client link that marks the open mail); the group list passes none and keeps the plain link. */
 export function InboxListRow({ row, href, when: time, chip, Anchor }: { row: InboxRow; href: string; when: string; chip?: ReactNode; Anchor?: RowAnchor }) {
   const Open = Anchor ?? PlainAnchor;
   const sender = row.fromName || row.fromAddress ? senderLabel(row.fromName, row.fromAddress) : "(unknown sender)";
+  const open: OpenMail = { id: row.messageId, subject: row.subject, sender, when: time, source: row.source?.label ?? null };
   return (
-    <li className="relative before:absolute before:inset-y-0 before:left-0 before:hidden before:w-[3px] before:bg-primary has-[a[aria-current=true]]:bg-muted has-[a[aria-current=true]]:before:block">
+    // T-365: the marks the Mail list's preview reads (CSS only): unread, important and the row's mailbox (the company list carries it with two or more mailboxes).
+    <li data-unread={row.isRead ? "false" : "true"} data-important={row.isImportant ? "true" : "false"} data-mailbox={row.connectionId} className="relative before:absolute before:inset-y-0 before:left-0 before:hidden before:w-[3px] before:bg-primary has-[a[aria-current=true]]:bg-muted has-[a[aria-current=true]]:before:block">
       {/* T-361: the open row has a 3 px accent bar at the left and the muted background (the link's aria-current marks it; the quiet line under the link is part of the row). */}
       {/* No prefetch: opening a message reads it live from its provider; a list view must not read 50 bodies nobody opened. */}
-      <Open href={href} prefetch={false} className={cn("flex items-start gap-3 px-4 pt-3 transition-colors hover:bg-muted/70 sm:px-5", row.source ? "pb-1" : "pb-3", !row.isRead && "bg-primary-tint/40")}>
+      <Open href={href} prefetch={false} open={open} className={cn("flex items-start gap-3 px-4 pt-3 transition-colors hover:bg-muted/70 sm:px-5", row.source ? "pb-1" : "pb-3", !row.isRead && "bg-primary-tint/40")}>
         <span aria-hidden className={cn("mt-2 size-2 shrink-0 rounded-full", row.isRead ? "bg-transparent" : "bg-primary")} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-baseline justify-between gap-3">

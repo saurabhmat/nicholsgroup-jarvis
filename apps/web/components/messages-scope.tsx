@@ -4,11 +4,12 @@
 // from the address (`useSearchParams`) and hands them down (a context) and to the CSS (data attributes the panes' classes read). Nothing here is read from Microsoft or stored; the address holds a
 // chat KEY (an encoded id the page validates again) and a connection id (a name, never a permission: the page and every route re-check it).
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { laneHref } from "@nichols/ui";
 import { createChatMemory, memoryKey, type ChatMemory } from "@/lib/chat-memory";
 import { viewOf, type MessagesTab, type MessagesView } from "@/lib/messages-view-state";
+import { accountOf } from "@/lib/messages-account";
 import { OpenChatContext, type OpenChatApi, type Opening } from "./messages-open-context";
 
 /** The visual viewport must be shorter than the window by more than this (px) to count as "the keyboard is up" (a collapsing address bar is about 50 px; a keyboard is 250 or more). */
@@ -26,11 +27,45 @@ const Ctx = createContext<MessagesView | null>(null);
 /** The screen state, or null outside a Messages scope (a test, a failure card). */
 export const useMessagesView = (): MessagesView | null => useContext(Ctx);
 
+const NO_IDS: readonly string[] = [];
+/** T-364: the account the chat list is narrowed to (null: all). Chosen in the browser at once; the address keeps it (`?account=<connection id>`) with history.replaceState, so a reload keeps it and no server round trip is made. */
+export type AccountFilter = { account: string | null; choose(id: string | null): void };
+const AccountCtx = createContext<AccountFilter | null>(null);
+export const useAccountFilter = (): AccountFilter | null => useContext(AccountCtx);
+
 /**
  * Wraps the connected Messages screen: sets `data-view` / `data-open` (the panes' classes read them through `group-data-[...]/messages`) and provides the state. `className` is the column the page is.
  */
-export function MessagesScope({ chatConns, className, children, laneId = "" }: { chatConns: readonly string[]; className?: string; children: ReactNode; /** Part of the page memory's key (T-362). */ laneId?: string }) {
-  const raw = viewOf(useSearchParams(), chatConns);
+export function MessagesScope({ chatConns, accountIds = NO_IDS, className, children, laneId = "" }: { chatConns: readonly string[]; /** T-364: the ids of ALL the person's accounts in this company: the only values `?account=` may name. */ accountIds?: readonly string[]; className?: string; children: ReactNode; /** Part of the page memory's key (T-362). */ laneId?: string }) {
+  const params = useSearchParams();
+  const raw = viewOf(params, chatConns);
+  // T-364: the account filter. Read from the address once (validated against the person's own accounts: anything else is ignored), then held here; a choice is written to the address without a navigation. A later navigation (a chat
+  // click, Back to chats) builds an address without it, so the effect below puts it back.
+  const pathname = usePathname();
+  const [account, setAccount] = useState<string | null>(() => accountOf(params.get("account"), accountIds));
+  const ids = useRef(accountIds);
+  useEffect(() => {
+    ids.current = accountIds;
+  });
+  const choose = useCallback((id: string | null) => {
+    const valid = accountOf(id, ids.current);
+    setAccount(valid);
+    const url = new URL(window.location.href);
+    if (valid) url.searchParams.set("account", valid);
+    else url.searchParams.delete("account");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, []);
+  const inAddress = params.get("account");
+  const addressNow = params.toString();
+  const isChats = raw.tab === "chats";
+  useEffect(() => {
+    if (account && isChats && inAddress !== account) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("account", account);
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, [account, isChats, inAddress, addressNow, pathname]);
+  const filter = useMemo<AccountFilter>(() => ({ account, choose }), [account, choose]);
   // T-362: a chat opens at once. A click on a chat row sets `opening` BEFORE the page navigates; the screen then reads as "that chat is open" (the row is marked, a phone shows the conversation) and the
   // right column draws that chat's placeholder (components/messages-opening.tsx). It ends when the server's conversation for it has arrived (`settle`), or when the address moves to anything else.
   // The address stays the source of truth: nothing here outlives a navigation to another place.
@@ -117,9 +152,11 @@ export function MessagesScope({ chatConns, className, children, laneId = "" }: {
   return (
     <Ctx.Provider value={v}>
       <OpenChatContext.Provider value={api}>
+        <AccountCtx.Provider value={filter}>
         <div ref={box} data-testid="messages-scope" data-tab={v.tab} data-view={v.view} data-open={v.open ? "true" : "false"} className={`group/messages ${className ?? ""}`}>
           {children}
         </div>
+        </AccountCtx.Provider>
       </OpenChatContext.Provider>
     </Ctx.Provider>
   );

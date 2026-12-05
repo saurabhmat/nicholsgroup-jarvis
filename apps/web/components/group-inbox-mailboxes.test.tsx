@@ -145,6 +145,10 @@ describe("T-327: company chips", () => {
     const w = world(TWO_COMPANIES);
     await draw(w, { company: "BB" });
     const chips = screen.getByTestId("group-inbox-company-chips");
+    // T-364: the group page's filters are the same joined control as Mail's (as wide as its entries, never stretched)
+    expect(chips.getAttribute("data-variant")).toBe("strip");
+    expect(chips.className).toContain("w-fit");
+    expect(screen.getByRole("navigation", { name: "Filter mail" }).getAttribute("data-variant")).toBe("strip");
     expect(within(chips).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href"), l.getAttribute("aria-current")])).toEqual([
       ["All", "/group/inbox", null],
       ["Alpha Co", "/group/inbox?company=AA", null],

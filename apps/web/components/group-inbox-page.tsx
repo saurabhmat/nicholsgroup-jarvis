@@ -5,13 +5,14 @@
 // (rule 9): drawn as text, never stored or logged. Per company: a company that hides Mail, was refused, or whose role has no mail view is absent and unnamed; one that could not be read says so, with a link into it.
 import Link from "next/link";
 import { Suspense } from "react";
-import { Badge, cn, EmptyState, GROUP_BASE, laneHref } from "@nichols/ui";
+import { Badge, EmptyState, GROUP_BASE, laneHref } from "@nichols/ui";
 import { settled, type InboxLaneRead, type InboxRead, type LaneResult } from "@/lib/group-home";
 import { choiceHolds, chipLabel, inboxAddress, makeUpOf, mergeInbox, type Company, type InboxLane, type MakeUpLane, type MergedInboxRow, type NextCursor } from "@/lib/group-merge";
 import type { MailboxTag, RowSource } from "@/lib/inbox";
 import { freshWindowText } from "@/lib/fresh-window";
 import { InboxListRow, inboxWhen } from "./inbox-row";
 import { CardSkeleton } from "./page-skeleton";
+import { JoinedControl, type JoinedEntry } from "./joined-control";
 import { LaneNotice } from "./group-lane-notice";
 
 const BASE = `${GROUP_BASE}/inbox`;
@@ -20,27 +21,15 @@ const FILTERS = [
   { key: "unread", label: "Unread" },
   { key: "important", label: "Important" },
 ] as const;
-const PILL = "rounded-full border px-4 py-1.5 text-body font-medium transition-colors";
 const NOTICE_LINK = "text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center";
 
-/** The filter tabs. They carry the company and mailbox choice that HOLDS (looked up by the body once the companies have answered), never an address value. */
+/** The filter tabs (T-364: the shared joined control). They carry the company and mailbox choice that HOLDS (looked up by the body once the companies have answered), never an address value. */
 function FilterTabs({ read, company, mailbox }: { read: InboxRead; company: string | null; mailbox: string | null }) {
-  const tab = (active: boolean) => cn(PILL, active ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted");
-  return (
-    <nav aria-label="Filter mail" className="flex flex-wrap gap-2">
-      {FILTERS.map((f) => {
-        const current = !read.waiting && read.filter === f.key;
-        return (
-          <Link key={f.key} href={inboxAddress(BASE, { filter: f.key, company, mailbox })} aria-current={current ? "page" : undefined} className={tab(current)}>
-            {f.label}
-          </Link>
-        );
-      })}
-      <Link href={`${BASE}?view=waiting`} aria-current={read.waiting ? "page" : undefined} className={tab(read.waiting)}>
-        Still waiting
-      </Link>
-    </nav>
-  );
+  const entries: JoinedEntry[] = [
+    ...FILTERS.map((f) => ({ key: f.key, label: f.label, active: !read.waiting && read.filter === f.key, href: inboxAddress(BASE, { filter: f.key, company, mailbox }) })),
+    { key: "waiting", label: "Still waiting", active: read.waiting, href: `${BASE}?view=waiting` },
+  ];
+  return <JoinedControl label="Filter mail" entries={entries} />;
 }
 
 /**
@@ -150,36 +139,30 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
   const firstScreen = lanes.every((l) => l.since === null);
   const companyChips = read.waiting ? [] : offers.filter((o) => o.mail).map((o) => o.company);
   const mailboxGroups = read.waiting ? [] : offers.filter((o) => o.mailboxes.length >= 2 && (company === null || o.company.laneId === company));
-  const tab = (active: boolean) => cn(PILL, active ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted");
   return (
     <>
       {read.company !== null ? <FilterTabs read={read} company={company} mailbox={mailbox} /> : null}
       {companyChips.length >= 2 ? (
-        <nav aria-label="Company" data-testid="group-inbox-company-chips" className="flex flex-wrap gap-2">
-          <Link href={inboxAddress(BASE, { filter: read.filter })} aria-current={company === null ? "page" : undefined} className={tab(company === null)}>
-            All
-          </Link>
-          {companyChips.map((c) => (
-            <Link key={c.laneId} data-testid="group-inbox-company-chip" data-lane={c.laneId} href={inboxAddress(BASE, { filter: read.filter, company: c.laneId })} aria-current={company === c.laneId ? "page" : undefined} className={cn(tab(company === c.laneId), "max-w-full whitespace-normal text-left [overflow-wrap:anywhere]")}>
-              {chipLabel(c, companies)}
-            </Link>
-          ))}
-        </nav>
+        <JoinedControl
+          label="Company"
+          testId="group-inbox-company-chips"
+          entries={[
+            { key: "all", label: "All", active: company === null, href: inboxAddress(BASE, { filter: read.filter }) },
+            ...companyChips.map((c) => ({ key: c.laneId, label: chipLabel(c, companies), active: company === c.laneId, href: inboxAddress(BASE, { filter: read.filter, company: c.laneId }), testId: "group-inbox-company-chip", data: { lane: c.laneId } })),
+          ]}
+        />
       ) : null}
       {mailboxGroups.map((o) => (
-        <nav key={o.company.laneId} aria-label={`Mailboxes of ${chipLabel(o.company, companies)}`} data-testid="group-inbox-mailbox-chips" data-lane={o.company.laneId} className="flex flex-wrap items-center gap-2">
+        <div key={o.company.laneId} data-testid="group-inbox-mailbox-chips" data-lane={o.company.laneId} className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <span className="text-small text-muted-foreground">{chipLabel(o.company, companies)}:</span>
-          {company === o.company.laneId ? (
-            <Link href={inboxAddress(BASE, { filter: read.filter, company: o.company.laneId })} aria-current={mailbox === null ? "page" : undefined} className={tab(mailbox === null)}>
-              All
-            </Link>
-          ) : null}
-          {o.mailboxes.map((m) => (
-            <Link key={m.connectionId} data-testid="group-inbox-mailbox-chip" data-connection={m.connectionId} href={inboxAddress(BASE, { filter: read.filter, company: o.company.laneId, mailbox: m.connectionId })} aria-current={company === o.company.laneId && mailbox === m.connectionId ? "page" : undefined} className={cn(tab(company === o.company.laneId && mailbox === m.connectionId), "max-w-full whitespace-normal text-left [overflow-wrap:anywhere]")}>
-              {m.account}
-            </Link>
-          ))}
-        </nav>
+          <JoinedControl
+            label={`Mailboxes of ${chipLabel(o.company, companies)}`}
+            entries={[
+              ...(company === o.company.laneId ? [{ key: "all", label: "All", active: mailbox === null, href: inboxAddress(BASE, { filter: read.filter, company: o.company.laneId }) }] : []),
+              ...o.mailboxes.map((m) => ({ key: m.connectionId, label: m.account, active: company === o.company.laneId && mailbox === m.connectionId, href: inboxAddress(BASE, { filter: read.filter, company: o.company.laneId, mailbox: m.connectionId }), testId: "group-inbox-mailbox-chip", data: { connection: m.connectionId } })),
+            ]}
+          />
+        </div>
       ))}
       {makeUp ? (
         <p data-testid="group-inbox-makeup" className="text-body text-muted-foreground [overflow-wrap:anywhere]">

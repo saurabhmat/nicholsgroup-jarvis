@@ -117,10 +117,12 @@ describe.each(WIDTHS)("two accounts at %ipx", (width) => {
   it("'Connected accounts': each account with its label, address and state; a feature missing on one account is said for that account only, with its own Reconnect; Connect another while under the limit", () => {
     const accounts = [acct(A, "robert@pubkgroup.com", "pubkgroup.com"), acct(B, "robert@pub-k.org", "pub-k.org", { missing: ["call_links"], has: ["chat_read"] })];
     render(<MessagesScreen laneId="PKG" state={connected(accounts, { canAddAnother: true, missing: [] })} />);
+    // T-364: the account control: "All" and one entry per account (its domain mark; the full address is the title and accessible name); the "Connected accounts … Connected" line is gone
     const list = screen.getByTestId("messages-accounts");
-    expect(within(list).getAllByTestId("messages-account")).toHaveLength(2);
-    expect(list.textContent).toContain("robert@pubkgroup.com");
-    expect(list.textContent).toContain("robert@pub-k.org");
+    expect(within(list).getAllByTestId("messages-account-choice").map((b) => b.textContent)).toEqual(["All", "pubkgroup.com", "pub-k.org"]);
+    expect(within(list).getByRole("button", { name: "Account robert@pubkgroup.com" }).getAttribute("title")).toBe("robert@pubkgroup.com");
+    expect(screen.queryByText("Connected accounts")).toBeNull();
+    expect(screen.getByRole("link", { name: "Manage in Settings" }).getAttribute("href")).toBe("/PKG/settings#connections");
     const problems = screen.getByTestId("messages-account-problems").textContent ?? "";
     expect(problems).toContain("pub-k.org: Reconnect Teams to add call buttons.");
     expect(problems).not.toContain("pubkgroup.com:");
