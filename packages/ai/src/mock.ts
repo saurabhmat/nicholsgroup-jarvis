@@ -75,7 +75,9 @@ export function createMockProvider(
     async complete(req) {
       // Same request validation as the real provider, so tests cannot pass with requests the API would reject.
       buildParams(req, models[req.tier]);
-      calls.push(structuredClone({ ...req, signal: undefined, onTextDelta: undefined }));
+      const { onTextDelta: _cb, ...recordable } = req; // a function cannot be cloned; the request is otherwise recorded as before
+      void _cb;
+      calls.push(structuredClone({ ...recordable, signal: undefined }));
       const next: MockReply = replies[Math.min(i++, replies.length - 1)] ?? textResult("mock");
       // T-369: like the real provider, a request with `onTextDelta` gets the text as deltas. A reply function may call
       // `req.onTextDelta` itself (several pieces, with waits between); otherwise each text block arrives as one piece.
