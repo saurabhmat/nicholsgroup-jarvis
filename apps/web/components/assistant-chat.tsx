@@ -242,10 +242,11 @@ export function AssistantChat({
 
   return (
     <div className={cn("flex flex-col gap-4", compact && "h-full min-h-0 gap-0")} data-testid="assistant-chat">
-      <div className={cn(compact ? "flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3" : "contents")}>
+      <div className={cn(compact ? "claire-msgs flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto" : "contents")}>
       <div className="flex items-start justify-between gap-3">
         {!compact || (turns.length === 0 && !interview) ? (
-          <p className="text-body text-muted-foreground">
+          // In the window the opening line is Claire's first bubble.
+          <p className={compact ? "claire-bubble claire-bot max-w-[86%]" : "text-body text-muted-foreground"}>
             {ASSISTANT_NAME} reads {sources.join(" and ").toLowerCase()} for this company. It can explain and summarise; it cannot send, reply or change anything.
           </p>
         ) : null}
@@ -274,20 +275,20 @@ export function AssistantChat({
               key={s}
               type="button"
               onClick={() => void send(s)}
-              className="rounded-full border border-border bg-card px-4 py-2 text-body text-foreground transition-colors hover:bg-muted"
+              className={compact ? "claire-chip" : "rounded-full border border-border bg-card px-4 py-2 text-body text-foreground transition-colors hover:bg-muted"}
             >
               {s}
             </button>
           ))}
         </div>
       ) : (
-        <ol className="flex flex-col gap-4">
+        <ol className={cn("flex flex-col", compact ? "gap-2.5" : "gap-4")}>
           {turns.map((t, i) => (
             <li key={i} className={cn("flex", t.role === "user" ? "justify-end" : "justify-start")}>
               {t.role === "user" ? (
-                <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-card bg-primary px-4 py-2 text-body text-primary-foreground">{t.text}</div>
+                <div className={compact ? "claire-bubble claire-user max-w-[86%] whitespace-pre-wrap" : "max-w-[85%] whitespace-pre-wrap break-words rounded-card bg-primary px-4 py-2 text-body text-primary-foreground"}>{t.text}</div>
               ) : (
-                <div className="flex w-full max-w-[95%] flex-col gap-2 rounded-card border border-border bg-card px-4 py-3 text-body">
+                <div className={compact ? "claire-bubble claire-bot flex w-fit max-w-[95%] flex-col gap-2" : "flex w-full max-w-[95%] flex-col gap-2 rounded-card border border-border bg-card px-4 py-3 text-body"}>
                   {t.pending && !t.text ? (
                     <p className="text-muted-foreground" data-testid="assistant-progress" aria-live="polite">
                       {t.tools?.length
@@ -363,7 +364,7 @@ export function AssistantChat({
       </div>
       <form
         onSubmit={onSubmit}
-        className={cn("flex gap-2 bg-background py-2", compact ? "shrink-0 border-t border-border px-4 pb-[max(0.5rem,env(safe-area-inset-bottom))]" : "sticky bottom-0 pb-[max(0.5rem,env(safe-area-inset-bottom))]")}
+        className={compact ? "claire-form" : "sticky bottom-0 flex gap-2 bg-background py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"}
       >
         <label htmlFor={compact ? "claire-input" : "assistant-input"} className="sr-only">
           {compact ? `Ask ${ASSISTANT_NAME}` : "Ask the assistant"}
@@ -376,10 +377,25 @@ export function AssistantChat({
           maxLength={4000}
           enterKeyHint="send"
           placeholder={`Ask ${ASSISTANT_NAME}…`}
-          className="min-w-0 flex-1 rounded-control border border-border bg-card px-3 py-2 text-body text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring sm:text-body"
+          className={compact ? "claire-input" : "min-w-0 flex-1 rounded-control border border-border bg-card px-3 py-2 text-body text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring sm:text-body"}
           readOnly={busy}
         />
-        {busy ? (
+        {compact ? (
+          // The window's round button: an arrow to ask, a square to stop. The names stay "Ask" and "Stop".
+          busy ? (
+            <button type="button" aria-label="Stop" className="claire-send" onClick={() => abort.current?.abort()}>
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+              </svg>
+            </button>
+          ) : (
+            <button type="submit" aria-label="Ask" className="claire-send" disabled={!input.trim()}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="ml-0.5">
+                <path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z" />
+              </svg>
+            </button>
+          )
+        ) : busy ? (
           <Button type="button" variant="outline" onClick={() => abort.current?.abort()}>
             Stop
           </Button>
@@ -389,6 +405,7 @@ export function AssistantChat({
           </Button>
         )}
       </form>
+      {compact ? <p className="claire-foot">AI assistant. It can make mistakes, and it only reads: it cannot send or change anything.</p> : null}
     </div>
   );
 }

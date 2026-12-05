@@ -1,6 +1,8 @@
 @import "tailwindcss";
 /* Theme tokens (provisional, docs/plan-review.md §7) and shadcn/ui semantic names. */
 @import "@nichols/ui/theme.css";
+/* Claire's button and window (T-371): its own fixed palette, scoped to .claire-skin. */
+@import "./claire.css";
 
 /* Scan the shared UI package for class names. */
 @source "../../../packages/ui/src";
