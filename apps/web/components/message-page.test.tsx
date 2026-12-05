@@ -9,7 +9,7 @@ const USER = "00000000-0000-4000-8000-0000000000a1";
 const m = vi.hoisted(() => ({
   ref: null as unknown,
   refCalls: [] as string[],
-  facade: vi.fn(async (...args: unknown[]) => (void args, { text: "", truncated: false })),
+  facade: vi.fn(async (...args: unknown[]) => (void args, { text: "", truncated: false } as { text: string; truncated: boolean; contentType?: "text/plain" | "text/html" })),
   lane: vi.fn(async () => ({ laneId: "PKG", name: "Pub K Group", lanes: [] })),
   proof: null as null | (() => Promise<unknown>),
   role: null as null | (() => Promise<unknown>),

@@ -36,13 +36,14 @@ export function InboxFrame({ list, reader }: { list: ReactNode; reader: ReactNod
     },
     [],
   );
+  // T-361: both panes are cards (the same corner, border and background) with their tops on one line; each scrolls on its own and runs to the end of the window.
   // `relative` on both panes: a hidden label inside a row (`sr-only`, absolutely positioned) must be contained by its pane, or it escapes the pane's own scroll and makes the WINDOW as tall as the whole list.
   return (
     <div data-testid="inbox-frame" data-open={open ? "true" : "false"} className="grid min-h-0 min-w-0 gap-4 lg:flex-1 lg:grid-cols-[minmax(320px,420px)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
-      <div data-testid="inbox-list-pane" className={cn("relative flex min-h-0 min-w-0 flex-col gap-4 lg:overflow-y-auto lg:overscroll-contain", open && "max-lg:hidden")}>
+      <div data-testid="inbox-list-pane" className={cn("relative flex min-h-0 min-w-0 flex-col rounded-card border border-border bg-card lg:overflow-y-auto lg:overscroll-contain", open && "max-lg:hidden")}>
         {list}
       </div>
-      <div data-testid="inbox-reader-pane" className={cn("relative min-h-0 min-w-0 lg:overflow-y-auto lg:overscroll-contain", !open && "max-lg:hidden")}>
+      <div data-testid="inbox-reader-pane" className={cn("relative min-h-0 min-w-0 rounded-card border border-border bg-card lg:overflow-y-auto lg:overscroll-contain", !open && "max-lg:hidden")}>
         {reader}
       </div>
     </div>

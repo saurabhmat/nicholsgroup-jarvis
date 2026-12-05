@@ -95,9 +95,9 @@ export async function MessagePage({ params, searchParams }: { params: Promise<{ 
   const top = <MailPaneTop laneId={lane.laneId} listHref={listHref} />;
   if (!msg) {
     return (
-      <div data-testid="mail-pane" className="flex flex-col gap-4">
+      <div data-testid="mail-pane" className="flex flex-col gap-4 p-5 sm:p-6">
         {top}
-        <p data-testid="mail-not-found" role="status" className="rounded-card border border-border bg-card p-5 text-body text-muted-foreground sm:p-6">
+        <p data-testid="mail-not-found" role="status" className="text-body text-muted-foreground">
           {MAIL_NOT_FOUND_TEXT}
         </p>
       </div>
@@ -109,50 +109,61 @@ export async function MessagePage({ params, searchParams }: { params: Promise<{ 
   const openUrl = m.openUrl !== undefined ? m.openUrl : m.gmailUrl;
   const openLabel = m.openLabel ?? "Open in Gmail";
   const mailName = sourceName(provider, "mail") ?? "the mailbox";
+  const sender = m.fromName ? `${m.fromName} <${m.fromAddress ?? ""}>` : (m.fromAddress ?? "(unknown sender)");
+  const initial = (m.fromName || m.fromAddress || "?").trim().charAt(0).toUpperCase() || "?";
+  // T-361: ONE card (the pane's own). A flex-wrap row of parts placed by `order`: the "← Mail" line (phone), the header row (the subject as the title; at its right Reply, Reply all, Forward where offered, "Open in …" and the close mark), the sender line, a hairline, the body,
+  // and the composer under the body. The composer's buttons come from ComposeSlot (its section is `display: contents`, so they take part in this row).
   return (
-    <div data-testid="mail-pane" className="flex flex-col gap-4">
+    <div data-testid="mail-pane" className="flex flex-wrap content-start items-center gap-x-3 gap-y-4 p-5 sm:p-6">
       {top}
-      <h2 className="font-heading text-xl font-semibold text-foreground [overflow-wrap:anywhere]">{m.subject ?? "(no subject)"}</h2>
-      <article className="flex flex-col gap-4 rounded-card border border-border bg-card p-5 sm:p-6">
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-body">
-          <dt className="text-muted-foreground">From</dt>
-          <dd className="min-w-0 break-words">{m.fromName ? `${m.fromName} <${m.fromAddress ?? ""}>` : (m.fromAddress ?? "(unknown sender)")}</dd>
+      <h2 className="order-1 min-w-0 flex-1 basis-56 font-heading text-xl font-semibold text-foreground [overflow-wrap:anywhere]">{m.subject ?? "(no subject)"}</h2>
+      {/* T-350: Reply and Reply all; T-354: Forward. Its own boundary: the checks never hold the header or the body. */}
+      <Suspense fallback={null}>
+        <ComposeSlot laneId={lane.laneId} msg={msg} initialMode={composeModeOf(search)} />
+      </Suspense>
+      {openUrl ? (
+        <a href={openUrl} target="_blank" rel="noopener noreferrer" className="order-3 inline-flex shrink-0 items-center rounded-control border border-border px-3 py-1.5 text-body font-medium text-foreground transition-colors hover:bg-accent">
+          {openLabel}
+        </a>
+      ) : null}
+      <div className="order-6 flex basis-full items-start gap-3">
+        <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary-tint text-body font-semibold text-primary">
+          {initial}
+        </span>
+        <dl className="grid min-w-0 flex-1 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-body">
+          <dt className="sr-only">From</dt>
+          <dd className="col-span-2 min-w-0 break-words font-medium text-foreground">{sender}</dd>
           {m.to.length > 0 ? (
             <>
-              <dt className="text-muted-foreground">To</dt>
-              <dd className="min-w-0 break-words">{m.to.join(", ")}</dd>
+              <dt className="text-small text-muted-foreground">To</dt>
+              <dd className="min-w-0 break-words text-small text-foreground">{m.to.join(", ")}</dd>
             </>
           ) : null}
           {m.cc.length > 0 ? (
             <>
-              <dt className="text-muted-foreground">Cc</dt>
-              <dd className="min-w-0 break-words">{m.cc.join(", ")}</dd>
+              <dt className="text-small text-muted-foreground">Cc</dt>
+              <dd className="min-w-0 break-words text-small text-foreground">{m.cc.join(", ")}</dd>
             </>
           ) : null}
-          <dt className="text-muted-foreground">Received</dt>
-          <dd>{WHEN.format(new Date(m.receivedAt))} ET</dd>
           {m.mailbox || provider !== "google" ? (
             <>
-              <dt className="text-muted-foreground">Mailbox</dt>
-              <dd className="min-w-0 break-words">{provider === "google" ? m.mailbox : m.mailbox ? `${mailName} \u00b7 ${m.mailbox}` : mailName}</dd>
+              <dt className="text-small text-muted-foreground">Mailbox</dt>
+              <dd className="min-w-0 break-words text-small text-foreground">{provider === "google" ? m.mailbox : m.mailbox ? `${mailName} \u00b7 ${m.mailbox}` : mailName}</dd>
             </>
           ) : null}
         </dl>
-        {openUrl ? (
-          <a href={openUrl} target="_blank" rel="noopener noreferrer" className="self-start text-body font-medium text-primary hover:underline">
-            {openLabel}
-          </a>
-        ) : null}
-        <hr className="border-border" />
-        {/* The body is the slow live read: it streams in its own boundary; the header above is already drawn. */}
+        <p className="shrink-0 text-small tabular-nums text-muted-foreground">
+          <span className="sr-only">Received </span>
+          {WHEN.format(new Date(m.receivedAt))} ET
+        </p>
+      </div>
+      <hr className="order-7 basis-full border-border" />
+      {/* The body is the slow live read: it streams in its own boundary; the header above is already drawn. */}
+      <div className="order-8 flex min-w-0 basis-full flex-col gap-4">
         <Suspense fallback={<CardSkeleton />}>
           <MessageBody laneId={lane.laneId} msg={msg} userId={session.userId} tryAgainHref={selfHref} pictures={picturesOf(search)} showPicturesHref={withPictures(selfHref)} />
         </Suspense>
-      </article>
-      {/* T-350: Reply and Reply all; T-354: Forward. Its own boundary: the checks below never hold the header or the body. */}
-      <Suspense fallback={null}>
-        <ComposeSlot laneId={lane.laneId} msg={msg} initialMode={composeModeOf(search)} />
-      </Suspense>
+      </div>
     </div>
   );
 }

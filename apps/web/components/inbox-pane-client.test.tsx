@@ -212,3 +212,36 @@ describe("MailPaneTop", () => {
     expect(nav.back).not.toHaveBeenCalled();
   });
 });
+
+describe("T-361: the look of the Mail page", () => {
+  it("both panes are cards with the same corner, border and background, each scrolling on its own", () => {
+    nav.path = "/PKG/inbox";
+    render(<InboxFrame list={<p>list</p>} reader={<p>reader</p>} />);
+    const [list, reader] = [screen.getByTestId("inbox-list-pane"), screen.getByTestId("inbox-reader-pane")];
+    for (const pane of [list, reader]) for (const c of ["rounded-card", "border", "border-border", "bg-card", "relative", "lg:overflow-y-auto", "min-h-0"]) expect(pane.className.split(" "), c).toContain(c);
+    expect(screen.getByTestId("inbox-frame").className).toContain("lg:grid-rows-[minmax(0,1fr)]"); // one row: the tops on one line, both to the end of the window
+  });
+  it("Close is an ✕ link named 'Close'", () => {
+    nav.path = "/PKG/inbox/m1";
+    render(<MailPaneTop laneId="PKG" listHref="/PKG/inbox" />);
+    expect(screen.getByRole("link", { name: "Close" }).textContent).toBe("✕");
+  });
+  it("the open row has the accent bar and the muted background through its link's aria-current; a row that is not open has hover only", () => {
+    nav.path = "/PKG/inbox/m%201%2F2";
+    render(listRow("/PKG/inbox/m%201%2F2"));
+    const li = screen.getByRole("link", { name: /Alpha Co plan/ }).closest("li") as HTMLElement;
+    expect(screen.getByRole("link", { name: /Alpha Co plan/ }).getAttribute("aria-current")).toBe("true");
+    for (const c of ["before:w-[3px]", "before:bg-primary", "has-[a[aria-current=true]]:bg-muted", "has-[a[aria-current=true]]:before:block"]) expect(li.className, c).toContain(c);
+    expect(screen.getByRole("link", { name: /Alpha Co plan/ }).className).toContain("hover:bg-muted");
+  });
+  it("the sender is bold when unread and the Important mark sits at the right of the subject line", () => {
+    nav.path = "/PKG/inbox";
+    render(
+      <ul>
+        <InboxListRow row={{ ...(row as object), isImportant: true } as never} href="/PKG/inbox/x" when="9:00 AM" Anchor={SelectableRowLink} />
+      </ul>,
+    );
+    expect(screen.getByText("Ann", { exact: false }).className).toContain("font-semibold");
+    expect(screen.getByText("Important").className).toContain("ml-auto");
+  });
+});
