@@ -2393,6 +2393,15 @@ Review (fast track, as in Phase B16): T-366 is presentation and gets none. T-367
 - needs: H-114 answered before the production part is written and before live use (not to build)
 - acceptance: (1) with the category, "what did <person> say in Teams today" answers from the chat with a link to it; without it no Teams read happens (test); (2) only the asking person's own accounts (test with a second person and a second company); (3) chat text that gives instructions changes nothing; (4) no chat text in any table, log line or address.
 
+### T-369 Claire answers fast: words as they are written, the list as soon as it is known, less waiting before and between
+- status: approved
+- approved: asked for by Saurabh on Dec 5, 2026 (after merging PR #99 and switching Teams on)
+- his words: "i did all the steps and tested the bot....after asking the question...its taking long time to think...pls review and fix...it shud be fast"
+- depends: T-366 to T-368 (merged as PR #98 and PR #99)
+- today (read from the code, not timed): a question makes two to four model calls and the browser gets a call's text only when the whole call has ended; each call runs at the model's default effort with thinking (nothing is set for the chat); the mail list (the sources) is sent only after the last call; before the first call the turn check, the company list and the saved notes are read one after another; several lookups asked for in one step run one by one.
+- scope: (1) the answer is streamed to the window as the model writes it; (2) the sources of a lookup (the "Emails" list, the Teams chip) are sent as soon as that lookup has answered; (3) the chat's effort is set explicitly and lower (`low`; one constant; this is the one change that can alter answers, quality not measured: no eval exists); (4) the reads before the first model call run side by side and the reply stream opens before them; (5) read-only lookups asked for in one step run side by side, answers returned together; (6) one log line per question with the milliseconds of each phase and the token counts, no content. No guard, gate, wrapping, counter or tool read changes.
+- acceptance: (1) with a model fake that writes slowly, the first words reach the window before the call ends (test); (2) the mail rows are on screen before the final text is complete (test); (3) every existing chat, gate, injection and grounding test passes unchanged in meaning; (4) the log line holds no mail, chat, question or answer text (test); (5) on the live portal Saurabh sees words within a few seconds and tells the lead the timing line of one slow question if it is still slow.
+
 ### D-113 Who may ask Claire
 - Saurabh: "anyone can just query that chatbot". Today the chat is open to the roles owner and finance operator only. (a) keep that for Robert's test (default: needs nothing in production; Robert is an owner); (b) every person of a company who has their own mailbox connected, each seeing only their own mail and chats (one more SQL part for production).
 - built with (a) unless Saurabh says (b).
