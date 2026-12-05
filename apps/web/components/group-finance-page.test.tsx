@@ -22,6 +22,12 @@ async function draw(results: Promise<LaneResult<FinanceOverviewRead>>[], period:
 const columns = () => screen.queryAllByTestId("group-finance-company");
 
 describe("group Finance (test 25)", () => {
+  it("T-359: no Subscriptions, Controls or Reports card, only the four figure cards per company", async () => {
+    const { container } = await draw([ok("AA", "Alpha Co"), ok("BB", "Beta Co")]);
+    for (const name of ["Subscriptions", "Controls", "Reports"]) expect(screen.queryByRole("region", { name })).toBeNull();
+    expect(container.querySelector("[data-testid='finance-controls'], [data-testid='finance-reports']")).toBeNull();
+    expect(container.textContent).not.toMatch(/Subscriptions|No reports cached/);
+  });
   it("only one company has finance: one column with the company's four figure cards, its own as-of lines, the caption, and no total", async () => {
     const { container } = await draw([st("AA", "Alpha Co", "hidden"), ok("BB", "Beta Co")]);
     expect(columns()).toHaveLength(1);
