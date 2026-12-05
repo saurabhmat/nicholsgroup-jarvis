@@ -8,6 +8,7 @@ import type { LaneClient } from "@nichols/core/lane-router";
 import { gmailThreadUrl } from "@nichols/connectors/comms";
 import { httpsUrl, needsSourceLabels, openInText, parseCoverageRows, sourceLabel, sourceTags, type SourceTag } from "@nichols/briefing/domain";
 import { briefingFor } from "./briefing";
+import { withTimeout } from "./with-timeout";
 import { coverageRows } from "./lane-reads";
 
 export const INBOX_FILTERS = ["all", "unread", "important"] as const;
@@ -265,7 +266,7 @@ export type MessageMeta = {
 export type MessageView =
   | { state: "not_found" }
   | { state: "ok"; meta: MessageMeta; text: string; truncated: boolean }
-  | { state: "body_unavailable"; meta: MessageMeta; reason: "reconnect" | "gone" | "error" };
+  | { state: "body_unavailable"; meta: MessageMeta; reason: "reconnect" | "gone" | "error" | "timeout" };
 
 /** The live body read: injected so tests never call Google. Returns the revealed text (the caller never stores it). */
 export type ReadBody = (laneId: string, connectionId: string, messageId: string) => Promise<{ text: string; truncated: boolean }>;
@@ -312,7 +313,7 @@ async function mailboxOf(client: Db, laneId: string, connectionId: string): Prom
 export type MessageRef = { meta: MessageMeta; connectionId: string };
 
 /** The body part of an open mail (the same three outcomes as MessageView, without the metadata). */
-export type BodyView = { state: "ok"; text: string; truncated: boolean } | { state: "body_unavailable"; reason: "reconnect" | "gone" | "error" };
+export type BodyView = { state: "ok"; text: string; truncated: boolean } | { state: "body_unavailable"; reason: "reconnect" | "gone" | "error" | "timeout" };
 
 /**
  * Proves visibility under RLS with the user's client and returns the metadata (T-349: split from the body read so the pane can draw the header at once and stream the body). A message the user may not see
@@ -349,10 +350,18 @@ export async function openMessageRef(client: Db, laneId: string, messageId: stri
   return { meta, connectionId: row.connection_id };
 }
 
-/** The live body read of a proved message (the text is display-safe: control and bidi characters removed). A failure is a state, never a thrown error and never logged beyond its kind. */
-export async function readMessageBody(laneId: string, ref: MessageRef, readBody: ReadBody): Promise<BodyView> {
+/** T-360: the longest the pane waits for the provider's body. Far below the route's `maxDuration`, so the page always answers before the platform cuts the function. */
+export const BODY_LIMIT_MS = 15_000;
+const BODY_TIMED_OUT = Symbol("body timed out");
+
+/** The live body read of a proved message (the text is display-safe: control and bidi characters removed). A failure or a time out is a state, never a thrown error and never logged beyond its kind. */
+export async function readMessageBody(laneId: string, ref: MessageRef, readBody: ReadBody, limitMs: number = BODY_LIMIT_MS): Promise<BodyView> {
   try {
-    const body = await readBody(laneId, ref.connectionId, ref.meta.messageId);
+    const body = await withTimeout(readBody(laneId, ref.connectionId, ref.meta.messageId), limitMs, BODY_TIMED_OUT);
+    if (body === BODY_TIMED_OUT) {
+      console.error("[inbox] body unavailable", { laneId, kind: "timeout" });
+      return { state: "body_unavailable", reason: "timeout" };
+    }
     return { state: "ok", text: displayText(body.text), truncated: body.truncated };
   } catch (e) {
     const kind = typeof e === "object" && e !== null && "info" in e ? (e as { info?: { kind?: unknown } }).info?.kind : undefined;

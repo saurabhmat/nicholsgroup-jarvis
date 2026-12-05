@@ -2,6 +2,7 @@
 // rendered as plain text: never stored (rule 6), never interpreted (rule 9: untrusted data, no HTML, no links followed).
 // The page is per request (loadLane calls connection()) and nothing here is cached.
 import { Suspense } from "react";
+import { unstable_rethrow } from "next/navigation";
 import type { LaneId } from "@nichols/core";
 import { readBody as readMailBody } from "@nichols/connectors/facade";
 import { Alert, AlertDescription, AlertTitle, laneHref } from "@nichols/ui";
@@ -11,6 +12,8 @@ import { timed } from "@/lib/timed";
 import { messageRefFor, readMessageBody, type MessageRef, type ReadBody } from "@/lib/inbox";
 import { listQueryOf } from "@/lib/inbox-links";
 import { MailPaneTop } from "./mail-pane-top";
+import { MailPaneError, TRY_AGAIN_CLASS } from "./mail-pane-error";
+import { withTimeout } from "@/lib/with-timeout";
 import { CardSkeleton } from "./page-skeleton";
 import { loadLane } from "@/lib/lane-page";
 import { emailWriteAllowed, laneGate } from "@/lib/lane-modules";
@@ -29,13 +32,21 @@ export const MAIL_NOT_FOUND_TEXT = "This mail could not be found.";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
+/** T-360: the longest each step of the pane may take. All far below the route's `maxDuration` (60 s), so the page answers inside the pane before the platform cuts the function. */
+export const PROOF_LIMIT_MS = 8_000;
+export const COMPOSE_LIMIT_MS = 6_000;
+const PROOF_TIMED_OUT = Symbol("proof timed out");
+
+type Opened = { lane: { laneId: string }; userId: string; msg: MessageRef | null };
+
 export async function MessagePage({ params, searchParams }: { params: Promise<{ laneId: string; messageId: string }>; searchParams?: SearchParams }) {
   const { laneId, messageId } = await params;
-  const lane = await loadLane(laneId);
   const search = (await searchParams) ?? {};
   const query = listQueryOf(search);
-  const listHref = `${laneHref(lane.laneId, "inbox")}${query === "" ? "" : `?${query}`}`;
-  const top = <MailPaneTop laneId={lane.laneId} listHref={listHref} />;
+  const here = (lane: string) => {
+    const list = `${laneHref(lane, "inbox")}${query === "" ? "" : `?${query}`}`;
+    return { listHref: list, selfHref: `${laneHref(lane, "inbox")}/${encodeURIComponent(messageId)}${query === "" ? "" : `?${query}`}` };
+  };
   // A malformed escape is an unknown message, not a server error; the id pattern in lib/inbox.ts rejects anything odd. The answer is a normal render INSIDE the pane (never notFound(): in a slot that would 404 the whole page,
   // list included). Every refusal (other lane, no mail view, AAL1, unknown or malformed id) ends in the same text, and none of them calls a provider.
   let id: string | null;
@@ -44,10 +55,41 @@ export async function MessagePage({ params, searchParams }: { params: Promise<{ 
   } catch {
     id = null;
   }
-  const g = await guards();
-  // T-247: the connection must be the signed-in user's own (the message proof under RLS already says so; checked again before Google is called).
-  const { session } = await g.requireLane(lane.laneId as Parameters<typeof g.requireLane>[0]);
-  const msg = id === null ? null : await timed("load.message", async () => messageRefFor(g, lane.laneId, id));
+  // T-360: the lane check, the session and the proof of the mail are ONE bounded step. Slower than the limit, or a thrown error that is not Next's own control flow (redirect, not found), ends in the quiet card IN the pane
+  // with a plain "Try again" link. A real refusal is not this: it is still the not-found answer below (or the lane check's own redirect or 404, as before).
+  const open = async (): Promise<Opened> => {
+    const lane = await loadLane(laneId);
+    const g = await guards();
+    // T-247: the connection must be the signed-in user's own (the message proof under RLS already says so; checked again before Google is called).
+    const { session } = await g.requireLane(lane.laneId as Parameters<typeof g.requireLane>[0]);
+    const msg = id === null ? null : await timed("load.message", async () => messageRefFor(g, lane.laneId, id));
+    return { lane, userId: session.userId, msg };
+  };
+  let opened: Opened | typeof PROOF_TIMED_OUT;
+  try {
+    opened = await withTimeout(open(), PROOF_LIMIT_MS, PROOF_TIMED_OUT);
+  } catch (e) {
+    unstable_rethrow(e);
+    console.error("[inbox] pane unavailable", { kind: "error" }); // the kind only: never the error's text
+    opened = PROOF_TIMED_OUT;
+  }
+  if (opened === PROOF_TIMED_OUT) {
+    const { listHref, selfHref } = here(encodeURIComponent(laneId));
+    return (
+      <MailPaneError
+        top={<MailPaneTop laneId={laneId} listHref={listHref} />}
+        action={
+          <a href={selfHref} data-testid="mail-pane-retry" className={TRY_AGAIN_CLASS}>
+            Try again
+          </a>
+        }
+      />
+    );
+  }
+  const { lane, msg } = opened;
+  const session = { userId: opened.userId };
+  const { listHref, selfHref } = here(lane.laneId);
+  const top = <MailPaneTop laneId={lane.laneId} listHref={listHref} />;
   if (!msg) {
     return (
       <div data-testid="mail-pane" className="flex flex-col gap-4">
@@ -101,7 +143,7 @@ export async function MessagePage({ params, searchParams }: { params: Promise<{ 
         <hr className="border-border" />
         {/* The body is the slow live read: it streams in its own boundary; the header above is already drawn. */}
         <Suspense fallback={<CardSkeleton />}>
-          <MessageBody laneId={lane.laneId} msg={msg} userId={session.userId} />
+          <MessageBody laneId={lane.laneId} msg={msg} userId={session.userId} tryAgainHref={selfHref} />
         </Suspense>
       </article>
       {/* T-350: Reply and Reply all; T-354: Forward. Its own boundary: the checks below never hold the header or the body. */}
@@ -119,8 +161,9 @@ const composeModeOf = (params: Record<string, string | string[] | undefined>): "
  * T-350 / T-354: the Reply, Reply all and Forward buttons, only where company Home shows Reply to the same person (owner or admin_technical on their own mailbox: the mail proof is already their own; a limited company whose policy allows no email write has none;
  * a Microsoft mailbox needs its write grant) and the company shows Approvals (the route is 404 otherwise). A person who cannot send gets nothing and no reason. Presentation only: the route re-checks every one of these. Any failure draws nothing (fail closed).
  */
-async function ComposeSlot({ laneId, msg, initialMode }: { laneId: string; msg: MessageRef; initialMode: "reply" | "reply_all" | "forward" | null }) {
-  const offer = await composeOffer(laneId, msg);
+export async function ComposeSlot({ laneId, msg, initialMode, limitMs = COMPOSE_LIMIT_MS }: { laneId: string; msg: MessageRef; initialMode: "reply" | "reply_all" | "forward" | null; limitMs?: number }) {
+  // T-360: bounded (6 s): slower than that is no buttons, the same as any failure (fail closed).
+  const offer = await withTimeout(composeOffer(laneId, msg), limitMs, null);
   return offer === null ? null : <MailCompose key={msg.meta.messageId} laneId={laneId} messageId={msg.meta.messageId} reply={offer.reply} replyAll={offer.replyAll} forward initialMode={initialMode} />;
 }
 
@@ -152,9 +195,9 @@ async function composeOffer(laneId: string, msg: MessageRef): Promise<{ reply: b
 }
 
 /** The body of one proved message, read live from its provider (never stored, never logged) and drawn as plain text: React escapes it, and nothing in it is a link, an image or markup (rule 9). */
-export async function MessageBody({ laneId, msg, userId }: { laneId: string; msg: MessageRef; userId: string }) {
+export async function MessageBody({ laneId, msg, userId, tryAgainHref, limitMs }: { laneId: string; msg: MessageRef; userId: string; /** The pane's own address: "Try again" reads the mail once more (a plain link, works without script). */ tryAgainHref?: string; limitMs?: number }) {
   const readBody: ReadBody = (l, c, mid) => readMailBody(l as LaneId, c, mid, userId);
-  const view = await readMessageBody(laneId, msg, readBody);
+  const view = await readMessageBody(laneId, msg, readBody, limitMs);
   const provider = msg.meta.provider ?? "google";
   const mailName = sourceName(provider, "mail") ?? "the mailbox";
   const accountName = provider === "microsoft" ? "Microsoft" : "Google";
@@ -178,6 +221,15 @@ export async function MessageBody({ laneId, msg, userId }: { laneId: string; msg
             ? "It may have been deleted or moved."
             : `Try again in a minute, or open it in ${mailName}.`}
       </AlertDescription>
+      {view.reason === "error" || view.reason === "timeout" ? (
+        <div className="mt-3">
+          {tryAgainHref ? (
+            <a href={tryAgainHref} data-testid="message-body-retry" className={TRY_AGAIN_CLASS}>
+              Try again
+            </a>
+          ) : null}
+        </div>
+      ) : null}
     </Alert>
   );
 }

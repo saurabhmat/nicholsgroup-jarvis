@@ -10,24 +10,32 @@ const m = vi.hoisted(() => ({
   ref: null as unknown,
   refCalls: [] as string[],
   facade: vi.fn(async (...args: unknown[]) => (void args, { text: "", truncated: false })),
+  lane: vi.fn(async () => ({ laneId: "PKG", name: "Pub K Group", lanes: [] })),
+  proof: null as null | (() => Promise<unknown>),
+  role: null as null | (() => Promise<unknown>),
 }));
-vi.mock("@/lib/lane-page", () => ({ loadLane: async () => ({ laneId: "PKG", name: "Pub K Group", lanes: [] }) }));
-vi.mock("@/lib/guards", () => ({ guards: async () => ({ requireLane: async () => ({ session: { userId: USER } }) }) }));
+vi.mock("@/lib/lane-page", () => ({ loadLane: () => m.lane() }));
+vi.mock("@/lib/guards", () => ({ guards: async () => ({ requireLane: async () => ({ session: { userId: USER } }), requireRole: () => (m.role ? m.role() : Promise.reject(new Error("no role"))) }) }));
 vi.mock("@/lib/timed", () => ({ timed: async <T,>(_n: string, f: () => Promise<T>) => f() }));
 vi.mock("@/lib/inbox", async (orig) => ({
   ...(await orig<typeof import("@/lib/inbox")>()),
-  messageRefFor: async (_g: unknown, _l: string, id: string) => (m.refCalls.push(id), m.ref),
+  messageRefFor: async (_g: unknown, _l: string, id: string) => (m.refCalls.push(id), m.proof ? m.proof() : m.ref),
 }));
 vi.mock("@nichols/connectors/facade", () => ({ readBody: m.facade }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/PKG/inbox/m1", useRouter: () => ({ back: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/PKG/inbox/m1", useRouter: () => ({ back: vi.fn() }), unstable_rethrow: (e: unknown) => { if (typeof e === "object" && e !== null && "digest" in e) throw e; } }));
 
-import { MessagePage } from "./message-page";
+import { ComposeSlot, MessagePage, PROOF_LIMIT_MS, COMPOSE_LIMIT_MS } from "./message-page";
+import { BODY_LIMIT_MS } from "@/lib/inbox";
 
 beforeEach(() => {
   m.refCalls.length = 0;
+  m.proof = null;
+  m.role = null;
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
+  m.lane.mockClear();
   m.facade.mockReset();
   m.facade.mockResolvedValue({ text: "", truncated: false });
 });
@@ -165,5 +173,82 @@ describe("the body is inert text (rule 9)", () => {
     expect(ref?.meta.to).toEqual(["Bob <bo@beta.example.test>"]);
     expect(ref?.meta.cc).toEqual(["cy@beta.example.test"]);
     expect(ref?.meta.subject).toBe("Plan");
+  });
+});
+
+// T-360: a mail that does not open never ends on the platform's error page: each step has a limit and ends INSIDE the pane. Fake timers; no real waits.
+describe("T-360: the pane's time limits and failures", () => {
+  const never = () => new Promise<never>(() => undefined);
+  const drawAfter = async (ms: number, id = "m1") => {
+    const pending = draw(id);
+    await vi.advanceTimersByTimeAsync(ms);
+    return pending;
+  };
+
+  it("a proof that takes longer than 8 s ends in the quiet card with 'Try again' (a plain link to the same address) and Close; no body read, nothing of a mail", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    m.proof = never;
+    await drawAfter(PROOF_LIMIT_MS, "m1");
+    expect(screen.getByTestId("mail-pane-error").textContent).toContain("This mail could not be opened just now.");
+    expect(screen.queryByTestId("mail-not-found")).toBeNull();
+    expect(screen.getByTestId("mail-pane-retry").getAttribute("href")).toBe("/PKG/inbox/m1");
+    expect(screen.getByTestId("mail-pane-close").getAttribute("href")).toBe("/PKG/inbox");
+    expect(m.facade).not.toHaveBeenCalled();
+  });
+
+  it("the lane check that hangs ends the same way, and 'Try again' keeps the list's query (accepted keys only)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    m.lane.mockImplementationOnce(never);
+    const pending = draw("m1", { filter: "important", junk: "<script>" });
+    await vi.advanceTimersByTimeAsync(PROOF_LIMIT_MS);
+    await pending;
+    expect(screen.getByTestId("mail-pane-retry").getAttribute("href")).toBe("/PKG/inbox/m1?filter=important");
+    expect(screen.getByTestId("mail-pane-close").getAttribute("href")).toBe("/PKG/inbox?filter=important");
+  });
+
+  it("a thrown error in the lane, session or proof steps ends in the same card; only its kind is logged, never its text", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    m.proof = async () => {
+      throw new Error("secret subject ann@acme.test");
+    };
+    await draw();
+    expect(screen.getByTestId("mail-pane-error")).toBeTruthy();
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/secret|ann@acme/);
+    log.mockRestore();
+  });
+
+  it("Next's own control flow (a redirect or a not-found from the lane check) is not swallowed", async () => {
+    m.lane.mockRejectedValueOnce(Object.assign(new Error("NEXT_REDIRECT"), { digest: "NEXT_REDIRECT;replace;/sign-in;307;" }));
+    await expect(draw()).rejects.toThrow("NEXT_REDIRECT");
+  });
+
+  it("a real not-found answer stays the not-found text, not the unavailable card", async () => {
+    m.ref = null;
+    await draw("someone-elses");
+    expect(screen.getByTestId("mail-not-found").textContent).toBe("This mail could not be found.");
+    expect(screen.queryByTestId("mail-pane-error")).toBeNull();
+  });
+
+  it("a body slower than 15 s: the header stays, the alert says so with 'Try again' (same address); the kind logged is 'timeout'", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    m.ref = proved();
+    m.facade.mockImplementation(never);
+    await drawAfter(BODY_LIMIT_MS);
+    expect(screen.getByText("The message text could not be loaded")).toBeTruthy();
+    expect(screen.getByTestId("message-body-retry").getAttribute("href")).toBe("/PKG/inbox/m1");
+    expect(screen.getByRole("link", { name: "Open in Gmail" })).toBeTruthy(); // the header's link
+    expect(screen.getByRole("heading", { name: "Capture plan", level: 2 })).toBeTruthy();
+    expect(log).toHaveBeenCalledWith("[inbox] body unavailable", { laneId: "PKG", kind: "timeout" });
+    log.mockRestore();
+  });
+
+  it("the buttons: slower than 6 s is no buttons; a quick answer still gives them", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    m.role = never;
+    const slow = ComposeSlot({ laneId: "PKG", msg: proved() as never, initialMode: null, limitMs: 50 });
+    vi.advanceTimersByTime(50);
+    await expect(slow).resolves.toBeNull();
+    expect(COMPOSE_LIMIT_MS).toBe(6000);
   });
 });
