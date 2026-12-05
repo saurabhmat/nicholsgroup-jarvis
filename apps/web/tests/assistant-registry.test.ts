@@ -42,4 +42,48 @@ describe("the assistant route's real tool list", () => {
     expect(offered.length).toBeGreaterThan(0);
     expect([...new Set(offered)]).toEqual(Object.keys(OFFERED).sort());
   });
+
+  it("T-367: with the facade readers the route also offers search_mail, read_mail and list_attention_mail (all read, email category, own_mail view), and the read counter is per request", async () => {
+    const BOX = "11111111-1111-4111-8111-111111111111";
+    const rpc = async (fn: string) =>
+      fn === "ai_chat_turn"
+        ? { data: { allowed: true, reason: null, categories: ["email", "calendar"] }, error: null }
+        : fn === "briefing_coverage"
+          ? { data: [{ stream: "mail", connection_id: BOX, provider: "google", account: "me@example.test", status: "ok", configured: true }], error: null }
+          : { data: { allowed: true, reason: null, role: "owner" }, error: null };
+    const client = { schema: () => ({ rpc }) };
+    const reads: unknown[][] = [];
+    const mail = {
+      search: async () => ({ data: [] }),
+      readBody: async (...a: unknown[]) => (reads.push(a), { text: "synthetic text", truncated: false }),
+    };
+    const five = Array.from({ length: 5 }, (_, i) => ({ type: "tool_use" as const, id: `t${String(i)}`, name: "read_mail", input: { id: `m${String(i)}`, mailbox: BOX } }));
+    const script = () => [
+      { status: "tool_use" as const, stopReason: "tool_use", content: five, usage, model: "m", requestId: null, latencyMs: 0 },
+      { status: "completed" as const, stopReason: "end_turn", content: [{ type: "text" as const, text: "ok" }], usage, model: "m", requestId: null, latencyMs: 0 },
+    ];
+    const body = JSON.stringify({ messages: [{ role: "user", text: "Read them" }] });
+    const request = () => new Request("http://localhost/api/lanes/PKG/assistant", { method: "POST", body, headers: { "content-type": "application/json", "content-length": String(body.length), "sec-fetch-site": "same-origin" } });
+    let offered: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const provider = createMockProvider(script());
+      const deps: ChatDeps = {
+        guards: async () => ({
+          requireSession: async () => ({ userId: USER }) as never,
+          requireLane: async () => ({ session: { userId: USER }, laneId: "PKG", client }) as never,
+          listLanes: async () => [{ laneId: "PKG", name: "Synthetic Lane", dataPlane: "core" as const }],
+        }),
+        provider: () => ({ configured: true, provider }),
+        audit: () => ({ log: async () => undefined }),
+        now: () => new Date("2026-12-05T15:00:00Z"),
+        mail: mail as never,
+      };
+      await (await handleChat(request(), "PKG", deps)).text();
+      offered = provider.calls.flatMap((c) => (c.tools ?? []).map((t) => t.name));
+    }
+    expect([...new Set(offered)].sort()).toEqual(["list_attention_mail", "list_meetings", "list_recent_mail", "read_mail", "search_mail"]);
+    // Two requests of five reads each: the second is not refused by the first one's counter.
+    expect(reads).toHaveLength(10);
+    expect(reads.every((a) => a[3] === USER)).toBe(true);
+  });
 });

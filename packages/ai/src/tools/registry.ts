@@ -23,7 +23,7 @@ export type ToolEffect = "read" | "propose";
  */
 export type ToolContext = { laneId: LaneId; userId: string; role: Role; client: LaneClient; signal?: AbortSignal };
 
-export type SourceRef = { kind: string; id: string; label?: string; url?: string; detail?: string };
+export type SourceRef = { kind: string; id: string; label?: string; url?: string; detail?: string; unread?: boolean };
 
 const MAX_SOURCES = 50;
 const MAX_NOTES = 20;
@@ -38,6 +38,8 @@ export const toolResultSchema = z.strictObject({
         label: z.string().max(300).optional(),
         // Untrusted display text for the UI only (never sent to the model): "sender · time" of a mail. At most 200 characters.
         detail: z.string().max(200).optional(),
+        // A flag for the UI only (an unread mail's row is drawn bold); never sent to the model.
+        unread: z.boolean().optional(),
         // https link, or an in-app path ("/PKG/inbox/<id>"); never javascript:, data: or protocol-relative.
         url: z.union([z.url({ protocol: /^https$/ }).max(2000), z.string().regex(/^\/[A-Za-z0-9_][A-Za-z0-9_/-]{0,300}$/)]).optional(),
       }),

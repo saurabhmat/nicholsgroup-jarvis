@@ -22,7 +22,13 @@ type Turn = {
   link?: { href: string; label: string };
 };
 
-const TOOL_LABEL: Record<string, string> = { list_recent_mail: "Checking mail", list_meetings: "Checking the calendar" };
+const TOOL_LABEL: Record<string, string> = {
+  list_recent_mail: "Checking mail",
+  list_meetings: "Checking the calendar",
+  search_mail: "Searching mail",
+  read_mail: "Reading a mail",
+  list_attention_mail: "Checking what needs you",
+};
 const ERRORS: Record<string, string> = {
   not_configured: "The assistant is not set up yet.",
   rate_limited: "Too many questions in a minute. Try again shortly.",
@@ -64,6 +70,8 @@ function splitDetail(detail: string | undefined): { sender: string; time: string
   return i < 0 ? { sender: detail, time: "" } : { sender: detail.slice(0, i), time: detail.slice(i + 3) };
 }
 
+const isHttpsUrl = (u: string | null): boolean => typeof u === "string" && u.startsWith("https://");
+
 /** The mails of an answer: one row each, the whole row a link that opens the mail in the Inbox pane (never prefetched). */
 function MailRows({ rows, onOpen }: { rows: Citation[]; onOpen?: (() => void) | undefined }) {
   return (
@@ -76,7 +84,7 @@ function MailRows({ rows, onOpen }: { rows: Citation[]; onOpen?: (() => void) | 
             <>
               <span className="flex min-w-0 flex-1 flex-col">
                 {sender ? <span className="truncate text-small text-foreground">{sender}</span> : null}
-                <span className="truncate text-body text-foreground">{c.label}</span>
+                <span className={cn("truncate text-body text-foreground", c.unread === true && "font-semibold")}>{c.label}</span>
               </span>
               {time ? <span className="shrink-0 text-small text-muted-foreground">{time}</span> : null}
             </>
@@ -87,6 +95,11 @@ function MailRows({ rows, onOpen }: { rows: Citation[]; onOpen?: (() => void) | 
                 <Link href={c.url} prefetch={false} onClick={onOpen} className="flex min-h-11 items-center gap-3 px-3 py-2 transition-colors hover:bg-muted">
                   {body}
                 </Link>
+              ) : isHttpsUrl(c.url) ? (
+                // The provider's own link (a mail that is not in the portal's list): a new tab, no referrer.
+                <a href={c.url ?? undefined} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center gap-3 px-3 py-2 transition-colors hover:bg-muted">
+                  {body}
+                </a>
               ) : (
                 <div className="flex min-h-11 items-center gap-3 px-3 py-2">{body}</div>
               )}

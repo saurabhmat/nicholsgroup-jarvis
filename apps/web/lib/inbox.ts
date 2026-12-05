@@ -389,3 +389,11 @@ export async function messageRefFor(g: Pick<Guards, "requireLane">, laneId: stri
   const { client } = await g.requireLane(laneId as Parameters<Guards["requireLane"]>[0]);
   return openMessageRef(client, laneId, messageId);
 }
+
+/**
+ * T-367: the caller's own mailboxes in one company, read with a lane client the caller already holds (the assistant tools get it from the gate, which ran requireLane). Same Coverage read as the
+ * Mail bar (core.briefing_coverage answers only for the caller's own accounts, in this company). Undefined when Coverage could not answer or lists none.
+ */
+export async function mailboxesOfClient(client: Db, laneId: string): Promise<MailboxTag[] | undefined> {
+  return mailboxList(await mailTags(client, laneId));
+}

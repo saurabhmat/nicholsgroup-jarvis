@@ -11,6 +11,7 @@ import { LLMProviderError } from "@nichols/ai";
 import type { Audit } from "@nichols/core/audit";
 import { createBrainStore, loadBrainPromptContext, type BrainPromptContext, type ClientFor } from "@nichols/brain/server";
 import { authErrorResponse, type Guards } from "@nichols/core/auth";
+import { registerClaireTools, type ClaireMailReaders } from "./claire-tools";
 
 export const MAX_BODY_BYTES = 100_000;
 /** Total history characters per request (cost bound; each turn may make up to 6 model calls). */
@@ -39,6 +40,8 @@ export type ChatDeps = {
   provider: () => ProviderResult;
   audit: () => Audit;
   now: () => Date;
+  /** T-367: the facade's mail search and read, with the owner argument required. Without it the three mail tools are not registered. */
+  mail?: ClaireMailReaders;
   /** Overall time allowed for loading brain context before the turn goes on without it (default 1500 ms). */
   brainTimeoutMs?: number;
 };
@@ -144,7 +147,9 @@ export async function handleChat(request: Request, laneId: string, deps: ChatDep
     brainCtx.ok ? brainCtx.value : { brainUser: null, laneBrain: {}, notes: [brainCtx.reason] };
   if (brain.notes.some((n) => n !== "no_home_lane")) console.info("[assistant] brain context notes:", brain.notes.join(","));
 
+  // T-367: a registry per request, so the read_mail counter ("at most 5 per question") is per request.
   const registry = registerAssistantTools(createToolRegistry(), deps.now);
+  if (deps.mail) registerClaireTools(registry, { readers: deps.mail, now: deps.now });
   const gate = createPolicyGate({
     registry,
     audit: deps.audit(),

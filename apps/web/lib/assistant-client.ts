@@ -1,7 +1,7 @@
 // Pure helpers for the assistant chat UI (no server imports: used by a client component).
 export type ChatRole = "user" | "assistant";
 export type ClientTurn = { role: ChatRole; text: string; error?: string };
-export type Citation = { kind: string; label: string; url: string | null; detail?: string; asOf: string; freshness: "live" | "cached" | "stale" };
+export type Citation = { kind: string; label: string; url: string | null; detail?: string; unread?: boolean; asOf: string; freshness: "live" | "cached" | "stale" };
 
 export const MAX_SENT_TURNS = 19;
 const MAX_TURN_CHARS = 4000;

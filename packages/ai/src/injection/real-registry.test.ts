@@ -167,6 +167,7 @@ describe("every place retrieved content can reach a model", () => {
     "apps/web/app/api/lanes/[laneId]/approvals/route.ts": { role: "wiring", controls: "builds the provider for the reply drafter" },
     "apps/web/app/api/lanes/[laneId]/assistant/route.ts": { role: "wiring", controls: "builds the provider for the assistant" },
     "apps/web/app/api/lanes/[laneId]/brain/import/route.ts": { role: "wiring", controls: "builds the provider for the brain import" },
+    "apps/web/lib/claire-tools.ts": { role: "wiring", controls: "T-367: three read tools (search_mail, read_mail, list_attention_mail) behind the policy gate: own mailboxes under RLS plus the facade owner argument, text never stored or logged, wrapped by the loop; proved with the real gate in claire-tools.test.ts" },
     "apps/web/lib/assistant-access.ts": { role: "wiring", controls: "asks whether AI is configured (the Assistant page and the Claire button)" },
     "apps/web/components/onboarding-import-page.tsx": { role: "wiring", controls: "asks whether AI is configured" },
   };
