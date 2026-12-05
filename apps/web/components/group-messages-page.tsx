@@ -4,18 +4,22 @@
 // the chat, sending (an approval) and live updates stay there. Here: no send, no subscription, no unread mark, no client script, no polling. Per company: connect states and failures link to that
 // company's Messages page. Chat names and previews are untrusted text (rule 9): drawn as text, never stored or logged.
 import Link from "next/link";
-import { Badge, EmptyState, laneHref } from "@nichols/ui";
+import { Badge, EmptyState, GROUP_BASE, laneHref } from "@nichols/ui";
 import { settled, type LaneResult, type MessagesRead } from "@/lib/group-home";
 import { chipLabel, mergeChats, type ChatLane, type Company } from "@/lib/group-merge";
 import { initialsOf } from "@/lib/chat-memory";
 import { hrefFor } from "@/lib/messages-href";
+import { messagesAddress, messagesChoice } from "@/lib/group-messages-address";
 import { LaneNotice } from "./group-lane-notice";
+import { JoinedControl, type JoinedEntry } from "./joined-control";
 
 const LINK = "text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center";
 
+const BASE = `${GROUP_BASE}/messages`;
+
 type Notice = Company & { text: string; link: string };
 
-export async function GroupMessages({ results }: { results: readonly Promise<LaneResult<MessagesRead>>[] }) {
+export async function GroupMessages({ results, query = {} }: { results: readonly Promise<LaneResult<MessagesRead>>[]; /** The address's query (T-372): `company` and `account` count only after they were looked up in what the reads returned. */ query?: Record<string, string | string[] | undefined> }) {
   const all = await settled(results);
   const companies: Company[] = all.map(({ laneId, laneName }) => ({ laneId, laneName }));
   const lanes: ChatLane[] = [];
@@ -35,13 +39,47 @@ export async function GroupMessages({ results }: { results: readonly Promise<Lan
     else if (v.kind === "no_chats") add(r, "Chats are not available for your Teams account.", "Open its Teams");
     else add(r, "Teams could not be reached. Reload in a minute.", "Open its Teams");
   }
-  const rows = mergeChats(lanes);
+  const merged = mergeChats(lanes);
+  // T-372: the choice holds only if it names a company that shows chats, or an account (connection) of a returned row (of the chosen company when one is chosen). Nothing else is ever written into a link.
+  const shown = lanes.filter((l) => l.rows.length > 0);
+  const choice = messagesChoice(shown.map((l) => ({ laneId: l.laneId, conns: l.rows.map((r) => r.conn) })), query);
+  const accounts: { conn: string; label: string; full: string }[] = [];
+  for (const { company, row } of merged) {
+    if ((choice.company === null || company.laneId === choice.company) && row.account && !accounts.some((a) => a.conn === row.conn)) accounts.push({ conn: row.conn, label: row.account, full: row.accountName ?? row.account });
+  }
+  const rows = merged.filter(({ company, row }) => (choice.company === null || company.laneId === choice.company) && (choice.account === null || row.conn === choice.account));
+  const visibleNotices = choice.company === null ? notices : notices.filter((n) => n.laneId === choice.company);
+  const chosen = choice.company !== null || choice.account !== null;
+  const companyEntries: JoinedEntry[] = [
+    { key: "all", label: "All", active: choice.company === null, href: messagesAddress(BASE, {}) },
+    ...shown.map((l): JoinedEntry => ({ key: l.laneId, label: chipLabel(l, companies), active: choice.company === l.laneId, href: messagesAddress(BASE, { company: l.laneId }), testId: "group-messages-company-choice", data: { lane: l.laneId } })),
+  ];
+  const accountEntries: JoinedEntry[] = [
+    { key: "all", label: "All", active: choice.account === null, href: messagesAddress(BASE, { company: choice.company }) },
+    ...accounts.map((a): JoinedEntry => ({ key: a.conn, label: a.label, active: choice.account === a.conn, title: a.full, ariaLabel: `Account ${a.full}`, href: messagesAddress(BASE, { company: choice.company, account: a.conn }), testId: "group-messages-account-choice", data: { account: a.conn } })),
+  ];
   if (all.every((r) => r.state === "hidden" || r.state === "no_access")) return <EmptyState title="No messages to show" description="No company shows Teams messages to you here." />;
   return (
     <div data-testid="group-messages" className="flex flex-col gap-3">
-      {notices.length > 0 ? (
+      {shown.length >= 2 || accounts.length >= 2 ? (
+        <div data-testid="group-messages-controls" className="flex min-w-0 max-w-full flex-wrap items-center gap-x-4 gap-y-2">
+          {shown.length >= 2 ? (
+            <div className="flex min-w-0 max-w-full items-center gap-2">
+              <span className="text-small text-muted-foreground">Company</span>
+              <JoinedControl label="Company" testId="group-messages-company" entries={companyEntries} />
+            </div>
+          ) : null}
+          {accounts.length >= 2 ? (
+            <div className="flex min-w-0 max-w-full items-center gap-2">
+              <span className="text-small text-muted-foreground">Account</span>
+              <JoinedControl label="Account" testId="group-messages-account" entries={accountEntries} />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {visibleNotices.length > 0 ? (
         <div data-testid="group-messages-notices" className="flex flex-col gap-1">
-          {notices.map((n, i) => (
+          {visibleNotices.map((n, i) => (
             <LaneNotice key={`${n.laneId}:${String(i)}`} company={chipLabel(n, companies)} testId="group-lane-notice">
               {n.text}{" "}
               <Link href={laneHref(n.laneId, "messages")} className={LINK}>
@@ -85,7 +123,17 @@ export async function GroupMessages({ results }: { results: readonly Promise<Lan
             </li>
           ))}
         </ul>
-      ) : notices.length === 0 ? (
+      ) : chosen ? (
+        <EmptyState
+          title="No chats for this choice"
+          description="Nothing matches the company and account chosen above."
+          action={
+            <Link href={messagesAddress(BASE, {})} className={LINK} data-testid="group-messages-all">
+              All
+            </Link>
+          }
+        />
+      ) : visibleNotices.length === 0 ? (
         <EmptyState title="No chats yet" description="Your Teams chats appear here once there are some." />
       ) : null}
     </div>
