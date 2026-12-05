@@ -15,7 +15,7 @@ import { createFakeGoogle, GOOGLE_ATTACHMENT_CANARY, GOOGLE_BODY_CANARY, GOOGLE_
 import { assertGoogleHost } from "./guard";
 import { GOOGLE_HOSTS, METADATA_HEADERS } from "./constants";
 import { createGoogleApi } from "./api";
-import { createGmailProvider, parseCursor, quoteGmailQuery } from "./mail";
+import { createGmailProvider, parseCursor, quoteGmailQuery, quoteGmailWords } from "./mail";
 
 const server = useMockServer();
 afterEach(() => {
@@ -360,6 +360,19 @@ describe("search", () => {
     expect(injected.data).toHaveLength(0);
     const sent = fake.state.gmailRequests.filter((r) => r.path === "/gmail/v1/users/me/messages").map((r) => r.query.get("q"));
     expect(sent).toEqual(['"budget"', '"budget OR from:sender"']);
+  });
+
+  it("match all_words quotes every word on its own; the default phrase is unchanged", async () => {
+    expect(quoteGmailWords("contract renewal terms")).toBe('"contract" "renewal" "terms"');
+    // Hostile words each stay one literal quoted term: no operator, no exclusion, no group, no quote or backslash.
+    expect(quoteGmailWords('from:x OR -word {a b} "q" back\\slash (paren)')).toBe('"from:x" "OR" "-word" "{a" "b}" "q" "back slash" "(paren)"');
+    expect(quoteGmailWords("a b c d e f g h i j k")).toBe('"a" "b" "c" "d" "e" "f" "g" "h"');
+    expect(quoteGmailWords('  " \\  ')).toBeNull();
+    const { fake, h, conn } = setup();
+    await h.mail.search("PKG", conn, { query: "budget plan", match: "all_words" });
+    await h.mail.search("PKG", conn, { query: "budget plan" });
+    const sent = fake.state.gmailRequests.filter((r) => r.path === "/gmail/v1/users/me/messages").map((r) => r.query.get("q"));
+    expect(sent).toEqual(['"budget" "plan"', '"budget plan"']);
   });
 
   it("the fake really widens an unquoted query (so the quoting above is what protects)", async () => {

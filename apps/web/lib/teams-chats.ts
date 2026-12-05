@@ -185,7 +185,7 @@ const noteOf = (source: ChatSource, f: TeamsFailure): AccountNote => ({
 export async function loadChatLists(
   p: { laneId: string; userId: string; client: Db },
   sources: readonly ChatSource[],
-  opts: { cursor?: string | null; selectedKey?: string | null; selectedConn?: string | null },
+  opts: { cursor?: string | null; selectedKey?: string | null; selectedConn?: string | null; /** T-368: the member reads one page view may spend in all (default PAGE_MEMBER_READS); Claire asks for fewer. */ memberReads?: number },
 ): Promise<ChatListView> {
   try {
     // which sources to read, and from where
@@ -209,7 +209,7 @@ export async function loadChatLists(
       }
       // anything else is not a cursor: the newest chats
     }
-    const budgets = splitMemberBudget(PAGE_MEMBER_READS, plan.length);
+    const budgets = splitMemberBudget(opts.memberReads ?? PAGE_MEMBER_READS, plan.length);
     // L1: the portal's own markers are only a refinement (Graph's own `viewpoint` still drives unread): a markers failure (a database not yet migrated, an outage) must not hide every chat list
     const markersOf = readMarkersMany(p.client, p.laneId, sources.map((s) => s.connectionId)).catch(() => {
       console.warn("[teams-chats] portal read markers unavailable; unread uses Teams' own read time only"); // fixed text: nothing about a chat, an account or a database message

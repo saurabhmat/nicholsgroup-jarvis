@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { asOfLabel, buildMessages, createSseParser, groupCitations, isInAppPath, type ClientTurn } from "./assistant-client";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { asOfLabel, buildMessages, createSseParser, EXTERNAL_LINK_HOSTS, groupCitations, isAllowedExternalUrl, isInAppPath, type ClientTurn } from "./assistant-client";
 
 const u = (text: string): ClientTurn => ({ role: "user", text });
 const a = (text: string, error?: string): ClientTurn => ({ role: "assistant", text, ...(error ? { error } : {}) });
@@ -53,6 +55,28 @@ describe("helpers", () => {
   });
   it("accepts in-app paths only", () => {
     expect(isInAppPath("/PKG/inbox/m_1")).toBe(true);
+    // T-368: the Teams page's own address for an open chat (the full list of refused forms is in claire-teams-tools.test.ts)
+    expect(isInAppPath("/PKG/messages?conn=11111111-1111-4111-8111-111111111111&chat=MTk6YWFhMTExQHRocmVhZC52Mg")).toBe(true);
+    expect(isInAppPath("/PKG/messages?next=https://evil.example")).toBe(false);
     for (const bad of ["//evil.example", "javascript:alert(1)", "https://x", "/\\evil", "/..%2f", null]) expect(isInAppPath(bad)).toBe(false);
+  });
+});
+
+describe("external links of a mail row (L1)", () => {
+  it("the browser's host list is Gmail plus exactly the Outlook hosts the connector allow-lists", () => {
+    // OUTLOOK_WEB_HOSTS is not a public export of the connectors package (and the lint rule keeps the app out of its sources), so its source line is read and compared.
+    const src = readFileSync(join(process.cwd(), "..", "..", "packages", "connectors", "src", "microsoft", "constants.ts"), "utf8");
+    const line = /commercial: new Set\(\[([^\]]*)\]\)/.exec(src)?.[1] ?? "";
+    const outlook = [...line.matchAll(/"([^"]+)"/g)].map((m) => m[1] as string);
+    expect(outlook.length).toBeGreaterThan(0);
+    expect([...EXTERNAL_LINK_HOSTS].sort()).toEqual(["mail.google.com", ...outlook].sort());
+  });
+  it("only https on an allowed host, with no credentials or port, gets a link", () => {
+    expect(isAllowedExternalUrl("https://mail.google.com/mail/?authuser=a%40b.test#all/abc")).toBe(true);
+    expect(isAllowedExternalUrl("https://outlook.office.com/mail/id/abc")).toBe(true);
+    expect(isAllowedExternalUrl("https://outlook.office365.com/owa/?ItemID=x")).toBe(true);
+    for (const bad of ["https://evil.example.test/x", "https://mail.google.com.evil.test/x", "https://evilmail.google.com/x", "http://mail.google.com/x", "https://user:pw@mail.google.com/x", "https://mail.google.com:8443/x", "javascript:alert(1)", "//mail.google.com/x", "/PKG/inbox/a", "", null]) {
+      expect(isAllowedExternalUrl(bad)).toBe(false);
+    }
   });
 });

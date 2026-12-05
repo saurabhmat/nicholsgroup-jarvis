@@ -134,6 +134,26 @@ describe("mail rows", () => {
     expect(screen.getByRole("list", { name: "Sources" }).textContent).toContain("Calendar");
   });
 
+  it("T-367: an unread mail's subject is bold, a read one is not; the provider's https link opens in a new tab without a referrer; a javascript: address is no link", async () => {
+    const rows = [
+      { kind: "email", label: "Unread one", url: "/PKG/inbox/m_1", detail: "Dana · Tue", unread: true, asOf: "2026-11-10T13:05:00Z", freshness: "live", tool: "search_mail" },
+      { kind: "email", label: "Read one", url: "https://mail.google.com/mail/?authuser=me%40example.test#all/18c3", detail: "Eli · Mon", asOf: "2026-11-10T13:05:00Z", freshness: "live", tool: "search_mail" },
+      { kind: "email", label: "Bad one", url: "javascript:alert(1)", detail: "Pat · Mon", asOf: "2026-11-10T13:05:00Z", freshness: "live", tool: "search_mail" },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async () => sse([{ type: "text.delta", text: "Found." }, { type: "citations", citations: rows }, { type: "message.done" }])));
+    render(ui());
+    fireEvent.click(screen.getByRole("button", { name: "Open Claire" }));
+    fireEvent.click(await screen.findByRole("button", { name: "My important emails" }));
+    const list = await screen.findByTestId("assistant-mail-list");
+    expect(screen.getByText("Unread one").className).toContain("font-semibold");
+    expect(screen.getByText("Read one").className).not.toContain("font-semibold");
+    const ext = screen.getByRole("link", { name: /Read one/ });
+    expect(ext.getAttribute("target")).toBe("_blank");
+    expect(ext.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(list.querySelectorAll("a")).toHaveLength(2);
+    expect(list.querySelector('a[href^="javascript"]')).toBeNull();
+  });
+
   it("a click on a row closes the window on a narrow screen, and leaves it open on a wide one", async () => {
     const matches = vi.fn(() => true);
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: matches(), media: q, addEventListener() {}, removeEventListener() {} }));

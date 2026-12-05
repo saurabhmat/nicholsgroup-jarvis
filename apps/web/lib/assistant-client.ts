@@ -1,7 +1,7 @@
 // Pure helpers for the assistant chat UI (no server imports: used by a client component).
 export type ChatRole = "user" | "assistant";
 export type ClientTurn = { role: ChatRole; text: string; error?: string };
-export type Citation = { kind: string; label: string; url: string | null; detail?: string; asOf: string; freshness: "live" | "cached" | "stale" };
+export type Citation = { kind: string; label: string; url: string | null; detail?: string; unread?: boolean; asOf: string; freshness: "live" | "cached" | "stale" };
 
 export const MAX_SENT_TURNS = 19;
 const MAX_TURN_CHARS = 4000;
@@ -82,4 +82,23 @@ export function asOfLabel(iso: string, now: Date): string {
   return YMD.format(d) === YMD.format(now) ? TIME.format(d) : DATE.format(d);
 }
 
-export const isInAppPath = (u: string | null): u is string => typeof u === "string" && /^\/[A-Za-z0-9_][A-Za-z0-9_/-]*$/.test(u);
+// A path of this company, or (T-368) a path with exactly `?conn=<uuid>&chat=<chat key>`, the Teams page's own address for an open chat. The same rule as IN_APP_LINK in packages/ai tools/registry.ts.
+export const isInAppPath = (u: string | null): u is string =>
+  typeof u === "string" && /^\/[A-Za-z0-9_][A-Za-z0-9_/-]*(\?conn=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}&chat=[A-Za-z0-9_-]{1,300})?$/.test(u);
+
+/**
+ * Hosts an answer's mail row may link to outside the portal (L1): Gmail, and the Outlook web hosts the Microsoft connector allow-lists (OUTLOOK_WEB_HOSTS, commercial cloud).
+ * Mirrored here because this file runs in the browser; assistant-client.test.ts checks the two lists stay equal. The source rule only checks "https", so the host is checked again here.
+ */
+export const EXTERNAL_LINK_HOSTS: readonly string[] = ["mail.google.com", "outlook.office.com", "outlook.office365.com"];
+
+/** True for an https address on an allowed host, with no credentials and no port. Anything else is drawn without a link. */
+export const isAllowedExternalUrl = (u: string | null): u is string => {
+  if (typeof u !== "string") return false;
+  try {
+    const url = new URL(u);
+    return url.protocol === "https:" && url.username === "" && url.password === "" && url.port === "" && EXTERNAL_LINK_HOSTS.includes(url.hostname);
+  } catch {
+    return false;
+  }
+};

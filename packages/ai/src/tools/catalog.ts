@@ -82,7 +82,7 @@ export function mailTool(now: () => Date = () => new Date()): ToolDescriptor<{ f
       });
       return {
         data: { filter: args.filter, count: messages.length, messages },
-        sources: messages.map((m) => ({ kind: "email", id: m.id, label: m.subject, url: `/${ctx.laneId}/inbox/${m.id}`, detail: `${m.from.slice(0, 150)} · ${m.received_display}` })),
+        sources: messages.map((m) => ({ kind: "email", id: m.id, label: m.subject, url: `/${ctx.laneId}/inbox/${m.id}`, detail: `${m.from.slice(0, 150)} · ${m.received_display}`, ...(m.unread ? { unread: true } : {}) })),
         asOf: now().toISOString(),
         freshness: "cached",
         notes: [],

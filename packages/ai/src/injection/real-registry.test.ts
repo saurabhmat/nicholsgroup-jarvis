@@ -73,11 +73,11 @@ describe("the real registry", () => {
     const rows = reg.list().map((t) => `${t.name}:${t.effect}:${t.requiredView}:${t.resultStore}`);
     expect(rows.sort()).toEqual(["list_meetings:read:own_mail:refs_only", "list_recent_mail:read:own_mail:refs_only"]);
     // what the model is actually told about (the real tool definitions for all categories) names no lane argument anywhere
-    for (const t of reg.llmTools(["email", "calendar", "docs", "finance", "finance_summary", "tasks"])) expect(JSON.stringify(t.inputSchema), t.name).not.toMatch(/lane/i);
+    for (const t of reg.llmTools(["email", "calendar", "docs", "finance", "finance_summary", "tasks", "teams"])) expect(JSON.stringify(t.inputSchema), t.name).not.toMatch(/lane/i);
   });
   // The tools the assistant route REALLY offers are enumerated at run time by apps/web/tests/assistant-registry.test.ts (real handleChat).
   it("categories the registry can expose are exactly the lane policy's categories (a new category needs gate, SQL and tests)", () => {
-    expect([...TOOL_CATEGORIES].sort()).toEqual(["calendar", "docs", "email", "finance", "finance_summary", "tasks"]);
+    expect([...TOOL_CATEGORIES].sort()).toEqual(["calendar", "docs", "email", "finance", "finance_summary", "tasks", "teams"]);
   });
 });
 
@@ -167,6 +167,8 @@ describe("every place retrieved content can reach a model", () => {
     "apps/web/app/api/lanes/[laneId]/approvals/route.ts": { role: "wiring", controls: "builds the provider for the reply drafter" },
     "apps/web/app/api/lanes/[laneId]/assistant/route.ts": { role: "wiring", controls: "builds the provider for the assistant" },
     "apps/web/app/api/lanes/[laneId]/brain/import/route.ts": { role: "wiring", controls: "builds the provider for the brain import" },
+    "apps/web/lib/claire-tools.ts": { role: "wiring", controls: "T-367: three read tools (search_mail, read_mail, list_attention_mail) behind the policy gate: own mailboxes under RLS plus the facade owner argument, text never stored or logged, wrapped by the loop; proved with the real gate in claire-tools.test.ts" },
+    "apps/web/lib/claire-teams-tools.ts": { role: "wiring", controls: "T-368: two read tools (list_teams_chats, read_teams_chat) behind the policy gate and the `teams` category: the person's own Teams accounts under RLS plus the reader's owner argument, text never stored or logged, wrapped by the loop; proved with the real gate in claire-teams-tools.test.ts" },
     "apps/web/lib/assistant-access.ts": { role: "wiring", controls: "asks whether AI is configured (the Assistant page and the Claire button)" },
     "apps/web/components/onboarding-import-page.tsx": { role: "wiring", controls: "asks whether AI is configured" },
   };

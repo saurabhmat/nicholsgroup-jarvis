@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ASSISTANT_NAME } from "@nichols/ai/assistant-name";
 import { Alert, AlertDescription, Badge, Button, cn, FreshnessBadge } from "@nichols/ui";
-import { asOfLabel, buildMessages, createSseParser, groupCitations, isInAppPath, type Citation } from "@/lib/assistant-client";
+import { asOfLabel, buildMessages, createSseParser, groupCitations, isAllowedExternalUrl, isInAppPath, type Citation } from "@/lib/assistant-client";
 import { isInterviewRequest } from "@/lib/brain-interview-client";
 import { BrainInterview } from "@/components/brain-interview";
 
@@ -22,7 +22,15 @@ type Turn = {
   link?: { href: string; label: string };
 };
 
-const TOOL_LABEL: Record<string, string> = { list_recent_mail: "Checking mail", list_meetings: "Checking the calendar" };
+const TOOL_LABEL: Record<string, string> = {
+  list_recent_mail: "Checking mail",
+  list_meetings: "Checking the calendar",
+  search_mail: "Searching mail",
+  read_mail: "Reading a mail",
+  list_attention_mail: "Checking what needs you",
+  list_teams_chats: "Checking Teams",
+  read_teams_chat: "Reading a Teams chat",
+};
 const ERRORS: Record<string, string> = {
   not_configured: "The assistant is not set up yet.",
   rate_limited: "Too many questions in a minute. Try again shortly.",
@@ -37,7 +45,7 @@ const ERRORS: Record<string, string> = {
 const COMPACT_SUGGESTIONS = ["My important emails", "What needs my attention today?", "What's on my calendar today?"];
 const MAX_MAIL_ROWS = 25;
 const SUGGESTIONS = ["What needs my attention today?", "What's on my calendar today?", "Any important email I haven't read?"];
-const KIND_LABEL: Record<string, string> = { email: "Email", calendar: "Calendar" };
+const KIND_LABEL: Record<string, string> = { email: "Email", calendar: "Calendar", teams: "Teams" };
 
 /** Plain text with **bold** only: React elements, never HTML, so nothing in the answer can inject markup. */
 function Rich({ text }: { text: string }) {
@@ -76,7 +84,7 @@ function MailRows({ rows, onOpen }: { rows: Citation[]; onOpen?: (() => void) | 
             <>
               <span className="flex min-w-0 flex-1 flex-col">
                 {sender ? <span className="truncate text-small text-foreground">{sender}</span> : null}
-                <span className="truncate text-body text-foreground">{c.label}</span>
+                <span className={cn("truncate text-body text-foreground", c.unread === true && "font-semibold")}>{c.label}</span>
               </span>
               {time ? <span className="shrink-0 text-small text-muted-foreground">{time}</span> : null}
             </>
@@ -87,6 +95,11 @@ function MailRows({ rows, onOpen }: { rows: Citation[]; onOpen?: (() => void) | 
                 <Link href={c.url} prefetch={false} onClick={onOpen} className="flex min-h-11 items-center gap-3 px-3 py-2 transition-colors hover:bg-muted">
                   {body}
                 </Link>
+              ) : isAllowedExternalUrl(c.url) ? (
+                // The provider's own link (a mail that is not in the portal's list): a new tab, no referrer.
+                <a href={c.url ?? undefined} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center gap-3 px-3 py-2 transition-colors hover:bg-muted">
+                  {body}
+                </a>
               ) : (
                 <div className="flex min-h-11 items-center gap-3 px-3 py-2">{body}</div>
               )}
