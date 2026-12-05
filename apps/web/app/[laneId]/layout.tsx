@@ -11,14 +11,21 @@ import { groupLanes } from "@/lib/group-lanes";
 import { readGroupSetting } from "@/lib/group-setting";
 import { ShellFallback } from "@/components/shell-fallback";
 import { Shell } from "@/components/shell";
+import { ClaireMount } from "@/components/claire-mount";
 import { GROUP_BASE, GROUP_PAGES, groupSegments } from "@nichols/ui";
 import { signOut } from "../sign-in/actions";
 
 export default function LaneLayout({ children, params }: LayoutProps<"/[laneId]">) {
   return (
-    <Suspense fallback={<ShellFallback />}>
-      <LaneShell params={params}>{children}</LaneShell>
-    </Suspense>
+    <>
+      <Suspense fallback={<ShellFallback />}>
+        <LaneShell params={params}>{children}</LaneShell>
+      </Suspense>
+      {/* T-366: Claire's button and window, in a Suspense of their own so they never hold back the shell; nothing until (and unless) it says yes. */}
+      <Suspense fallback={null}>
+        <ClaireMount params={params} />
+      </Suspense>
+    </>
   );
 }
 

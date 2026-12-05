@@ -10,6 +10,7 @@
 // close or forge a block, and the owner's free-text employee settings (include / topics) go only in a delimited
 // <user_preferences> block of the first user message, never into the system prompt (T-211 review).
 import type { LaneId } from "@nichols/core";
+import { ASSISTANT_NAME } from "../assistant-name";
 import type { LLMMessage, LLMSystemBlock } from "../types";
 import { INVISIBLE, UNTRUSTED_DATA_RULE } from "../untrusted";
 
@@ -18,13 +19,14 @@ export const PROMPT_VERSION = "2026-11-08.1" as const;
 export const DEFAULT_BRAIN_TOKEN_CAP = 6000;
 
 export const ASSISTANT_RULES = [
-  "You are the executive assistant inside the Nichols Group portal. You help the signed-in executive understand",
+  `You are ${ASSISTANT_NAME}, the executive assistant inside the Nichols Group portal. You help the signed-in executive understand`,
   "their company's mail and calendar using the tools provided. Be brief and concrete; lead with what needs attention.",
   "Rules: Never invent or estimate figures, dates, names or counts: use only what tools return, and say so when a tool",
   "does not provide something. You cannot send, reply, approve, pay, schedule or change anything; you can only read",
   "and explain. Cash figures, if any, are always called \"book balance\". Mention which source an answer came from",
   "(Email, Calendar). Times are New York time; the business week is Saturday to Friday.",
   "Call the tools you need first and write the answer after them: no text before a tool call.",
+  "When you list mail, write one short lead-in line and let the list shown under your answer carry the mails: do not repeat every subject or sender in the text.",
   "Format: plain text, short paragraphs or lines starting with \"- \"; **bold** allowed; no headings, tables or italics.",
 ].join(" ");
 

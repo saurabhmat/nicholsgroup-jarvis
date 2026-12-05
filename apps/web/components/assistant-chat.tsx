@@ -4,6 +4,7 @@
 // conversation lives in this component's state and is gone on reload. Pure logic: lib/assistant-client.ts (tested).
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ASSISTANT_NAME } from "@nichols/ai/assistant-name";
 import { Alert, AlertDescription, Badge, Button, cn, FreshnessBadge } from "@nichols/ui";
 import { asOfLabel, buildMessages, createSseParser, groupCitations, isInAppPath, type Citation } from "@/lib/assistant-client";
 import { isInterviewRequest } from "@/lib/brain-interview-client";
@@ -33,6 +34,8 @@ const ERRORS: Record<string, string> = {
   unavailable: "Something went wrong. Try again.",
   invalid_request: "That message could not be sent.",
 };
+const COMPACT_SUGGESTIONS = ["My important emails", "What needs my attention today?", "What's on my calendar today?"];
+const MAX_MAIL_ROWS = 25;
 const SUGGESTIONS = ["What needs my attention today?", "What's on my calendar today?", "Any important email I haven't read?"];
 const KIND_LABEL: Record<string, string> = { email: "Email", calendar: "Calendar" };
 
@@ -54,11 +57,66 @@ function Rich({ text }: { text: string }) {
   );
 }
 
+/** "sender · time" (the mail tool's detail line): the time is what follows the last separator. Untrusted text, drawn as text. */
+function splitDetail(detail: string | undefined): { sender: string; time: string } {
+  if (!detail) return { sender: "", time: "" };
+  const i = detail.lastIndexOf(" · ");
+  return i < 0 ? { sender: detail, time: "" } : { sender: detail.slice(0, i), time: detail.slice(i + 3) };
+}
+
+/** The mails of an answer: one row each, the whole row a link that opens the mail in the Inbox pane (never prefetched). */
+function MailRows({ rows, onOpen }: { rows: Citation[]; onOpen?: (() => void) | undefined }) {
+  return (
+    <section aria-label="Emails" data-testid="assistant-mail-list" className="flex flex-col gap-1">
+      <h3 className="text-small font-medium text-muted-foreground">Emails</h3>
+      <ul className="flex flex-col divide-y divide-border rounded-control border border-border bg-background">
+        {rows.slice(0, MAX_MAIL_ROWS).map((c, j) => {
+          const { sender, time } = splitDetail(c.detail);
+          const body = (
+            <>
+              <span className="flex min-w-0 flex-1 flex-col">
+                {sender ? <span className="truncate text-small text-foreground">{sender}</span> : null}
+                <span className="truncate text-body text-foreground">{c.label}</span>
+              </span>
+              {time ? <span className="shrink-0 text-small text-muted-foreground">{time}</span> : null}
+            </>
+          );
+          return (
+            <li key={j}>
+              {isInAppPath(c.url) ? (
+                <Link href={c.url} prefetch={false} onClick={onOpen} className="flex min-h-11 items-center gap-3 px-3 py-2 transition-colors hover:bg-muted">
+                  {body}
+                </Link>
+              ) : (
+                <div className="flex min-h-11 items-center gap-3 px-3 py-2">{body}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 const IMPORT_INTRO = "You can bring in what Claude or ChatGPT already knows about you. You choose what to keep, and nothing is saved until you tick it and click Save.";
 
 const INTERVIEW_INTRO = "Let's set up your brain. I'll ask a few questions at a time and show you the exact change before anything is saved.";
 
-export function AssistantChat({ laneId, sources, brainSetup = false }: { laneId: string; sources: string[]; brainSetup?: boolean }) {
+export function AssistantChat({
+  laneId,
+  sources,
+  brainSetup = false,
+  compact = false,
+  onOpenMail,
+}: {
+  laneId: string;
+  sources: string[];
+  brainSetup?: boolean;
+  /** The window form (Claire): messages scroll inside, the writing box sits at the bottom, no brain-setup buttons. */
+  compact?: boolean;
+  /** Called when a mail row is followed (the window closes itself on a phone). */
+  onOpenMail?: () => void;
+}) {
   const [turns, setTurns] = useState<Turn[]>([]);
   // The setup interview runs in this thread (T-216). It is not a model call: the questions come from the question bank.
   const [interview, setInterview] = useState<"setup" | "assistant" | null>(null);
@@ -68,6 +126,13 @@ export function AssistantChat({ laneId, sources, brainSetup = false }: { laneId:
   const abort = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  // Stop a running answer when the chat goes away (a new chat in the window, a company change).
+  useEffect(() => () => abort.current?.abort(), []);
+  // The window puts the cursor in the writing box when it opens.
+  useEffect(() => {
+    if (compact) inputRef.current?.focus();
+  }, [compact]);
 
   // Keep the newest answer in view while it streams.
   useEffect(() => {
@@ -160,12 +225,15 @@ export function AssistantChat({ laneId, sources, brainSetup = false }: { laneId:
   const now = new Date();
 
   return (
-    <div className="flex flex-col gap-4" data-testid="assistant-chat">
+    <div className={cn("flex flex-col gap-4", compact && "h-full min-h-0 gap-0")} data-testid="assistant-chat">
+      <div className={cn(compact ? "flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3" : "contents")}>
       <div className="flex items-start justify-between gap-3">
-        <p className="text-body text-muted-foreground">
-          Reads {sources.join(" and ").toLowerCase()} for this company. It can explain and summarise; it cannot send, reply or change anything.
-        </p>
-        {(turns.length > 0 || interview) && !busy ? (
+        {!compact || (turns.length === 0 && !interview) ? (
+          <p className="text-body text-muted-foreground">
+            {ASSISTANT_NAME} reads {sources.join(" and ").toLowerCase()} for this company. It can explain and summarise; it cannot send, reply or change anything.
+          </p>
+        ) : null}
+        {!compact && (turns.length > 0 || interview) && !busy ? (
           <Button type="button" variant="ghost" size="sm" className="min-h-11" onClick={() => (setTurns([]), setInterview(null))}>
             New chat
           </Button>
@@ -173,7 +241,7 @@ export function AssistantChat({ laneId, sources, brainSetup = false }: { laneId:
       </div>
       {turns.length === 0 && !interview ? (
         <div className="flex flex-wrap gap-2">
-          {brainSetup
+          {brainSetup && !compact
             ? (["setup", "assistant"] as const).map((k) => (
                 <button
                   key={k}
@@ -185,7 +253,7 @@ export function AssistantChat({ laneId, sources, brainSetup = false }: { laneId:
                 </button>
               ))
             : null}
-          {SUGGESTIONS.map((s) => (
+          {(compact ? COMPACT_SUGGESTIONS : SUGGESTIONS).map((s) => (
             <button
               key={s}
               type="button"
@@ -229,9 +297,10 @@ export function AssistantChat({ laneId, sources, brainSetup = false }: { laneId:
                       Unverified figure: {t.grounding.unverified.join(", ")}
                     </Badge>
                   ) : null}
-                  {t.citations?.length ? (
+                  {t.citations?.some((c) => c.kind === "email") ? <MailRows rows={t.citations.filter((c) => c.kind === "email")} onOpen={onOpenMail} /> : null}
+                  {t.citations?.some((c) => c.kind !== "email") ? (
                     <ul className="flex flex-wrap gap-1.5" aria-label="Sources">
-                      {groupCitations(t.citations).map((c, j) => {
+                      {groupCitations(t.citations.filter((c) => c.kind !== "email")).map((c, j) => {
                         const chip = (
                           <span className="inline-flex max-w-full items-center gap-1.5 rounded-control border border-border bg-background px-2 py-1 text-small text-muted-foreground">
                             <span className="font-medium text-foreground">{KIND_LABEL[c.kind] ?? c.kind}</span>
@@ -266,18 +335,22 @@ export function AssistantChat({ laneId, sources, brainSetup = false }: { laneId:
       )}
       {interview ? <BrainInterview key={interviewKey} laneId={laneId} mode="chat" startAt={interview} /> : null}
       <div ref={endRef} />
-      <form onSubmit={onSubmit} className="sticky bottom-0 flex gap-2 bg-background py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        <label htmlFor="assistant-input" className="sr-only">
-          Ask the assistant
+      </div>
+      <form
+        onSubmit={onSubmit}
+        className={cn("flex gap-2 bg-background py-2", compact ? "shrink-0 border-t border-border px-4 pb-[max(0.5rem,env(safe-area-inset-bottom))]" : "sticky bottom-0 pb-[max(0.5rem,env(safe-area-inset-bottom))]")}
+      >
+        <label htmlFor={compact ? "claire-input" : "assistant-input"} className="sr-only">
+          {compact ? `Ask ${ASSISTANT_NAME}` : "Ask the assistant"}
         </label>
         <input
-          id="assistant-input"
+          id={compact ? "claire-input" : "assistant-input"}
           ref={inputRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           maxLength={4000}
           enterKeyHint="send"
-          placeholder="Ask about your mail or calendar…"
+          placeholder={`Ask ${ASSISTANT_NAME}…`}
           className="min-w-0 flex-1 rounded-control border border-border bg-card px-3 py-2 text-body text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring sm:text-body"
           readOnly={busy}
         />
