@@ -191,6 +191,8 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sections" | "ac
     "lib/messages-href": ["hrefFor"],
     // T-313: the company Inbox's row (one drawing, no copy). T-314: the company Finance page's four figure cards and its period toggle, and the report tabs' names and addresses.
     "components/inbox-row": ["InboxListRow", "inboxWhen"],
+    // T-364: the shared joined control (links only; the menu form is its own client file).
+    "components/joined-control": ["JoinedControl"],
     "components/finance-page": ["KPI_CARDS", "PeriodLinksAt"],
     "lib/finance-reports": ["FINANCE_TABS"],
   },
@@ -1108,6 +1110,7 @@ describe("the scanner catches each known evasion", () => {
       "components/page-skeleton": ["CardSkeleton"],
       "lib/messages-href": ["hrefFor"],
       "components/inbox-row": ["InboxListRow", "inboxWhen"],
+      "components/joined-control": ["JoinedControl"],
       "components/finance-page": ["KPI_CARDS", "PeriodLinksAt"],
       "lib/finance-reports": ["FINANCE_TABS"],
     });
