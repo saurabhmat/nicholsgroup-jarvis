@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { OUTLOOK_WEB_HOSTS } from "../../../packages/connectors/src/microsoft/constants";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { asOfLabel, buildMessages, createSseParser, EXTERNAL_LINK_HOSTS, groupCitations, isAllowedExternalUrl, isInAppPath, type ClientTurn } from "./assistant-client";
 
 const u = (text: string): ClientTurn => ({ role: "user", text });
@@ -63,7 +64,12 @@ describe("helpers", () => {
 
 describe("external links of a mail row (L1)", () => {
   it("the browser's host list is Gmail plus exactly the Outlook hosts the connector allow-lists", () => {
-    expect([...EXTERNAL_LINK_HOSTS].sort()).toEqual(["mail.google.com", ...OUTLOOK_WEB_HOSTS.commercial].sort());
+    // OUTLOOK_WEB_HOSTS is not a public export of the connectors package (and the lint rule keeps the app out of its sources), so its source line is read and compared.
+    const src = readFileSync(join(process.cwd(), "..", "..", "packages", "connectors", "src", "microsoft", "constants.ts"), "utf8");
+    const line = /commercial: new Set\(\[([^\]]*)\]\)/.exec(src)?.[1] ?? "";
+    const outlook = [...line.matchAll(/"([^"]+)"/g)].map((m) => m[1] as string);
+    expect(outlook.length).toBeGreaterThan(0);
+    expect([...EXTERNAL_LINK_HOSTS].sort()).toEqual(["mail.google.com", ...outlook].sort());
   });
   it("only https on an allowed host, with no credentials or port, gets a link", () => {
     expect(isAllowedExternalUrl("https://mail.google.com/mail/?authuser=a%40b.test#all/abc")).toBe(true);

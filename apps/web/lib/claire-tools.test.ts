@@ -42,7 +42,7 @@ function world(
     deny?: { category?: boolean; view?: boolean };
   } = {},
 ) {
-  const searchCalls: { lane: string; conn: string; query: { query: string; limit: number }; owner: unknown }[] = [];
+  const searchCalls: { lane: string; conn: string; query: { query: string; limit: number; match?: "phrase" | "all_words" }; owner: unknown }[] = [];
   const readCalls: { lane: string; conn: string; id: string; owner: unknown }[] = [];
   const logs: unknown[][] = [];
   const audits: AuditEntry[] = [];
