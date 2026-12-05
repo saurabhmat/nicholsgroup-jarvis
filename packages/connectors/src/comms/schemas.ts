@@ -29,7 +29,8 @@ export const ProviderIdParamSchema = z
   .refine((s) => s !== "." && s !== "..", "path segment");
 
 /** Optional bound on live content returned to the caller; the provider passes it through (e.g. truncates). */
-export const ReadBodyOptionsSchema = z.strictObject({ maxChars: z.int().min(1).max(1_000_000).optional() });
+/** T-361: `format` "html" asks for the mail's HTML part where it has one (default "text": every other caller is unchanged). */
+export const ReadBodyOptionsSchema = z.strictObject({ maxChars: z.int().min(1).max(1_000_000).optional(), format: z.enum(["text", "html"]).optional() });
 export type ReadBodyOptions = z.infer<typeof ReadBodyOptionsSchema>;
 
 /**

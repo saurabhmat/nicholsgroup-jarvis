@@ -43,10 +43,10 @@ export function createMicrosoftEntry(deps: {
   return Object.freeze({
     provider: "microsoft" as const,
     readBody: mail
-      ? async (laneId: LaneId, conn: FacadeConn, messageId: string) => {
-          const res = await mail.readBody(laneId, conn as LaneBoundConnection<"microsoft">, messageId);
+      ? async (laneId: LaneId, conn: FacadeConn, messageId: string, format?: "text" | "html") => {
+          const res = await mail.readBody(laneId, conn as LaneBoundConnection<"microsoft">, messageId, format === undefined ? undefined : { format });
           // Revealed here, for display to the signed-in user only: the caller renders it as plain text and must not store or log it.
-          return { text: res.data.reveal(), truncated: res.data.truncated };
+          return { text: res.data.reveal(), truncated: res.data.truncated, contentType: res.data.contentType };
         }
       : unsupported,
     search: mail ? (laneId: LaneId, conn: FacadeConn, query: Parameters<CommsEntry["search"]>[2]) => mail.search(laneId, conn as LaneBoundConnection<"microsoft">, query) : unsupported,

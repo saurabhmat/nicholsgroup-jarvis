@@ -30,12 +30,18 @@ const RATE_LIMIT_PAUSE_MS = [1000, 2000, 5000, 10_000];
 
 export type Query = Record<string, string | number | boolean | null | undefined | readonly string[]>;
 
+/**
+ * T-361: a SHORTER limit for one bounded read (the body of an open mail), per call: `timeoutMs` per attempt (1 to 60,000) and `maxRetries` (0 to 3) for the shared client's retries
+ * of a timeout, 429 or 5xx; the pause-and-retry of a rate-limit 403 below is cut to the same count. A call without it keeps the client's defaults.
+ */
+export type GoogleGetOptions = { timeoutMs?: number; maxRetries?: number };
+
 export interface GoogleApi {
   /**
    * GET a path template, e.g. `/gmail/v1/users/me/messages/{id}` with `params.id`. `/gmail/v1/...` goes to the Gmail host;
    * `/calendar/v3/...` to www.googleapis.com and only when the template is one of CALENDAR_PATHS. Any other path is refused.
    */
-  get<T = unknown>(laneId: LaneId, conn: LaneBoundConnection<string>, path: string, params?: Record<string, string | number>, query?: Query): Promise<ConnectorResponse<T>>;
+  get<T = unknown>(laneId: LaneId, conn: LaneBoundConnection<string>, path: string, params?: Record<string, string | number>, query?: Query, options?: GoogleGetOptions): Promise<ConnectorResponse<T>>;
 }
 
 const RATE_LIMIT_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "RESOURCE_EXHAUSTED", "quotaExceeded", "dailyLimitExceeded"]);
@@ -50,7 +56,7 @@ function target(path: string): { baseUrl: string; bucket: string; limit: typeof 
 
 export function createGoogleApi(deps: GoogleApiDeps): GoogleApi {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const httpFor = (laneId: LaneId, conn: LaneBoundConnection<string>, t: ReturnType<typeof target>): HttpClient =>
+  const httpFor = (laneId: LaneId, conn: LaneBoundConnection<string>, t: ReturnType<typeof target>, o?: GoogleGetOptions): HttpClient =>
     deps.httpFor
       ? deps.httpFor(laneId, conn, t.baseUrl)
       : createGoogleHttp({
@@ -61,12 +67,20 @@ export function createGoogleApi(deps: GoogleApiDeps): GoogleApi {
           rateLimit: t.limit,
           ...(deps.logger ? { logger: deps.logger } : {}),
           ...deps.httpOptions,
+          ...(o?.timeoutMs === undefined ? {} : { timeoutMs: o.timeoutMs }),
+          ...(o?.maxRetries === undefined ? {} : { maxRetries: o.maxRetries }),
         });
 
   return {
-    async get<T = unknown>(laneId: LaneId, conn: LaneBoundConnection<string>, path: string, params?: Record<string, string | number>, query?: Query) {
+    async get<T = unknown>(laneId: LaneId, conn: LaneBoundConnection<string>, path: string, params?: Record<string, string | number>, query?: Query, options?: GoogleGetOptions) {
       assertGoogleConnection(conn); // before any request or token read: another provider's token never goes to Google
-      const http = httpFor(laneId, conn, target(path));
+      const t = options?.timeoutMs;
+      const r = options?.maxRetries;
+      if ((t !== undefined && !(Number.isInteger(t) && t >= 1 && t <= 60_000)) || (r !== undefined && !(Number.isInteger(r) && r >= 0 && r <= 3))) {
+        throw new ConnectorError({ kind: "invalid_input", message: "The read limits are not allowed" });
+      }
+      const http = httpFor(laneId, conn, target(path), options);
+      const attempts = r === undefined ? RATE_LIMIT_ATTEMPTS : Math.min(RATE_LIMIT_ATTEMPTS, r + 1);
       let used: SecretValue | undefined;
       const request = (rejected?: SecretValue) =>
         http.request<T>({
@@ -104,7 +118,7 @@ export function createGoogleApi(deps: GoogleApiDeps): GoogleApi {
         } catch (e) {
           // Short-window limits clear in seconds; a daily quota does not, so it is not retried here.
           const retriable = isConnectorError(e) && e.info.kind === "rate_limited" && e.info.http_status === 403 && SHORT_RATE_LIMIT_REASONS.has(e.info.provider_error_code ?? "");
-          if (!retriable || attempt >= RATE_LIMIT_ATTEMPTS) throw e;
+          if (!retriable || attempt >= attempts) throw e;
           await sleep(RATE_LIMIT_PAUSE_MS[attempt - 1] ?? 10_000);
         }
       }

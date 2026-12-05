@@ -12,6 +12,8 @@ export type GmailPart = {
   parts?: GmailPart[];
 };
 
+/** The most HTML (characters) a mail may have to be shown as HTML (T-361). */
+export const MAX_HTML_CHARS = 500_000;
 const MAX_DEPTH = 12;
 const MAX_PARTS = 200;
 
@@ -55,12 +57,13 @@ export { cut, htmlToText };
  * The message text. Attachments (a filename or attachmentId) and non-text parts are never read. text/plain parts are
  * joined in order; with none, text/html parts are converted. Returns the content type of what was produced.
  */
-export function extractText(payload: GmailPart, maxChars: number): { text: string; contentType: BodyContentType; truncated: boolean } {
+export function extractText(payload: GmailPart, maxChars: number, format: "text" | "html" = "text"): { text: string; contentType: BodyContentType; truncated: boolean } {
   const plain: string[] = [];
   const html: string[] = [];
   const budget: Budget = { left: MAX_TOTAL_BYTES };
   // An HTML part is cut before conversion: the text we return is at most maxChars, markup rarely outweighs it 4:1.
-  const capChars = Math.min(maxChars * 4, 1_000_000);
+  // In "html" mode (T-361) an HTML part may be as long as MAX_HTML_CHARS: the part is decoded whole, so a document is never half read.
+  const capChars = Math.max(Math.min(maxChars * 4, 1_000_000), format === "html" ? MAX_HTML_CHARS + 1 : 0);
   let seen = 0;
   // Content dropped before it became text: a part skipped by the depth or part limit (an attachment is not content), a spent byte budget, a part clipped at the cap.
   // `truncated` is true for ANY of them (T-352 review): the Mail page says "long" and a forward refuses, instead of silently losing the end of the mail.
@@ -92,6 +95,13 @@ export function extractText(payload: GmailPart, maxChars: number): { text: strin
     for (const child of part.parts ?? []) walk(child, depth + 1);
   };
   walk(payload, 0);
+  if (format === "html" && html.length > 0 && html.some((h) => h.trim() !== "")) {
+    const doc = html.join("\n");
+    // Whole or not at all: too long, or any part of it dropped (budget, depth or part limit), reads as the TEXT form with `truncated`, never a half document.
+    if (doc.length <= MAX_HTML_CHARS && !htmlClipped && !structural) return { text: doc.replace(/\u0000/g, ""), contentType: "text/html", truncated: false };
+    const asText = extractText(payload, maxChars, "text");
+    return { ...asText, truncated: true };
+  }
   const useHtml = plain.every((p) => p.trim() === "") && html.length > 0;
   const raw = useHtml ? html.map(htmlToText).join("\n\n") : plain.join("\n\n");
   const normalised = raw.replace(/\r\n?/g, "\n").replace(/\u0000/g, "").trim();

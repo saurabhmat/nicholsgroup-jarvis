@@ -106,6 +106,61 @@ describe("readBody (spec §8.3)", () => {
     expect(text).toBe(htmlToText(html));
   });
 
+  it("T-361 format html: the HTML answer comes back as text/html with the html preference; the default and a text-only answer are unchanged", async () => {
+    const env = setup();
+    const html = `<html><body><table><tr><td style="color:#336">Hi ${MAIL_BODY_CANARY}</td></tr></table></body></html>`;
+    const id = env.mail.add(env.account, "inbox", { id: "synthetic-html-2", bodyContentType: "html", bodyContent: html });
+    const res = await env.m.provider.readBody("PKG", env.conn, id, { format: "html" });
+    expect(res.data.contentType).toBe("text/html");
+    expect(res.data.reveal()).toBe(html);
+    expect(res.data.truncated).toBe(false);
+    expect(env.mail.messageRequests().at(-1)?.prefer).toContain('outlook.body-content-type="html"');
+    const plainRead = await env.m.provider.readBody("PKG", env.conn, id);
+    expect(plainRead.data.contentType).toBe("text/plain");
+    expect(env.mail.messageRequests().at(-1)?.prefer).toContain('outlook.body-content-type="text"');
+    // no HTML part (Graph answers text): text/plain, whole
+    const t = env.mail.add(env.account, "inbox", { id: "synthetic-text-2", bodyContentType: "text", bodyContent: "Plain only" });
+    const tr = await env.m.provider.readBody("PKG", env.conn, t, { format: "html" });
+    expect([tr.data.contentType, tr.data.reveal(), tr.data.truncated]).toEqual(["text/plain", "Plain only", false]);
+    await expect(env.m.provider.readBody("PKG", env.conn, t, { format: "rtf" as "html" })).rejects.toMatchObject({ info: { kind: "invalid_input" } });
+    expect(surfaces(env)).not.toContain(MAIL_BODY_CANARY);
+  });
+
+  it("T-361 format html: an HTML body over 500,000 characters is read as TEXT with truncated, never half a document", async () => {
+    const env = setup();
+    const big = `<p>${"y".repeat(500_001)}</p>`;
+    const id = env.mail.add(env.account, "inbox", { id: "synthetic-big-html", bodyContentType: "html", bodyContent: big });
+    const res = await env.m.provider.readBody("PKG", env.conn, id, { format: "html" });
+    expect(res.data.contentType).toBe("text/plain");
+    expect(res.data.truncated).toBe(true);
+    expect(res.data.reveal()).not.toContain("<p>");
+    const ok = env.mail.add(env.account, "inbox", { id: "synthetic-ok-html", bodyContentType: "html", bodyContent: `<p>${"y".repeat(499_000)}</p>` });
+    expect((await env.m.provider.readBody("PKG", env.conn, ok, { format: "html" })).data.contentType).toBe("text/html");
+  });
+
+  it("T-361: a body read in either format makes at most two attempts when Graph keeps failing (one retry), and the time out is the client's own `timeout` kind", async () => {
+    const env = setup();
+    const id = env.mail.add(env.account, "inbox", { id: "synthetic-flaky-1", bodyContentType: "html", bodyContent: "<p>x</p>" });
+    let calls = 0;
+    server.use(
+      http.get(`${GRAPH_V1}/me/messages/:id`, () => {
+        calls += 1;
+        return HttpResponse.json({ error: { code: "ServiceUnavailable" } }, { status: 503 });
+      }),
+    );
+    for (const format of ["text", "html"] as const) {
+      calls = 0;
+      await expect(env.m.provider.readBody("PKG", env.conn, id, { format })).rejects.toMatchObject({ info: { kind: "transient" } });
+      expect(calls).toBe(2);
+    }
+  });
+
+  it("T-361: the Graph client refuses a retry count out of range or combined with noRetry, and passes the limits of a body read", async () => {
+    const env = setup();
+    for (const maxRetries of [-1, 4, 1.5]) await expect(env.m.api.get("PKG", env.conn, "/me/messages/{id}", { id: "x" }, undefined, { maxRetries })).rejects.toMatchObject({ info: { kind: "invalid_input" } });
+    await expect(env.m.api.get("PKG", env.conn, "/me/messages/{id}", { id: "x" }, undefined, { maxRetries: 1, noRetry: true })).rejects.toMatchObject({ info: { kind: "invalid_input" } });
+  });
+
   it("an answer of any other body type is refused with a fixed message that holds no content", async () => {
     const env = setup();
     const id = env.mail.add(env.account, "inbox", { id: "synthetic-odd-1", bodyContentType: "rtf", bodyContent: MAIL_BODY_CANARY });

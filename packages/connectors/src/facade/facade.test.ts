@@ -43,7 +43,7 @@ function spyEntry(provider: "google" | "microsoft", log: string[]): CommsEntry {
   const run = (op: string) => async (_l: string, c: FacadeConn) => { log.push(`${provider}:${op}:${c.id}`); return { mode: "full" as const, pages: 1, written: 1, skipped: 0, removed: 0, resynced: false, conflict: false }; };
   return {
     provider,
-    async readBody(_l, c) { log.push(`${provider}:readBody:${c.id}`); return { text: `${provider} body`, truncated: false }; },
+    async readBody(_l, c, _m, format) { log.push(`${provider}:readBody:${c.id}`); return { text: format === "html" ? `<p>${provider}</p>` : `${provider} body`, truncated: false, contentType: format === "html" ? "text/html" : "text/plain" }; },
     async search(_l, c) { log.push(`${provider}:search:${c.id}`); throw new Error("not used"); },
     async prepareWrite(_l, c) { log.push(`${provider}:prepareWrite:${c.id}`); return { action_type: "email.send", target: {}, payload: {}, payload_schema_version: 1, provider } as never; },
     mailSync: { run: run("mail") },
@@ -65,6 +65,13 @@ const M1 = ids(12);
 const G2 = ids(13);
 
 describe("dispatch by the connection row's provider", () => {
+  it("T-361: the body format reaches the entry of the row's provider, and the answer says which it is; no format is the text form", async () => {
+    const { facade } = setup(BOTH, [{ id: G1, provider: "google" }, { id: M1, provider: "microsoft" }]);
+    expect(await facade.readBody("PKG", G1, "m1", undefined, "html")).toMatchObject({ text: "<p>google</p>", contentType: "text/html" });
+    expect(await facade.readBody("PKG", M1, "m1", undefined, "html")).toMatchObject({ text: "<p>microsoft</p>", contentType: "text/html" });
+    expect(await facade.readBody("PKG", G1, "m1")).toMatchObject({ text: "google body", contentType: "text/plain" });
+  });
+
   it("sends each read to the entry of its own row's provider (one lane, both providers, same user)", async () => {
     const { log, facade } = setup(BOTH, [{ id: G1, provider: "google" }, { id: M1, provider: "microsoft" }]);
     expect((await facade.readBody("PKG", G1, "m1")).text).toBe("google body");

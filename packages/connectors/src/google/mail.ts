@@ -71,6 +71,8 @@ export type GmailProviderDeps = {
 };
 
 const DAY_MS = 86_400_000;
+/** T-361: the limits of one live body read: per attempt, and the retries after the first. */
+export const BODY_READ_LIMITS = { timeoutMs: 10_000, maxRetries: 1 } as const;
 const PATH_MESSAGES = "/gmail/v1/users/me/messages";
 const PATH_MESSAGE = "/gmail/v1/users/me/messages/{id}";
 const PATH_HISTORY = "/gmail/v1/users/me/history";
@@ -324,10 +326,11 @@ export function createGmailProvider(deps: GmailProviderDeps): MailProvider<"goog
       checkId(messageId);
       const opts = ReadBodyOptionsSchema.safeParse(options ?? {});
       if (!opts.success) throw invalid("Invalid read options");
-      const res = await deps.api.get(laneId, c, PATH_MESSAGE, { id: messageId }, { format: "full" });
+      // T-361: the body read has its own limit (10 s per attempt, one retry at most) in both formats; the sync, search and send paths keep the client's.
+      const res = await deps.api.get(laneId, c, PATH_MESSAGE, { id: messageId }, { format: "full" }, BODY_READ_LIMITS);
       const parsed = FullMessageSchema.safeParse(res.data);
       if (!parsed.success || !parsed.data.payload) throw new ConnectorError({ kind: "provider_error", message: "Gmail message is not valid" });
-      const { text, contentType, truncated } = extractText(parsed.data.payload, opts.data.maxChars ?? DEFAULT_MAX_BODY_CHARS);
+      const { text, contentType, truncated } = extractText(parsed.data.payload, opts.data.maxChars ?? DEFAULT_MAX_BODY_CHARS, opts.data.format ?? "text");
       return envelope(laneId, c, "mail.read_body", new UntrustedBody({ origin: "mail", text, contentType, truncated }));
     },
 
