@@ -269,7 +269,7 @@ export type MessageView =
   | { state: "body_unavailable"; meta: MessageMeta; reason: "reconnect" | "gone" | "error" | "timeout" };
 
 /** The live body read: injected so tests never call Google. Returns the revealed text (the caller never stores it). */
-export type ReadBody = (laneId: string, connectionId: string, messageId: string) => Promise<{ text: string; truncated: boolean }>;
+export type ReadBody = (laneId: string, connectionId: string, messageId: string, format?: "html") => Promise<{ text: string; truncated: boolean; contentType?: "text/plain" | "text/html" }>;
 
 // Bidi overrides/isolates and control characters (except tab and newline) can make text read differently on screen.
 const SPOOF = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
@@ -313,7 +313,7 @@ async function mailboxOf(client: Db, laneId: string, connectionId: string): Prom
 export type MessageRef = { meta: MessageMeta; connectionId: string };
 
 /** The body part of an open mail (the same three outcomes as MessageView, without the metadata). */
-export type BodyView = { state: "ok"; text: string; truncated: boolean } | { state: "body_unavailable"; reason: "reconnect" | "gone" | "error" | "timeout" };
+export type BodyView = { state: "ok"; text: string; truncated: boolean; /** T-361: "text/html" only when the mail was read as HTML (`text` is then the mail's UNCLEANED markup: clean it with lib/mail-html.ts before drawing; never store or log it). */ contentType: "text/plain" | "text/html" } | { state: "body_unavailable"; reason: "reconnect" | "gone" | "error" | "timeout" };
 
 /**
  * Proves visibility under RLS with the user's client and returns the metadata (T-349: split from the body read so the pane can draw the header at once and stream the body). A message the user may not see
@@ -355,14 +355,16 @@ export const BODY_LIMIT_MS = 15_000;
 const BODY_TIMED_OUT = Symbol("body timed out");
 
 /** The live body read of a proved message (the text is display-safe: control and bidi characters removed). A failure or a time out is a state, never a thrown error and never logged beyond its kind. */
-export async function readMessageBody(laneId: string, ref: MessageRef, readBody: ReadBody, limitMs: number = BODY_LIMIT_MS): Promise<BodyView> {
+export async function readMessageBody(laneId: string, ref: MessageRef, readBody: ReadBody, limitMs: number = BODY_LIMIT_MS, format?: "html"): Promise<BodyView> {
   try {
-    const body = await withTimeout(readBody(laneId, ref.connectionId, ref.meta.messageId), limitMs, BODY_TIMED_OUT);
+    const body = await withTimeout(format === "html" ? readBody(laneId, ref.connectionId, ref.meta.messageId, "html") : readBody(laneId, ref.connectionId, ref.meta.messageId), limitMs, BODY_TIMED_OUT);
     if (body === BODY_TIMED_OUT) {
       console.error("[inbox] body unavailable", { laneId, kind: "timeout" });
       return { state: "body_unavailable", reason: "timeout" };
     }
-    return { state: "ok", text: displayText(body.text), truncated: body.truncated };
+    // HTML is cleaned (and made display-safe) by lib/mail-html.ts, not here; plain text loses its control and bidi characters.
+    if (format === "html" && body.contentType === "text/html") return { state: "ok", text: body.text, truncated: body.truncated, contentType: "text/html" };
+    return { state: "ok", text: displayText(body.text), truncated: body.truncated, contentType: "text/plain" };
   } catch (e) {
     const kind = typeof e === "object" && e !== null && "info" in e ? (e as { info?: { kind?: unknown } }).info?.kind : undefined;
     // Kind only: never the message, never the body.

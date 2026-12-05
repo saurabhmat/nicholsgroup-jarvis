@@ -30,7 +30,7 @@ describe("MessagePage for a Microsoft row", () => {
   it("reads the body through the facade with the signed-in user's id, for the row's own connection", async () => {
     m.ref = proved({ messageId: "AAkALg=" });
     await draw();
-    expect(m.facade).toHaveBeenCalledWith("PKG", "conn-ms", "AAkALg=", USER);
+    expect(m.facade).toHaveBeenCalledWith("PKG", "conn-ms", "AAkALg=", USER, "html");
   });
 
   it("shows 'Open in Outlook' from the row's link and the mailbox with its provider, and no Gmail wording", async () => {

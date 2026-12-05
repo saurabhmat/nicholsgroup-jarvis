@@ -139,7 +139,7 @@ const cleanerFor = (pictures: boolean, seen: Seen): sanitizeHtml.IOptions => ({
   allowProtocolRelative: false,
   transformTags: {
     // A picture is decided FIRST (this transform can set the replacement's text; the general one below then cleans whatever tag and attributes come out).
-    img: (_tagName, attribs) => {
+    img: (_tagName, attribs): sanitizeHtml.Tag => {
       const alt = (attribs.alt ?? "").slice(0, 300);
       const src = (attribs.src ?? "").trim();
       if (src.length <= MAX_DATA_IMAGE_CHARS && DATA_IMAGE.test(src)) return { tagName: "img", attribs: { ...attribs, src } };

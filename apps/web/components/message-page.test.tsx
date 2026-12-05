@@ -58,7 +58,85 @@ describe("MessagePage (the pane)", () => {
     const gmail = screen.getByRole("link", { name: "Open in Gmail" });
     expect(gmail.getAttribute("href")).toBe("https://mail.google.com/mail/?authuser=box%40pubk.test#all/18c2f0a1b2c3d4e5");
     expect(gmail.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(m.facade).toHaveBeenCalledWith("PKG", "conn-1", "m1", USER); // the body is read live with the signed-in user's id (the owner check)
+    expect(m.facade).toHaveBeenCalledWith("PKG", "conn-1", "m1", USER, "html"); // the body is read live with the signed-in user's id (the owner check)
+  });
+
+  describe("T-361: a mail with an HTML part is drawn as rich text, in a frame that can run nothing", () => {
+    const HTML = '<table bgcolor="#eeeeee"><tr><td><h1>Offer</h1><a href="https://news.example.test/a">Read</a><img src="https://cdn.example.test/a.png" alt="Logo"><script>alert(1)</script></td></tr></table>';
+    const asHtml = (text = HTML) => m.facade.mockResolvedValue({ text, truncated: false, contentType: "text/html" });
+
+    it("shows the cleaned document in an iframe with the exact sandbox, a referrer policy, no script, no form, no top navigation", async () => {
+      m.ref = proved();
+      asHtml();
+      await draw();
+      const frame = screen.getByTestId("message-html") as HTMLIFrameElement;
+      expect(frame.tagName).toBe("IFRAME");
+      expect(frame.getAttribute("sandbox")).toBe("allow-same-origin allow-popups allow-popups-to-escape-sandbox");
+      for (const never of ["allow-scripts", "allow-forms", "allow-top-navigation", "allow-modals", "allow-downloads"]) expect(frame.getAttribute("sandbox")).not.toContain(never);
+      expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
+      expect(frame.getAttribute("title")).toBe("Mail text");
+      const doc = frame.getAttribute("srcdoc") ?? "";
+      expect(doc).toContain("<table");
+      expect(doc).toContain('href="https://news.example.test/a"');
+      expect(doc).not.toMatch(/<script|alert\(|cdn\.example/);
+      expect(doc).toContain("img-src data:\"");
+      expect(screen.queryByTestId("message-body")).toBeNull(); // not the plain text
+    });
+
+    it("the body is asked for as HTML with the signed-in user's id", async () => {
+      m.ref = proved();
+      asHtml();
+      await draw();
+      expect(m.facade).toHaveBeenCalledWith("PKG", "conn-1", "m1", USER, "html");
+    });
+
+    it("says 'Pictures are not shown.' with a Show pictures link to the same mail with pictures=1 (beside the list's query) only when the mail has outside pictures", async () => {
+      m.ref = proved();
+      asHtml();
+      await draw("m1", { filter: "unread" });
+      expect(screen.getByText("Pictures are not shown.")).toBeTruthy();
+      expect(screen.getByTestId("message-show-pictures").getAttribute("href")).toBe("/PKG/inbox/m1?filter=unread&pictures=1");
+      cleanup();
+      asHtml("<p>No pictures here</p>");
+      await draw();
+      expect(screen.queryByText("Pictures are not shown.")).toBeNull();
+      expect(screen.queryByTestId("message-show-pictures")).toBeNull();
+      expect(screen.getByTestId("message-html")).toBeTruthy();
+    });
+
+    it("?pictures=1 draws the document with the wider picture rule, the https picture and no line; any other value is off", async () => {
+      m.ref = proved();
+      asHtml();
+      await draw("m1", { pictures: "1" });
+      const doc = screen.getByTestId("message-html").getAttribute("srcdoc") ?? "";
+      expect(doc).toContain("img-src data: https:");
+      expect(doc).toContain('src="https://cdn.example.test/a.png"');
+      expect(screen.queryByText("Pictures are not shown.")).toBeNull();
+      for (const v of ["true", "0", "", ["1", "1"], "1 "]) {
+        cleanup();
+        await draw("m1", { pictures: v as string });
+        expect(screen.getByTestId("message-html").getAttribute("srcdoc")).toContain("img-src data:\"");
+        expect(screen.getByText("Pictures are not shown.")).toBeTruthy();
+      }
+    });
+
+    it("a text-only mail (no HTML part) is drawn as before, as plain text", async () => {
+      m.ref = proved();
+      m.facade.mockResolvedValue({ text: "Plain <b>words</b>", truncated: false, contentType: "text/plain" });
+      await draw();
+      expect(screen.getByTestId("message-body").textContent).toBe("Plain <b>words</b>");
+      expect(screen.queryByTestId("message-html")).toBeNull();
+      expect(screen.queryByText("Pictures are not shown.")).toBeNull();
+    });
+
+    it("an unreadable HTML mail still ends in the quiet alert, never a frame", async () => {
+      m.ref = proved();
+      m.facade.mockRejectedValue({ info: { kind: "not_found" } });
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      await draw();
+      expect(screen.queryByTestId("message-html")).toBeNull();
+      expect(screen.getByText("This message is no longer in Gmail")).toBeTruthy();
+    });
   });
 
   it("no 'Open in Gmail' without a usable link; the message still shows", async () => {

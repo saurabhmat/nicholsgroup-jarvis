@@ -2,6 +2,7 @@
 // rendered as plain text: never stored (rule 6), never interpreted (rule 9: untrusted data, no HTML, no links followed).
 // The page is per request (loadLane calls connection()) and nothing here is cached.
 import { Suspense } from "react";
+import Link from "next/link";
 import { unstable_rethrow } from "next/navigation";
 import type { LaneId } from "@nichols/core";
 import { readBody as readMailBody } from "@nichols/connectors/facade";
@@ -20,6 +21,8 @@ import { emailWriteAllowed, laneGate } from "@/lib/lane-modules";
 import { replyAllRecipients } from "@/lib/reply";
 import { replyableMicrosoftConnections } from "@/lib/reply-microsoft-rows";
 import { MailCompose } from "./mail-compose";
+import { MailHtmlFrame } from "./mail-html-frame";
+import { cleanMailHtml, picturesOf } from "@/lib/mail-html";
 
 const WHEN = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",
@@ -143,7 +146,7 @@ export async function MessagePage({ params, searchParams }: { params: Promise<{ 
         <hr className="border-border" />
         {/* The body is the slow live read: it streams in its own boundary; the header above is already drawn. */}
         <Suspense fallback={<CardSkeleton />}>
-          <MessageBody laneId={lane.laneId} msg={msg} userId={session.userId} tryAgainHref={selfHref} />
+          <MessageBody laneId={lane.laneId} msg={msg} userId={session.userId} tryAgainHref={selfHref} pictures={picturesOf(search)} showPicturesHref={withPictures(selfHref)} />
         </Suspense>
       </article>
       {/* T-350: Reply and Reply all; T-354: Forward. Its own boundary: the checks below never hold the header or the body. */}
@@ -153,6 +156,9 @@ export async function MessagePage({ params, searchParams }: { params: Promise<{ 
     </div>
   );
 }
+
+/** The pane's own address with `pictures=1` added (beside the list's query): "Show pictures" asks the server for the same mail once more with the wider picture rule. Nothing is remembered. */
+const withPictures = (selfHref: string): string => `${selfHref}${selfHref.includes("?") ? "&" : "?"}pictures=1`;
 
 /** `?compose=reply|reply_all|forward` on the address: only the return from the step-up uses it. Anything else is none. */
 const composeModeOf = (params: Record<string, string | string[] | undefined>): "reply" | "reply_all" | "forward" | null => (params.compose === "reply" || params.compose === "reply_all" || params.compose === "forward" ? params.compose : null);
@@ -194,20 +200,43 @@ async function composeOffer(laneId: string, msg: MessageRef): Promise<{ reply: b
   }
 }
 
-/** The body of one proved message, read live from its provider (never stored, never logged) and drawn as plain text: React escapes it, and nothing in it is a link, an image or markup (rule 9). */
-export async function MessageBody({ laneId, msg, userId, tryAgainHref, limitMs }: { laneId: string; msg: MessageRef; userId: string; /** The pane's own address: "Try again" reads the mail once more (a plain link, works without script). */ tryAgainHref?: string; limitMs?: number }) {
-  const readBody: ReadBody = (l, c, mid) => readMailBody(l as LaneId, c, mid, userId);
-  const view = await readMessageBody(laneId, msg, readBody, limitMs);
+/**
+ * The body of one proved message, read live from its provider (never stored, never logged). T-361: asked for as HTML. A mail with an HTML part is cleaned on the server (lib/mail-html.ts) and drawn in a frame that can run nothing (components/mail-html-frame.tsx);
+ * a mail without one is drawn as plain text, as before: React escapes it, and nothing in it is a link, an image or markup (rule 9).
+ */
+export async function MessageBody({ laneId, msg, userId, tryAgainHref, limitMs, pictures = false, showPicturesHref }: { laneId: string; msg: MessageRef; userId: string; /** The pane's own address: "Try again" reads the mail once more (a plain link, works without script). */ tryAgainHref?: string; limitMs?: number; /** `?pictures=1`: pictures from outside are shown for this view only. */ pictures?: boolean; /** The address of the same mail with pictures on ("Show pictures"). */ showPicturesHref?: string }) {
+  const readBody: ReadBody = (l, c, mid, format) => (format === "html" ? readMailBody(l as LaneId, c, mid, userId, "html") : readMailBody(l as LaneId, c, mid, userId));
+  const view = await readMessageBody(laneId, msg, readBody, limitMs, "html");
   const provider = msg.meta.provider ?? "google";
   const mailName = sourceName(provider, "mail") ?? "the mailbox";
   const accountName = provider === "microsoft" ? "Microsoft" : "Google";
   if (view.state === "ok") {
+    const longNote = view.truncated ? <p className="text-small text-muted-foreground">This message is long; open it in {mailName} to read the rest.</p> : null;
+    if (view.contentType === "text/html") {
+      const { doc, hadPictures } = cleanMailHtml(view.text, { pictures });
+      return (
+        <>
+          {hadPictures && !pictures ? (
+            <div data-testid="message-pictures" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-small text-muted-foreground">
+              <span>Pictures are not shown.</span>
+              {showPicturesHref ? (
+                <Link href={showPicturesHref} replace scroll={false} data-testid="message-show-pictures" className="rounded-control border border-border bg-card px-2.5 py-1 font-medium text-foreground hover:bg-accent">
+                  Show pictures
+                </Link>
+              ) : null}
+            </div>
+          ) : null}
+          <MailHtmlFrame doc={doc} />
+          {longNote}
+        </>
+      );
+    }
     return (
       <>
         <pre data-testid="message-body" className="whitespace-pre-wrap break-words font-sans text-body leading-relaxed text-foreground">
           {view.text}
         </pre>
-        {view.truncated ? <p className="text-small text-muted-foreground">This message is long; open it in {mailName} to read the rest.</p> : null}
+        {longNote}
       </>
     );
   }
