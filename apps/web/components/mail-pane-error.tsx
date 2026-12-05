@@ -7,7 +7,7 @@ export const TRY_AGAIN_CLASS = "rounded-control border border-border px-3 py-2 t
 
 export function MailPaneError({ top, action }: { top: ReactNode; action: ReactNode }) {
   return (
-    <div data-testid="mail-pane" className="flex flex-wrap items-center gap-3 p-5 sm:p-6">
+    <div data-testid="mail-pane" className="flex flex-wrap items-center gap-3 p-4 sm:p-6">
       {top}
       <div data-testid="mail-pane-error" role="status" className="order-5 flex basis-full flex-col items-start gap-3 text-body text-muted-foreground">
         <p>{MAIL_UNAVAILABLE_TEXT}</p>

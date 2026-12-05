@@ -210,7 +210,7 @@ test.describe("the owner", () => {
     await visible(page, "mail-compose-forward").click(); // T-354: Forward fits the phone too
     await expect(visible(page, "mail-compose-forward-note")).toBeVisible({ timeout: 30_000 });
     const box = await panel.boundingBox();
-    expect(box && box.width, "the composer fills the phone's width").toBeGreaterThan(330);
+    expect(box && box.width, "the composer fills the phone's width").toBeGreaterThan(300); // T-361: the composer is inside the mail's card (375 - 2 x 16 page gutter - 2 x 16 card padding - the border = 309)
     expect(box && box.x + box.width, "no horizontal overflow").toBeLessThanOrEqual(375 + 1);
     await panel.getByTestId("mail-compose-send").scrollIntoViewIfNeeded();
     await expect(panel.getByTestId("mail-compose-send")).toBeVisible();

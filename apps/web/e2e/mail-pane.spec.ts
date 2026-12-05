@@ -54,7 +54,8 @@ const listUl = (page: Page) => page.locator('[data-testid="inbox-list"]:visible'
 const listPane = (page: Page) => page.getByTestId("inbox-list-pane");
 /** Next 16 keeps the PREVIOUS route's slot in the page, hidden (React Activity): anything that lives in the pane is looked up among the VISIBLE elements only, and never counted. */
 const readerEmpty = (page: Page) => page.locator('[data-testid="inbox-reader-empty"]:visible');
-const paneText = (page: Page, text: string) => page.locator('[data-testid="inbox-reader-pane"]:visible').getByText(text).first();
+// T-365: a row click draws the mail's header from the row at once (`mail-opening`), before the address has changed. "The mail is in the pane" therefore means the SERVER's pane (`mail-pane`), never that placeholder.
+const paneText = (page: Page, text: string) => page.locator('[data-testid="inbox-reader-pane"]:visible [data-testid="mail-pane"]').getByText(text).first();
 const rowLink = (page: Page, n: number) => listUl(page).locator(`a[href*="/${id(n)}"]`);
 
 test("(a) a row click opens the mail in the pane; the list node, its scroll and the query survive", async ({ page }) => {

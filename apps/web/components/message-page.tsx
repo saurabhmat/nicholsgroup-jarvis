@@ -95,7 +95,7 @@ export async function MessagePage({ params, searchParams }: { params: Promise<{ 
   const top = <MailPaneTop laneId={lane.laneId} listHref={listHref} />;
   if (!msg) {
     return (
-      <div data-testid="mail-pane" className="flex flex-col gap-4 p-5 sm:p-6">
+      <div data-testid="mail-pane" className="flex flex-col gap-4 p-4 sm:p-6">
         {top}
         <p data-testid="mail-not-found" role="status" className="text-body text-muted-foreground">
           {MAIL_NOT_FOUND_TEXT}
@@ -114,7 +114,7 @@ export async function MessagePage({ params, searchParams }: { params: Promise<{ 
   // T-361: ONE card (the pane's own). A flex-wrap row of parts placed by `order`: the "← Mail" line (phone), the header row (the subject as the title; at its right Reply, Reply all, Forward where offered, "Open in …" and the close mark), the sender line, a hairline, the body,
   // and the composer under the body. The composer's buttons come from ComposeSlot (its section is `display: contents`, so they take part in this row).
   return (
-    <div data-testid="mail-pane" className="flex flex-wrap content-start items-center gap-x-3 gap-y-4 p-5 sm:p-6">
+    <div data-testid="mail-pane" className="flex flex-wrap content-start items-center gap-x-3 gap-y-4 p-4 sm:p-6">
       {top}
       <h2 className="order-1 min-w-0 flex-1 basis-56 font-heading text-xl font-semibold text-foreground [overflow-wrap:anywhere]">{m.subject ?? "(no subject)"}</h2>
       {/* T-350: Reply and Reply all; T-354: Forward. Its own boundary: the checks never hold the header or the body. */}

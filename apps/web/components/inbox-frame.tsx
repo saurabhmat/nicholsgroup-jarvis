@@ -24,25 +24,37 @@ export function InboxFrame({ list, reader }: { list: ReactNode; reader: ReactNod
   // in this company's Mail page, counts: a frame that was hidden meanwhile (a page kept in the background) forgets what it knew (`was` = null) and the tap's note is disarmed, so arriving at the list from another page, from
   // the group Inbox or by a hard load never scrolls. Desktop scrolls inside the panes: no-op.
   const was = useRef<boolean | null>(null);
+  const again = useRef<number | null>(null);
   useEffect(() => {
     const prev = was.current;
     was.current = open;
     if (prev === null || prev === open) return;
     if (!window.matchMedia("(max-width: 1023.98px)").matches) return;
     if (open) {
+      if (again.current !== null) cancelAnimationFrame(again.current);
+      again.current = null;
       window.scrollTo(0, 0);
       return;
     }
     const lane = pathname.split("/")[1] ?? "";
     if (phoneScroll.armed && phoneScroll.lane === lane && isListPath(pathname)) {
       phoneScroll.armed = false;
-      window.scrollTo(0, phoneScroll.y);
+      const y = phoneScroll.y;
+      window.scrollTo(0, y);
+      // T-365: the list is now hidden at the CLICK, before the address changes, so the browser remembers the list's history entry at scroll 0 and puts that back right after a Back (after this effect, which React runs
+      // inside the popstate event). The place of the tap is therefore set once more on the next frame, after the browser's own restore.
+      again.current = requestAnimationFrame(() => {
+        again.current = null;
+        window.scrollTo(0, y);
+      });
     }
   }, [open, pathname]);
   useEffect(
     () => () => {
       was.current = null;
       phoneScroll.armed = false;
+      if (again.current !== null) cancelAnimationFrame(again.current);
+      again.current = null;
     },
     [],
   );

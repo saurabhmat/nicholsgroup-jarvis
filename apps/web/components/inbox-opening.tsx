@@ -10,7 +10,7 @@ function Bar({ className }: { className?: string }) {
 
 export function InboxOpening({ mail }: { mail: OpenMail }) {
   return (
-    <section aria-label="Mail" aria-busy="true" data-testid="mail-opening" className="absolute inset-0 z-10 flex min-w-0 flex-col gap-4 overflow-hidden bg-card p-5 sm:p-6">
+    <section aria-label="Mail" aria-busy="true" data-testid="mail-opening" className="absolute inset-0 z-10 flex min-w-0 flex-col gap-4 overflow-hidden bg-card p-4 sm:p-6">
       <header className="flex min-w-0 flex-col gap-1">
         <h2 dir="auto" data-testid="mail-opening-subject" className="break-words text-h3 font-semibold">
           {mail.subject ?? "(no subject)"}

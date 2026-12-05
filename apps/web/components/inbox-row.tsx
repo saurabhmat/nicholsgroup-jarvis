@@ -65,7 +65,7 @@ export function InboxListRow({ row, href, when: time, chip, Anchor }: { row: Inb
       </Open>
       {/* T-260: outside the row's link (a link cannot hold a link). Present when the list labels its rows (a non-Google mailbox, two or more mailboxes, or the group page); a one-Google-mailbox list has no such line. */}
       {row.source ? (
-        <div data-testid="inbox-source" className="flex flex-wrap items-center gap-x-3 px-4 pb-3 pl-9 text-small text-muted-foreground/80 sm:px-5 sm:pl-10">
+        <div data-testid="inbox-source" className="flex flex-wrap items-center gap-x-3 px-4 pb-3 pl-9 text-small text-muted-foreground sm:px-5 sm:pl-10">
           <span data-testid="inbox-source-label">{row.source.label}</span>
           {row.source.openUrl ? (
             <a href={row.source.openUrl} target="_blank" rel="noopener noreferrer" data-testid="inbox-open-in" className="font-medium text-primary underline-offset-2 hover:underline">
