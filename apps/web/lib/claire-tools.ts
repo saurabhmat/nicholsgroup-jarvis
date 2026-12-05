@@ -67,7 +67,6 @@ const clip = (v: string | null | undefined, n: number): string | null => {
 export function plainQuery(words: string): string {
   const plain = words
     .normalize("NFKC")
-    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF"'`\\]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -195,7 +194,7 @@ export function searchMailTool(deps: ClaireToolDeps) {
         data: {
           status: "ok",
           count: messages.length,
-          messages: messages.map(({ url: _u, ...m }) => m),
+          messages: messages.map((m) => ({ id: m.id, mailbox: m.mailbox, mailbox_account: m.mailbox_account, from: m.from, from_address: m.from_address, subject: m.subject, received_at: m.received_at, received_display: m.received_display, unread: m.unread })),
         },
         sources: messages.map((m) => ({
           kind: "email",

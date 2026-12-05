@@ -59,8 +59,8 @@ describe("the assistant route's real tool list", () => {
     };
     const five = Array.from({ length: 5 }, (_, i) => ({ type: "tool_use" as const, id: `t${String(i)}`, name: "read_mail", input: { id: `m${String(i)}`, mailbox: BOX } }));
     const script = () => [
-      { status: "tool_use" as const, stopReason: "tool_use", content: five, usage, model: "m", requestId: null, latencyMs: 0 },
-      { status: "completed" as const, stopReason: "end_turn", content: [{ type: "text" as const, text: "ok" }], usage, model: "m", requestId: null, latencyMs: 0 },
+      { status: "tool_use" as const, stopReason: "tool_use" as const, content: five, usage, model: "m", requestId: null, latencyMs: 0 },
+      { status: "completed" as const, stopReason: "end_turn" as const, content: [{ type: "text" as const, text: "ok" }], usage, model: "m", requestId: null, latencyMs: 0 },
     ];
     const body = JSON.stringify({ messages: [{ role: "user", text: "Read them" }] });
     const request = () => new Request("http://localhost/api/lanes/PKG/assistant", { method: "POST", body, headers: { "content-type": "application/json", "content-length": String(body.length), "sec-fetch-site": "same-origin" } });

@@ -28,6 +28,8 @@ const meta = (id: string, at: string, over: Partial<Meta> = {}): Meta => ({
   ...over,
 });
 
+type D = { messages: { id: string }[]; top: { id: string; reason: string }[]; still_waiting: { id: string }[]; text: string; status: string; count: number; more: number; truncated: boolean };
+
 function world(
   opts: {
     mine?: { connectionId: string; provider: string; account: string }[];
@@ -111,7 +113,7 @@ function world(
   const data = async (toolName: string, args: unknown) => {
     const out = await call(toolName, args);
     if (!out.ok) throw new Error(`denied: ${out.reason}`);
-    return out.result as { data: Record<string, any>; sources: { id: string; url?: string; detail?: string; unread?: boolean }[]; notes: string[] };
+    return out.result as { data: D & Record<string, unknown>; sources: { id: string; url?: string; detail?: string; unread?: boolean }[]; notes: string[] };
   };
   return { call, data, searchCalls, readCalls, logs, audits, rpcCalls, registry, gate, mailboxes, restore: () => (spy.mockRestore(), spyErr.mockRestore()) };
 }
