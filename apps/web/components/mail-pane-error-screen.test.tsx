@@ -34,9 +34,15 @@ describe("the Mail route's error screens", () => {
     expect(reset).toHaveBeenCalledTimes(1);
   });
 
+  it("the group's Mail: the same card with a plain link back to the group's Mail; nothing of the error", () => {
+    const { container } = render(<GroupInboxError />);
+    expect(screen.getByTestId("mail-pane-error").textContent).toContain("This mail could not be opened just now.");
+    expect(screen.getByTestId("mail-pane-retry").getAttribute("href")).toBe("/group/inbox");
+    expect(container.textContent).not.toMatch(/secret|ann@acme|d1g3st/);
+  });
+
   it.each([
     ["the list side", InboxError],
-    ["the group's Mail", GroupInboxError],
   ])("%s: the same card without a Close link", (_n, Screen) => {
     const retry = vi.fn();
     const { container } = render(<Screen error={boom} retry={retry} />);
