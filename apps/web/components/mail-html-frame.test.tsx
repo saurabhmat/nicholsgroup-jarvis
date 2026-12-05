@@ -78,4 +78,26 @@ describe("MailHtmlFrame", () => {
     unmount();
     expect(observers.every((o) => o.disconnected)).toBe(true);
   });
+
+  it("caps the height at 6,000 px, stops observing there, and marks the frame as capped", () => {
+    doc.documentElement.scrollHeight = 99_999_999;
+    render(<MailHtmlFrame doc="<p>x</p>" />);
+    const f = screen.getByTestId("message-html");
+    expect(f.style.height).toBe("6000px");
+    expect(f.getAttribute("data-capped")).toBe("true");
+    expect(observers.every((o) => o.disconnected)).toBe(true); // nothing is left watching
+  });
+
+  it("ignores a change smaller than 2 px, follows one of 2 px or more", () => {
+    render(<MailHtmlFrame doc="<p>x</p>" />);
+    const f = screen.getByTestId("message-html");
+    expect(f.style.height).toBe("500px");
+    doc.documentElement.scrollHeight = 501;
+    act(() => observers.at(-1)?.cb());
+    expect(f.style.height).toBe("500px");
+    doc.documentElement.scrollHeight = 502;
+    act(() => observers.at(-1)?.cb());
+    expect(f.style.height).toBe("502px");
+    expect(f.getAttribute("data-capped")).toBeNull();
+  });
 });

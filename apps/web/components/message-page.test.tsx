@@ -129,6 +129,16 @@ describe("MessagePage (the pane)", () => {
       expect(screen.queryByText("Pictures are not shown.")).toBeNull();
     });
 
+    it("a mail with more than 15,000 tags is not parsed: one more read for the text form, drawn as text with the 'open it in' line", async () => {
+      m.ref = proved();
+      m.facade.mockImplementation(async (...args: unknown[]) => (args[4] === "html" ? { text: "<b>".repeat(15_001), truncated: false, contentType: "text/html" } : { text: "The words only", truncated: false, contentType: "text/plain" }));
+      await draw();
+      expect(screen.queryByTestId("message-html")).toBeNull();
+      expect(screen.getByTestId("message-body").textContent).toBe("The words only");
+      expect(screen.getByText(/This message is long; open it in Gmail/)).toBeTruthy();
+      expect(m.facade).toHaveBeenCalledTimes(2);
+    });
+
     it("an unreadable HTML mail still ends in the quiet alert, never a frame", async () => {
       m.ref = proved();
       m.facade.mockRejectedValue({ info: { kind: "not_found" } });

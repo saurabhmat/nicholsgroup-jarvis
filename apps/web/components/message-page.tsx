@@ -217,14 +217,24 @@ async function composeOffer(laneId: string, msg: MessageRef): Promise<{ reply: b
  */
 export async function MessageBody({ laneId, msg, userId, tryAgainHref, limitMs, pictures = false, showPicturesHref }: { laneId: string; msg: MessageRef; userId: string; /** The pane's own address: "Try again" reads the mail once more (a plain link, works without script). */ tryAgainHref?: string; limitMs?: number; /** `?pictures=1`: pictures from outside are shown for this view only. */ pictures?: boolean; /** The address of the same mail with pictures on ("Show pictures"). */ showPicturesHref?: string }) {
   const readBody: ReadBody = (l, c, mid, format) => (format === "html" ? readMailBody(l as LaneId, c, mid, userId, "html") : readMailBody(l as LaneId, c, mid, userId));
-  const view = await readMessageBody(laneId, msg, readBody, limitMs, "html");
+  let view = await readMessageBody(laneId, msg, readBody, limitMs, "html");
   const provider = msg.meta.provider ?? "google";
   const mailName = sourceName(provider, "mail") ?? "the mailbox";
   const accountName = provider === "microsoft" ? "Microsoft" : "Google";
+  let cleaned: ReturnType<typeof cleanMailHtml> | null = null;
+  if (view.state === "ok" && view.contentType === "text/html") {
+    cleaned = cleanMailHtml(view.text, { pictures });
+    if (cleaned.useText) {
+      // Too many tags to clean in good time: the text form instead (one more read, only in this rare case), drawn like a mail without HTML, with the usual "open it in" line.
+      const asText = await readMessageBody(laneId, msg, readBody, limitMs);
+      view = asText.state === "ok" ? { ...asText, truncated: true } : asText;
+      cleaned = null;
+    }
+  }
   if (view.state === "ok") {
     const longNote = view.truncated ? <p className="text-small text-muted-foreground">This message is long; open it in {mailName} to read the rest.</p> : null;
-    if (view.contentType === "text/html") {
-      const { doc, hadPictures } = cleanMailHtml(view.text, { pictures });
+    if (cleaned) {
+      const { doc, hadPictures } = cleaned;
       return (
         <>
           {hadPictures && !pictures ? (

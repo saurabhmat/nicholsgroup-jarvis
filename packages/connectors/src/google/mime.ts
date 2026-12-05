@@ -13,7 +13,7 @@ export type GmailPart = {
 };
 
 /** The most HTML (characters) a mail may have to be shown as HTML (T-361). */
-export const MAX_HTML_CHARS = 500_000;
+export const MAX_HTML_CHARS = 200_000;
 const MAX_DEPTH = 12;
 const MAX_PARTS = 200;
 

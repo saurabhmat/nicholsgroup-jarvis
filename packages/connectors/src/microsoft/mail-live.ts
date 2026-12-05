@@ -74,7 +74,7 @@ export function bodyFromAnswer(answer: unknown, maxChars: number): { text: strin
 }
 
 /** T-361: the most HTML (characters) a mail may have to be shown as HTML. */
-export const MAX_HTML_CHARS = 500_000;
+export const MAX_HTML_CHARS = 200_000;
 
 /** The HTML document of a single-message answer: only when Graph says the body IS html (read from the answer, not from the preference we sent); null otherwise. Not converted or cut: the caller bounds it. */
 export function htmlFromAnswer(answer: unknown): string | null {

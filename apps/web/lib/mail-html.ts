@@ -4,14 +4,27 @@
 // (pictures: `img-src data:`, or `data: https:` after "Show pictures"); (3) the frame's sandbox (no script, no forms, no top navigation). Nothing here stores or logs the mail (rule 6).
 // Server-side library `sanitize-html` (no DOM). The input is bounded; the work is linear in its size.
 import sanitizeHtml from "sanitize-html";
+import { displayText } from "./display-text";
 
 /** The most HTML (characters) the connectors return as HTML; a longer input is refused here as well (defence in depth). */
-export const MAX_MAIL_HTML_CHARS = 500_000;
+export const MAX_MAIL_HTML_CHARS = 200_000;
 
-export type CleanMail = { doc: string; /** The mail HAS pictures from outside (https `img`, `background` or CSS `url()`), shown or not. */ hadPictures: boolean };
+/** The most `<` characters a mail may have to be parsed: the cleaner's time grows faster than the tag count, so above this the HTML is not parsed at all (the page draws the text form). */
+export const MAX_MAIL_TAGS = 15_000;
+
+export type CleanMail = {
+  doc: string;
+  /** The mail HAS pictures from outside (https `img`, `background` or CSS `url()`), shown or not. */
+  hadPictures: boolean;
+  /** True when the HTML was NOT parsed (too many tags): `doc` is empty and the page draws the mail's text form instead. */
+  useText?: true;
+};
 
 /** The document's own content rule travels in a meta element named like the HTTP header it stands for (assembled here: the header names are kept out of source files by tests/security-headers.test.ts, which guards the portal's own response headers). */
 const RULE_HEADER = ["Content", "Security", "Policy"].join("-");
+
+/** Units that follow the viewport (the frame's height feeds back into them): such a declaration is blanked. */
+const VIEWPORT_UNIT = /\d(?:\.\d*)?(?:dvh|svh|lvh|dvw|svw|lvw|vmin|vmax|vh|vw)\b/;
 
 /** The sandbox of the frame (components/mail-html-frame.tsx; kept here because a client module may export components only). NEVER allow-scripts, allow-forms or allow-top-navigation. */
 export const MAIL_FRAME_SANDBOX = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
@@ -110,6 +123,7 @@ function allowedPiece(piece: string, pictures: boolean, seen: Seen): boolean {
   const squeezed = piece.toLowerCase().replace(/[\s\u200b-\u200f\ufeff]+/g, "");
   if (squeezed === "") return true;
   if (FORBIDDEN_PIECES.some((w) => squeezed.includes(w))) return false;
+  if (VIEWPORT_UNIT.test(squeezed)) return false;
   // every url( must be a plain https address, and only with pictures on (a data: address inside CSS is not needed by mail layout: dropped too)
   let from = 0;
   for (;;) {
@@ -133,25 +147,26 @@ const cleanerFor = (pictures: boolean, seen: Seen): sanitizeHtml.IOptions => ({
   allowedAttributes: {
     "*": GLOBAL_ATTRS,
     a: [...GLOBAL_ATTRS, "href", "target", "rel"],
-    img: [...GLOBAL_ATTRS, "src", "alt"],
+    img: [...GLOBAL_ATTRS, "src", "alt", "referrerpolicy"],
     font: [...GLOBAL_ATTRS, "face", "size"],
     td: [...GLOBAL_ATTRS, "background"],
     th: [...GLOBAL_ATTRS, "background"],
     table: [...GLOBAL_ATTRS, "background"],
     div: [...GLOBAL_ATTRS, "background"],
   },
+  textFilter: (text: string) => displayText(text),
   allowedSchemes: ["https", "http", "mailto"],
   allowedSchemesByTag: { img: ["https", "data"] },
   allowProtocolRelative: false,
   transformTags: {
     // A picture is decided FIRST (this transform can set the replacement's text; the general one below then cleans whatever tag and attributes come out).
     img: (_tagName, attribs): sanitizeHtml.Tag => {
-      const alt = (attribs.alt ?? "").slice(0, 300);
+      const alt = displayText(attribs.alt ?? "").slice(0, 300);
       const src = (attribs.src ?? "").trim();
-      if (src.length <= MAX_DATA_IMAGE_CHARS && DATA_IMAGE.test(src)) return { tagName: "img", attribs: { ...attribs, src } };
+      if (src.length <= MAX_DATA_IMAGE_CHARS && DATA_IMAGE.test(src)) return { tagName: "img", attribs: { ...attribs, alt, src, referrerpolicy: "no-referrer" } };
       const https = httpsAddress(src);
       if (https !== null) seen.pictures = true;
-      if (https !== null && pictures) return { tagName: "img", attribs: { ...attribs, src: https } };
+      if (https !== null && pictures) return { tagName: "img", attribs: { ...attribs, alt, src: https, referrerpolicy: "no-referrer" } };
       // A picture that is not shown (or cannot be: http, cid:, relative, anything else) is replaced by its alt text in a quiet box; without alt text, by nothing.
       return { tagName: "span", attribs: alt === "" ? {} : { class: "mail-alt" }, text: alt };
     },
@@ -161,7 +176,7 @@ const cleanerFor = (pictures: boolean, seen: Seen): sanitizeHtml.IOptions => ({
       for (const [k, v] of Object.entries(attribs)) {
         const key = k.toLowerCase();
         if (key.startsWith("on") || key === "srcset" || key === "srcdoc" || key === "formaction" || key === "ping" || key === "id" || key === "name") continue;
-        a[key] = v;
+        a[key] = key === "title" || key === "alt" ? displayText(v) : v;
       }
       if (a.style !== undefined) a.style = cleanCss(a.style, pictures, seen);
       if (a.style === "" || (a.style !== undefined && a.style.trim() === "")) delete a.style;
@@ -213,7 +228,7 @@ function cleanStyleBlocks(out: string, pictures: boolean, seen: Seen): string {
 
 function frameDocument(body: string, pictures: boolean): string {
   const csp = pictures ? CSP_PICTURES_ON : CSP_PICTURES_OFF;
-  return `<!doctype html><html><head><meta http-equiv="${RULE_HEADER}" content="${csp}"><meta charset="utf-8"><meta name="color-scheme" content="light"><base target="_blank"><style>${BASE_STYLE}</style></head><body>${body}</body></html>`;
+  return `<!doctype html><html><head><meta http-equiv="${RULE_HEADER}" content="${csp}"><meta name="referrer" content="no-referrer"><meta charset="utf-8"><meta name="color-scheme" content="light"><base target="_blank"><style>${BASE_STYLE}</style></head><body>${body}</body></html>`;
 }
 
 /**
@@ -224,6 +239,9 @@ export function cleanMailHtml(html: string, options: { pictures?: boolean } = {}
   const pictures = options.pictures === true;
   const seen: Seen = { pictures: false };
   if (html.length > MAX_MAIL_HTML_CHARS) return { doc: frameDocument("<p>This mail is too long to show here.</p>", false), hadPictures: false };
+  // Too many tags: not parsed at all (a linear count; the parser's time grows faster than the tag count).
+  let tags = 0;
+  for (let i = html.indexOf("<"); i >= 0; i = html.indexOf("<", i + 1)) if (++tags > MAX_MAIL_TAGS) return { doc: "", hadPictures: false, useText: true };
   try {
     const body = cleanStyleBlocks(sanitizeHtml(html.replace(/\u0000/g, ""), cleanerFor(pictures, seen)), pictures, seen);
     return { doc: frameDocument(body, pictures), hadPictures: seen.pictures };

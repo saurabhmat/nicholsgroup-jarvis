@@ -1,6 +1,6 @@
 // T-361: the mail HTML cleaner. The security heart of the rich-text Mail pane: a designed mail keeps its layout, and every hostile part is ABSENT from the output. Synthetic data only.
 import { describe, expect, it } from "vitest";
-import { cleanCss, cleanMailHtml, CSP_PICTURES_OFF, CSP_PICTURES_ON, MAX_MAIL_HTML_CHARS, picturesOf, safeLink } from "./mail-html";
+import { cleanCss, cleanMailHtml, CSP_PICTURES_OFF, CSP_PICTURES_ON, MAX_MAIL_HTML_CHARS, MAX_MAIL_TAGS, picturesOf, safeLink } from "./mail-html";
 
 const clean = (html: string, pictures = false) => cleanMailHtml(html, { pictures });
 /** The mail's part of the document (after our own head). */
@@ -180,7 +180,7 @@ describe("hostile mail: the dangerous part is absent from the output", () => {
 
 describe("limits", () => {
   it("a very large input is cleaned in bounded time", () => {
-    const html = `<table>${"<tr><td style='color:red' onclick='x()'><a href='javascript:1'>x</a><script>1</script></td></tr>".repeat(5000)}</table>`;
+    const html = `<table>${"<tr><td style='color:red' onclick='x()'><a href='javascript:1'>x</a><script>1</script></td></tr>".repeat(1500)}</table>`;
     expect(html.length).toBeLessThanOrEqual(MAX_MAIL_HTML_CHARS);
     const t = Date.now();
     const r = clean(html);
@@ -189,10 +189,10 @@ describe("limits", () => {
   });
   it("deep nesting and a long unclosed comment are bounded too", () => {
     const t = Date.now();
-    clean("<div>".repeat(50_000));
-    clean(`<p>a</p><!--${"-".repeat(400_000)}`);
-    clean(`<style>${"/*".repeat(200_000)}`);
-    clean(`<p style="${"a:b;".repeat(100_000)}">x</p>`);
+    clean("<div>".repeat(14_000));
+    clean(`<p>a</p><!--${"-".repeat(150_000)}`);
+    clean(`<style>${"/*".repeat(90_000)}`);
+    clean(`<p style="${"a:b;".repeat(45_000)}">x</p>`);
     expect(Date.now() - t).toBeLessThan(10_000);
   });
   it("more than the limit is refused with one quiet sentence and the strict content rule", () => {
@@ -201,6 +201,31 @@ describe("limits", () => {
     expect(r.doc).toContain("too long to show");
     expect(r.doc).toContain(`content="${CSP_PICTURES_OFF}"`);
     expect(r.doc.length).toBeLessThan(5000);
+  });
+  it("the bounds: 200,000 characters and 15,000 tags", () => {
+    expect(MAX_MAIL_HTML_CHARS).toBe(200_000);
+    expect(MAX_MAIL_TAGS).toBe(15_000);
+  });
+  it("the reviewer's three slow inputs, scaled to the bounds, are each answered fast (and without a hang)", () => {
+    const inputs = ["<x>".repeat(66_000), "<p><x>".repeat(33_000), "<div>".repeat(39_000)]; // each under 200,000 characters
+    for (const html of inputs) {
+      expect(html.length).toBeLessThanOrEqual(MAX_MAIL_HTML_CHARS);
+      const t = Date.now();
+      const r = clean(html);
+      expect(Date.now() - t, "seconds").toBeLessThan(3000);
+      expect(r.useText).toBe(true); // all three have more than 15,000 tags
+    }
+  });
+  it("just under the tag limit it is parsed, in good time", () => {
+    const t = Date.now();
+    const r = clean("<p><x></p>".repeat(MAX_MAIL_TAGS / 3 - 1));
+    expect(Date.now() - t).toBeLessThan(3000);
+    expect(r.useText).toBeUndefined();
+    expect(r.doc).toContain("<body>");
+  });
+  it("more than 15,000 tags: not parsed at all; the answer says to use the text form and carries no document", () => {
+    const r = clean("<b>".repeat(MAX_MAIL_TAGS + 1));
+    expect(r).toEqual({ doc: "", hadPictures: false, useText: true });
   });
   it("an empty mail is an empty page, not an error", () => {
     expect(clean("").doc).toContain("<body></body>");
@@ -221,5 +246,34 @@ describe("helpers", () => {
     expect(picturesOf({ pictures: "1" })).toBe(true);
     for (const v of [undefined, "0", "true", "", "11", " 1", ["1"], ["1", "1"], "1;x"]) expect(picturesOf({ pictures: v as string }), String(v)).toBe(false);
     expect(picturesOf({})).toBe(false);
+  });
+});
+
+describe("review fixes", () => {
+  it("viewport units are blanked (height:100vh, min-height:100dvh), other sizes stay", () => {
+    const seen = { pictures: false };
+    expect(cleanCss("height:100vh", false, seen)).toBe("");
+    expect(cleanCss("min-height:100dvh;color:red;width:50vw;max-height:10svh;a:1lvh;b:2vmin;c:3vmax;d:4vw", false, seen)).toBe(";color:red;;;;;;");
+    expect(cleanCss("height:100px;width:50%;font-size:1.2em", false, seen)).toBe("height:100px;width:50%;font-size:1.2em");
+    expect(body('<div style="height:100vh;color:red">x</div>')).toContain('style="color:red"');
+    expect(body('<div style="min-height:100dvh">x</div>')).not.toMatch(/dvh/);
+  });
+  it("the document has a no-referrer meta right after the content rule, and every kept picture says no-referrer", () => {
+    const r = clean(NEWSLETTER, true);
+    expect(r.doc).toContain(`content="${CSP_PICTURES_ON}"><meta name="referrer" content="no-referrer"><meta charset`);
+    const imgs = body(NEWSLETTER, true).match(/<img [^>]*>/g) ?? [];
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0]).toContain('referrerpolicy="no-referrer"');
+    const data = body('<img src="data:image/png;base64,AAAA" referrerpolicy="unsafe-url">', false).match(/<img [^>]*>/g) ?? [];
+    expect(data[0]).toContain('referrerpolicy="no-referrer"');
+    expect(data[0]).not.toContain("unsafe-url");
+  });
+  it("direction-override and other spoofing characters are removed from text, alt and title", () => {
+    const out = body('<p>pay <a href="https://a.example.test/" title="t\u202Ex">evil\u202Efdp.exe\u200F</a> now\u0001</p><img alt="a\u202Eb" src="https://c.example.test/p.png">', true);
+    expect(out).not.toMatch(/[\u202a-\u202e\u200e\u200f\u0001]/);
+    expect(out).toContain("evilfdp.exe");
+    expect(out).toContain('title="tx"');
+    expect(out).toContain('alt="ab"');
+    expect(body('<img alt="x\u202Ey" src="https://c.example.test/p.png">', false)).toContain("xy");
   });
 });

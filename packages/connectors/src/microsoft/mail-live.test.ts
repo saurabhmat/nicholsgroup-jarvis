@@ -126,15 +126,15 @@ describe("readBody (spec §8.3)", () => {
     expect(surfaces(env)).not.toContain(MAIL_BODY_CANARY);
   });
 
-  it("T-361 format html: an HTML body over 500,000 characters is read as TEXT with truncated, never half a document", async () => {
+  it("T-361 format html: an HTML body over 200,000 characters is read as TEXT with truncated, never half a document", async () => {
     const env = setup();
-    const big = `<p>${"y".repeat(500_001)}</p>`;
+    const big = `<p>${"y".repeat(200_001)}</p>`;
     const id = env.mail.add(env.account, "inbox", { id: "synthetic-big-html", bodyContentType: "html", bodyContent: big });
     const res = await env.m.provider.readBody("PKG", env.conn, id, { format: "html" });
     expect(res.data.contentType).toBe("text/plain");
     expect(res.data.truncated).toBe(true);
     expect(res.data.reveal()).not.toContain("<p>");
-    const ok = env.mail.add(env.account, "inbox", { id: "synthetic-ok-html", bodyContentType: "html", bodyContent: `<p>${"y".repeat(499_000)}</p>` });
+    const ok = env.mail.add(env.account, "inbox", { id: "synthetic-ok-html", bodyContentType: "html", bodyContent: `<p>${"y".repeat(199_000)}</p>` });
     expect((await env.m.provider.readBody("PKG", env.conn, ok, { format: "html" })).data.contentType).toBe("text/html");
   });
 

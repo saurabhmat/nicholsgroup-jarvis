@@ -8,6 +8,7 @@ import type { LaneClient } from "@nichols/core/lane-router";
 import { gmailThreadUrl } from "@nichols/connectors/comms";
 import { httpsUrl, needsSourceLabels, openInText, parseCoverageRows, sourceLabel, sourceTags, type SourceTag } from "@nichols/briefing/domain";
 import { briefingFor } from "./briefing";
+import { displayText } from "./display-text";
 import { withTimeout } from "./with-timeout";
 import { coverageRows } from "./lane-reads";
 
@@ -271,10 +272,7 @@ export type MessageView =
 /** The live body read: injected so tests never call Google. Returns the revealed text (the caller never stores it). */
 export type ReadBody = (laneId: string, connectionId: string, messageId: string, format?: "html") => Promise<{ text: string; truncated: boolean; contentType?: "text/plain" | "text/html" }>;
 
-// Bidi overrides/isolates and control characters (except tab and newline) can make text read differently on screen.
-const SPOOF = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
-/** Display-safe text: React escapes HTML; this removes characters that could disguise what the text says. */
-export const displayText = (v: string): string => v.replace(SPOOF, "");
+export { displayText };
 
 const safe = (v: string | null): string | null => (v === null ? null : displayText(v));
 
