@@ -54,6 +54,7 @@ const REVIEWED = new Set([
   "apps/web/components/section-boundary.tsx",
   "apps/web/lib/approvals.ts",
   "apps/web/lib/assistant.ts",
+  "apps/web/lib/claire-tools.ts", // T-367: tool name and an outcome word only, never a value (claire-tools.test.ts: no mail text in any log call)
   "apps/web/lib/brain-import-model.ts",
   "apps/web/lib/brain-import.ts",
   "apps/web/lib/brain-interview.ts",
