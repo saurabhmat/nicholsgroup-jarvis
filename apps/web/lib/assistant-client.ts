@@ -82,4 +82,6 @@ export function asOfLabel(iso: string, now: Date): string {
   return YMD.format(d) === YMD.format(now) ? TIME.format(d) : DATE.format(d);
 }
 
-export const isInAppPath = (u: string | null): u is string => typeof u === "string" && /^\/[A-Za-z0-9_][A-Za-z0-9_/-]*$/.test(u);
+// A path of this company, or (T-368) a path with exactly `?conn=<uuid>&chat=<chat key>`, the Teams page's own address for an open chat. The same rule as IN_APP_LINK in packages/ai tools/registry.ts.
+export const isInAppPath = (u: string | null): u is string =>
+  typeof u === "string" && /^\/[A-Za-z0-9_][A-Za-z0-9_/-]*(\?conn=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}&chat=[A-Za-z0-9_-]{1,300})?$/.test(u);

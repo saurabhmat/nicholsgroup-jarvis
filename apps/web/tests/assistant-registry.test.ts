@@ -86,4 +86,29 @@ describe("the assistant route's real tool list", () => {
     expect(reads).toHaveLength(10);
     expect(reads.every((a) => a[3] === USER)).toBe(true);
   });
+  it("T-368: the route offers list_teams_chats and read_teams_chat only to a company whose policy lists `teams`; the read counter is per request", async () => {
+    const run = async (categories: string[]) => {
+      const rpc = async (fn: string) =>
+        fn === "ai_chat_turn" ? { data: { allowed: true, reason: null, categories }, error: null } : { data: { allowed: true, reason: null, role: "owner" }, error: null };
+      const client = { schema: () => ({ rpc }) };
+      const provider = createMockProvider([{ status: "completed", stopReason: "end_turn", content: [{ type: "text", text: "ok" }], usage, model: "m", requestId: null, latencyMs: 0 }]);
+      const deps: ChatDeps = {
+        guards: async () => ({
+          requireSession: async () => ({ userId: USER }) as never,
+          requireLane: async () => ({ session: { userId: USER }, laneId: "PKG", client }) as never,
+          requireRole: async () => ({ session: { userId: USER }, laneId: "PKG", client }) as never,
+          listLanes: async () => [{ laneId: "PKG", name: "Synthetic Lane", dataPlane: "core" as const }],
+        }),
+        provider: () => ({ configured: true, provider }),
+        audit: () => ({ log: async () => undefined }),
+        now: () => new Date("2026-12-05T15:00:00Z"),
+        teams: true,
+      };
+      const body = JSON.stringify({ messages: [{ role: "user", text: "What did Dana say in Teams?" }] });
+      await (await handleChat(new Request("http://localhost/api/lanes/PKG/assistant", { method: "POST", body, headers: { "content-type": "application/json", "content-length": String(body.length), "sec-fetch-site": "same-origin" } }), "PKG", deps)).text();
+      return [...new Set(provider.calls.flatMap((c) => (c.tools ?? []).map((t) => t.name)))].sort();
+    };
+    expect(await run(["email", "calendar"])).toEqual(["list_meetings", "list_recent_mail"]);
+    expect(await run(["email", "teams"])).toEqual(["list_recent_mail", "list_teams_chats", "read_teams_chat"]);
+  });
 });

@@ -28,6 +28,8 @@ const TOOL_LABEL: Record<string, string> = {
   search_mail: "Searching mail",
   read_mail: "Reading a mail",
   list_attention_mail: "Checking what needs you",
+  list_teams_chats: "Checking Teams",
+  read_teams_chat: "Reading a Teams chat",
 };
 const ERRORS: Record<string, string> = {
   not_configured: "The assistant is not set up yet.",
@@ -43,7 +45,7 @@ const ERRORS: Record<string, string> = {
 const COMPACT_SUGGESTIONS = ["My important emails", "What needs my attention today?", "What's on my calendar today?"];
 const MAX_MAIL_ROWS = 25;
 const SUGGESTIONS = ["What needs my attention today?", "What's on my calendar today?", "Any important email I haven't read?"];
-const KIND_LABEL: Record<string, string> = { email: "Email", calendar: "Calendar" };
+const KIND_LABEL: Record<string, string> = { email: "Email", calendar: "Calendar", teams: "Teams" };
 
 /** Plain text with **bold** only: React elements, never HTML, so nothing in the answer can inject markup. */
 function Rich({ text }: { text: string }) {

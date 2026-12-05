@@ -4,7 +4,7 @@
 import { getLLMProvider } from "@nichols/ai/config";
 import { toolCategories } from "@/lib/assistant";
 
-export const CATEGORY_LABEL: Record<string, string> = { email: "Email", calendar: "Calendar" };
+export const CATEGORY_LABEL: Record<string, string> = { email: "Email", calendar: "Calendar", teams: "Teams" };
 
 type Client = Parameters<typeof toolCategories>[0];
 

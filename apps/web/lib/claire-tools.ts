@@ -30,8 +30,8 @@ const NO_CTRL = /^[^\u0000-\u001F\u007F-\u009F]*$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 // The same rule as the source schema's in-app path (packages/ai tools/registry.ts): a link that would not pass is left out, never sent.
 const IN_APP = /^\/[A-Za-z0-9_][A-Za-z0-9_/-]{0,300}$/;
-const DATE_TIME = new Intl.DateTimeFormat("en-US", { timeZone: HOME_TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const TIMED_OUT = Symbol("timed out");
+export const DATE_TIME = new Intl.DateTimeFormat("en-US", { timeZone: HOME_TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+export const TIMED_OUT = Symbol("timed out");
 
 const validDay = (v: string): boolean => DAY.test(v) && !Number.isNaN(Date.parse(`${v}T12:00:00Z`)) && new Date(`${v}T12:00:00Z`).toISOString().startsWith(v);
 
@@ -58,7 +58,7 @@ export type ClaireToolDeps = {
 
 const defaultLog = (tool: string, outcome: string) => console.info("[claire]", tool, outcome);
 
-const clip = (v: string | null | undefined, n: number): string | null => {
+export const clip = (v: string | null | undefined, n: number): string | null => {
   const t = typeof v === "string" ? displayText(v).trim() : "";
   return t === "" ? null : [...t].slice(0, n).join("");
 };

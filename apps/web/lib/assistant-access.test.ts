@@ -16,6 +16,9 @@ afterEach(() => Object.assign(provider, { configured: true, throws: false }));
 describe("assistantAccess", () => {
   it("yes when configured and a tool category is usable; the labels follow the categories", async () => {
     expect(await assistantAccess(client(["email", "calendar"]) as never, "PKG")).toEqual({ configured: true, usable: ["Email", "Calendar"], allowed: true });
+    // T-368: a company whose policy lists teams shows it as a source; a policy of teams alone is enough to use the chat.
+    expect(await assistantAccess(client(["email", "teams"]) as never, "PKG")).toEqual({ configured: true, usable: ["Email", "Teams"], allowed: true });
+    expect(await assistantAccess(client(["teams"]) as never, "PKG")).toEqual({ configured: true, usable: ["Teams"], allowed: true });
   });
   it("no when the AI is not configured", async () => {
     provider.configured = false;

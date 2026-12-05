@@ -15,6 +15,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ laneId: st
   if (hidden) return hidden;
   return handleChat(request, laneId, { guards, provider: () => getLLMProvider(), audit: getAudit,
     now: () => new Date(),
+    teams: true, // T-368: used only for a company whose AI policy lists `teams`
     // T-367: the owner argument is required here (the facade's own is optional): a mailbox is read only for its owner.
     mail: {
       search: (l, c, q, owner) => search(l as LaneId, c, q, owner),

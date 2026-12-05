@@ -8,7 +8,7 @@ import type { LaneClient } from "@nichols/core/lane-router";
 import type { LLMTool } from "../types";
 
 /** Must match the core.lane_policies.llm_allowed_categories check and core.ai_tool_gate. */
-export const TOOL_CATEGORIES = ["email", "calendar", "docs", "finance", "finance_summary", "tasks"] as const;
+export const TOOL_CATEGORIES = ["email", "calendar", "docs", "finance", "finance_summary", "tasks", "teams"] as const;
 export type ToolCategory = (typeof TOOL_CATEGORIES)[number];
 
 /** Content views (core.view_names()) a tool may require. Administration and operations views are never tool views. */
@@ -25,6 +25,9 @@ export type ToolContext = { laneId: LaneId; userId: string; role: Role; client: 
 
 export type SourceRef = { kind: string; id: string; label?: string; url?: string; detail?: string; unread?: boolean };
 
+/** An in-app address a source may carry (T-368): the path rule, plus optionally `?conn=<uuid>&chat=<key>` in that order (no `//`, `\\`, `#`, other parameter, `%` or second `?`). Mirrored by `isInAppPath` in apps/web/lib/assistant-client.ts. */
+export const IN_APP_LINK = /^\/[A-Za-z0-9_][A-Za-z0-9_/-]{0,300}(\?conn=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}&chat=[A-Za-z0-9_-]{1,300})?$/;
+
 const MAX_SOURCES = 50;
 const MAX_NOTES = 20;
 /** Shape check for what a tool returns (the envelope streams to the UI); `data` is the tool's own. */
@@ -40,8 +43,9 @@ export const toolResultSchema = z.strictObject({
         detail: z.string().max(200).optional(),
         // A flag for the UI only (an unread mail's row is drawn bold); never sent to the model.
         unread: z.boolean().optional(),
-        // https link, or an in-app path ("/PKG/inbox/<id>"); never javascript:, data: or protocol-relative.
-        url: z.union([z.url({ protocol: /^https$/ }).max(2000), z.string().regex(/^\/[A-Za-z0-9_][A-Za-z0-9_/-]{0,300}$/)]).optional(),
+        // https link, or an in-app path ("/PKG/inbox/<id>"); never javascript:, data: or protocol-relative. T-368: a path may carry ONE query, exactly
+        // `?conn=<lower-case uuid>&chat=<chat key>` (the Teams page's own address for an open chat) and nothing else.
+        url: z.union([z.url({ protocol: /^https$/ }).max(2000), z.string().regex(IN_APP_LINK)]).optional(),
       }),
     )
     .max(MAX_SOURCES),

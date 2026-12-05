@@ -53,6 +53,9 @@ describe("helpers", () => {
   });
   it("accepts in-app paths only", () => {
     expect(isInAppPath("/PKG/inbox/m_1")).toBe(true);
+    // T-368: the Teams page's own address for an open chat (the full list of refused forms is in claire-teams-tools.test.ts)
+    expect(isInAppPath("/PKG/messages?conn=11111111-1111-4111-8111-111111111111&chat=MTk6YWFhMTExQHRocmVhZC52Mg")).toBe(true);
+    expect(isInAppPath("/PKG/messages?next=https://evil.example")).toBe(false);
     for (const bad of ["//evil.example", "javascript:alert(1)", "https://x", "/\\evil", "/..%2f", null]) expect(isInAppPath(bad)).toBe(false);
   });
 });
