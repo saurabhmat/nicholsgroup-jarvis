@@ -4,8 +4,8 @@
 // The frame grows to the mail's height, so the pane has one scroll bar; a table wider than the frame scrolls sideways INSIDE the frame.
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MAIL_FRAME_SANDBOX } from "@/lib/mail-html";
 
-export const MAIL_FRAME_SANDBOX = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
 const MIN_HEIGHT = 120;
 /** Room for the frame's own horizontal scroll bar when a table is wider than the frame (so it does not add a vertical one). */
 const H_SCROLLBAR = 17;

@@ -2,7 +2,8 @@
 // T-361: the sandboxed frame. The sandbox is exact (no script, no forms, no top navigation) and the frame takes the mail's height (floor 120 px) on load and on every resize, with room for its own sideways scroll bar.
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAIL_FRAME_SANDBOX, MailHtmlFrame } from "./mail-html-frame";
+import { MAIL_FRAME_SANDBOX } from "@/lib/mail-html";
+import { MailHtmlFrame } from "./mail-html-frame";
 
 const doc = { documentElement: { scrollHeight: 500, scrollWidth: 400, clientWidth: 400 }, body: { scrollHeight: 480 } };
 let observers: { cb: () => void; disconnected: boolean; observed: unknown[] }[] = [];

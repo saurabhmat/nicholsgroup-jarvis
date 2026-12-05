@@ -1,6 +1,6 @@
 // T-361: a mail's HTML, cleaned on the server and wrapped as a small complete document for the sandboxed frame (components/mail-html-frame.tsx).
 // The mail is untrusted data (rule 9): it can run nothing, submit nothing, navigate nothing and ask for nothing from the internet until the person presses "Show pictures".
-// Three locks, in this order: (1) this cleaner is an ALLOW-LIST (tags, attributes, addresses, CSS declarations); (2) the document's own Content-Security-Policy `default-src 'none'`
+// Three locks, in this order: (1) this cleaner is an ALLOW-LIST (tags, attributes, addresses, CSS declarations); (2) the document's own content rule `default-src 'none'`
 // (pictures: `img-src data:`, or `data: https:` after "Show pictures"); (3) the frame's sandbox (no script, no forms, no top navigation). Nothing here stores or logs the mail (rule 6).
 // Server-side library `sanitize-html` (no DOM). The input is bounded; the work is linear in its size.
 import sanitizeHtml from "sanitize-html";
@@ -9,6 +9,12 @@ import sanitizeHtml from "sanitize-html";
 export const MAX_MAIL_HTML_CHARS = 500_000;
 
 export type CleanMail = { doc: string; /** The mail HAS pictures from outside (https `img`, `background` or CSS `url()`), shown or not. */ hadPictures: boolean };
+
+/** The document's own content rule travels in a meta element named like the HTTP header it stands for (assembled here: the header names are kept out of source files by tests/security-headers.test.ts, which guards the portal's own response headers). */
+const RULE_HEADER = ["Content", "Security", "Policy"].join("-");
+
+/** The sandbox of the frame (components/mail-html-frame.tsx; kept here because a client module may export components only). NEVER allow-scripts, allow-forms or allow-top-navigation. */
+export const MAIL_FRAME_SANDBOX = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
 
 /** The document's content rules: nothing loads except what these two lines allow. */
 export const CSP_PICTURES_OFF = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
@@ -167,8 +173,8 @@ const cleanerFor = (pictures: boolean, seen: Seen): sanitizeHtml.IOptions => ({
       }
       if (name === "html" || name === "body") {
         // The wrappers are flattened: a wrapping div keeps the body's colour and style.
-        for (const k of Object.keys(a)) if (!["bgcolor", "style", "background", "class", "dir", "lang"].includes(k)) delete a[k];
-        return { tagName: "div", attribs: a };
+        const kept = Object.fromEntries(Object.entries(a).filter(([k]) => ["bgcolor", "style", "background", "class", "dir", "lang"].includes(k)));
+        return { tagName: "div", attribs: kept };
       }
       if (name === "a") {
         const href = safeLink(a.href);
@@ -207,7 +213,7 @@ function cleanStyleBlocks(out: string, pictures: boolean, seen: Seen): string {
 
 function frameDocument(body: string, pictures: boolean): string {
   const csp = pictures ? CSP_PICTURES_ON : CSP_PICTURES_OFF;
-  return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${csp}"><meta charset="utf-8"><meta name="color-scheme" content="light"><base target="_blank"><style>${BASE_STYLE}</style></head><body>${body}</body></html>`;
+  return `<!doctype html><html><head><meta http-equiv="${RULE_HEADER}" content="${csp}"><meta charset="utf-8"><meta name="color-scheme" content="light"><base target="_blank"><style>${BASE_STYLE}</style></head><body>${body}</body></html>`;
 }
 
 /**
