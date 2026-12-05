@@ -9,11 +9,16 @@ import { ClaireLauncher } from "@/components/claire-launcher";
 export async function ClaireMount({ params }: { params: Promise<{ laneId: string }> }) {
   await connection(); // per request, never prerendered (outside the try: Next's own signal must not be swallowed)
   const laneId = (await params).laneId;
+  const sources = await allowedSources(laneId);
+  return sources ? <ClaireLauncher laneId={laneId} sources={sources} /> : null;
+}
+
+/** The sources the chat may read for this person here, or null (no, or any error). */
+async function allowedSources(laneId: string): Promise<string[] | null> {
   try {
     const { client } = await (await guards()).requireLane(laneId);
     const access = await assistantAccess(client as never, laneId);
-    if (!access.allowed) return null;
-    return <ClaireLauncher laneId={laneId} sources={access.usable} />;
+    return access.allowed ? access.usable : null;
   } catch {
     return null;
   }
