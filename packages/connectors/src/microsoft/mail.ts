@@ -33,7 +33,7 @@ import type { MicrosoftGuard } from "./guard";
 import type { MicrosoftSubscriptions } from "./subscriptions";
 import { CANONICAL_FOLDER, encodeCursor, fingerprintOf, isFolderId, MAIL_FOLDER_NAMES, MAX_LINK_CHARS, OPTIONAL_FOLDERS, parseCursor, validateDeltaLink, type CursorState, type FolderState, type MailFolderName } from "./mail-cursor";
 import { createHeaderBudget, EVENT_MESSAGE_TYPE, flagsFromAnswer, HEADER_PAGE_DEADLINE_MS, HEADER_READ_TIMEOUT_MS, HEADER_READS_PER_WINDOW, HEADERS_QUERY, type HeaderFlags } from "./mail-headers";
-import { bodyFromAnswer, MAX_SEARCH_RESULTS, plainSearchWords, searchParam } from "./mail-live";
+import { bodyFromAnswer, htmlFromAnswer, MAX_HTML_CHARS, MAX_SEARCH_RESULTS, plainSearchWords, searchParam } from "./mail-live";
 import { mapMessage, MAX_ID_CHARS } from "./mail-map";
 import { INITIAL_QUERY, SELECT_PARAM } from "./mail-query";
 
@@ -79,6 +79,9 @@ export const DEFAULT_MAX_BODY_CHARS = 200_000;
 const HEADER_CONCURRENCY = 4;
 const SINGLE_PREFER = { Prefer: 'IdType="ImmutableId"' };
 const BODY_PREFER = { Prefer: 'IdType="ImmutableId", outlook.body-content-type="text"' };
+const BODY_PREFER_HTML = { Prefer: 'IdType="ImmutableId", outlook.body-content-type="html"' };
+/** T-361: the limits of one live body read, in both formats: 10 s per attempt and one retry at most (the sync and the search keep the client's). */
+export const BODY_READ_LIMITS = { timeoutMs: 10_000, maxRetries: 1 } as const;
 /**
  * Failures of ONE header read. These stop the sync (the guard, the token, the lane, the provider switch): they are OUR refusals, whatever the status.
  * `forbidden` and `invalid_input` without an HTTP status are ours too (a guard refusal, a bad path); with a status (401, 403, 400) they are Graph's answer.
@@ -354,8 +357,18 @@ export function createMicrosoftMailProvider(deps: MicrosoftMailDeps): MailProvid
       const opts = ReadBodyOptionsSchema.safeParse(options ?? {});
       if (!opts.success) throw invalid("Invalid read options");
       if (g.cloud !== "commercial") throw new ConnectorError({ kind: "unsupported_op", message: "This Microsoft cloud is not supported yet" });
-      const res = await deps.api.get(laneId, g.conn, PATH_MESSAGE, { id: id.data }, undefined, { headers: BODY_PREFER, rawQuery: "$select=body" });
-      const body = bodyFromAnswer(res.data, opts.data.maxChars ?? defaultMaxChars);
+      const html = opts.data.format === "html";
+      const res = await deps.api.get(laneId, g.conn, PATH_MESSAGE, { id: id.data }, undefined, { headers: html ? BODY_PREFER_HTML : BODY_PREFER, rawQuery: "$select=body", ...BODY_READ_LIMITS });
+      const maxChars = opts.data.maxChars ?? defaultMaxChars;
+      if (html) {
+        const doc = htmlFromAnswer(res.data);
+        if (doc !== null && doc.length <= MAX_HTML_CHARS) return envelope(laneId, g.conn, "mail.read_body", new UntrustedBody({ origin: "mail", text: doc, contentType: "text/html", truncated: false }));
+        // No HTML part, or too long for the page: the text form (a document is never half shown); too long says `truncated`.
+        const asText = bodyFromAnswer(res.data, maxChars);
+        if (asText === null) throw providerError("Microsoft message body is not valid");
+        return envelope(laneId, g.conn, "mail.read_body", new UntrustedBody({ origin: "mail", text: asText.text, contentType: "text/plain", truncated: asText.truncated || doc !== null }));
+      }
+      const body = bodyFromAnswer(res.data, maxChars);
       if (body === null) throw providerError("Microsoft message body is not valid"); // never the content
       return envelope(laneId, g.conn, "mail.read_body", new UntrustedBody({ origin: "mail", text: body.text, contentType: "text/plain", truncated: body.truncated }));
     },

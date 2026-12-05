@@ -57,6 +57,8 @@ export type GraphGetOptions = {
    */
   timeoutMs?: number;
   noRetry?: boolean;
+  /** T-361: the shared client's retries after the first attempt, 0 to 3 (the live body read: one). Not combined with `noRetry`. */
+  maxRetries?: number;
 };
 
 export interface GraphApi {
@@ -79,6 +81,8 @@ function assertOptions(options: GraphGetOptions | undefined, query: Query | unde
   }
   const t = options?.timeoutMs;
   if (t !== undefined && !(Number.isInteger(t) && t >= 1 && t <= 60_000)) throw bad("The timeout is not allowed");
+  const mr = options?.maxRetries;
+  if (mr !== undefined && (!(Number.isInteger(mr) && mr >= 0 && mr <= 3) || options?.noRetry === true)) throw bad("The retry count is not allowed");
   const raw = options?.rawQuery;
   if (raw !== undefined) {
     if (!isOpaqueQuery(raw)) throw bad("The query is not allowed");
@@ -120,6 +124,7 @@ export function createGraphApi(deps: GraphApiDeps): GraphApi {
         ...deps.httpOptions,
         ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...(options?.noRetry === true ? { maxRetries: 0 } : {}),
+        ...(options?.maxRetries === undefined ? {} : { maxRetries: options.maxRetries }),
         ...(rawQuery === undefined ? {} : { fetch: withRawQuery(deps.httpOptions?.fetch ?? fetch, rawQuery) }),
         baseUrl: GRAPH_COMMERCIAL_BASE,
         laneId,

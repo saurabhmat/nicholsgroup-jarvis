@@ -35,6 +35,7 @@ import { CallButtons, ConversationMessages, FocusConversation, MarkRead, Message
 import { Composer, SendScope } from "./messages-send";
 import { AccountNotes, ChatListLive } from "./messages-live";
 import { AccountBadge, SignIn } from "./messages-view";
+import { ChatSettled } from "./messages-open";
 import { SectionBoundary } from "./section-boundary";
 
 type Connected = Extract<MessagesState, { kind: "connected" }>;
@@ -58,7 +59,7 @@ export function ChatListSkeleton() {
 }
 export function ConversationSkeleton() {
   return (
-    <div role="status" aria-busy="true" data-testid="conversation-skeleton" className="flex min-w-0 flex-col gap-3 rounded-card border border-border p-4">
+    <div role="status" aria-busy="true" data-testid="conversation-skeleton" className="flex min-w-0 flex-col gap-3 rounded-card border border-border bg-card p-4 lg:flex-1">
       <span className="sr-only">Loading messages</span>
       <Block className="h-6 w-56 max-w-full" />
       <Block className="h-12 w-3/4" />
@@ -130,14 +131,16 @@ async function ChatListSection({ promise, laneId, connectionId }: { promise: Pro
  * The pinned place at the bottom of the conversation pane (T-297), where the composer goes (T-288). The messages scroll above it; it never scrolls away, and it holds the one line about the time zone.
  * No safe-area padding: the pane is never at the screen edge (on a phone the fixed tab bar below it takes the inset). `children` (the Send box, or the one line that says why there is none) is drawn above that line.
  */
-export function ComposerSlot({ children }: { children?: ReactNode }) {
+export function ComposerSlot({ children, timesInLine = false }: { children?: ReactNode; /** T-362: the Send box draws the time-zone words inside its own one helper line, so the slot draws none. */ timesInLine?: boolean }) {
   return (
-    <div data-testid="composer-slot" className="group/slot shrink-0 border-t border-border bg-card px-3 py-1 sm:px-4">
+    <div data-testid="composer-slot" className="group/slot shrink-0 border-t border-border bg-card px-3 py-2 sm:px-4">
       {children}
       {/* on a phone the note gives way while the box has the focus (the keyboard is up and every line counts) */}
-      <p data-testid="times-note" className="text-small text-muted-foreground group-has-[[data-focused=true]]/slot:max-lg:hidden">
-        {MESSAGES_TIMES_NOTE}
-      </p>
+      {timesInLine ? null : (
+        <p data-testid="times-note" className="text-small text-muted-foreground group-has-[[data-focused=true]]/slot:max-lg:hidden">
+          {MESSAGES_TIMES_NOTE}
+        </p>
+      )}
     </div>
   );
 }
@@ -177,9 +180,9 @@ export function ConversationPane({ view, laneId, connectionId, send = null, user
           <MessagesRefresh mode="live" />
         </CallButtons>
       </header>
-      <ConversationMessages key={`${view.conn}:${view.chatKey}`} laneId={laneId} chatKey={view.chatKey} conn={view.conn} initial={view.messages} nextBefore={view.nextBefore} group={view.group} />
-      <ComposerSlot>
-        {send === null ? null : send.kind === "ready" ? <Composer key={`${view.conn}:${view.chatKey}`} laneId={laneId} conn={view.conn} chatKey={view.chatKey} account={send.account} accountLabel={view.account} userId={userId} /> : <SendOff reason={send.reason} laneId={laneId} connectionId={view.conn} />}
+      <ConversationMessages key={`${view.conn}:${view.chatKey}`} laneId={laneId} chatKey={view.chatKey} conn={view.conn} initial={view.messages} nextBefore={view.nextBefore} group={view.group} facts={{ title: view.title, subtitle: view.subtitle, account: view.account, accountName: view.accountName, openUrl: view.openUrl }} />
+      <ComposerSlot timesInLine={send?.kind === "ready"}>
+        {send === null ? null : send.kind === "ready" ? <Composer key={`${view.conn}:${view.chatKey}`} laneId={laneId} conn={view.conn} chatKey={view.chatKey} account={send.account} accountLabel={view.account} userId={userId} timesNote /> : <SendOff reason={send.reason} laneId={laneId} connectionId={view.conn} />}
       </ComposerSlot>
       <FocusConversation chatKey={`${view.conn}:${view.chatKey}`} />
       <MarkRead laneId={laneId} chatKey={view.chatKey} conn={view.conn} readThrough={view.readThrough} />
@@ -188,9 +191,15 @@ export function ConversationPane({ view, laneId, connectionId, send = null, user
   );
 }
 
-async function ConversationSection({ promise, sendPromise, laneId, connectionId, userId }: { promise: Promise<ConversationView>; sendPromise: Promise<SendView>; laneId: string; connectionId: string; userId: string }) {
+async function ConversationSection({ promise, sendPromise, laneId, connectionId, chatKey, userId }: { promise: Promise<ConversationView>; sendPromise: Promise<SendView>; laneId: string; connectionId: string; chatKey: string; userId: string }) {
   const [view, send] = await Promise.all([promise, sendPromise]);
-  return <ConversationPane view={view} laneId={laneId} connectionId={connectionId} send={view.kind === "ok" ? send : null} userId={userId} />;
+  return (
+    <>
+      <ConversationPane view={view} laneId={laneId} connectionId={connectionId} send={view.kind === "ok" ? send : null} userId={userId} />
+      {/* T-362: the chat's placeholder (drawn at once on the click) has done its work, whether this is the conversation or a failure card */}
+      <ChatSettled conn={connectionId} chatKey={chatKey} />
+    </>
+  );
 }
 
 /** The two panes. `selected` hides the list on a phone (and the empty conversation placeholder is for wide screens only). */
@@ -208,7 +217,11 @@ export function WorkspaceLayout({ selected, list, conversation }: { selected: bo
 }
 
 export function NoChatSelected() {
-  return <EmptyState title="Select a chat" description={MESSAGES_NO_CHAT_SELECTED_TEXT} />;
+  return (
+    <div className="flex min-w-0 items-center justify-center rounded-card border border-border bg-card p-4 max-lg:min-h-48 lg:min-h-0 lg:flex-1">
+      <EmptyState title="Select a chat" description={MESSAGES_NO_CHAT_SELECTED_TEXT} />
+    </div>
+  );
 }
 
 /**
@@ -261,7 +274,7 @@ export async function ConversationSide({ laneId, state, searchParams }: { laneId
     return (
       <SectionBoundary>
         <Suspense fallback={<ConversationSkeleton />}>
-          <ConversationSection promise={conversation} sendPromise={sendView ?? Promise.resolve<SendView>({ kind: "off", reason: "unavailable" })} laneId={laneId} connectionId={openAccount.connectionId} userId={session.userId} />
+          <ConversationSection promise={conversation} sendPromise={sendView ?? Promise.resolve<SendView>({ kind: "off", reason: "unavailable" })} laneId={laneId} connectionId={openAccount.connectionId} chatKey={chatKey ?? ""} userId={session.userId} />
         </Suspense>
       </SectionBoundary>
     );

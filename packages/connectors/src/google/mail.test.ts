@@ -7,6 +7,7 @@ import { inspect } from "node:util";
 import { isUntrustedBody } from "../comms/ephemeral";
 import { MessageMetaSchema, type MailSyncResult, type MessageMeta } from "../comms/schemas";
 import { isConnectorError } from "../contract/errors";
+import { SecretValue } from "../vault/secret";
 import { RateLimiter } from "../http/rate-limit";
 import { createGoogleHarness } from "../testing/google-harness";
 import { delay, http, HttpResponse, useMockServer } from "../testing/msw/index";
@@ -278,6 +279,58 @@ describe("live body", () => {
     }
     expect(isConnectorError(err)).toBe(true);
     expect(JSON.stringify(err) + JSON.stringify(h.logs)).not.toContain(GOOGLE_BODY_CANARY);
+  });
+
+  it("T-361: format html returns the mail's HTML part as text/html; the default stays text/plain", async () => {
+    const { h, conn } = setup();
+    const html = await h.mail.readBody("PKG", conn, seedMessage(2, EXEC).id, { format: "html" });
+    expect(html.data.contentType).toBe("text/html");
+    expect(html.data.reveal()).toContain("<p>");
+    expect(html.data.reveal()).toContain(GOOGLE_BODY_CANARY);
+    expect(html.data.reveal()).not.toContain(GOOGLE_ATTACHMENT_CANARY);
+    const text = await h.mail.readBody("PKG", conn, seedMessage(2, EXEC).id);
+    expect(text.data.contentType).toBe("text/plain");
+    await expect(h.mail.readBody("PKG", conn, seedMessage(2, EXEC).id, { format: "pdf" as "html" })).rejects.toMatchObject({ info: { kind: "invalid_input" } });
+    expect(JSON.stringify(h.logs)).not.toContain(GOOGLE_BODY_CANARY);
+  });
+
+  it("T-361: a body read asks for 10 s per attempt and one retry at most, in both formats; other reads keep the client's limits", async () => {
+    const seen: unknown[] = [];
+    const api = {
+      async get(_l: unknown, _c: unknown, path: string, _p?: unknown, _q?: unknown, options?: unknown) {
+        seen.push([path, options]);
+        return { status: 200, headers: new Headers(), providerTid: null, attempts: 1, data: { payload: { mimeType: "text/plain", body: { data: Buffer.from("x").toString("base64url") } } } };
+      },
+    };
+    const { h, conn } = setup();
+    const p = createGmailProvider({ api: api as never, connections: { load: async () => conn }, laneConfig: { mailboxes: async () => [EXEC], mailDomains: async () => ["pubkgroup.example.test"], retentionDays: async () => 90 } as never, logger: undefined });
+    void h;
+    await p.readBody("PKG", conn, seedMessage(2, EXEC).id);
+    await p.readBody("PKG", conn, seedMessage(2, EXEC).id, { format: "html" });
+    expect(seen.map((x) => (x as [string, unknown])[1])).toEqual([{ timeoutMs: 10_000, maxRetries: 1 }, { timeoutMs: 10_000, maxRetries: 1 }]);
+  });
+
+  it("T-361: through the real client a timing-out body read is tried twice (one retry) and ends as `timeout`", async () => {
+    const { h, conn } = setup();
+    let calls = 0;
+    const api = createGoogleApi({
+      tokens: { accessToken: async () => new SecretValue("tok") } as never,
+      sleep: async () => undefined,
+      httpOptions: {
+        sleep: async () => undefined,
+        fetch: (async () => {
+          calls += 1;
+          throw new DOMException("timed out", "TimeoutError");
+        }) as typeof fetch,
+      },
+    });
+    const p = createGmailProvider({ api, connections: { load: async () => conn }, laneConfig: { mailboxes: async () => [EXEC], mailDomains: async () => ["pubkgroup.example.test"], retentionDays: async () => 90 } as never });
+    void h;
+    await expect(p.readBody("PKG", conn, seedMessage(2, EXEC).id, { format: "html" })).rejects.toMatchObject({ info: { kind: "timeout" } });
+    expect(calls).toBe(2);
+    calls = 0;
+    await expect(api.get("PKG", conn, "/gmail/v1/users/me/messages/{id}", { id: "a" }, { format: "full" })).rejects.toMatchObject({ info: { kind: "timeout" } });
+    expect(calls).toBe(4); // other reads keep the client's three retries
   });
 
   it("honours maxChars and marks the cut", async () => {

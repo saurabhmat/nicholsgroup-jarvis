@@ -17,7 +17,7 @@ export function InboxLayoutShell({ params, list, reader }: { params: Promise<{ l
 /** The pane when no mail is open. */
 export function EmptyReader() {
   return (
-    <div data-testid="inbox-reader-empty" className="flex min-h-48 items-center justify-center rounded-card border border-dashed border-border p-6 text-body text-muted-foreground">
+    <div data-testid="inbox-reader-empty" className="flex h-full min-h-48 items-center justify-center p-6 text-body text-muted-foreground">
       Select a mail to read it.
     </div>
   );

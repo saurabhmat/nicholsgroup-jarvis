@@ -81,9 +81,10 @@ test("a member sees the shell, a switcher with only the allowed lane, and a 404 
   // The period choice is a navigation of four links since T-333 ("Last month" was added; each period has its own address).
   const period = page.getByRole("navigation", { name: "Period" });
   await expect(period.getByRole("link")).toHaveText(["This week (Sat–Fri)", "Month to date", "Last month", "Year to date"]);
-  for (const title of ["Subscriptions", "Receivables aging", "Cash by account", "Controls", "Reports"]) {
+  for (const title of ["Receivables aging", "Cash by account"]) {
     await expect(page.getByRole("heading", { name: title, level: 2 })).toBeVisible();
   }
+  for (const title of ["Subscriptions", "Controls", "Reports"]) await expect(page.getByRole("heading", { name: title, level: 2 })).toHaveCount(0);
   await expect(page.getByText("Book balance").first()).toBeVisible();
   await period.getByRole("link", { name: "Year to date" }).click();
   await expect(period.getByRole("link", { name: "Year to date" })).toHaveAttribute("aria-current", "page");

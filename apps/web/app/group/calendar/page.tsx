@@ -10,7 +10,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   // One read per member company, started now (each never rejects); the calendar waits for them inside its own boundary.
   const read = readCalendars(group, await searchParams);
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 lg:h-[calc(100dvh-4rem)] lg:min-h-[32rem]">
       <PageHeader eyebrow={group.name} title="Calendar" />
       <GroupCalendar read={read} />
     </div>

@@ -73,6 +73,7 @@ const REVIEWED = new Set([
   "apps/web/lib/home-finance-detail.ts",
   "apps/web/lib/home-finance.ts",
   "apps/web/lib/home.ts",
+  "apps/web/components/message-page.tsx",
   "apps/web/lib/inbox.ts",
   "apps/web/lib/job-failures.ts",
   "apps/web/lib/microsoft-disconnect.ts",

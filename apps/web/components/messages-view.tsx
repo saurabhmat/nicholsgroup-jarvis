@@ -2,14 +2,15 @@
 // import, so server components and the small client components (older messages) share it. Every string from Teams (names, topics, text, file names) is drawn as React text, never as HTML
 // (rule 9: there is no `dangerouslySetInnerHTML` anywhere in this file; a source test pins that). Links come from the reader already checked (https only) and open in a new tab with
 // `rel="noopener noreferrer nofollow"`; they are never opened or fetched by the portal. A picture is a neutral placeholder: nothing is loaded from Microsoft or anyone else.
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { buttonVariants, cn } from "@nichols/ui";
 import type { MessageNode } from "@nichols/connectors/teams-pure";
 import { dayLabel } from "@/lib/teams-format";
 import type { AttachmentView, ChatRowView, MessageView } from "@/lib/teams-chats";
 import { MESSAGES_FILE_OPENS_IN_MICROSOFT, MESSAGES_TRUNCATED_TEXT, messagesAccountBadgeName } from "@/lib/teams-wording";
+import { initialsOf } from "@/lib/chat-memory";
 import { MessageBubble } from "./messages-bubble";
+import { ChatRowLink } from "./messages-open";
 import { HostedImage, ImagePlaceholder } from "./messages-image";
 
 // ---- message bodies: typed nodes -> elements
@@ -313,29 +314,33 @@ export function AccountBadge({ label, name, className }: { label: string; name: 
 
 export function ChatListRows({ rows, selectedKey, selectedConn = null, hrefFor }: { rows: readonly ChatRowView[]; selectedKey: string | null; /** The account of the open chat: rows are (account, chat) pairs, so only that pair is highlighted. Null: any account's row of the chat key (one account). */ selectedConn?: string | null; hrefFor: (chatKey: string, conn: string | null) => string }) {
   return (
-    <ul className="divide-y divide-border rounded-card border border-border bg-card" data-testid="chat-list">
+    // T-362: the card is the pane (components/messages-page.tsx); the rows are divided by hairlines. The open row has a 3 px accent bar at the left and the muted background (same as Mail).
+    <ul className="divide-y divide-border" data-testid="chat-list">
       {rows.map((r) => {
         const selected = r.key === selectedKey && (selectedConn === null || r.conn === selectedConn);
         return (
-          <li key={`${r.conn}:${r.key}`}>
-            <Link
+          <li key={`${r.conn}:${r.key}`} className="relative before:absolute before:inset-y-0 before:left-0 before:hidden before:w-[3px] before:bg-primary has-[a[aria-current=page]]:bg-muted has-[a[aria-current=page]]:before:block">
+            <ChatRowLink
+              opening={{ key: r.key, conn: r.account !== null ? r.conn : null, rowConn: r.conn, title: r.title, account: r.account, accountName: r.accountName }}
+              selected={selected}
               href={hrefFor(r.key, r.account !== null ? r.conn : null)}
               scroll={false}
               aria-current={selected ? "page" : undefined}
               data-testid="chat-row"
               data-unread={r.unread ? "true" : "false"}
               data-conn={r.conn}
-              className={cn("flex min-h-14 items-start gap-3 px-4 py-3 hover:bg-muted focus-visible:bg-muted", selected && "bg-muted")}
+              className="flex min-h-14 items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/70 focus-visible:bg-muted"
             >
-              <span aria-hidden className="mt-1.5 flex h-3 w-3 shrink-0 items-center justify-center">
-                {r.unread ? <span data-testid="unread-dot" className="h-2.5 w-2.5 rounded-full bg-primary" /> : null}
+              <span aria-hidden className="relative mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-small font-semibold text-muted-foreground">
+                {initialsOf(r.title)}
+                {r.unread ? <span data-testid="unread-dot" className="absolute -right-0.5 -top-0.5 size-3 rounded-full border-2 border-card bg-primary" /> : null}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline justify-between gap-2">
                   <span dir="auto" className={cn("truncate text-body", r.unread ? "font-semibold" : "font-medium")}>
                     {r.title}
                   </span>
-                  <span className="shrink-0 text-small text-muted-foreground">{r.time}</span>
+                  <span className="shrink-0 text-small tabular-nums text-muted-foreground">{r.time}</span>
                 </span>
                 <span className="flex items-center gap-2">
                   <span dir="auto" className={cn("min-w-0 flex-1 truncate text-small", r.unread ? "text-foreground" : "text-muted-foreground")}>
@@ -346,7 +351,7 @@ export function ChatListRows({ rows, selectedKey, selectedConn = null, hrefFor }
                 </span>
                 {r.unread ? <span className="sr-only">Unread</span> : null}
               </span>
-            </Link>
+            </ChatRowLink>
           </li>
         );
       })}

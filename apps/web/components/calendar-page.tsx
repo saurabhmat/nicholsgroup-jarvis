@@ -28,15 +28,16 @@ import {
 } from "@/lib/calendar-time";
 import { eventWhen, formatClock, formatHour, formatYmdShort, periodTitle } from "@/lib/calendar-format";
 import { CardSkeleton } from "./page-skeleton";
+import { CalendarFrame, NavLink } from "./calendar-nav";
 
 /** One colour per account, from theme tokens that have a light and a dark value. Classes are written out so Tailwind sees them. */
 const PALETTE = [
-  { dot: "bg-chart-1", chip: "border-l-chart-1 bg-chart-1/15" },
-  { dot: "bg-chart-2", chip: "border-l-chart-2 bg-chart-2/15" },
-  { dot: "bg-chart-3", chip: "border-l-chart-3 bg-chart-3/15" },
-  { dot: "bg-chart-4", chip: "border-l-chart-4 bg-chart-4/15" },
-  { dot: "bg-gold", chip: "border-l-gold bg-gold/15" },
-  { dot: "bg-success", chip: "border-l-success bg-success/15" },
+  { dot: "bg-chart-1", chip: "border-l-chart-1 bg-chart-1/10" },
+  { dot: "bg-chart-2", chip: "border-l-chart-2 bg-chart-2/10" },
+  { dot: "bg-chart-3", chip: "border-l-chart-3 bg-chart-3/10" },
+  { dot: "bg-chart-4", chip: "border-l-chart-4 bg-chart-4/10" },
+  { dot: "bg-gold", chip: "border-l-gold bg-gold/10" },
+  { dot: "bg-success", chip: "border-l-success bg-success/10" },
 ] as const;
 export const paint = (i: number) => PALETTE[((i % PALETTE.length) + PALETTE.length) % PALETTE.length] ?? PALETTE[0];
 
@@ -48,7 +49,7 @@ export async function CalendarPage({ params, searchParams }: { params: Promise<{
   const lane = await loadLane((await params).laneId);
   // The header shows as soon as the lane is verified; the calendar streams in behind it.
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 lg:h-[calc(100dvh-4rem)] lg:min-h-[32rem]">
       <PageHeader eyebrow={lane.name} title="Calendar" />
       <Suspense fallback={<CardSkeleton />}>
         <CalendarBody laneId={lane.laneId} searchParams={searchParams} />
@@ -94,8 +95,7 @@ const companyBase = (laneId: string) => laneHref(laneId, "calendar");
 /** The whole page below the header, for given data (the tests render this directly). */
 export function CalendarScreen({ laneId, today, period, data }: { laneId: string; today: Ymd; period: Period; data: CalendarData }) {
   return (
-    <div data-testid="calendar" className="flex flex-col gap-4">
-      <Toolbar base={companyBase(laneId)} today={today} period={period} />
+    <CalendarFrame testId="calendar" header={<Toolbar base={companyBase(laneId)} today={today} period={period} />}>
       {data.state === "unavailable" ? (
         <Alert variant="alert">
           <AlertTitle>Could not load the calendar</AlertTitle>
@@ -116,39 +116,39 @@ export function CalendarScreen({ laneId, today, period, data }: { laneId: string
       ) : (
         <Connected laneId={laneId} today={today} period={period} data={data} />
       )}
-    </div>
+    </CalendarFrame>
   );
 }
 
-/** The date and view controls (T-312: shared by the group Calendar, which passes its own address). */
+/**
+ * The date and view controls (T-312: shared by the group Calendar, which passes its own address). T-363: the Day / Week / Month control is ONE joined control at the left, beside the title of the period;
+ * Today sits with the previous / next arrows at the right (they wrap under the title on a phone). Every control is a link (components/calendar-nav.tsx marks the pressed one at once).
+ */
 export function Toolbar({ base, today, period }: { base: string; today: Ymd; period: Period }) {
   const { view, date } = period;
-  const btn = "rounded-control border border-border bg-card px-3 py-1.5 text-body font-medium text-foreground transition-colors hover:bg-muted";
+  const btn = "inline-flex items-center rounded-control border border-border bg-card px-3 py-1.5 text-body font-medium text-foreground transition-colors hover:bg-muted data-[pending=true]:bg-muted";
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Link href={href(base, view, today)} className={btn}>
-            Today
-          </Link>
-          <StepControl base={base} view={view} to={stepTarget(view, date, -1, today)} label={`Previous ${view}`} glyph={"\u2039"} className={btn} />
-          <StepControl base={base} view={view} to={stepTarget(view, date, 1, today)} label={`Next ${view}`} glyph={"\u203A"} className={btn} />
-          <h2 data-testid="calendar-title" className="ml-1 font-heading text-card-title font-semibold text-foreground">
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+          <nav aria-label="Calendar view" data-testid="calendar-views" className="inline-flex gap-px overflow-hidden rounded-control border border-border bg-border">
+            {CALENDAR_VIEWS.map((v) => (
+              <NavLink key={v} href={href(base, v, date)} current={v === view} among={CALENDAR_VIEWS.map((x) => href(base, x, date))} className="px-3 py-1.5 text-body font-medium transition-colors" onClassName="bg-primary font-semibold text-primary-foreground" offClassName="bg-card text-foreground hover:bg-accent">
+                {VIEW_LABEL[v]}
+              </NavLink>
+            ))}
+          </nav>
+          <h2 data-testid="calendar-title" className="font-heading text-card-title font-semibold text-foreground">
             {periodTitle(view, date, period.days)}
           </h2>
         </div>
-        <nav aria-label="Calendar view" className="flex gap-1 rounded-control border border-border bg-card p-1">
-          {CALENDAR_VIEWS.map((v) => (
-            <Link
-              key={v}
-              href={href(base, v, date)}
-              aria-current={v === view ? "page" : undefined}
-              className={cn("rounded-control px-3 py-1 text-body font-medium transition-colors", v === view ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-muted")}
-            >
-              {VIEW_LABEL[v]}
-            </Link>
-          ))}
-        </nav>
+        <div className="flex items-center gap-2" data-testid="calendar-steps">
+          <NavLink href={href(base, view, today)} className={btn}>
+            Today
+          </NavLink>
+          <StepControl base={base} view={view} to={stepTarget(view, date, -1, today)} label={`Previous ${view}`} glyph={"\u2039"} className={btn} />
+          <StepControl base={base} view={view} to={stepTarget(view, date, 1, today)} label={`Next ${view}`} glyph={"\u203A"} className={btn} />
+        </div>
       </div>
       <p className="text-small text-muted-foreground">Times are Eastern Time</p>
     </div>
@@ -165,9 +165,9 @@ function StepControl({ base, view, to, label, glyph, className }: { base: string
     );
   }
   return (
-    <Link href={href(base, view, to)} aria-label={label} className={className}>
+    <NavLink href={href(base, view, to)} label={label} className={className}>
       <span aria-hidden>{glyph}</span>
-    </Link>
+    </NavLink>
   );
 }
 
@@ -251,7 +251,7 @@ function EventPanel({ ctx, e, className }: { ctx: Ctx; e: CalendarEvent; classNa
 }
 
 const chipClass = (ctx: Ctx, e: CalendarEvent) =>
-  cn("border-l-4 text-foreground", paint(accountOf(ctx, e)?.colour ?? 0).chip, e.tentative && "border-dashed opacity-70");
+  cn("border-l-[3px] text-foreground", paint(accountOf(ctx, e)?.colour ?? 0).chip, e.tentative && "border-dashed opacity-70");
 
 /**
  * An event as a <details>: the summary is the chip (focusable, Enter or Space opens it), the panel follows. `floating` puts the panel over the grid
@@ -296,15 +296,12 @@ const timeLabel = (e: CalendarEvent) => (e.allDay ? "" : `${formatClock(e.startA
 
 function dayHeading(base: string, day: Ymd, today: Ymd) {
   const isToday = day === today;
+  // today is marked with the accent (a round number and a coloured weekday), not a filled column
   return (
-    <Link
-      href={href(base, "day", day)}
-      aria-current={isToday ? "date" : undefined}
-      className={cn("flex flex-col items-center rounded-control px-1 py-1 text-small hover:bg-muted", isToday && "bg-primary text-primary-foreground hover:bg-primary-hover")}
-    >
-      <span className="text-label">{WEEKDAYS[weekday(day)]}</span>
-      <span className="text-body font-semibold">{String(Number(day.slice(8)))}</span>
-    </Link>
+    <NavLink href={href(base, "day", day)} ariaCurrent={isToday ? "date" : undefined} className="flex flex-col items-center gap-0.5 rounded-control px-1 py-1 text-small transition-colors hover:bg-muted">
+      <span className={cn("text-label", isToday ? "font-semibold text-primary" : "text-muted-foreground")}>{WEEKDAYS[weekday(day)]}</span>
+      <span className={cn("inline-flex size-7 items-center justify-center rounded-full text-body font-semibold", isToday && "bg-primary text-primary-foreground")}>{String(Number(day.slice(8)))}</span>
+    </NavLink>
   );
 }
 
@@ -321,8 +318,8 @@ export function TimeView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd;
   const isWeek = period.view === "week";
   return (
     <>
-      <div data-testid="calendar-grid" className={cn("rounded-card border border-border bg-card", isWeek && "hidden md:block")}>
-        <div className="grid rounded-t-card border-b border-border" style={{ gridTemplateColumns: cols }}>
+      <div data-testid="calendar-grid" className={cn("overflow-visible rounded-control border border-border", isWeek && "hidden md:block")}>
+        <div className="grid rounded-t-control border-b border-border" style={{ gridTemplateColumns: cols }}>
           <div />
           {perDay.map((d) => (
             <div key={d.day} className="border-l border-divider p-1">
@@ -340,7 +337,7 @@ export function TimeView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd;
             </div>
           ))}
         </div>
-        <div className="grid rounded-b-card" style={{ gridTemplateColumns: cols }}>
+        <div className="grid rounded-b-control" style={{ gridTemplateColumns: cols }}>
           <div className="relative" style={{ height: hours.length * HOUR_PX }}>
             {hours.map((h, i) => (
               <span key={h} className="absolute right-1 -translate-y-1/2 text-label text-muted-foreground" style={{ top: i * HOUR_PX, display: i === 0 ? "none" : undefined }}>
@@ -349,7 +346,7 @@ export function TimeView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd;
             ))}
           </div>
           {perDay.map((d, ci) => (
-            <div key={d.day} data-testid="calendar-day" data-day={d.day} className={cn("relative border-l border-divider", d.day === today && "bg-primary-tint/40")} style={{ height: hours.length * HOUR_PX }}>
+            <div key={d.day} data-testid="calendar-day" data-day={d.day} className={cn("relative border-l border-divider", d.day === today && "bg-primary-tint/20")} style={{ height: hours.length * HOUR_PX }}>
               {hours.map((h, i) => (
                 <div key={h} aria-hidden className="absolute inset-x-0 border-t border-divider" style={{ top: i * HOUR_PX }} />
               ))}
@@ -365,10 +362,10 @@ export function TimeView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd;
                   style={placeStyle(p, startMin, span)}
                   summaryClassName="h-full overflow-hidden px-1.5 py-0.5"
                   summary={
-                    <>
-                      <span className="block truncate font-medium">{p.event.title}</span>
-                      {p.bottom - p.top >= 40 ? <span className="block truncate text-muted-foreground">{formatClock(p.event.startAt)}</span> : null}
-                    </>
+                    // the time and the title on ONE line, cut with an ellipsis
+                    <span className="block truncate">
+                      <span className="text-muted-foreground">{formatClock(p.event.startAt)}</span> <span className="font-medium">{p.event.title}</span>
+                    </span>
                   }
                 />
               ))}
@@ -397,12 +394,12 @@ function WeekList({ ctx, today, perDay }: { ctx: Ctx; today: Ymd; perDay: { day:
   return (
     <ol data-testid="calendar-week-list" className="flex flex-col gap-3 md:hidden">
       {perDay.map((d) => (
-        <li key={d.day} className="rounded-card border border-border bg-card p-3">
+        <li key={d.day} className="rounded-control border border-border p-3">
           <h3 className="mb-2 text-body font-semibold">
-            <Link href={href(ctx.base, "day", d.day)} aria-current={d.day === today ? "date" : undefined} className={cn("hover:underline", d.day === today && "text-accent-italic")}>
+            <NavLink href={href(ctx.base, "day", d.day)} ariaCurrent={d.day === today ? "date" : undefined} className={cn("hover:underline", d.day === today && "text-primary")}>
               {formatYmdShort(d.day)}
               {d.day === today ? " (today)" : ""}
-            </Link>
+            </NavLink>
           </h3>
           {d.all.length === 0 ? (
             <p className="text-small text-muted-foreground">No events</p>
@@ -428,8 +425,8 @@ const MONTH_MAX = 3;
 export function MonthView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd; period: Period; events: CalendarEvent[] }) {
   const month = period.date.slice(0, 7);
   return (
-    <div data-testid="calendar-month" className="rounded-card border border-border bg-card">
-      <div className="grid grid-cols-7 rounded-t-card border-b border-border text-center text-label text-muted-foreground">
+    <div data-testid="calendar-month" className="rounded-control border border-border">
+      <div className="grid grid-cols-7 rounded-t-control border-b border-border text-center text-label text-muted-foreground">
         {WEEKDAYS.map((w) => (
           <div key={w} className="py-1.5">
             {w}
@@ -447,14 +444,10 @@ export function MonthView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd
           const last = period.days.length - 1;
           const lastRows = i >= period.days.length - 14;
           return (
-            <div key={day} data-testid="calendar-cell" data-day={day} className={cn("relative min-h-14 border-b border-l border-divider p-1 md:min-h-28", day.slice(0, 7) !== month && "bg-muted/50 text-muted-foreground", i === last - 6 && "rounded-bl-card", i === last && "rounded-br-card")}>
-              <Link
-                href={href(ctx.base, "day", day)}
-                aria-current={isToday ? "date" : undefined}
-                className={cn("inline-flex size-7 items-center justify-center rounded-full text-small font-medium hover:bg-muted", isToday && "bg-primary text-primary-foreground hover:bg-primary-hover")}
-              >
+            <div key={day} data-testid="calendar-cell" data-day={day} className={cn("relative min-h-14 border-b border-l border-divider p-1 md:min-h-32 [&:nth-child(7n+1)]:border-l-0 [&:nth-last-child(-n+7)]:border-b-0", day.slice(0, 7) !== month && "bg-muted/40 text-muted-foreground", isToday && "bg-primary-tint/20 ring-1 ring-inset ring-primary/40", i === last - 6 && "rounded-bl-control", i === last && "rounded-br-control")}>
+              <NavLink href={href(ctx.base, "day", day)} ariaCurrent={isToday ? "date" : undefined} className={cn("inline-flex size-7 items-center justify-center rounded-full text-small font-medium hover:bg-muted", isToday && "bg-primary text-primary-foreground hover:bg-primary-hover")}>
                 {String(Number(day.slice(8)))}
-              </Link>
+              </NavLink>
               {/* Phone: coloured dots (the Day view has the names). From md: the first three events by name. */}
               <div className="mt-1 flex flex-wrap gap-1 md:hidden">
                 {all.slice(0, 6).map((e) => (
@@ -464,12 +457,12 @@ export function MonthView({ ctx, today, period, events }: { ctx: Ctx; today: Ymd
               </div>
               <div className="mt-1 hidden flex-col gap-0.5 md:flex">
                 {shown.map((e) => (
-                  <EventDetails key={e.key} ctx={ctx} e={e} floating up={lastRows} right={col >= 4} className="relative" summary={<span className="block truncate px-1.5 py-0.5">{`${timeLabel(e)}${e.title}`}</span>} />
+                  <EventDetails key={e.key} ctx={ctx} e={e} floating up={lastRows} right={col >= 4} className="relative" summaryClassName="h-5 truncate px-1.5 leading-5" summary={<span className="block truncate">{`${timeLabel(e)}${e.title}`}</span>} />
                 ))}
                 {more > 0 ? (
-                  <Link href={href(ctx.base, "day", day)} className="px-1.5 text-small font-medium text-accent-italic hover:underline">
+                  <NavLink href={href(ctx.base, "day", day)} className="h-5 truncate px-1.5 text-small font-medium leading-5 text-primary hover:underline">
                     {`+${String(more)} more`}
-                  </Link>
+                  </NavLink>
                 ) : null}
               </div>
             </div>

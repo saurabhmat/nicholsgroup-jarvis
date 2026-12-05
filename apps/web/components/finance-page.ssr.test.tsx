@@ -34,17 +34,16 @@ describe("Finance page, server-side render", () => {
     expect(Array.isArray(PERIODS)).toBe(true);
     const { html, errors } = await ssr(data());
     expect(errors).toEqual([]);
-    for (const label of ["Cash", "Accounts receivable", "Bills due in 14 days", "Net income", "Subscriptions", "Receivables aging", "Cash by account", "Controls", "Reports"]) {
+    for (const label of ["Cash", "Accounts receivable", "Bills due in 14 days", "Net income", "Receivables aging", "Cash by account"]) {
       expect(html).toContain(label);
     }
+    for (const gone of ["Subscriptions", "QuickBooks connection", "No reports cached yet", "finance-controls"]) expect(html).not.toContain(gone);
     expect(html).toContain("$2,001.00");
     expect(html).toContain("$600.00");
     for (const p of PERIODS) expect(html).toContain(p.label);
     expect(html).not.toContain("Could not load");
     // Large sections may stream after the shell; each one's real content is in the document by the end.
     expect(html).toContain("Total open receivables");
-    expect(html).toContain("QuickBooks connection");
-    expect(html).toContain("Profit and loss");
   });
 
   it("a card that throws is contained on the server: that card falls back, the rest of the page renders", async () => {

@@ -184,6 +184,9 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sections" | "ac
     "components/home-ai-briefing": ["notesByMessage"],
     // T-312: the company Calendar page's toolbar, views and colours (one drawing, no copy). T-315: the one function that builds a chat's address in a company's Messages page.
     "components/calendar-page": ["MonthView", "TimeView", "Toolbar", "paint"],
+    // T-363: the Calendar's one card (its toolbar's pressed-control marks); T-362: the round initials mark of a chat row (a pure function).
+    "components/calendar-nav": ["CalendarFrame"],
+    "lib/chat-memory": ["initialsOf"],
     "components/page-skeleton": ["CardSkeleton"],
     "lib/messages-href": ["hrefFor"],
     // T-313: the company Inbox's row (one drawing, no copy). T-314: the company Finance page's four figure cards and its period toggle, and the report tabs' names and addresses.
@@ -1100,6 +1103,8 @@ describe("the scanner catches each known evasion", () => {
       "components/attention-rows": ["AttentionRow", "LookAheadRow", "TodayEventRow"],
       "components/home-ai-briefing": ["notesByMessage"],
       "components/calendar-page": ["MonthView", "TimeView", "Toolbar", "paint"],
+      "components/calendar-nav": ["CalendarFrame"],
+      "lib/chat-memory": ["initialsOf"],
       "components/page-skeleton": ["CardSkeleton"],
       "lib/messages-href": ["hrefFor"],
       "components/inbox-row": ["InboxListRow", "inboxWhen"],

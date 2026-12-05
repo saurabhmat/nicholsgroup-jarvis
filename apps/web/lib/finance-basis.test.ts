@@ -7,7 +7,6 @@ import {
   PERIOD_LABEL,
   arAccountLine,
   basisLine,
-  controlRows,
   financeHref,
   financePnlFor,
   invoicesOnlyLine,
@@ -188,21 +187,6 @@ describe("accounts left out of cash on purpose (T-331 item 2)", () => {
     expect(nameList(["a", "b"], 2)).toBe("a, b");
     expect(nameList(Array.from({ length: 20 }, (_v, i) => `n${String(i)}`), 23)).toMatch(/, n19 and 3 more$/);
     expect(nameList([], 3)).toBe("");
-  });
-  const base = { connectionStatus: "active", lastSyncAt: "2026-11-14T06:50:00Z", lastNormalizedAt: "2026-11-14T06:55:00Z", dataReadAt: null, lastReadAt: null, unmappedBankAccounts: 0, unmappedInvoices: 0, unmappedBills: 0, sharedAccountNames: [], now: new Date("2026-11-14T12:30:00Z") };
-  it("controls: the left-out row follows the counted accounts; the unmapped row names its accounts", () => {
-    const rows = controlRows({ ...base, cashAccountNames: ["Operating Checking"], leftOutBankAccounts: 2, leftOutNames: ["AA Clearing", "BB Processor"], unmappedBankAccounts: 1, unmappedNames: ["Spare Savings"] });
-    expect(rows.map((r) => r.key)).toEqual(["quickbooks_connection", "last_sync", "last_processed", "figures_read", "unmapped_bank_accounts", "cash_accounts_counted", "left_out_bank_accounts", "unmapped_invoices", "unmapped_bills", "shared_bank_account"]);
-    expect(rows.find((r) => r.key === "left_out_bank_accounts")).toEqual({ key: "left_out_bank_accounts", label: "Left out of cash on purpose", status: "ok", text: "AA Clearing, BB Processor" });
-    expect(rows.find((r) => r.key === "unmapped_bank_accounts")).toMatchObject({ status: "warn", text: "1 account: Spare Savings" });
-  });
-  it("controls: none left out says None and is never a fault; a left-out account alone keeps the unmapped row green", () => {
-    const rows = controlRows({ ...base, leftOutBankAccounts: 0, leftOutNames: [] });
-    expect(rows.find((r) => r.key === "left_out_bank_accounts")).toMatchObject({ status: "ok", text: "None" });
-    const some = controlRows({ ...base, leftOutBankAccounts: 1, leftOutNames: ["AA Clearing"] });
-    expect(some.find((r) => r.key === "unmapped_bank_accounts")).toMatchObject({ status: "ok", text: "None" });
-    // older callers (no left-out input) get no extra row
-    expect(controlRows(base).some((r) => r.key === "left_out_bank_accounts")).toBe(false);
   });
   it("the bank-feed note is unchanged", () => {
     expect(BANK_FEED_NOTE).toMatch(/^QuickBooks book balance\./);

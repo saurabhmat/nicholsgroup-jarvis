@@ -5,9 +5,11 @@
 // chat KEY (an encoded id the page validates again) and a connection id (a name, never a permission: the page and every route re-check it).
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { laneHref } from "@nichols/ui";
+import { createChatMemory, memoryKey, type ChatMemory } from "@/lib/chat-memory";
 import { viewOf, type MessagesTab, type MessagesView } from "@/lib/messages-view-state";
+import { OpenChatContext, type OpenChatApi, type Opening } from "./messages-open-context";
 
 /** The visual viewport must be shorter than the window by more than this (px) to count as "the keyboard is up" (a collapsing address bar is about 50 px; a keyboard is 250 or more). */
 const KEYBOARD_MIN_PX = 120;
@@ -27,8 +29,32 @@ export const useMessagesView = (): MessagesView | null => useContext(Ctx);
 /**
  * Wraps the connected Messages screen: sets `data-view` / `data-open` (the panes' classes read them through `group-data-[...]/messages`) and provides the state. `className` is the column the page is.
  */
-export function MessagesScope({ chatConns, className, children }: { chatConns: readonly string[]; className?: string; children: ReactNode }) {
-  const v = viewOf(useSearchParams(), chatConns);
+export function MessagesScope({ chatConns, className, children, laneId = "" }: { chatConns: readonly string[]; className?: string; children: ReactNode; /** Part of the page memory's key (T-362). */ laneId?: string }) {
+  const raw = viewOf(useSearchParams(), chatConns);
+  // T-362: a chat opens at once. A click on a chat row sets `opening` BEFORE the page navigates; the screen then reads as "that chat is open" (the row is marked, a phone shows the conversation) and the
+  // right column draws that chat's placeholder (components/messages-opening.tsx). It ends when the server's conversation for it has arrived (`settle`), or when the address moves to anything else.
+  // The address stays the source of truth: nothing here outlives a navigation to another place.
+  const [opening, setOpening] = useState<Opening | null>(null);
+  const addr = `${raw.chatKey ?? ""}|${raw.conn ?? ""}`;
+  const [seen, setSeen] = useState(addr);
+  if (seen !== addr) {
+    setSeen(addr);
+    if (opening && !(raw.chatKey === opening.key && (opening.conn === null || raw.conn === opening.conn || raw.conn === null))) setOpening(null);
+  }
+  // The memory of the chats this page visit has shown: made per mounted screen (never shared across companies or people), held in a ref (writing it re-renders nothing), gone with the page.
+  const [memory] = useState<ChatMemory>(() => createChatMemory());
+  const settle = useCallback((conn: string, chatKey: string) => setOpening((o) => (o && o.key === chatKey && (o.rowConn === conn || o.conn === conn) ? null : o)), []);
+  const api = useMemo<OpenChatApi>(
+    () => ({
+      opening,
+      begin: setOpening,
+      settle,
+      recall: (conn, chatKey) => memory.get(memoryKey(laneId, conn, chatKey)),
+      remember: (conn, chatKey, value) => memory.set(memoryKey(laneId, conn, chatKey), value),
+    }),
+    [opening, settle, laneId, memory],
+  );
+  const v: MessagesView = opening ? { tab: "chats", view: "chat", open: true, chatKey: opening.key, conn: opening.conn } : raw;
   const box = useRef<HTMLDivElement>(null);
   // PHONE HEIGHT (T-297 review M2). Below `lg` the conversation pane is one screen: its bottom edge must sit exactly above the fixed tab bar, with the header and back control visible and the
   // messages scrolling inside it. The chrome above it (the navy header band, the main area's padding, the page header, the notice lines) has no fixed size, so the pane's height is measured here
@@ -90,9 +116,11 @@ export function MessagesScope({ chatConns, className, children }: { chatConns: r
   }, [v.view, v.open, v.chatKey]);
   return (
     <Ctx.Provider value={v}>
-      <div ref={box} data-testid="messages-scope" data-tab={v.tab} data-view={v.view} data-open={v.open ? "true" : "false"} className={`group/messages ${className ?? ""}`}>
-        {children}
-      </div>
+      <OpenChatContext.Provider value={api}>
+        <div ref={box} data-testid="messages-scope" data-tab={v.tab} data-view={v.view} data-open={v.open ? "true" : "false"} className={`group/messages ${className ?? ""}`}>
+          {children}
+        </div>
+      </OpenChatContext.Provider>
     </Ctx.Provider>
   );
 }

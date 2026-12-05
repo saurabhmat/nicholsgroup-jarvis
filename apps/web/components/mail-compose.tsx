@@ -102,8 +102,9 @@ function MailComposeFor({ laneId, messageId, replyAll, initialMode, reply: reply
     }
   }, [active, initialMode]);
   return (
-    <section aria-label={forwardOffered && !replyOffered ? "Forward" : "Reply"} data-testid="mail-compose" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <section aria-label={forwardOffered && !replyOffered ? "Forward" : "Reply"} data-testid="mail-compose" className="contents">
+      {/* T-361: the section takes no box of its own: its buttons sit in the open mail's header row (order-2) and the note and the composer under the body (order-9), by the pane's flex-wrap order. */}
+      <div className="order-2 flex flex-wrap items-center gap-2">
         {replyOffered ? (
           <Button type="button" variant={mode === "reply" ? "default" : "outline"} size="sm" data-testid="mail-compose-reply" aria-pressed={mode === "reply"} onClick={() => setMode(mode === "reply" ? null : "reply")}>
             Reply
@@ -121,11 +122,15 @@ function MailComposeFor({ laneId, messageId, replyAll, initialMode, reply: reply
         ) : null}
       </div>
       {replyOffered && !replyAll.offered && replyAll.reason ? (
-        <p data-testid="mail-compose-reply-all-note" className="text-small text-muted-foreground">
+        <p data-testid="mail-compose-reply-all-note" className="order-9 basis-full text-small text-muted-foreground">
           {replyAll.reason}
         </p>
       ) : null}
-      {mode !== null ? <ComposerPanel key={`${messageId}:${mode}`} laneId={laneId} messageId={messageId} mode={mode} active={active} onClose={() => setMode(null)} /> : null}
+      {mode !== null ? (
+        <div className="order-9 min-w-0 basis-full">
+          <ComposerPanel key={`${messageId}:${mode}`} laneId={laneId} messageId={messageId} mode={mode} active={active} onClose={() => setMode(null)} />
+        </div>
+      ) : null}
     </section>
   );
 }

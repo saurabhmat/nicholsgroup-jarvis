@@ -25,6 +25,8 @@ const ALLOWED = {
     "zod", // T-232: request body schema in the approvals route (no network or DB access; same major as core)
     "fflate", // T-220: reads a brain-folder .zip in the browser (D-39: never uploaded); pinned exactly, no dependencies
     "recharts", // T-301: the weekly invoices-and-payments bar chart (client component only; in the CLAUDE.md stack); pinned exactly (3.11.1), no install scripts in its tree (security review, Nov 27, 2026)
+    "sanitize-html", // T-361: cleans a mail's HTML on the server (allow-list of tags, attributes and addresses) before it is drawn in a sandboxed frame; pinned exactly (2.18.2, released Nov 11, 2026), no install scripts in its tree; no DOM, no network
+    "@types/sanitize-html", // T-361: its types (dev only), pinned exactly (2.16.2)
     "@playwright/test", // T-018 end-to-end tests
     "@testing-library/dom", // T-216: component tests (same versions as packages/ui)
     "@testing-library/react", // T-216

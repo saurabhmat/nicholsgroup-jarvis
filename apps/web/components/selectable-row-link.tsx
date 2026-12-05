@@ -3,7 +3,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import { cn } from "@nichols/ui";
 import { dropListPrev, isMailPath, noteListPrev, phoneScroll } from "@/lib/inbox-links";
 
 const decoded = (s: string): string => {
@@ -32,7 +31,7 @@ export function SelectableRowLink({ href, className, children }: { href: string;
     phoneScroll.y = window.scrollY;
   };
   return (
-    <Link href={href} prefetch={false} onClick={mark} aria-current={selected ? "true" : undefined} data-selected={selected ? "true" : undefined} className={cn(className, selected && "bg-primary-tint")}>
+    <Link href={href} prefetch={false} onClick={mark} aria-current={selected ? "true" : undefined} data-selected={selected ? "true" : undefined} className={className}>
       {children}
     </Link>
   );

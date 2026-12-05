@@ -187,7 +187,7 @@ describe("readBody and search of a Microsoft row through the facade (T-259, spec
     const writes = m.twin.writes.length;
     const inbox = await facade.readBody("PKG", ms.conn.id, msgId, OWNER); // the Inbox page, for the owner
     const briefing = await facade.readBody("PKG", ms.conn.id, msgId, OWNER); // the briefing's body read, for the owner
-    expect(inbox).toEqual({ text: `Dear Robert, ${MAIL_BODY_CANARY}`, truncated: false });
+    expect(inbox).toEqual({ text: `Dear Robert, ${MAIL_BODY_CANARY}`, truncated: false, contentType: "text/plain" });
     expect(briefing).toEqual(inbox);
     // another user is refused before any provider call, and so is a lane that has Microsoft switched off
     const requests = mail.messageRequests().length;

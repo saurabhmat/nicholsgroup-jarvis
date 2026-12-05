@@ -13,6 +13,14 @@ import { SelectableRowLink } from "./selectable-row-link";
 import { CardSkeleton } from "./page-skeleton";
 import { timed } from "@/lib/timed";
 
+/** T-361: the filters and the mailbox chooser are JOINED controls (like the Finance period control): one bordered strip, hairlines between the cells (they stay clean when the strip wraps on a phone). */
+const STRIP = "inline-flex max-w-full flex-wrap gap-px overflow-hidden rounded-control border border-border bg-border";
+const CELL = "px-3 py-1.5 text-body font-medium transition-colors";
+const CELL_ON = "bg-primary font-semibold text-primary-foreground";
+const CELL_OFF = "bg-card text-foreground hover:bg-accent";
+/** The list pane's header: sticky at the top of the pane's own scroll, with the pane's background. */
+const TOOLBAR = "sticky top-0 z-10 flex flex-col gap-2 border-b border-border bg-card px-3 py-3 sm:px-4";
+
 const FILTER_LABEL: Record<InboxFilter, string> = { all: "All", unread: "Unread", important: "Important" };
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 type InboxData = { now: Date; waiting: WaitingView | null; view: InboxView | null };
@@ -41,7 +49,7 @@ export async function InboxPage({ params, searchParams }: { params: Promise<{ la
   const lane = await loadLane((await params).laneId);
   // T-349: the header ("Mail") is the layout's; this is the list only. The lane is still verified here (a refused lane is a 404).
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 flex-col">
       <Suspense fallback={<CardSkeleton />}>
         <InboxList laneId={lane.laneId} searchParams={searchParams} />
       </Suspense>
@@ -57,11 +65,13 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
   if (waiting) {
     return (
       <>
-        <nav aria-label="Filter mail" className="flex flex-wrap gap-2">
-          <Link href={base} className="rounded-full border border-border bg-card px-4 py-1.5 text-body font-medium text-foreground transition-colors hover:bg-muted">All mail</Link>
-          <Link href={`${base}?view=waiting`} aria-current="page" className="rounded-full border border-primary bg-primary px-4 py-1.5 text-body font-medium text-primary-foreground">Still waiting</Link>
-        </nav>
-        <p data-testid="inbox-waiting-note" className="text-body text-muted-foreground">Threads that still need you, with no new message in the last {freshWindowText(waiting.freshHours)}. Newest first.</p>
+        <div data-testid="inbox-toolbar" className={TOOLBAR}>
+          <nav aria-label="Filter mail" className={STRIP}>
+            <Link href={base} className={cn(CELL, CELL_OFF)}>All mail</Link>
+            <Link href={`${base}?view=waiting`} aria-current="page" className={cn(CELL, CELL_ON)}>Still waiting</Link>
+          </nav>
+        </div>
+        <p data-testid="inbox-waiting-note" className="px-4 pt-3 text-body text-muted-foreground sm:px-5">Threads that still need you, with no new message in the last {freshWindowText(waiting.freshHours)}. Newest first.</p>
         {waiting.unavailable ? (
           <Alert variant="alert">
             <AlertTitle>Mail could not be loaded</AlertTitle>
@@ -70,7 +80,7 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
         ) : waiting.rows.length === 0 ? (
           <EmptyState title="Nothing older is waiting" description="Older threads that need a reply show here." />
         ) : (
-          <section aria-label="Mail" className="overflow-hidden rounded-card border border-border bg-card">
+          <section aria-label="Mail">
             <ul data-testid="inbox-list" className="divide-y divide-border">
               {waiting.rows.map((r) => (
                 <Row key={r.messageId} row={r} href={rowHref(r.messageId, "view=waiting")} when={when(r.receivedAt, now)} Anchor={SelectableRowLink} />
@@ -91,52 +101,48 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
   const listQuery = new URLSearchParams({ ...(view.filter === "all" ? {} : { filter: view.filter }), ...(mailbox ? { mailbox } : {}) }).toString();
   return (
     <>
-      <nav aria-label="Filter mail" className="flex flex-wrap gap-2">
-        {INBOX_FILTERS.map((f) => (
-          <Link
-            key={f}
-            href={addressOf(f, mailbox)}
-            aria-current={view.filter === f ? "page" : undefined}
-            className={cn(
-              "rounded-full border px-4 py-1.5 text-body font-medium transition-colors",
-              view.filter === f ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted",
-            )}
-          >
-            {FILTER_LABEL[f]}
-          </Link>
-        ))}
-        <Link href={`${base}?view=waiting`} className="rounded-full border border-border bg-card px-4 py-1.5 text-body font-medium text-foreground transition-colors hover:bg-muted">Still waiting</Link>
-      </nav>
-      {view.mailboxes && view.mailboxes.length >= 2 ? (
-        <nav aria-label="Mailbox" data-testid="inbox-mailbox-chips" className="flex flex-wrap gap-2">
-          {[{ connectionId: null, account: "All" }, ...view.mailboxes].map((m) => {
-            const current = mailbox === m.connectionId;
-            return (
-              <Link
-                key={m.connectionId ?? "all"}
-                data-testid="inbox-mailbox-chip"
-                href={addressOf(view.filter, m.connectionId)}
-                aria-current={current ? "page" : undefined}
-                className={cn("max-w-full whitespace-normal rounded-full border px-4 py-1.5 text-left text-body font-medium transition-colors [overflow-wrap:anywhere]", current ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted")}
-              >
-                {m.account}
-              </Link>
-            );
-          })}
+      <div data-testid="inbox-toolbar" className={TOOLBAR}>
+        <nav aria-label="Filter mail" className={STRIP}>
+          {INBOX_FILTERS.map((f) => (
+            <Link key={f} href={addressOf(f, mailbox)} aria-current={view.filter === f ? "page" : undefined} className={cn(CELL, view.filter === f ? CELL_ON : CELL_OFF)}>
+              {FILTER_LABEL[f]}
+            </Link>
+          ))}
+          <Link href={`${base}?view=waiting`} className={cn(CELL, CELL_OFF)}>Still waiting</Link>
         </nav>
-      ) : null}
+        {view.mailboxes && view.mailboxes.length >= 2 ? (
+          <nav aria-label="Mailbox" data-testid="inbox-mailbox-chips" className={STRIP}>
+            {[{ connectionId: null, account: "All" }, ...view.mailboxes].map((m) => {
+              const current = mailbox === m.connectionId;
+              return (
+                <Link
+                  key={m.connectionId ?? "all"}
+                  data-testid="inbox-mailbox-chip"
+                  href={addressOf(view.filter, m.connectionId)}
+                  aria-current={current ? "page" : undefined}
+                  className={cn(CELL, "max-w-full whitespace-normal text-left [overflow-wrap:anywhere]", current ? CELL_ON : CELL_OFF)}
+                >
+                  {m.account}
+                </Link>
+              );
+            })}
+          </nav>
+        ) : null}
+      </div>
       {view.unavailable ? (
-        <Alert variant="alert">
-          <AlertTitle>Mail could not be loaded</AlertTitle>
-          <AlertDescription>Reload the page in a minute. If it keeps happening, check Settings → Connections.</AlertDescription>
-        </Alert>
+        <div className="p-4">
+          <Alert variant="alert">
+            <AlertTitle>Mail could not be loaded</AlertTitle>
+            <AlertDescription>Reload the page in a minute. If it keeps happening, check Settings → Connections.</AlertDescription>
+          </Alert>
+        </div>
       ) : view.rows.length === 0 ? (
         <EmptyState
           title={view.filter === "all" ? "No mail to show" : `No ${FILTER_LABEL[view.filter].toLowerCase()} mail`}
           description="Mail appears here once a mailbox is connected and synced, and only for roles that include mail."
         />
       ) : (
-        <section aria-label="Mail" className="overflow-hidden rounded-card border border-border bg-card">
+        <section aria-label="Mail">
           <ul data-testid="inbox-list" className="divide-y divide-border">
             {view.rows.map((r) => (
               <Row key={r.messageId} row={r} href={rowHref(r.messageId, listQuery)} when={when(r.receivedAt, now)} Anchor={SelectableRowLink} />
@@ -145,7 +151,7 @@ async function InboxList({ laneId, searchParams }: { laneId: string; searchParam
         </section>
       )}
       {view.next ? (
-        <div className="flex justify-center">
+        <div className="flex justify-center border-t border-border p-3">
           <Link
             className="rounded-control border border-border bg-card px-4 py-2 text-body font-medium hover:bg-muted"
             href={addressOf(view.filter, mailbox, { before: view.next.before, bid: view.next.id })}

@@ -12,8 +12,10 @@ import { useEffect, useLayoutEffect, useRef, useState, useTransition, type React
 import { Button, buttonVariants, cn } from "@nichols/ui";
 import { NEWER_EPOCH } from "@/lib/messages-live-config";
 import type { CallState, MessageView } from "@/lib/teams-chats";
+import type { RememberedChat } from "@/lib/chat-memory";
 import { callUnavailableText, MESSAGES_NO_OLDER_TEXT, MESSAGES_REFRESH_FAILED_TEXT, messagesBusyText, messagesRefreshWaitText } from "@/lib/teams-wording";
 import { useMessagesLive, useOnLiveRefetch } from "./messages-live";
+import { useOpenChat } from "./messages-open-context";
 import { MessageList } from "./messages-view";
 import { PendingBubbles } from "./messages-send";
 
@@ -63,7 +65,7 @@ export function MessagesRefresh({ label = "Refresh", mode = "page" }: { label?: 
 }
 
 /** `conn` (T-295): the connection (account) the conversation is read as; every request of the open conversation names it, and the server checks it again each time. */
-export function ConversationMessages({ laneId, chatKey, conn, initial, nextBefore, group }: { laneId: string; chatKey: string; conn: string; initial: MessageView[]; nextBefore: string | null; group: boolean }) {
+export function ConversationMessages({ laneId, chatKey, conn, initial, nextBefore, group, facts }: { laneId: string; chatKey: string; conn: string; initial: MessageView[]; nextBefore: string | null; group: boolean; /** T-362: the header's facts, kept with the messages in the page's memory (never stored) so this chat can be shown at once when it is opened again. */ facts?: Omit<RememberedChat, "messages" | "group"> }) {
   const router = useRouter();
   // Older pages the person asked for. After a Refresh the server sends a new `initial`; the pages kept here are merged BY MESSAGE ID and the "older than" time is the oldest message shown, so no
   // hole can appear between what was loaded before and what the refresh returned (C2).
@@ -92,6 +94,12 @@ export function ConversationMessages({ laneId, chatKey, conn, initial, nextBefor
   const latest = useRef({ newestShown });
   useEffect(() => {
     latest.current = { newestShown };
+  });
+  // T-362: what is on screen is remembered in the page's own memory (a Map in the Messages screen, never browser storage, never the server), so opening this chat again shows it at once.
+  const openChat = useOpenChat();
+  const remember = openChat?.remember;
+  useEffect(() => {
+    if (remember && facts) remember(conn, chatKey, { ...facts, group, messages: all });
   });
 
   // A notice arrived (or Refresh was pressed): read what changed in THIS chat since the newest message shown, with a date range; keep what is shown if it fails.

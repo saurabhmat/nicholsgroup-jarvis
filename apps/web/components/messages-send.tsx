@@ -23,7 +23,7 @@ import { debounced, noteSignedInUser, teamsDrafts } from "@/lib/reply-draft-stor
 import { clearTeamsRecords, MAX_MARKERS, putMarker, readMarkers, removeMarker, subscribeMarkers, unresolvedOf, type SendMarker } from "@/lib/teams-send-marker";
 import { newRequestId, normalizeSendText, SEND_MAX_CHARS, sendCharCount, sendTextHash, sendTextProblem } from "@/lib/teams-send-text";
 import type { MessageView } from "@/lib/teams-chats";
-import { MESSAGES_SEND_HINT_DESKTOP, SEND_DISMISS, SEND_DISMISSED_TEXT, SEND_ERROR_TEXT, SEND_IF_NOT_SENT, SEND_NETWORK_TEXT, SEND_OFF_EARLIER, SEND_REPLAY_NOTE, SEND_SAFE_LINE, SEND_SENT_EARLIER, SEND_STATE_TEXT, SEND_STEP_UP_TEXT, SEND_TEXT_PROBLEM, SEND_TOO_MANY_UNKNOWN, SEND_UNSAVED_NOTE, teamsSendLine, type SendState } from "@/lib/teams-wording";
+import { MESSAGES_SEND_HINT_DESKTOP, MESSAGES_TIMES_NOTE, SEND_DISMISS, SEND_DISMISSED_TEXT, SEND_ERROR_TEXT, SEND_IF_NOT_SENT, SEND_NETWORK_TEXT, SEND_OFF_EARLIER, SEND_REPLAY_NOTE, SEND_SAFE_LINE, SEND_SENT_EARLIER, SEND_STATE_TEXT, SEND_STEP_UP_TEXT, SEND_TEXT_PROBLEM, SEND_TOO_MANY_UNKNOWN, SEND_UNSAVED_NOTE, teamsSendLine, type SendState } from "@/lib/teams-wording";
 import { useMessagesLive } from "./messages-live";
 import { MessageBubble } from "./messages-bubble";
 
@@ -463,7 +463,7 @@ const MAX_LINES = { desktop: 8, phone: 5 } as const;
 /**
  * The composer. `userId` is only a key part of the tab's draft (it never decides access); `account` is the sign-in address of the conversation's account (the line under the box).
  */
-export function Composer({ laneId, conn, chatKey, account, accountLabel = null, userId }: { laneId: string; conn: string; chatKey: string; account: string; /** The short label of the account when the person has more than one (it stays visible while the phone keyboard is up). */ accountLabel?: string | null; userId: string }) {
+export function Composer({ laneId, conn, chatKey, account, accountLabel = null, userId, timesNote = false }: { laneId: string; conn: string; chatKey: string; account: string; /** The short label of the account when the person has more than one (it stays visible while the phone keyboard is up). */ accountLabel?: string | null; userId: string; /** T-362: draw the time-zone words in the one helper line (the slot then draws none). */ timesNote?: boolean }) {
   const send = useSend();
   const [text, setText] = useState("");
   const [focused, setFocused] = useState(false);
@@ -594,7 +594,8 @@ export function Composer({ laneId, conn, chatKey, account, accountLabel = null, 
           {busy ? "Sending…" : "Send"}
         </Button>
       </div>
-      <p className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 text-small text-muted-foreground">
+      {/* T-362: ONE small helper line: who it posts as, the keys (desktop), the time zone, and the counter at the right */}
+      <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 text-small text-muted-foreground">
         {/* with the phone keyboard up the account line gives way (screen readers still have it) */}
         <span id="composer-line" data-testid="composer-line" className="min-w-0 [overflow-wrap:anywhere] group-data-[focused=true]/composer:max-lg:sr-only">
           {teamsSendLine(account)}
@@ -605,12 +606,17 @@ export function Composer({ laneId, conn, chatKey, account, accountLabel = null, 
             As {accountLabel}
           </span>
         ) : null}
-        <span id="composer-count" data-testid="composer-count" className={cn("shrink-0", problem === "too_long" && "font-medium text-alert-foreground")}>
+        <span data-testid="composer-hint" className="hidden lg:block">
+          {MESSAGES_SEND_HINT_DESKTOP}
+        </span>
+        {timesNote ? (
+          <span data-testid="times-note" className="group-has-[[data-focused=true]]/slot:max-lg:hidden">
+            {MESSAGES_TIMES_NOTE}
+          </span>
+        ) : null}
+        <span id="composer-count" data-testid="composer-count" className={cn("ml-auto shrink-0", problem === "too_long" && "font-medium text-alert-foreground")}>
           {count.toLocaleString("en-US")} / {SEND_MAX_CHARS.toLocaleString("en-US")}
         </span>
-      </p>
-      <p data-testid="composer-hint" className="hidden text-small text-muted-foreground lg:block">
-        {MESSAGES_SEND_HINT_DESKTOP}
       </p>
       <div role="status" aria-live="polite" data-testid="composer-problem-region">
         {problem !== null && problem !== "empty" ? (

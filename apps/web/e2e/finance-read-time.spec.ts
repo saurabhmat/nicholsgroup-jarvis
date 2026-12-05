@@ -89,7 +89,6 @@ async function open(page: Page, path: string, ready: Locator | null = null): Pro
   if (ready) await ready.first().waitFor({ state: "attached", timeout: 60_000 });
 }
 const card = (page: Page, name: string): Locator => page.getByRole("heading", { name, exact: true }).first().locator("xpath=ancestor::*[@data-slot='kpi-card'][1]");
-const control = (page: Page, key: string): Locator => page.getByTestId("finance-controls").locator(`[data-control='${key}']`);
 const THREE = ["Cash", "Accounts receivable", "Bills due in 14 days"];
 
 test.describe("Finance: one true as-of time per figure", () => {
@@ -98,7 +97,7 @@ test.describe("Finance: one true as-of time per figure", () => {
     expect(read).not.toBe("");
     expect(fmt(read)).not.toBe(fmt(finished));
     expect(fmt(read)).not.toBe(fmt(lastSyncIso()));
-    await open(page, "/PKG/finance", page.getByTestId("finance-controls"));
+    await open(page, "/PKG/finance", page.getByTestId("finance-cash-accounts"));
     for (const name of THREE) {
       await expect(card(page, name)).toContainText(said(`As of ${fmt(read)}`), { timeout: 60_000 });
       await expect(card(page, name)).not.toContainText(said(fmt(finished)));
@@ -115,20 +114,6 @@ test.describe("Finance: one true as-of time per figure", () => {
     expect(lastReadIso()).toBe(read);
   });
 
-  test("Controls: 'Figures are as of' follows 'Last data processing', is ok and shows the read time; 'Last QuickBooks sync' and 'Last data processing' keep their own times", async ({ page }) => {
-    const { read, finished } = latestRun();
-    await open(page, "/PKG/finance", page.getByTestId("finance-controls"));
-    const keys = await page.getByTestId("finance-controls").locator("[data-control]").evaluateAll((els) => els.map((e) => e.getAttribute("data-control")));
-    expect(keys.indexOf("figures_read")).toBe(keys.indexOf("last_processed") + 1);
-    expect(keys.indexOf("figures_read")).toBeGreaterThan(0);
-    await expect(control(page, "figures_read")).toHaveAttribute("data-status", "ok");
-    await expect(control(page, "figures_read")).toContainText("Figures are as of");
-    await expect(control(page, "figures_read")).toContainText(said(fmt(read)));
-    await expect(control(page, "last_processed")).toContainText(said(fmt(finished)));
-    await expect(control(page, "last_processed")).toHaveAttribute("data-status", "ok");
-    await expect(control(page, "last_sync")).toContainText(said(fmt(lastSyncIso())));
-  });
-
   test("the P&L card keeps the report's own time, whatever the read time", async ({ page }) => {
     addPnl();
     const { read } = latestRun();
@@ -140,35 +125,30 @@ test.describe("Finance: one true as-of time per figure", () => {
     await expect(card(page, "Net income")).not.toContainText(said(fmt(read)));
   });
 
-  test("a newer whole read 7 hours after the data the figures describe: the new behind sentence once, the short flag on Cash, AR and Bills, 'Behind:' in Controls", async ({ page }) => {
+  test("a newer whole read 7 hours after the data the figures describe: the new behind sentence once, the short flag on Cash, AR and Bills, the page line", async ({ page }) => {
     // The latest run now describes data read 8 hours ago; the fixture's succeeded scheduled sync (15 minutes ago) is the newest whole read: 7 hours 45 minutes later.
     addRun("now() - interval '8 hours'");
     const { read } = latestRun();
     const last = lastReadIso();
     expect(Date.parse(last) - Date.parse(read)).toBeGreaterThan(6 * 3600 * 1000);
     const sentence = `QuickBooks was last read ${fmt(last)}. These figures are as of ${fmt(read)}. Newer changes are not shown yet.`;
-    await open(page, "/PKG/finance", page.getByTestId("finance-controls"));
+    await open(page, "/PKG/finance", page.getByTestId("finance-cash-accounts"));
     await expect(page.getByTestId("finance-behind")).toHaveCount(1, { timeout: 60_000 });
     await expect(page.getByTestId("finance-behind")).toHaveText(said(sentence));
     for (const name of THREE) {
       await expect(card(page, name)).toContainText("Newer QuickBooks data is not shown yet");
       await expect(card(page, name)).toContainText(said(`As of ${fmt(read)}`));
     }
-    await expect(control(page, "last_processed")).toHaveAttribute("data-status", "warn");
-    await expect(control(page, "last_processed")).toContainText(said(`Behind: ${sentence}`));
-    await expect(control(page, "figures_read")).toContainText(said(fmt(read)));
   });
 
-  test("a run with no read time (an old run): every processed figure says 'Read time not recorded yet', no other time stands in, and Controls says so", async ({ page }) => {
+  test("a run with no read time (an old run): every processed figure says 'Read time not recorded yet', no other time stands in", async ({ page }) => {
     addRun("null");
-    await open(page, "/PKG/finance", page.getByTestId("finance-controls"));
+    await open(page, "/PKG/finance", page.getByTestId("finance-cash-accounts"));
     for (const name of THREE) {
       await expect(card(page, name)).toContainText("Read time not recorded yet", { timeout: 60_000 });
       await expect(card(page, name)).not.toContainText("As of");
     }
     await expect(page.getByTestId("finance-cash-row").first()).toContainText("Book balance: read time not recorded yet");
-    await expect(control(page, "figures_read")).toHaveAttribute("data-status", "warn");
-    await expect(control(page, "figures_read")).toContainText("Not recorded yet. The next data processing records it.");
     // today's rule applies without a read time: the last sync (3 minutes ago) is not newer than the processing by more than 6 hours
     await expect(page.getByTestId("finance-behind")).toHaveCount(0);
   });

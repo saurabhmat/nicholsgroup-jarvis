@@ -256,7 +256,7 @@ type ChatsAnswer = { rows?: ChatRowView[]; moreCursor?: string | null; notes?: A
 export function AccountNotes({ laneId, notes, dropped, onRetry, retryNote }: { laneId: string; notes: readonly AccountNote[]; dropped: boolean; /** Reads just that account's list again ("Try again"); absent where no list is drawn. */ onRetry?: (note: AccountNote & { retryAt?: number }) => void; /** What a retry said (a "busy" account is not asked before the seconds Microsoft gave), by connection. */ retryNote?: Readonly<Record<string, string>> }) {
   if (notes.length === 0 && !dropped) return null;
   return (
-    <div className="flex flex-col gap-2" data-testid="account-notes">
+    <div className="flex flex-col gap-2 border-b border-border p-3" data-testid="account-notes">
       {notes.map((n) => (
         <div key={n.conn} role="alert" data-testid="account-note" data-kind={n.kind} className="flex flex-wrap items-center gap-2 rounded-control border border-border bg-muted px-3 py-2 text-small">
           <span dir="auto" className="min-w-0 [overflow-wrap:anywhere]">
@@ -506,36 +506,42 @@ export function ChatListLive({
   const hrefOf = (key: string, conn: string | null): string => hrefFor(laneId, key, null, conn);
   const rows = state.rows.map((r) => (r.unread && opened.some((o) => o.key === r.key && (o.conn === null || o.conn === r.conn)) ? { ...r, unread: false } : r));
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-testid="chat-list-live">
-      {live ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={refresh} data-testid="chat-list-refresh">
-            Refresh
-          </Button>
-          <span role="status" aria-live="polite" data-testid="chat-list-refresh-note" className="text-small text-muted-foreground">
-            {note}
-          </span>
-        </div>
-      ) : null}
+    <div className="flex min-w-0 flex-col" data-testid="chat-list-live">
+      {/* T-362: the list card's own header row (sticky at the top of the pane's scroll): the title and Refresh. The notes, the rows and "More chats" follow inside the same card. */}
+      <div className="sticky top-0 z-10 flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
+        <h2 className="text-body font-semibold">Chats</h2>
+        {live ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span role="status" aria-live="polite" data-testid="chat-list-refresh-note" className="text-small text-muted-foreground">
+              {note}
+            </span>
+            <Button type="button" variant="outline" size="sm" onClick={refresh} data-testid="chat-list-refresh">
+              Refresh
+            </Button>
+          </div>
+        ) : null}
+      </div>
       <AccountNotes laneId={laneId} notes={state.notes} dropped={state.dropped} onRetry={retry} retryNote={waits} />
       {state.failed ? (
-        <p role="alert" data-testid="chat-list-refresh-failed" className="text-small text-alert-foreground">
+        <p role="alert" data-testid="chat-list-refresh-failed" className="px-4 py-2 text-small text-alert-foreground">
           {MESSAGES_REFRESH_FAILED_TEXT}
         </p>
       ) : null}
       {rows.length === 0 ? <EmptyState title="No chats" description={MESSAGES_EMPTY_LIST_TEXT} /> : <ChatListRows rows={rows} selectedKey={selectedKey} selectedConn={selectedConn} hrefFor={hrefOf} />}
-      <div className="flex flex-wrap items-center gap-3 text-small">
-        {paging.later !== null ? (
-          <Button type="button" variant="outline" size="sm" onClick={backToNewest} data-testid="newest-chats">
-            Back to the newest chats
-          </Button>
-        ) : null}
-        {state.moreCursor ? (
-          <Button type="button" variant="outline" size="sm" disabled={paging.busy} onClick={() => void showMore(state.moreCursor as string)} data-testid="more-chats">
-            {paging.busy ? "Loading..." : "More chats"}
-          </Button>
-        ) : null}
-      </div>
+      {paging.later !== null || state.moreCursor ? (
+        <div className="flex flex-wrap items-center gap-3 border-t border-border p-3 text-small">
+          {paging.later !== null ? (
+            <Button type="button" variant="outline" size="sm" onClick={backToNewest} data-testid="newest-chats">
+              Back to the newest chats
+            </Button>
+          ) : null}
+          {state.moreCursor ? (
+            <Button type="button" variant="outline" size="sm" disabled={paging.busy} onClick={() => void showMore(state.moreCursor as string)} data-testid="more-chats">
+              {paging.busy ? "Loading..." : "More chats"}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

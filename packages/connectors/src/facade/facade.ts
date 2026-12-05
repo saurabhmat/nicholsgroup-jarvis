@@ -21,12 +21,16 @@ import type { SyncRunner } from "../sync/types";
 import { createCommsSyncRunner } from "../sync/runners";
 import { isCommsProvider, type ProviderGate } from "./gate";
 
+export type BodyFormat = "text" | "html";
+export type BodyRead = { text: string; truncated: boolean; contentType?: "text/plain" | "text/html" };
+
 export type FacadeConn = LaneBoundConnection<CommsProviderId>;
 
 /** What one provider contributes for the read and sync side. The connection passed in is always a row of this entry's provider. */
 export interface CommsEntry {
   readonly provider: CommsProviderId;
-  readBody(laneId: LaneId, conn: FacadeConn, messageId: string): Promise<{ text: string; truncated: boolean }>;
+  /** `format` "html" (T-361) asks for the HTML part where the mail has one; the answer says which it is (`contentType`, "text/plain" when absent). */
+  readBody(laneId: LaneId, conn: FacadeConn, messageId: string, format?: BodyFormat): Promise<BodyRead>;
   search(laneId: LaneId, conn: FacadeConn, query: SearchQuery): Promise<SourceResult<MessageMeta[], CommsProviderId>>;
   /** No external call, no token read. */
   prepareWrite(laneId: LaneId, conn: FacadeConn, intent: MailWriteIntent): Promise<ProposedPayload<CommsProviderId>>;
@@ -59,9 +63,9 @@ export function createCommsFacade(deps: CommsFacadeDeps) {
      * text for the caller to render and never store or log. The caller must first have proved, under RLS with the user's own lane client,
      * that the user may see this message in this lane.
      */
-    async readBody(laneId: LaneId, connectionId: string, messageId: string, expectedOwnerId?: string): Promise<{ text: string; truncated: boolean }> {
+    async readBody(laneId: LaneId, connectionId: string, messageId: string, expectedOwnerId?: string, format?: BodyFormat): Promise<BodyRead> {
       const { conn, entry } = await load(laneId, connectionId, expectedOwnerId);
-      return entry.readBody(laneId, conn, messageId);
+      return format === undefined ? entry.readBody(laneId, conn, messageId) : entry.readBody(laneId, conn, messageId, format);
     },
 
     /** Live provider-side search of one connection's mailbox; metadata only. */

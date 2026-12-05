@@ -169,15 +169,6 @@ describe("accounts left out of cash on purpose (T-331 item 2)", () => {
     expect(card("Cash").textContent).not.toContain("unmapped");
     expect(card("Cash").textContent).not.toContain("left out");
   });
-  it("Controls: the unmapped row names its accounts; a new row lists the left-out ones", () => {
-    draw(data({ finance: left }));
-    const controls = screen.getByTestId("finance-controls");
-    expect(controls.querySelector("[data-control='unmapped_bank_accounts']")?.textContent).toContain("1 account: Spare Savings");
-    const row = controls.querySelector("[data-control='left_out_bank_accounts']");
-    expect(row?.textContent).toContain("Left out of cash on purpose");
-    expect(row?.textContent).toContain("AA Clearing, BB Processor");
-    expect(row?.getAttribute("data-status")).toBe("ok");
-  });
   it("account names from QuickBooks are rendered as text, never as markup", () => {
     draw(data({ finance: { cash_left_out: 1, cash_left_out_names: ["<img src=x onerror=alert(1)>"], cash_unmapped: 0, cash_unmapped_names: [] } }));
     expect(screen.getByTestId("finance-left-out").querySelector("img")).toBeNull();

@@ -72,3 +72,15 @@ export function bodyFromAnswer(answer: unknown, maxChars: number): { text: strin
   // Content clipped before conversion is dropped content: `truncated` says so (a forward refuses it as too long; the Mail page shows its long-mail line).
   return { text: out.text, truncated: out.truncated || content.length > capChars };
 }
+
+/** T-361: the most HTML (characters) a mail may have to be shown as HTML. */
+export const MAX_HTML_CHARS = 200_000;
+
+/** The HTML document of a single-message answer: only when Graph says the body IS html (read from the answer, not from the preference we sent); null otherwise. Not converted or cut: the caller bounds it. */
+export function htmlFromAnswer(answer: unknown): string | null {
+  const parsed = BodyAnswerSchema.safeParse(answer);
+  if (!parsed.success) return null;
+  const content = parsed.data.body.content ?? "";
+  if (parsed.data.body.contentType.toLowerCase() !== "html" || content.trim() === "") return null;
+  return content.replace(/\u0000/g, "");
+}

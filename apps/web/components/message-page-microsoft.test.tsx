@@ -12,7 +12,7 @@ vi.mock("@/lib/guards", () => ({ guards: async () => ({ requireLane: async () =>
 vi.mock("@/lib/timed", () => ({ timed: async <T,>(_n: string, f: () => Promise<T>) => f() }));
 vi.mock("@/lib/inbox", async (orig) => ({ ...(await orig<typeof import("@/lib/inbox")>()), messageRefFor: async () => m.ref }));
 vi.mock("@nichols/connectors/facade", () => ({ readBody: m.facade }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/PKG/inbox/m1", useRouter: () => ({ back: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/PKG/inbox/m1", useRouter: () => ({ back: vi.fn() }), unstable_rethrow: (e: unknown) => { if (typeof e === "object" && e !== null && "digest" in e) throw e; } }));
 
 import { MessagePage } from "./message-page";
 
@@ -30,7 +30,7 @@ describe("MessagePage for a Microsoft row", () => {
   it("reads the body through the facade with the signed-in user's id, for the row's own connection", async () => {
     m.ref = proved({ messageId: "AAkALg=" });
     await draw();
-    expect(m.facade).toHaveBeenCalledWith("PKG", "conn-ms", "AAkALg=", USER);
+    expect(m.facade).toHaveBeenCalledWith("PKG", "conn-ms", "AAkALg=", USER, "html");
   });
 
   it("shows 'Open in Outlook' from the row's link and the mailbox with its provider, and no Gmail wording", async () => {

@@ -32,7 +32,7 @@ vi.mock("@/lib/lane-modules", () => ({ laneGate: async () => m.gate, emailWriteA
 vi.mock("@/lib/inbox", async (orig) => ({ ...(await orig<typeof import("@/lib/inbox")>()), messageRefFor: async () => m.ref }));
 vi.mock("@nichols/connectors/facade", () => ({ readBody: async () => ({ text: "Body", truncated: false }) }));
 vi.mock("@nichols/approvals/wire", () => ({ approvalsDeps: { readFacts: async (_l: string, id: string) => (m.factsCalls.push(id), m.facts) } }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/PKG/inbox/m1", useRouter: () => ({ back: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/PKG/inbox/m1", useRouter: () => ({ back: vi.fn() }), unstable_rethrow: (e: unknown) => { if (typeof e === "object" && e !== null && "digest" in e) throw e; } }));
 vi.mock("./mail-compose", () => ({
   MailCompose: (p: Record<string, unknown>) => {
     m.composeProps.push(p);

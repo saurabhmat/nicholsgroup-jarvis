@@ -51,6 +51,11 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/group-setting", () => ({ readGroupSetting: () => ({ name: "Sample Group", lanes: ["AA", "BB"] }) }));
 // Client components the pages draw (their own tests exist); here they draw nothing.
+// T-363: the Calendar's card and links are client components (their own tests: components/calendar-nav.test.tsx); the server draws their children.
+vi.mock("@/components/calendar-nav", async () => {
+  const { createElement } = await import("react");
+  return { CalendarFrame: ({ header, children }: { header: ReactNode; children: ReactNode }) => createElement("div", null, header, children), NavLink: ({ children }: { children: ReactNode }) => children };
+});
 vi.mock("@/components/home-auto-refresh", () => ({ HomeAutoRefresh: () => null }));
 vi.mock("@/components/shell", () => ({ Shell: () => null }));
 vi.mock("../app/sign-in/actions", () => ({ signOut: async () => undefined }));

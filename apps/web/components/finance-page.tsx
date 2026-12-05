@@ -1,7 +1,6 @@
 // Finance at a glance (D-20 batch 1, p4; T-244 wires it to live QuickBooks data). Every figure comes from SQL (core.home_finance,
 // core.home_finance_detail, core.finance_pnl, core.finance_overview) and is only formatted here (rule 7). Cash is "book balance".
-// The period toggle is a set of links (`?period=week|mtd|ytd`): the page renders per request on the server. Subscriptions
-// (Stripe, GoHighLevel) stay empty until those sources are connected. A role without the finance view sees no figures.
+// The period toggle is a set of links (`?period=week|mtd|ytd`): the page renders per request on the server. A role without the finance view sees no figures.
 import Link from "next/link";
 import { cache } from "react";
 import { EmptyState, KpiCard, PageHeader, PageSection, PERIODS, laneHref } from "@nichols/ui";
@@ -15,12 +14,9 @@ import { AGING_LABEL, barWidths, homeFinanceDetailFor, type HomeFinanceDetail } 
 import {
   BASES,
   BASIS_LABEL,
-  CONTROLS_MISSING,
   PERIOD_LABEL,
-  REPORTS_MISSING,
   arAccountLine,
   basisLine,
-  controlRows,
   financeHref,
   financeOverviewFor,
   financePnlFor,
@@ -30,7 +26,6 @@ import {
   parseBasis,
   parsePeriod,
   pnlReasonText,
-  reportLine,
   type FinanceBasis,
   type FinanceOverview,
   type FinancePeriod,
@@ -304,73 +299,6 @@ function CashSection({ finance, now }: { finance: HomeFinanceView; now: Date }) 
   );
 }
 
-function ControlsSection({ data, now }: { data: FinanceData; now: Date }) {
-  const { finance, detail, overview } = data;
-  if (finance.state === "no_access") return null;
-  const empty = finance.state === "unavailable" ? UNAVAILABLE : emptyStateText(finance);
-  if (empty !== null || finance.state !== "ok") return emptySection("Controls", undefined, empty ?? "Not available yet");
-  const rows = controlRows({
-    connectionStatus: finance.connectionStatus,
-    lastSyncAt: finance.lastSyncAt,
-    lastNormalizedAt: overview.state === "ok" ? overview.lastNormalizedAt : null,
-    dataReadAt: finance.dataReadAt,
-    lastReadAt: finance.lastReadAt,
-    unmappedBankAccounts: finance.cash.unmapped,
-    unmappedNames: finance.cash.unmappedNames,
-    leftOutBankAccounts: finance.cash.leftOut,
-    leftOutNames: finance.cash.leftOutNames,
-    bankMappingMissing: finance.cash.reason === "bank_mapping_missing",
-    unmappedInvoices: detail.state === "ok" ? detail.unmappedInvoices : null,
-    unmappedBills: overview.state === "ok" ? overview.unmappedBillsOpen : null,
-    sharedAccountNames: finance.cash.accounts.filter((a) => a.shared).map((a) => a.name),
-    cashAccountNames: finance.cash.accounts.map((a) => a.name),
-    now,
-  });
-  return (
-    <PageSection title="Controls" note="What exists today">
-      <ul data-testid="finance-controls" className="flex flex-col divide-y divide-border">
-        {rows.map((r) => (
-          <li key={r.key} data-control={r.key} data-status={r.status} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2 first:pt-0">
-            <span className="text-body text-foreground">{r.label}</span>
-            <span className={`text-small font-medium ${r.status === "ok" ? "text-success" : "text-danger"}`}>{r.text}</span>
-          </li>
-        ))}
-      </ul>
-      {overview.state === "unavailable" ? <Small>{"Some checks could not load. Reload in a minute."}</Small> : null}
-      <Small testId="finance-controls-missing">{CONTROLS_MISSING}</Small>
-    </PageSection>
-  );
-}
-
-function ReportsSection({ data }: { data: FinanceData }) {
-  const { finance, overview } = data;
-  if (finance.state === "no_access") return null;
-  const empty = finance.state === "unavailable" || overview.state === "unavailable" ? UNAVAILABLE : emptyStateText(finance);
-  if (empty !== null) return emptySection("Reports", undefined, empty);
-  if (overview.state !== "ok") return emptySection("Reports", undefined, "Not available yet");
-  return (
-    <PageSection title="Reports" note="Cached from QuickBooks">
-      {overview.reports.length === 0 ? (
-        <EmptyState title="No reports cached yet" description="QuickBooks reports are fetched nightly once the connection is active." className="border-0 bg-transparent px-0 py-6" />
-      ) : (
-        <ul data-testid="finance-reports" className="flex flex-col divide-y divide-border">
-          {overview.reports.map((r, i) => {
-            const l = reportLine(r);
-            return (
-              <li key={`${r.report}-${String(i)}`} data-testid="finance-report-row" className="flex flex-col gap-0.5 py-2 first:pt-0">
-                <span className="text-body text-foreground">{l.title}</span>
-                <span className="text-small text-muted-foreground">{l.covers}</span>
-                <span className="text-small text-muted-foreground">{l.cached}</span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <Small testId="finance-reports-missing">{REPORTS_MISSING}</Small>
-    </PageSection>
-  );
-}
-
 export function FinanceView({ laneId, laneName, period, data, now, basis = null }: { laneId: string; laneName: string; period: FinancePeriod; data: FinanceData; now: Date; /** The basis the address asked for (already validated), or null for the default. */ basis?: FinanceBasis | null }) {
   const b = basisState(() => data.pnl, basis);
   const header = (
@@ -416,21 +344,13 @@ export function FinanceView({ laneId, laneName, period, data, now, basis = null 
           </CardBoundary>
         ))}
       </div>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <PageSection title="Subscriptions" note="Revenue: Stripe · Subscribers: GoHighLevel" emptyTitle="No subscription data yet" emptyDescription="MRR, revenue churn and paid subscribers appear here once the payment and subscriber sources are connected." />
+      {/* Aging and cash by account share one row (T-359): two cards fill the row at 1280 px, one under the other at 375 px. */}
+      <div className="grid items-start gap-6 lg:grid-cols-2">
         <CardBoundary key={period} label="Receivables aging" kind="section">
           <AgingSection finance={data.finance} detail={data.detail} overview={data.overview} />
         </CardBoundary>
-      </div>
-      <CardBoundary key={period} label="Cash by account" kind="section">
-        <CashSection finance={data.finance} now={now} />
-      </CardBoundary>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <CardBoundary key={period} label="Controls" kind="section">
-          <ControlsSection data={data} now={now} />
-        </CardBoundary>
-        <CardBoundary key={period} label="Reports" kind="section">
-          <ReportsSection data={data} />
+        <CardBoundary key={period} label="Cash by account" kind="section">
+          <CashSection finance={data.finance} now={now} />
         </CardBoundary>
       </div>
     </div>
