@@ -11,6 +11,7 @@ import { settled, type CalendarRead } from "@/lib/group-home";
 import { chipLabel, mergeCalendars, type CalendarDataLane, type Company } from "@/lib/group-merge";
 import { CardSkeleton } from "./page-skeleton";
 import { MonthView, paint, TimeView, Toolbar, type Ctx } from "./calendar-page";
+import { CalendarFrame } from "./calendar-nav";
 import { LaneNotice } from "./group-lane-notice";
 
 const BASE = `${GROUP_BASE}/calendar`;
@@ -19,12 +20,11 @@ const NOTICE_LINK = "text-primary underline-offset-2 hover:underline max-md:inli
 /** The whole page below the header. The toolbar needs only the period, so it is drawn at once; the calendar streams in behind it. */
 export function GroupCalendar({ read }: { read: CalendarRead }) {
   return (
-    <div data-testid="group-calendar" className="flex flex-col gap-4">
-      <Toolbar base={BASE} today={read.today} period={read.period} />
+    <CalendarFrame testId="group-calendar" header={<Toolbar base={BASE} today={read.today} period={read.period} />}>
       <Suspense fallback={<CardSkeleton />}>
         <GroupCalendarBody read={read} />
       </Suspense>
-    </div>
+    </CalendarFrame>
   );
 }
 
