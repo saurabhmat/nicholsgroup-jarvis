@@ -167,7 +167,7 @@ describe("every place retrieved content can reach a model", () => {
     "apps/web/app/api/lanes/[laneId]/approvals/route.ts": { role: "wiring", controls: "builds the provider for the reply drafter" },
     "apps/web/app/api/lanes/[laneId]/assistant/route.ts": { role: "wiring", controls: "builds the provider for the assistant" },
     "apps/web/app/api/lanes/[laneId]/brain/import/route.ts": { role: "wiring", controls: "builds the provider for the brain import" },
-    "apps/web/components/assistant-page.tsx": { role: "wiring", controls: "asks whether AI is configured" },
+    "apps/web/lib/assistant-access.ts": { role: "wiring", controls: "asks whether AI is configured (the Assistant page and the Claire button)" },
     "apps/web/components/onboarding-import-page.tsx": { role: "wiring", controls: "asks whether AI is configured" },
   };
   const root = resolve(__dirname, "../../../..");
