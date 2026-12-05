@@ -15,6 +15,7 @@ import { ChatListColumn, ConversationSide, ConversationSkeleton } from "./messag
 import { ByTab, LiveTabs, MessagesScope } from "./messages-scope";
 import { tabOf, type MessagesTab } from "@/lib/messages-view-state";
 import { MessagesLiveProvider } from "./messages-live";
+import { ChatStage } from "./messages-opening";
 import { ChannelsUnavailable, ChannelsWorkspace } from "./messages-channels";
 import { channelsAvailability } from "@/lib/teams-messages";
 import { AccountBadge, SignIn } from "./messages-view";
@@ -54,7 +55,7 @@ async function MessagesFrame({ params, children }: { params: Promise<{ laneId: s
   const state = await messagesState(laneId);
   if (state.kind !== "connected") return <MessagesScreen laneId={laneId} state={state} />;
   return (
-    <MessagesScope chatConns={state.accounts.filter((a) => a.usable).map((a) => a.connectionId)} className="flex min-h-0 min-w-0 flex-col lg:flex-1">
+    <MessagesScope laneId={laneId} chatConns={state.accounts.filter((a) => a.usable).map((a) => a.connectionId)} className="flex min-h-0 min-w-0 flex-col lg:flex-1">
       <MessagesScreen laneId={laneId} state={state} workspace={<ConnectedFrame laneId={laneId} state={state}>{children}</ConnectedFrame>} />
     </MessagesScope>
   );
@@ -74,12 +75,12 @@ export function ConnectedFrame({ laneId, state, children }: { laneId: string; st
   const body = (
     <div data-testid="messages-frame" className={cn("grid min-h-0 min-w-0 gap-4 lg:min-h-[24rem] lg:flex-1 lg:grid-rows-[minmax(0,1fr)]", listed ? "lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)] group-data-[view=channels]/messages:lg:grid-cols-1" : "lg:grid-cols-1")}>
       {listed ? (
-        <div data-testid="messages-left" className="relative min-h-0 min-w-0 group-data-[view=channels]/messages:hidden group-data-[view=chat]/messages:max-lg:hidden lg:-mx-1.5 lg:overflow-y-auto lg:overscroll-contain lg:px-1.5 lg:py-1.5 lg:-my-1.5">
+        <div data-testid="messages-left" className="relative min-h-0 min-w-0 rounded-card border border-border bg-card group-data-[view=channels]/messages:hidden group-data-[view=chat]/messages:max-lg:hidden lg:overflow-y-auto lg:overscroll-contain">
           <ChatListColumn laneId={laneId} state={state} />
         </div>
       ) : null}
-      <div data-testid="messages-right" className={cn("min-h-0 min-w-0 lg:flex lg:flex-col", listed && "group-data-[view=list]/messages:max-lg:hidden")}>
-        {children}
+      <div data-testid="messages-right" className={cn("relative min-h-0 min-w-0 lg:flex lg:flex-col", listed && "group-data-[view=list]/messages:max-lg:hidden")}>
+        {listed ? <ChatStage laneId={laneId}>{children}</ChatStage> : children}
       </div>
     </div>
   );
@@ -184,15 +185,15 @@ export function MessagesScreen({ laneId, state, workspace = null }: { laneId: st
 function ConnectionRow({ laneId, state, className }: { laneId: string; state: Connected; className?: string }) {
   const settings = `${laneHref(laneId, "settings")}#connections`;
   const settingsLink = (text: string) => (
-    <Link href={settings} className="inline-flex min-h-11 items-center font-medium underline underline-offset-4">
+    <Link href={settings} className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4 lg:min-h-8">
       {text}
     </Link>
   );
   return (
-    <div data-testid="messages-connection-row" className={cn("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-card border border-border bg-card px-4 py-1 text-small", className)}>
+    <div data-testid="messages-connection-row" className={cn("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-0 px-1 text-small text-muted-foreground", className)}>
       {state.accounts.length > 1 ? (
         <>
-          <span className="font-medium">Connected accounts</span>
+          <span className="font-medium text-foreground">Connected accounts</span>
           <ul className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="messages-accounts">
             {state.accounts.map((a) => (
               <li key={a.connectionId} data-testid="messages-account" className="flex min-w-0 items-center gap-2">

@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Badge, EmptyState, laneHref } from "@nichols/ui";
 import { settled, type LaneResult, type MessagesRead } from "@/lib/group-home";
 import { chipLabel, mergeChats, type ChatLane, type Company } from "@/lib/group-merge";
+import { initialsOf } from "@/lib/chat-memory";
 import { hrefFor } from "@/lib/messages-href";
 import { LaneNotice } from "./group-lane-notice";
 
@@ -51,10 +52,14 @@ export async function GroupMessages({ results }: { results: readonly Promise<Lan
         </div>
       ) : null}
       {rows.length > 0 ? (
-        <ul data-testid="group-chat-list" className="divide-y divide-border rounded-card border border-border bg-card">
+        <ul data-testid="group-chat-list" className="divide-y divide-border overflow-hidden rounded-card border border-border bg-card">
           {rows.map(({ company, row }) => (
             <li key={`${company.laneId}:${row.conn}:${row.key}`}>
-              <Link href={hrefFor(company.laneId, row.key, null, row.conn)} prefetch={false} data-testid="group-chat-row" data-lane={company.laneId} data-conn={row.conn} className="flex min-h-14 flex-col gap-1 px-4 py-3 hover:bg-muted focus-visible:bg-muted">
+              <Link href={hrefFor(company.laneId, row.key, null, row.conn)} prefetch={false} data-testid="group-chat-row" data-lane={company.laneId} data-conn={row.conn} className="flex min-h-14 items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/70 focus-visible:bg-muted">
+                <span aria-hidden className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-small font-semibold text-muted-foreground">
+                  {initialsOf(row.title)}
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="flex items-baseline justify-between gap-2">
                   <span dir="auto" className="min-w-0 truncate text-body font-medium">
                     {row.title}
@@ -74,6 +79,7 @@ export async function GroupMessages({ results }: { results: readonly Promise<Lan
                     </span>
                   ) : null}
                   {row.external ? <span className="shrink-0 rounded-full border border-border px-2 text-small text-muted-foreground">External</span> : null}
+                </span>
                 </span>
               </Link>
             </li>
