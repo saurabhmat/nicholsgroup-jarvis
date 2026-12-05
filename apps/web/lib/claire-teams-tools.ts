@@ -26,7 +26,7 @@ import { loadLaneGate } from "./lane-modules";
 import { isConnId } from "./teams-accounts";
 import { decodeChatKey } from "./teams-chat-key";
 import { loadChatLists, loadConversation, type ChatRowView } from "./teams-chats";
-import { loadTeamsRows, teamsSectionFor, type TeamsConnectionView } from "./teams-connection";
+import { teamsSectionFor, type TeamsConnectionView } from "./teams-connection";
 import { messagesStateOf, type MessagesAccount } from "./teams-messages";
 import { compareRows } from "./teams-row-order";
 import { withTimeout } from "./with-timeout";
