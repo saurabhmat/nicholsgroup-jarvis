@@ -1,7 +1,7 @@
 -- Lanes and lane policies (T-010). Registry contents, restrictive defaults, constraints, grants and RLS against the
 -- seeded memberships (T-012): owner in every lane, the other personas in PKG only, the outsider in none.
 begin;
-select plan(36);
+select plan(38);
 \ir helpers/lane_rls.psql
 
 -- ---------------------------------------------------------------- schema
@@ -48,7 +48,11 @@ select row_eq(
 );
 select throws_ok($$insert into core.lanes (code, name, data_plane) values ('BAD', 'Bad', 'other')$$, '23514', null, 'unknown data plane rejected');
 select throws_ok($$insert into core.lanes (code, name, data_plane) values ('bad', 'Bad', 'core')$$, '23514', null, 'lowercase lane code rejected');
-select throws_ok($$update core.lanes set data_plane = 'core' where code = 'NL'$$, '23514', null, 'NL cannot move to the core data plane');
+-- T-376 (D-117): the rule that forced one company's code onto the `nl` plane is gone; the plane is a setting of the row. The value list stays.
+select lives_ok($$update core.lanes set data_plane = 'core' where code = 'NL'$$, 'T-376: a lane on the nl plane can be moved to the core plane');
+update core.lanes set data_plane = 'nl' where code = 'NL'; -- back, so the rest of this file sees the seed
+select is((select count(*)::int from pg_constraint c where c.conrelid = 'core.lanes'::regclass and c.contype = 'c' and pg_get_constraintdef(c.oid) ~ 'code\s*<>'), 0, 'T-376: no rule on core.lanes names a company code');
+select throws_ok($$update core.lanes set data_plane = 'elsewhere' where code = 'NL'$$, '23514', null, 'T-376: a data plane outside the list is still refused');
 select throws_ok(
   $$update core.lane_policies set llm_allowed_categories = array['everything'] where lane_id = 'TST'$$,
   '23514', null, 'unknown LLM category rejected'
