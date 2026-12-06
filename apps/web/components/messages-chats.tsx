@@ -69,6 +69,16 @@ export function ConversationSkeleton() {
   );
 }
 
+/** T-375: on a phone the list column is hidden while a chat has the screen, so a pane that draws only a card or a line needs its own way back. Only where a caller gave `backHref` (the group Teams pane); the company page never does. */
+export function PhoneBack({ href }: { href?: string | undefined }) {
+  if (!href) return null;
+  return (
+    <Link href={href} data-testid="phone-back" className="inline-flex min-h-11 items-center self-start text-body font-medium text-primary underline underline-offset-2 lg:hidden">
+      ← Back to chats
+    </Link>
+  );
+}
+
 // ---- a failed read: never an empty list
 export function TeamsFailureCard({ failure, laneId, connectionId, testId }: { failure: TeamsFailure; laneId: string; connectionId?: string; testId: string }) {
   if (failure.kind === "reconnect") {
@@ -156,14 +166,20 @@ export function SendOff({ reason, laneId, connectionId }: { reason: keyof typeof
 }
 
 /** The conversation header (T-297): ONE row: the name and the people line on the left, the actions on the right (they wrap under the name on a phone), and, only when calls are unavailable for this chat, a small muted note under it. */
-export function ConversationPane({ view, laneId, connectionId, send = null, userId = "" }: { view: ConversationView; laneId: string; connectionId: string; /** T-288: whether the Send box is offered for this conversation's account, or why not. Null: no Send box and no line (older callers). */ send?: SendView | null; /** Only a key part of the tab's unsent-text copy; never an access decision. */ userId?: string }) {
-  if (view.kind !== "ok") return <TeamsFailureCard failure={view.kind === "not_found" ? { kind: "not_found" } : view} laneId={laneId} connectionId={connectionId} testId="conversation-error" />;
+export function ConversationPane({ view, laneId, connectionId, send = null, userId = "", backHref }: { view: ConversationView; laneId: string; connectionId: string; /** T-375: where "Back to chats" goes (a phone). Default: the company page's own list. */ backHref?: string; /** T-288: whether the Send box is offered for this conversation's account, or why not. Null: no Send box and no line (older callers). */ send?: SendView | null; /** Only a key part of the tab's unsent-text copy; never an access decision. */ userId?: string }) {
+  if (view.kind !== "ok")
+    return (
+      <>
+        <PhoneBack href={backHref} />
+        <TeamsFailureCard failure={view.kind === "not_found" ? { kind: "not_found" } : view} laneId={laneId} connectionId={connectionId} testId="conversation-error" />
+      </>
+    );
   return (
     <section aria-label="Conversation" data-testid="conversation" className="flex h-[var(--pane-h,calc(100dvh-8.5rem))] min-h-[var(--pane-min,16rem)] min-w-0 flex-col overflow-hidden rounded-card border border-border bg-card lg:h-auto lg:min-h-0 lg:flex-1">
       <SendScope key={`${view.conn}:${view.chatKey}`} laneId={laneId} conn={view.conn} chatKey={view.chatKey} userId={userId} enabled={send?.kind === "ready"} clear={send?.kind === "off" ? (send.reason === "drafts_off" ? "strip_text" : send.reason === "lane_off" || send.reason === "policy_off" ? "keep_text" : false) : false}>
       <header data-testid="conversation-header" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-border px-3 py-2 sm:px-4">
         <div className="flex min-w-0 flex-1 basis-48 items-center gap-2">
-          <Link href={hrefFor(laneId, null, null)} aria-label="Back to chats" data-testid="back-to-chats" className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-control text-body font-medium text-primary hover:bg-muted lg:hidden">
+          <Link href={backHref ?? hrefFor(laneId, null, null)} aria-label="Back to chats" data-testid="back-to-chats" className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-control text-body font-medium text-primary hover:bg-muted lg:hidden">
             <span aria-hidden>←</span>
           </Link>
           <div className="min-w-0 flex-1">
@@ -191,11 +207,11 @@ export function ConversationPane({ view, laneId, connectionId, send = null, user
   );
 }
 
-async function ConversationSection({ promise, sendPromise, laneId, connectionId, chatKey, userId }: { promise: Promise<ConversationView>; sendPromise: Promise<SendView>; laneId: string; connectionId: string; chatKey: string; userId: string }) {
+async function ConversationSection({ promise, sendPromise, laneId, connectionId, chatKey, userId, backHref }: { promise: Promise<ConversationView>; sendPromise: Promise<SendView>; laneId: string; connectionId: string; chatKey: string; userId: string; backHref?: string }) {
   const [view, send] = await Promise.all([promise, sendPromise]);
   return (
     <>
-      <ConversationPane view={view} laneId={laneId} connectionId={connectionId} send={view.kind === "ok" ? send : null} userId={userId} />
+      <ConversationPane view={view} laneId={laneId} connectionId={connectionId} send={view.kind === "ok" ? send : null} userId={userId} {...(backHref ? { backHref } : {})} />
       {/* T-362: the chat's placeholder (drawn at once on the click) has done its work, whether this is the conversation or a failure card */}
       <ChatSettled conn={connectionId} chatKey={chatKey} />
     </>
@@ -243,12 +259,29 @@ export async function ChatListColumn({ laneId, state }: { laneId: string; state:
 }
 
 /**
+ * T-375: the chat branch of the company page's part (moved here from `ConnectedWorkspace`, unchanged): Chats need the company's `chat_read` and an account that has it; otherwise the page says so (or, when only the account lacks it, draws
+ * nothing: the connect card above carries the Reconnect button). The group Teams pane draws this same part for the member company. `backHref` is the one extra input: where "Back to chats" goes on a phone (the company page: its own list).
+ */
+export async function ChatsWorkspace({ laneId, state, searchParams, backHref }: { laneId: string; state: Connected; searchParams: Promise<SearchParams>; backHref?: string }) {
+  if (!state.laneFeatures.includes("chat_read"))
+    return (
+      <>
+        <PhoneBack href={backHref} />
+        <EmptyState title="Chats are not enabled" description="Chats are not turned on for this company's Teams." />
+      </>
+    );
+  // no usable account has chat_read: the feature-missing note above carries the Reconnect button(s)
+  if (!state.accounts.some((a) => a.usable && a.has.includes("chat_read"))) return null;
+  return <ConversationSide laneId={laneId} state={state} searchParams={searchParams} {...(backHref ? { backHref } : {})} />;
+}
+
+/**
  * The conversation side of the Chats tab (the page's part; the list is the layout's). Reads the address and, when it names a chat that an account of the person opens, STARTS the conversation read;
  * it streams into its own boundary. Never throws for a Teams failure (the loaders return one).
  * T-295: the address names the account of the open chat (`?conn=<id>&chat=<key>`); the page re-checks it against the person's own usable accounts, so an unknown, another person's, a disconnected or an
  * expired account's id opens nothing (the list is still drawn). A `chat` without `conn` opens only for a person with exactly one usable account (old links keep working); with several it is "Select a chat".
  */
-export async function ConversationSide({ laneId, state, searchParams }: { laneId: string; state: Connected; searchParams: Promise<SearchParams> }) {
+export async function ConversationSide({ laneId, state, searchParams, backHref }: { laneId: string; state: Connected; searchParams: Promise<SearchParams>; backHref?: string }) {
   const sp = await searchParams;
   const chatKey = one(sp.chat) ?? null;
   const chatId = decodeChatKey(chatKey);
@@ -274,7 +307,7 @@ export async function ConversationSide({ laneId, state, searchParams }: { laneId
     return (
       <SectionBoundary>
         <Suspense fallback={<ConversationSkeleton />}>
-          <ConversationSection promise={conversation} sendPromise={sendView ?? Promise.resolve<SendView>({ kind: "off", reason: "unavailable" })} laneId={laneId} connectionId={openAccount.connectionId} chatKey={chatKey ?? ""} userId={session.userId} />
+          <ConversationSection promise={conversation} sendPromise={sendView ?? Promise.resolve<SendView>({ kind: "off", reason: "unavailable" })} laneId={laneId} connectionId={openAccount.connectionId} chatKey={chatKey ?? ""} userId={session.userId} {...(backHref ? { backHref } : {})} />
         </Suspense>
       </SectionBoundary>
     );
@@ -282,9 +315,12 @@ export async function ConversationSide({ laneId, state, searchParams }: { laneId
   // a chat is in the address but no account of the person opens it (several accounts and no `conn`, or a `conn` that is not one of their usable accounts): said plainly, nothing is guessed or read
   if (chatId !== null)
     return (
-      <p data-testid="pick-account" className="rounded-card border border-border p-4 text-body text-muted-foreground">
-        {MESSAGES_PICK_ACCOUNT_TEXT}
-      </p>
+      <>
+        <PhoneBack href={backHref} />
+        <p data-testid="pick-account" className="rounded-card border border-border p-4 text-body text-muted-foreground">
+          {MESSAGES_PICK_ACCOUNT_TEXT}
+        </p>
+      </>
     );
   return <NoChatSelected />;
 }

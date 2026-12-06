@@ -39,10 +39,14 @@ const decoded = (s: string): string => {
   }
 };
 
-/** Whether the address names THIS mail of THIS company (`/{lane}/inbox/{id}`): a hidden earlier copy of the pane is not it. */
-export const isMyMailPath = (pathname: string, laneId: string, messageId: string): boolean => {
+/**
+ * Whether the address names THIS mail of THIS company (`/{lane}/inbox/{id}`): a hidden earlier copy of the pane is not it. T-374: `mailBase` is the same address up to the id for a pane that is not the company's own
+ * (the group Mail pane: `/group/inbox/{lane}`, built by the server from the member's own code); the whole path must equal it plus one part, the id. Without it: exactly the company's.
+ */
+export const isMyMailPath = (pathname: string, laneId: string, messageId: string, mailBase?: string): boolean => {
   const parts = pathname.split("?")[0]?.split("/").filter((p) => p !== "") ?? [];
-  return parts.length === 3 && parts[0] === laneId && parts[1] === "inbox" && decoded(parts[2] ?? "") === messageId;
+  const base = (mailBase ?? `/${laneId}/inbox`).split("/").filter((p) => p !== "");
+  return parts.length === base.length + 1 && base.every((b, i) => parts[i] === b) && decoded(parts[base.length] ?? "") === messageId;
 };
 
 // One load per mail and mode at a time (a double effect run never asks twice).
@@ -74,6 +78,8 @@ export type MailComposeProps = {
   forward?: boolean;
   /** The mode named by `?compose=` on this page's address (the return from the step-up); null otherwise. Read once. */
   initialMode: Mode | null;
+  /** T-374: where this mail's address starts when the pane is not the company's own (`/group/inbox/{lane}`); the step-up comes back to `{mailBase}/{id}`. Default: the company's `/{lane}/inbox`. */
+  mailBase?: string;
 };
 
 /** Keyed by the mail: another mail's props never inherit this one's open mode, fields or result (T-350 review). */
@@ -81,9 +87,9 @@ export function MailCompose(props: MailComposeProps) {
   return <MailComposeFor key={`${props.laneId}:${props.messageId}`} {...props} />;
 }
 
-function MailComposeFor({ laneId, messageId, replyAll, initialMode, reply: replyOffered = true, forward: forwardOffered = false }: MailComposeProps) {
+function MailComposeFor({ laneId, messageId, replyAll, initialMode, mailBase, reply: replyOffered = true, forward: forwardOffered = false }: MailComposeProps) {
   const pathname = usePathname();
-  const active = isMyMailPath(pathname, laneId, messageId);
+  const active = isMyMailPath(pathname, laneId, messageId, mailBase);
   // A hand-made `?compose=` for a mode that is not offered for this mail opens nothing.
   const [mode, setMode] = useState<Mode | null>(initialMode === "forward" ? (forwardOffered ? "forward" : null) : initialMode !== null && replyOffered ? initialMode : null);
   const stripped = useRef(false);
@@ -128,7 +134,7 @@ function MailComposeFor({ laneId, messageId, replyAll, initialMode, reply: reply
       ) : null}
       {mode !== null ? (
         <div className="order-9 min-w-0 basis-full">
-          <ComposerPanel key={`${messageId}:${mode}`} laneId={laneId} messageId={messageId} mode={mode} active={active} onClose={() => setMode(null)} />
+          <ComposerPanel key={`${messageId}:${mode}`} laneId={laneId} messageId={messageId} mode={mode} active={active} mailBase={mailBase} onClose={() => setMode(null)} />
         </div>
       ) : null}
     </section>
@@ -192,7 +198,7 @@ function RecipientField({ label, values, onAdd, onRemove, disabled, testId, plac
   );
 }
 
-function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: string; messageId: string; mode: Mode; active: boolean; onClose: () => void }) {
+function ComposerPanel({ laneId, messageId, mode, active, mailBase, onClose }: { laneId: string; messageId: string; mode: Mode; active: boolean; mailBase: string | undefined; onClose: () => void }) {
   const router = useRouter();
   const uid = useId();
   const bodyRef = useRef<HTMLTextAreaElement>(null);
@@ -409,7 +415,7 @@ function ComposerPanel({ laneId, messageId, mode, active, onClose }: { laneId: s
         writer.cancel();
         unwritten.current = null;
         if (target.current?.keep) mailComposeDrafts.write(laneId, target.current.userId, item, { to: to.join(", "), cc: cc.join(", "), body, serverVersion: hash });
-        router.push(mailStepUpHref(laneId, messageId, mode));
+        router.push(mailStepUpHref(laneId, messageId, mode, mailBase));
         return;
       }
       if (a.status === 200 && (a.data.outcome === "sent" || a.data.outcome === "failed" || a.data.outcome === "unknown")) {

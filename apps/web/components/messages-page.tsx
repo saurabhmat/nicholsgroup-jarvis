@@ -4,14 +4,13 @@
 // list and the open conversation) start together in the workspace, which renders only after the gate and the connect state, inside Suspense, so a link prefetch makes no Graph request and this
 // file reads no clock and imports no Microsoft client.
 import Link from "next/link";
-import { cache, Suspense, type ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle, Card, CardDescription, CardHeader, CardTitle, cn, EmptyState, laneHref, PageHeader } from "@nichols/ui";
-import { guards } from "@/lib/guards";
-import { messagesStateOf, type MessagesState } from "@/lib/teams-messages";
-import { teamsSectionFor } from "@/lib/teams-connection";
+import { messagesState } from "@/lib/messages-state"; // T-375: moved to its own file, unchanged
+import type { MessagesState } from "@/lib/teams-messages";
 import { messagesAccountFeatureText, messagesReconnectAccountLabel, reconnectToAddText, TEAMS_ADMIN_CONSENT_TEXT, TEAMS_CONNECT_ANOTHER_TEXT, TEAMS_CLOUD_UNSUPPORTED_PAGE_TEXT, TEAMS_CONNECTS_TEXT, TEAMS_NOT_SET_UP_TEXT, TEAMS_PAUSED_PAGE_TEXT } from "@/lib/teams-wording";
 import { LaneEyebrow } from "./module-page";
-import { ChatListColumn, ConversationSide, ConversationSkeleton } from "./messages-chats";
+import { ChatListColumn, ChatsWorkspace, ConversationSkeleton } from "./messages-chats";
 import { ByTab, LiveTabs, MessagesScope } from "./messages-scope";
 import { tabOf, type MessagesTab } from "@/lib/messages-view-state";
 import { MessagesLiveProvider } from "./messages-live";
@@ -21,12 +20,6 @@ import { channelsAvailability } from "@/lib/teams-messages";
 import { SignIn } from "./messages-view";
 import { MessagesAccountControl } from "./messages-account-bar";
 import { CardSkeleton } from "./page-skeleton";
-
-/** One read per request and lane, shared by the gate's early start and the body (React cache). */
-const messagesState = cache(async (laneId: string): Promise<MessagesState> => {
-  const g = await guards();
-  return messagesStateOf(await teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true }));
-});
 
 /** Called by the route page beside the module gate: begins the read. A failure is reported where the body awaits it; the no-op catch only prevents an unhandled rejection if the gate redirects first. */
 export function startMessages(params: Promise<{ laneId: string }>): void {
@@ -116,10 +109,7 @@ export async function ConnectedWorkspace({ laneId, state, searchParams }: { lane
   if (tab === "channels") {
     return channelsAvailability(state).kind === "ready" ? <ChannelsWorkspace laneId={laneId} state={state} searchParams={searchParams} /> : <ChannelsUnavailable laneId={laneId} state={state} />;
   }
-  if (!state.laneFeatures.includes("chat_read")) return <EmptyState title="Chats are not enabled" description="Chats are not turned on for this company's Teams." />;
-  // no usable account has chat_read: the feature-missing note above carries the Reconnect button(s)
-  if (!state.accounts.some((a) => a.usable && a.has.includes("chat_read"))) return null;
-  return <ConversationSide laneId={laneId} state={state} searchParams={searchParams} />;
+  return <ChatsWorkspace laneId={laneId} state={state} searchParams={searchParams} />; // T-375: the chat branch moved to messages-chats.tsx, unchanged (the group Teams pane draws it too)
 }
 
 /** The page below the header, for a given state (the tests render this directly). */

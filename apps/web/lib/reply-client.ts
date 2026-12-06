@@ -31,9 +31,10 @@ export const stepUpHref = (laneId: string, messageId: string): string => `/mfa?r
  * T-350: the same, for the Mail page's composer: back to this mail with `?compose={mode}` (the composer reopens with the kept text). The address is the whole next path, at most 512 characters (the sign-in's own limit):
  * a longer one falls back to the company's Mail page (the text is kept by message and mode and is still there when the mail is opened again).
  */
-export const mailStepUpHref = (laneId: string, messageId: string, mode: ComposeMode): string => {
-  const back = `/${laneId}/inbox/${encodeURIComponent(messageId)}?compose=${mode}`;
-  return `/mfa?reauth=1&next=${encodeURIComponent(back.length <= 480 ? back : `/${laneId}/inbox`)}`;
+export const mailStepUpHref = (laneId: string, messageId: string, mode: ComposeMode, mailBase?: string): string => {
+  const base = mailBase ?? `/${laneId}/inbox`; // T-374: the group Mail pane passes `/group/inbox/{lane}` (the member's own code); the company's address is unchanged
+  const back = `${base}/${encodeURIComponent(messageId)}?compose=${mode}`;
+  return `/mfa?reauth=1&next=${encodeURIComponent(back.length <= 480 ? back : base)}`;
 };
 
 const ADDRESS = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;

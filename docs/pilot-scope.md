@@ -44,7 +44,7 @@ Build the complete Executive Portal for **one lane, Pub K Group (PKG)**, as a re
 | Notion | Report pages, search | Internal integration | Pages must be shared with the integration |
 
 ## Explicitly out of the pilot
-- Nichols Law Microsoft 365 tenant (no access; NL email/docs via Claude Enterprise)
+- Nichols Law Microsoft 365 tenant (no access; NL email/docs via Claude Enterprise). Since Dec 6, 2026 (D-117, T-376) Nichols Law is a company in the portal with its menu and nothing connected; connecting its tenant stays out until D-51 is answered and `CLAUDE.md` rule 13 is changed by Saurabh
 - Plaid / live bank balances
 - Payments, transfers, trust disbursements, QuickBooks posting, deletions, permission changes
 - Paychex

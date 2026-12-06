@@ -481,6 +481,19 @@ reads the new key as malformed; and a build older than T-288 refuses any window 
 3. **Roll back** by a new settings version without the key (ask the agent for the SQL; the pattern is the same file reversed): the window is then 300 seconds again. Nothing else changes, and nobody is signed out.
 4. Sending also needs `teams_send` in the lane policy, `chat_send` in `teams.features`, `approvals_live` true (H-047 step 5) and a Teams reconnect (H-082 steps 3, 5 and 6).
 
+## Add a company with its menu and nothing connected (T-376; decision D-117)
+
+Used on Dec 6, 2026 for a company that existed as a disabled lane on the `nl` data plane. It gives the company its place in the company list and in the group view, with the menu of an existing company, before anyone says what to connect. Nothing can be connected afterwards until a later settings version lists a mail domain (and, for Microsoft, a tenant): a settings version without a `mail` section allows no account.
+
+1. **State first.** A read-only query, one statement: the lane's row (enabled, data plane), the rules on `core.lanes`, its settings, policy, members and connections, and the same for the company whose menu and people are copied. The operator pastes the rows into the chat.
+2. **The part** (gitignored, numbered, built from those rows; one transaction that refuses when production is not as the rows said): (a) the migration that removes the rule tying a company code to the `nl` plane, with its record; (b) the lane moved to `core` and enabled; (c) settings version 1: `enabled_modules` of the model company and `limit_to_enabled_modules: true`, and no `mail`, `microsoft` or `teams` section; (d) the members of the model company, same role and views. The policy is left as it is (the most restrictive one: nothing reaches the AI, no writes). The part's last result is the check rows.
+3. **Serve it (Vercel Production), only after the part ran.** The app opens only the companies listed in `ENABLED_LANES`; a company the database has enabled but the list does not name is refused (fail closed). Do step 4 of this runbook ("Turn the company on in the app"): add the code to `ENABLED_LANES` (the old value plus the new code, comma separated, no spaces), Production only, then Redeploy. The SQL must come first, for the reason given there. The stored value cannot be read back when it is marked sensitive: type the whole list again from the part's last result row "companies that are enabled".
+4. **Group view.** With `GROUP_VIEW_LANES` unset the company joins the group by itself; when it is set, add the company's code to its value in Vercel and redeploy.
+5. **Look.** Sign in, open the company from the list: the menu shows, every page is empty, and Settings offers no account that can be connected.
+6. **Undo.** Take the code out of `ENABLED_LANES` and redeploy first, then `update core.lanes set enabled = false where code = 'PASTE-LANE-CODE';`. The company is out of the list and the group again. Nothing else needs undoing while nothing is connected.
+
+To connect mail, calendar or Teams later: "Enable a mail-only lane" and "Enable Teams for a company" above, as for any company, after the decisions they name.
+
 ## Roll back this run
 
 Pick the smallest step that fixes the problem. Nothing below deletes mail metadata, a token or an audit row.

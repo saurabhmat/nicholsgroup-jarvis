@@ -6,8 +6,24 @@ import type { ReactNode } from "react";
 import { GroupMessages } from "./group-messages-page";
 import type { GroupChatRow, LaneResult, MessagesRead } from "@/lib/group-home";
 
+// T-375: the pane's parts are the company's own and have their own tests (components/chat-side-pane.test.tsx); here they are recorders, so what this page decides (which chat opens, for which company, with which addresses) is what is seen.
+const pane = vi.hoisted(() => ({ props: [] as Record<string, unknown>[] }));
+vi.mock("./chat-side-pane", () => ({
+  MessagesPaneFrame: ({ openConn, left, pane: right }: { openConn: string | null; left: ReactNode; pane: ReactNode }) => (
+    <div data-testid="frame" data-open-conn={openConn ?? ""}>
+      {left}
+      <div data-testid="pane">{right}</div>
+    </div>
+  ),
+  MessagesPane: (p: Record<string, unknown>) => (pane.props.push(p), <div data-testid="pane-open" />),
+  MessagesPaneEmpty: () => <div data-testid="pane-empty" />,
+}));
+
 vi.mock("next/link", () => ({ default: ({ href, children, prefetch, ...rest }: { href: string; children: ReactNode; prefetch?: boolean }) => <a href={href} data-prefetch={String(prefetch)} {...rest}>{children}</a> }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  pane.props.length = 0;
+});
 
 const CA = "11111111-1111-4111-8111-111111111111";
 const CB = "22222222-2222-4222-8222-222222222222";
@@ -24,17 +40,17 @@ const rowsOf = () => screen.queryAllByTestId("group-chat-row");
 const text = (e: Element) => (e.textContent ?? "").replace(/\s+/g, " ").trim();
 
 describe("group Messages (test 26)", () => {
-  it("one merged list, newest first, each row with its company chip and its account label; a row opens that company's own Messages page with its own connection and chat ids", async () => {
+  it("one merged list, newest first, each row with its company chip and its account label; a row opens the chat in the pane on this page, with its own connection and chat ids", async () => {
     await draw([
       ok("AA", "Alpha Co", chats([chat("a1", T(10)), chat("a2", T(8))])),
       ok("BB", "Beta Co", chats([chat("b1", T(12), { conn: CB, account: "beta.example.test", accountName: "lee@beta.example.test" }), chat("b2", T(9), { conn: CB, account: "beta.example.test", accountName: "lee@beta.example.test" })])),
     ]);
     const rows = rowsOf();
     expect(rows.map((r) => [r.getAttribute("data-lane"), r.getAttribute("href")])).toEqual([
-      ["BB", `/BB/messages?conn=${CB}&chat=b1`],
-      ["AA", `/AA/messages?conn=${CA}&chat=a1`],
-      ["BB", `/BB/messages?conn=${CB}&chat=b2`],
-      ["AA", `/AA/messages?conn=${CA}&chat=a2`],
+      ["BB", `/group/messages?conn=${CB}&chat=b1`],
+      ["AA", `/group/messages?conn=${CA}&chat=a1`],
+      ["BB", `/group/messages?conn=${CB}&chat=b2`],
+      ["AA", `/group/messages?conn=${CA}&chat=a2`],
     ]);
     expect(text(within(rows[0] as HTMLElement).getByTestId("chat-company-chip"))).toBe("Beta Co");
     expect(text(within(rows[0] as HTMLElement).getByTestId("chat-account"))).toBe("beta.example.test");
@@ -49,12 +65,12 @@ describe("group Messages (test 26)", () => {
     expect(rowsOf().map((r) => r.getAttribute("data-prefetch"))).toEqual(["false", "false"]);
   });
 
-  it("no unread dot, no send box, no form, no button, no script: a read-only list of links", async () => {
+  it("the list itself has no unread dot, no form, no button, no script: links only", async () => {
     const { container } = await draw([ok("AA", "Alpha Co", chats([chat("a1", T(10))])), ok("BB", "Beta Co", chats([]))]);
     expect(container.querySelector('[data-testid="unread-dot"]')).toBeNull();
     expect(container.querySelectorAll("form, button, textarea, input, script")).toHaveLength(0);
     expect(container.textContent).not.toMatch(/unread/i);
-    for (const a of container.querySelectorAll("a")) expect(a.getAttribute("href") ?? "").toMatch(/^\/(AA|BB)\/messages/);
+    for (const a of container.querySelectorAll("a")) expect(a.getAttribute("href") ?? "").toMatch(/^\/group\/messages/);
   });
 
   it("chat names and previews are untrusted: markup is drawn as text", async () => {
@@ -181,12 +197,86 @@ describe("group Messages controls (T-372)", () => {
     expect(screen.getByTestId("group-messages-account")).toBeTruthy();
   });
 
-  it("a chosen company shows only its own notices; the row links into the company's Teams page are unchanged", async () => {
+  it("a chosen company shows only its own notices; the row links carry the chosen company", async () => {
     await draw([ok("AA", "Alpha Co", { kind: "not_connected" }), ok("BB", "Beta Co", chats([chat("b1", T(9), { conn: CB })])), ok("CC", "Gamma Co", chats([chat("c1", T(8), { conn: CA2 })]))], { company: "BB" });
     expect(screen.queryAllByTestId("group-lane-notice")).toHaveLength(0);
-    expect(rowsOf().map((r) => r.getAttribute("href"))).toEqual([`/BB/messages?conn=${CB}&chat=b1`]);
+    expect(rowsOf().map((r) => r.getAttribute("href"))).toEqual([`/group/messages?company=BB&conn=${CB}&chat=b1`]);
     cleanup();
     await draw([ok("AA", "Alpha Co", { kind: "not_connected" }), ok("BB", "Beta Co", chats([chat("b1", T(9), { conn: CB })])), ok("CC", "Gamma Co", chats([chat("c1", T(8), { conn: CA2 })]))]);
+    expect(screen.getAllByTestId("group-lane-notice")).toHaveLength(1);
+  });
+});
+
+// T-375: the conversation on the right.
+describe("group Messages: the open chat in the pane (T-375)", () => {
+  const rows = () => [ok("AA", "Alpha Co", chats([chat("a1", T(10)), chat("a2", T(8), { conn: CA2, account: "alpha2.example.test" })])), ok("BB", "Beta Co", chats([chat("b1", T(12), { conn: CB, account: "beta.example.test" })]))];
+  const open = async (q: Record<string, string | string[] | undefined>) => draw(rows(), q);
+
+  it("(1) a row of the address opens that chat's pane for the ROW's company, with its own ids and the list's address as Back; the open row is marked", async () => {
+    await open({ conn: CB, chat: "b1" });
+    expect(pane.props).toEqual([{ laneId: "BB", laneName: "Beta Co", conn: CB, chatKey: "b1", backHref: "/group/messages" }]);
+    expect(screen.getByTestId("frame").getAttribute("data-open-conn")).toBe(CB);
+    expect(rowsOf().map((r) => [r.getAttribute("data-conn"), r.getAttribute("aria-current")])).toEqual([[CB, "true"], [CA, null], [CA2, null]]);
+    expect(screen.queryByTestId("pane-empty")).toBeNull();
+  });
+
+  it("no chat in the address: the empty pane, no company reached, no row marked", async () => {
+    await open({});
+    expect(pane.props).toEqual([]);
+    expect(screen.getByTestId("pane-empty")).toBeTruthy();
+    expect(screen.getByTestId("frame").getAttribute("data-open-conn")).toBe("");
+    expect(rowsOf().some((r) => r.getAttribute("aria-current") !== null)).toBe(false);
+  });
+
+  it.each([
+    ["a connection of no row", { conn: "99999999-9999-4999-8999-999999999999", chat: "b1" }],
+    ["a key of no row", { conn: CB, chat: "zzz" }],
+    ["a key of another row's connection", { conn: CB, chat: "a1" }],
+    ["a chat without a connection", { chat: "b1" }],
+    ["a connection without a chat", { conn: CB }],
+    ["a company code in the address instead", { lane: "BB", laneId: "BB", company: "ZZ", chat: "b1" }],
+    ["hostile values", { conn: '"><script>x</script>', chat: "<img src=x>" }],
+    ["arrays", { conn: [CB, CA], chat: ["b1", "a1"] }],
+  ])("%s: nothing opens, no company is reached, and the value is in no link", async (_n, q) => {
+    const { container } = await open(q);
+    expect(pane.props).toEqual([]);
+    expect(screen.getByTestId("pane-empty")).toBeTruthy();
+    expect(screen.getByTestId("frame").getAttribute("data-open-conn")).toBe("");
+    for (const h of hrefs(container)) expect(h).not.toMatch(/script|img|%3C|%22|99999999|zzz|ZZ/);
+  });
+
+  it("the key of one company's chat with the connection of another company opens nothing (the pair must be one row)", async () => {
+    await open({ conn: CA, chat: "b1" });
+    expect(pane.props).toEqual([]);
+  });
+
+  it("the filters ride along: a row's link keeps company and account, and Back returns to the list with them", async () => {
+    await open({ company: "AA", account: CA2, conn: CA2, chat: "a2" });
+    expect(rowsOf().map((r) => r.getAttribute("href"))).toEqual([`/group/messages?company=AA&account=${CA2}&conn=${CA2}&chat=a2`]);
+    expect(pane.props[0]).toMatchObject({ laneId: "AA", backHref: `/group/messages?company=AA&account=${CA2}` });
+  });
+
+  it("a chat that the chosen filters hide stays open (its row was returned), and a filter that is not valid is dropped from Back", async () => {
+    await open({ company: "AA", conn: CB, chat: "b1" });
+    expect(pane.props[0]).toMatchObject({ laneId: "BB", backHref: "/group/messages?company=AA" });
+    cleanup();
+    pane.props.length = 0;
+    await open({ company: "ZZ", account: "nope", conn: CB, chat: "b1" });
+    expect(pane.props[0]).toMatchObject({ backHref: "/group/messages" });
+  });
+
+  it("a chat outside the rows the reads returned (older than the first page) cannot be opened by address; the Company and Account chips close the open chat", async () => {
+    await open({ conn: CB, chat: "older-than-the-first-page" });
+    expect(pane.props).toEqual([]);
+    cleanup();
+    await open({ conn: CB, chat: "b1" });
+    for (const id of ["group-messages-company-choice", "group-messages-account-choice"]) for (const e of screen.queryAllByTestId(id)) expect(e.getAttribute("href"), id).not.toMatch(/conn=|chat=/);
+  });
+
+  it("with no chats anywhere there is no pane at all (the notice and empty states are as before)", async () => {
+    await draw([ok("AA", "Alpha Co", { kind: "not_connected" }), ok("BB", "Beta Co", chats([]))], { conn: CB, chat: "b1" });
+    expect(screen.queryByTestId("frame")).toBeNull();
+    expect(pane.props).toEqual([]);
     expect(screen.getAllByTestId("group-lane-notice")).toHaveLength(1);
   });
 });

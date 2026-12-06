@@ -5,7 +5,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
-const seen = vi.hoisted(() => ({ gate: vi.fn(), read: vi.fn(), loadGroup: vi.fn() }));
+const seen = vi.hoisted(() => ({ gate: vi.fn(), read: vi.fn(), loadGroup: vi.fn(), slot: vi.fn(), offer: vi.fn() }));
 const GROUP = { name: "Sample Group", members: [{ laneId: "AA", name: "Alpha Co" }, { laneId: "BB", name: "Beta Co" }], lanes: [], userId: "u1" };
 
 vi.mock("next/navigation", () => ({
@@ -18,6 +18,12 @@ vi.mock("@/lib/group-page", () => ({ loadGroup: () => seen.loadGroup() }));
 // Server components are async; here they are plain recorders (the page's own tree is what is under test): they note their props and the test awaits the promises they were given.
 vi.mock("@/components/module-gate", () => ({ ModuleGate: (p: { module: string; params: Promise<{ laneId: string }>; children: ReactNode }) => (seen.gate(p.module, p.params), <>{p.children}</>) }));
 vi.mock("@/components/mail-read", () => ({ MailRead: (p: unknown) => (seen.read(p), <span data-testid="read" />) }));
+// T-374: the company's own slot is a recorder here (its own tests are message-page-compose.test.tsx); `seen.offer` stands for `composeOffer`, which the real slot calls: it must never be called for a non-member.
+// The mode reader is the real one's rule (a hand-made value is none).
+vi.mock("@/components/compose-slot", () => ({
+  ComposeSlot: (p: { laneId: string; msg: unknown; initialMode: string | null; mailBase?: string }) => (seen.slot(p), seen.offer(p.laneId), <button data-testid="slot">Reply</button>),
+  composeModeOf: (q: Record<string, unknown>) => (q.compose === "reply" || q.compose === "reply_all" || q.compose === "forward" ? q.compose : null),
+}));
 vi.mock("@/components/inbox-settled", () => ({ MailSettled: () => <i data-testid="settled" /> }));
 
 import Page from "../app/group/inbox/@reader/[laneId]/[messageId]/page";
@@ -25,6 +31,8 @@ import Page from "../app/group/inbox/@reader/[laneId]/[messageId]/page";
 beforeEach(() => {
   seen.gate.mockClear();
   seen.read.mockClear();
+  seen.slot.mockClear();
+  seen.offer.mockClear();
   seen.loadGroup.mockReset().mockResolvedValue(GROUP);
 });
 afterEach(cleanup);
@@ -81,12 +89,27 @@ describe("group Mail reader page (T-373)", () => {
     expect((await hrefsOf()).selfHref).toBe("/group/inbox/AA/a%20b");
   });
 
-  it("the only action in the pane is one link into the company's own page: no Reply, Reply all or Forward", async () => {
+  it("the actions are the company's own slot, given the member's code, the proven mail, the compose mode of the address and the group address to come back to; the company page is one quieter link", async () => {
     await open("AA");
-    render(<>{readProps().actions({ laneId: "AA", msg: { meta: { messageId: "m 1" } }, search: {} })}</>);
+    const msg = { meta: { messageId: "m 1" } };
+    render(<>{readProps().actions({ laneId: "AA", msg, search: { compose: "forward" } })}</>);
+    expect(seen.slot).toHaveBeenCalledTimes(1);
+    expect(seen.slot.mock.calls[0]?.[0]).toEqual({ laneId: "AA", msg, initialMode: "forward", mailBase: "/group/inbox/AA" });
+    expect(screen.getByTestId("slot")).toBeTruthy();
     const link = screen.getByTestId("mail-open-in-company");
     expect(link.textContent).toBe("Open in Alpha Co");
     expect(link.getAttribute("href")).toBe("/AA/inbox/m%201");
-    expect(document.body.textContent).not.toMatch(/Reply|Forward/);
+  });
+
+  it("a hand-made compose value is no mode; the code in the slot is the member's, not the address string", async () => {
+    await open("BB", "m1", { compose: "delete" });
+    render(<>{readProps().actions({ laneId: "ignored", msg: { meta: { messageId: "m1" } }, search: { compose: "delete" } })}</>);
+    expect(seen.slot.mock.calls[0]?.[0]).toMatchObject({ laneId: "BB", initialMode: null, mailBase: "/group/inbox/BB" });
+  });
+
+  it("a non-member: not found, the slot and the offer are never reached", async () => {
+    await expect(open("ZZ")).rejects.toThrow("NEXT_NOT_FOUND");
+    expect(seen.slot).not.toHaveBeenCalled();
+    expect(seen.offer).not.toHaveBeenCalled();
   });
 });
