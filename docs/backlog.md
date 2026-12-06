@@ -2449,6 +2449,7 @@ Review (fast track): T-372 narrows rows the person already sees: none. T-373 dra
 
 ### D-115 The group Mail page reads a mail (reverses spec group-view 11.2 "no body is read")
 - Saurabh, Dec 5, 2026: "when we click on any of the emails, it shows the preview on the right, like Outlook … when we select Nichols Group from the top, it doesn't have that option." Built as T-373: the read is the company's own, under the company's own checks; the group page adds no access.
+- Answered by Saurabh on Dec 5, 2026 (question dialog, after the builder stopped on the group view's guards; the three choices were a read-only pane, a full pane with Reply, or leave it): **"Read-only pane (Recommended)"**. So: ONE named exception lets the one reader page under `/group/inbox/<CODE>/<id>` take the company code and the mail id from the address and read that mail live, under the company's own checks. The group view still reaches no reply, compose or send code: Reply, Reply all and Forward open the mail in its company's page. One security review before it is pushed.
 
 ### D-113 Who may ask Claire
 - Saurabh: "anyone can just query that chatbot". Today the chat is open to the roles owner and finance operator only. (a) keep that for Robert's test (default: needs nothing in production; Robert is an owner); (b) every person of a company who has their own mailbox connected, each seeing only their own mail and chats (one more SQL part for production).
