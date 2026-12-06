@@ -760,10 +760,10 @@ describe("readMessagesWith: a deadline per company (F2)", () => {
     expect(MESSAGES_DEADLINE_MS).toBe(8000);
   });
 
-  it("the fan-out's Teams state read repeats the two calls of the company Messages page's messagesState", () => {
+  it("the fan-out's Teams state read repeats the two calls of the company Messages page's messagesState (now lib/messages-state.ts, T-375)", () => {
     const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
     const call = /messagesStateOf\(await teamsSectionFor\(([^)]*)\)\)/;
-    const company = call.exec(src("../components/messages-page.tsx"))?.[1];
+    const company = call.exec(src("./messages-state.ts"))?.[1];
     const group = call.exec(src("./group-home.ts"))?.[1];
     expect(company).toBe("g, laneId, undefined, undefined, { keepEmpty: true }");
     expect(group).toBe(company);

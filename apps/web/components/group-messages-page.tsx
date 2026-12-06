@@ -1,17 +1,17 @@
 // Group Messages (T-315, docs/specs/group-view.md 11.4, 9.8): the chats of each member company's own Teams chat-list read, merged newest first, on `/group/messages`. Server components. The page gives
 // the already-started reads (`readMessages`: the company Messages page's own connect state and `loadChatLists`, once per member); this waits for all of them, merges with the pure `mergeChats` and draws
-// one row per (account, chat) with its company chip and account label. A row is a link into THAT company's own Messages page (`/{lane}/messages?conn=&chat=`, built from the row's own ids): reading
-// the chat, sending (an approval) and live updates stay there. Here: no send, no subscription, no unread mark, no client script, no polling. Per company: connect states and failures link to that
-// company's Messages page. Chat names and previews are untrusted text (rule 9): drawn as text, never stored or logged.
+// one row per (account, chat) with its company chip and account label. T-375 (D-116): a row opens the chat on the RIGHT of this page (`?conn=<connection id>&chat=<chat key>` beside `company` and `account`); the pane is the company's
+// own conversation side with its own Send box (components/chat-side-pane.tsx), drawn for the company of the ROW (a member), never one taken from the address; the pair counts only when it is one row the reads returned (lib/group-messages-address.ts).
+// Here: no send, no subscription, no unread mark of our own. Per company: connect states and failures link to that company's Messages page. Chat names and previews are untrusted text (rule 9): drawn as text, never stored or logged.
 import Link from "next/link";
-import { Badge, EmptyState, GROUP_BASE, laneHref } from "@nichols/ui";
+import { Badge, cn, EmptyState, GROUP_BASE, laneHref } from "@nichols/ui";
 import { settled, type LaneResult, type MessagesRead } from "@/lib/group-home";
 import { chipLabel, mergeChats, type ChatLane, type Company } from "@/lib/group-merge";
 import { initialsOf } from "@/lib/chat-memory";
-import { hrefFor } from "@/lib/messages-href";
-import { messagesAddress, messagesChoice } from "@/lib/group-messages-address";
+import { messagesAddress, messagesChoice, openChatOf } from "@/lib/group-messages-address";
 import { LaneNotice } from "./group-lane-notice";
 import { JoinedControl, type JoinedEntry } from "./joined-control";
+import { MessagesPane, MessagesPaneEmpty, MessagesPaneFrame } from "./chat-side-pane";
 
 const LINK = "text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center";
 
@@ -50,6 +50,10 @@ export async function GroupMessages({ results, query = {} }: { results: readonly
   const rows = merged.filter(({ company, row }) => (choice.company === null || company.laneId === choice.company) && (choice.account === null || row.conn === choice.account));
   const visibleNotices = choice.company === null ? notices : notices.filter((n) => n.laneId === choice.company);
   const chosen = choice.company !== null || choice.account !== null;
+  // T-375: the open chat is one row the reads returned (the pair of connection and key); its company is that row's own. Anything else in the address opens nothing.
+  const open = openChatOf(merged.map(({ company, row }) => ({ laneId: company.laneId, conn: row.conn, key: row.key })), query);
+  const openCompany = open === null ? null : (companies.find((c) => c.laneId === open.laneId) ?? null);
+  const listAddress = messagesAddress(BASE, { company: choice.company, account: choice.account });
   const companyEntries: JoinedEntry[] = [
     { key: "all", label: "All", active: choice.company === null, href: messagesAddress(BASE, {}) },
     ...shown.map((l): JoinedEntry => ({ key: l.laneId, label: chipLabel(l, companies), active: choice.company === l.laneId, href: messagesAddress(BASE, { company: l.laneId }), testId: "group-messages-company-choice", data: { lane: l.laneId } })),
@@ -59,8 +63,8 @@ export async function GroupMessages({ results, query = {} }: { results: readonly
     ...accounts.map((a): JoinedEntry => ({ key: a.conn, label: a.label, active: choice.account === a.conn, title: a.full, ariaLabel: `Account ${a.full}`, href: messagesAddress(BASE, { company: choice.company, account: a.conn }), testId: "group-messages-account-choice", data: { account: a.conn } })),
   ];
   if (all.every((r) => r.state === "hidden" || r.state === "no_access")) return <EmptyState title="No messages to show" description="No company shows Teams messages to you here." />;
-  return (
-    <div data-testid="group-messages" className="flex flex-col gap-3">
+  const left = (
+    <div data-testid="group-messages" className="flex min-w-0 flex-col gap-3">
       {shown.length >= 2 || accounts.length >= 2 ? (
         <div data-testid="group-messages-controls" className="flex min-w-0 max-w-full flex-wrap items-center gap-x-4 gap-y-2">
           {shown.length >= 2 ? (
@@ -93,7 +97,16 @@ export async function GroupMessages({ results, query = {} }: { results: readonly
         <ul data-testid="group-chat-list" className="divide-y divide-border overflow-hidden rounded-card border border-border bg-card">
           {rows.map(({ company, row }) => (
             <li key={`${company.laneId}:${row.conn}:${row.key}`}>
-              <Link href={hrefFor(company.laneId, row.key, null, row.conn)} prefetch={false} data-testid="group-chat-row" data-lane={company.laneId} data-conn={row.conn} className="flex min-h-14 items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/70 focus-visible:bg-muted">
+              <Link
+                href={messagesAddress(BASE, { company: choice.company, account: choice.account, conn: row.conn, chat: row.key })}
+                prefetch={false}
+                scroll={false}
+                aria-current={open !== null && open.conn === row.conn && open.chat === row.key ? "true" : undefined}
+                data-testid="group-chat-row"
+                data-lane={company.laneId}
+                data-conn={row.conn}
+                className={cn("flex min-h-14 items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/70 focus-visible:bg-muted", open !== null && open.conn === row.conn && open.chat === row.key && "bg-muted")}
+              >
                 <span aria-hidden className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-small font-semibold text-muted-foreground">
                   {initialsOf(row.title)}
                 </span>
@@ -137,5 +150,13 @@ export async function GroupMessages({ results, query = {} }: { results: readonly
         <EmptyState title="No chats yet" description="Your Teams chats appear here once there are some." />
       ) : null}
     </div>
+  );
+  if (shown.length === 0) return left;
+  return (
+    <MessagesPaneFrame
+      openConn={open?.conn ?? null}
+      left={left}
+      pane={open !== null && openCompany !== null ? <MessagesPane key={`${open.conn}:${open.chat}`} laneId={openCompany.laneId} laneName={openCompany.laneName} conn={open.conn} chatKey={open.chat} backHref={listAddress} /> : <MessagesPaneEmpty />}
+    />
   );
 }
