@@ -494,6 +494,16 @@ Used on Dec 6, 2026 for a company that existed as a disabled lane on the `nl` da
 
 To connect mail, calendar or Teams later: "Enable a mail-only lane" and "Enable Teams for a company" above, as for any company, after the decisions they name.
 
+## For the administrator of the company's Microsoft tenant (when the operator has no access to that tenant)
+
+The company's administrator creates nothing. The portal's two app registrations (one for mail and calendar, one for Teams) are multi-tenant and live in the operator's tenants; the company's tenant only has to approve them.
+
+1. **What the operator needs from the administrator first:** the Tenant ID (Entra admin centre → Overview); the mail domain(s) of the people who will connect; where Outlook on the web opens for one of them (`outlook.office365.com` = commercial or GCC, which the portal serves; `outlook.office365.us` = GCC High, which it cannot connect until T-267 is built). No password, secret or certificate is ever needed.
+2. **The operator** runs the company's settings SQL with that Tenant ID and domain, then sends the administrator two addresses: the approval link the company's Settings page shows under Microsoft ("If Microsoft says your organisation's administrator must approve the app, send them this link"), and for Teams `https://login.microsoftonline.com/<TENANT-ID>/adminconsent?client_id=<Application ID of the Teams registration>`.
+3. **The administrator** opens each address signed in as an administrator who may grant consent, checks the list, and accepts. Delegated permissions only (the portal acts as the signed-in person, on that person's own mailbox, calendar and chats; no application permission, no access to other people's data). Mail and calendar: `openid`, `offline_access`, `User.Read`, `Mail.Read`, `Calendars.Read`, and for a company that allows replies also `Mail.ReadWrite`, `Mail.Send`. Teams (features `chat_read`, `call_links`): `openid`, `offline_access`, `User.Read`, `Chat.Read`, `User.ReadBasic.All`. Nothing else may be granted to these two apps: the portal refuses a sign-in whose grant holds a permission it did not ask for.
+4. **Check:** Entra admin centre → Enterprise applications → each of the two apps → Permissions shows those permissions under "Admin consent". After the Teams address the browser lands on the portal without a signed-in portal user and may show an error or sign-in page; the approval is already saved.
+5. Each person then connects their own account in the portal (Settings → Connect Microsoft, Sign in to Teams). Things in the tenant that can still stop it: a Conditional Access policy that blocks third-party apps, a guest account (only member accounts with a mailbox are accepted), no Teams licence.
+
 ## Roll back this run
 
 Pick the smallest step that fixes the problem. Nothing below deletes mail metadata, a token or an audit row.
