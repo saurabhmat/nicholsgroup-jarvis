@@ -2,7 +2,7 @@
 // the already-started reads (`readMessages`: the company Messages page's own connect state and `loadChatLists`, once per member); this waits for all of them, merges with the pure `mergeChats` and draws
 // one row per (account, chat) with its company chip and account label. T-375 (D-116): a row opens the chat on the RIGHT of this page (`?conn=<connection id>&chat=<chat key>` beside `company` and `account`); the pane is the company's
 // own conversation side with its own Send box (components/chat-side-pane.tsx), drawn for the company of the ROW (a member), never one taken from the address; the pair counts only when it is one row the reads returned (lib/group-messages-address.ts).
-// Here: no send, no subscription, no unread mark of our own. Per company: connect states and failures link to that company's Messages page. Chat names and previews are untrusted text (rule 9): drawn as text, never stored or logged.
+// Here: no send, subscription or unread mark of our own: the pane's parts are the company's (the Send box, the read marker of an opened chat through the company's own route); the live provider never posts "seen" for the group list. Per company: connect states and failures link to that company's Messages page. Chat names and previews are untrusted text (rule 9): drawn as text, never stored or logged.
 import Link from "next/link";
 import { Badge, cn, EmptyState, GROUP_BASE, laneHref } from "@nichols/ui";
 import { settled, type LaneResult, type MessagesRead } from "@/lib/group-home";
@@ -51,9 +51,11 @@ export async function GroupMessages({ results, query = {} }: { results: readonly
   const visibleNotices = choice.company === null ? notices : notices.filter((n) => n.laneId === choice.company);
   const chosen = choice.company !== null || choice.account !== null;
   // T-375: the open chat is one row the reads returned (the pair of connection and key); its company is that row's own. Anything else in the address opens nothing.
+  // A chat that is not among the rows the reads returned (older than the first page) cannot be opened by address from here: the company's own page opens it.
   const open = openChatOf(merged.map(({ company, row }) => ({ laneId: company.laneId, conn: row.conn, key: row.key })), query);
   const openCompany = open === null ? null : (companies.find((c) => c.laneId === open.laneId) ?? null);
   const listAddress = messagesAddress(BASE, { company: choice.company, account: choice.account });
+  // Changing the Company or the Account filter closes the open chat on purpose: these links carry neither `conn` nor `chat`.
   const companyEntries: JoinedEntry[] = [
     { key: "all", label: "All", active: choice.company === null, href: messagesAddress(BASE, {}) },
     ...shown.map((l): JoinedEntry => ({ key: l.laneId, label: chipLabel(l, companies), active: choice.company === l.laneId, href: messagesAddress(BASE, { company: l.laneId }), testId: "group-messages-company-choice", data: { lane: l.laneId } })),
@@ -155,8 +157,9 @@ export async function GroupMessages({ results, query = {} }: { results: readonly
   return (
     <MessagesPaneFrame
       openConn={open?.conn ?? null}
+      {...(open ? { openLane: open.laneId } : {})}
       left={left}
-      pane={open !== null && openCompany !== null ? <MessagesPane key={`${open.conn}:${open.chat}`} laneId={openCompany.laneId} laneName={openCompany.laneName} conn={open.conn} chatKey={open.chat} backHref={listAddress} /> : <MessagesPaneEmpty />}
+      pane={open !== null && openCompany !== null ? <MessagesPane laneId={openCompany.laneId} laneName={openCompany.laneName} conn={open.conn} chatKey={open.chat} backHref={listAddress} /> : <MessagesPaneEmpty />}
     />
   );
 }

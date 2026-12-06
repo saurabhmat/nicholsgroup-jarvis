@@ -22,12 +22,13 @@ vi.mock("./module-gate", () => ({
 }));
 vi.mock("@/lib/messages-state", () => ({ messagesState: async (laneId: string) => (m.stateCalls.push(laneId), m.state) }));
 vi.mock("./messages-chats", () => ({
+  PhoneBack: ({ href }: { href?: string }) => (href ? <a data-testid="phone-back" href={href} /> : null),
   ChatsWorkspace: async (p: Record<string, unknown>) => (m.workspace.push({ ...p, searchParams: await (p.searchParams as Promise<unknown>) }), <div data-testid="workspace" />),
   ConversationSkeleton: () => <div data-testid="skeleton" />,
   NoChatSelected: () => <div data-testid="no-chat" />,
 }));
-vi.mock("./messages-live", () => ({ MessagesLiveProvider: ({ laneId, children }: { laneId: string; children: ReactNode }) => (m.live.push(laneId), <div data-testid="live">{children}</div>) }));
-vi.mock("./messages-scope", () => ({ MessagesScope: (p: { chatConns: string[]; accountIds: string[]; className: string; children: ReactNode }) => (m.scope.push({ chatConns: p.chatConns, accountIds: p.accountIds }), <div data-testid="scope">{p.children}</div>) }));
+vi.mock("./messages-live", () => ({ MessagesLiveProvider: ({ laneId, expectLists, children }: { laneId: string; expectLists?: boolean; children: ReactNode }) => (m.live.push(`${laneId}:${String(expectLists === true)}`), <div data-testid="live">{children}</div>) }));
+vi.mock("./messages-scope", () => ({ MessagesScope: (p: { chatConns: string[]; accountIds: string[]; laneId?: string; className: string; children: ReactNode }) => (m.scope.push({ chatConns: p.chatConns, accountIds: p.accountIds, ...(p.laneId ? { laneId: p.laneId } : {}) }), <div data-testid="scope">{p.children}</div>) }));
 
 import { MessagesPane, MessagesPaneEmpty, MessagesPaneFrame } from "./chat-side-pane";
 
@@ -50,7 +51,7 @@ describe("the group Teams pane", () => {
     expect(m.stateCalls).toEqual(["AA"]);
     expect(m.workspace).toHaveLength(1);
     expect(m.workspace[0]).toMatchObject({ laneId: "AA", state: { kind: "connected" }, searchParams: { conn: CONN, chat: "k1" }, backHref: "/group/messages?company=AA" });
-    expect(m.live).toEqual(["AA"]);
+    expect(m.live).toEqual(["AA:true"]); // expectLists: the provider never posts "seen" for a list the group page did not report
     expect(screen.getByTestId("workspace")).toBeTruthy();
   });
 
@@ -61,6 +62,7 @@ describe("the group Teams pane", () => {
       await draw();
       expect(m.workspace, kind).toHaveLength(0);
       expect(screen.getByTestId("group-chat-pane-state").textContent, kind).toMatch(/needs attention/);
+      expect(screen.getByTestId("phone-back").getAttribute("href"), kind).toBe("/group/messages?company=AA"); // a phone has no list column here
       cleanup();
     }
   });
@@ -74,9 +76,23 @@ describe("the group Teams pane", () => {
     expect(screen.getByTestId("group-chat-pane-top").className).toMatch(/hidden .*lg:flex/); // wide screens only: on a phone the pane's own header has Back and Open in Teams
   });
 
+  it("the live provider is keyed by the company only, the conversation by the chat: a chat click of the same company does not mount the provider again", async () => {
+    const tree = (k: string) => {
+      const gate = (MessagesPane({ laneId: "AA", laneName: "Alpha Co", conn: CONN, chatKey: k, backHref: "/group/messages" }) as { props: { children: unknown[] } }).props.children[1] as { props: { children: { key: string; props: { expectLists: boolean; children: { key: string } } } } };
+      return gate.props.children;
+    };
+    const one = tree("k1");
+    const two = tree("k2");
+    expect(one.key).toBe("AA");
+    expect(two.key).toBe(one.key); // same key: React keeps the provider (and its loop) across the click
+    expect(one.props.expectLists).toBe(true);
+    expect(one.props.children.key).toBe(`${CONN}:k1`);
+    expect(two.props.children.key).toBe(`${CONN}:k2`); // the conversation is new for a new chat
+  });
+
   it("the frame: the list left, the pane right, the scope told only the open connection (or none), and no account filter of its own", () => {
-    render(<MessagesPaneFrame openConn={CONN} left={<i data-testid="l" />} pane={<i data-testid="p" />} />);
-    expect(m.scope[0]).toEqual({ chatConns: [CONN], accountIds: [] });
+    render(<MessagesPaneFrame openConn={CONN} openLane="AA" left={<i data-testid="l" />} pane={<i data-testid="p" />} />);
+    expect(m.scope[0]).toEqual({ chatConns: [CONN], accountIds: [], laneId: "AA" });
     expect(screen.getByTestId("messages-left").querySelector('[data-testid="l"]')).toBeTruthy();
     expect(screen.getByTestId("messages-right").querySelector('[data-testid="p"]')).toBeTruthy();
     expect(screen.getByTestId("messages-left").className).toMatch(/group-data-\[view=chat\]\/messages:max-lg:hidden/); // a phone with a chat open shows the pane alone

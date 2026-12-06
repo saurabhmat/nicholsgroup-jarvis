@@ -1,7 +1,7 @@
 // Group Inbox (T-313, docs/specs/group-view.md 11.2): the mail of each member company's own Inbox page, merged newest first, on `/group/inbox?filter=&view=&c.<CODE>=`. Server components. The page gives the
 // already-started reads (`readInbox`: the company Inbox page's own `inboxFor`, or `waitingFor` for "Still waiting", once per member with that member's own cursor); this waits for all of them, merges with
 // the pure `mergeInbox` and draws the SAME row the company Inbox draws (components/inbox-row.tsx) with a company chip. T-373 (D-115): a row opens its mail in the pane beside the list (`/group/inbox/<CODE>/<id>` plus the list's query,
-// the code being the row's own company); the pane (app/group/inbox/@reader) reads the mail live under that company's own checks. Replying stays in the company. Here: no body is read, no Reply, no mark-read, no action. Subjects and sender names are untrusted text
+// the code being the row's own company); the pane (app/group/inbox/@reader) reads the mail live under that company's own checks. T-374: the pane offers the company's own Reply, Reply all and Forward (its own slot, routes and approvals). The list itself reads no body and has no Reply, mark-read or action. Subjects and sender names are untrusted text
 // (rule 9): drawn as text, never stored or logged. Per company: a company that hides Mail, was refused, or whose role has no mail view is absent and unnamed; one that could not be read says so, with a link into it.
 import Link from "next/link";
 import { Suspense } from "react";

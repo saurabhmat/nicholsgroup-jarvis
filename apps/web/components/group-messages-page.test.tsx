@@ -265,6 +265,14 @@ describe("group Messages: the open chat in the pane (T-375)", () => {
     expect(pane.props[0]).toMatchObject({ backHref: "/group/messages" });
   });
 
+  it("a chat outside the rows the reads returned (older than the first page) cannot be opened by address; the Company and Account chips close the open chat", async () => {
+    await open({ conn: CB, chat: "older-than-the-first-page" });
+    expect(pane.props).toEqual([]);
+    cleanup();
+    await open({ conn: CB, chat: "b1" });
+    for (const id of ["group-messages-company-choice", "group-messages-account-choice"]) for (const e of screen.queryAllByTestId(id)) expect(e.getAttribute("href"), id).not.toMatch(/conn=|chat=/);
+  });
+
   it("with no chats anywhere there is no pane at all (the notice and empty states are as before)", async () => {
     await draw([ok("AA", "Alpha Co", { kind: "not_connected" }), ok("BB", "Beta Co", chats([]))], { conn: CB, chat: "b1" });
     expect(screen.queryByTestId("frame")).toBeNull();

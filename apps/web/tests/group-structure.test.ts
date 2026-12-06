@@ -42,7 +42,7 @@ export const MESSAGES_PANE_FILE = "components/chat-side-pane.tsx";
 export const PANE_ROOTS: readonly string[] = ["app/group/messages/page.tsx", "components/group-messages-page.tsx"];
 export const PANE_REACH_ALLOW: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
   "components/group-messages-page.tsx": { [MESSAGES_PANE_FILE]: ["MessagesPane", "MessagesPaneEmpty", "MessagesPaneFrame"] },
-  [MESSAGES_PANE_FILE]: { "components/messages-chats.tsx": ["ChatsWorkspace", "ConversationSkeleton", "NoChatSelected"] },
+  [MESSAGES_PANE_FILE]: { "components/messages-chats.tsx": ["ChatsWorkspace", "ConversationSkeleton", "NoChatSelected", "PhoneBack"] },
   "components/messages-chats.tsx": {
     "components/messages-send.tsx": ["Composer", "SendScope"],
     "lib/teams-send-view.ts": ["loadSendView"],
@@ -1289,7 +1289,7 @@ describe("the scanner catches each known evasion", () => {
     expect(PANE_ROOTS).toEqual(["app/group/messages/page.tsx", "components/group-messages-page.tsx"]);
     expect(PANE_REACH_ALLOW).toEqual({
       "components/group-messages-page.tsx": { "components/chat-side-pane.tsx": ["MessagesPane", "MessagesPaneEmpty", "MessagesPaneFrame"] },
-      "components/chat-side-pane.tsx": { "components/messages-chats.tsx": ["ChatsWorkspace", "ConversationSkeleton", "NoChatSelected"] },
+      "components/chat-side-pane.tsx": { "components/messages-chats.tsx": ["ChatsWorkspace", "ConversationSkeleton", "NoChatSelected", "PhoneBack"] },
       "components/messages-chats.tsx": { "components/messages-send.tsx": ["Composer", "SendScope"], "lib/teams-send-view.ts": ["loadSendView"], "components/messages-client.tsx": ["CallButtons", "ConversationMessages", "FocusConversation", "MarkRead", "MessagesRefresh"] },
       "components/messages-client.tsx": { "components/messages-send.tsx": ["PendingBubbles"] },
       "components/messages-send.tsx": {

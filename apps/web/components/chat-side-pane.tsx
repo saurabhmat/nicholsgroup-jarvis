@@ -7,7 +7,7 @@ import Link from "next/link";
 import { hrefFor } from "@/lib/messages-href";
 import { messagesState } from "@/lib/messages-state";
 import { ModuleGate } from "./module-gate";
-import { ChatsWorkspace, ConversationSkeleton, NoChatSelected } from "./messages-chats";
+import { ChatsWorkspace, ConversationSkeleton, NoChatSelected, PhoneBack } from "./messages-chats";
 import { MessagesLiveProvider } from "./messages-live";
 import { MessagesScope } from "./messages-scope";
 
@@ -15,9 +15,9 @@ import { MessagesScope } from "./messages-scope";
  * The two columns, as the company page draws them (the same classes): the list on the left, the conversation on the right, each scrolling on its own from `lg`; below `lg` one of them fills the screen. `openConn` is the connection of the open chat
  * (already looked up by the caller) or null: the scope reads the address only to say which of the two a phone shows, and it names no chat that no row has.
  */
-export function MessagesPaneFrame({ openConn, left, pane }: { openConn: string | null; left: ReactNode; pane: ReactNode }) {
+export function MessagesPaneFrame({ openConn, openLane, left, pane }: { openConn: string | null; /** The open chat's company (the row's own): part of the page memory's key, as on the company page. */ openLane?: string; left: ReactNode; pane: ReactNode }) {
   return (
-    <MessagesScope chatConns={openConn === null ? [] : [openConn]} accountIds={[]} className="flex min-h-0 min-w-0 flex-col lg:flex-1">
+    <MessagesScope chatConns={openConn === null ? [] : [openConn]} accountIds={[]} {...(openLane ? { laneId: openLane } : {})} className="flex min-h-0 min-w-0 flex-col lg:flex-1">
       <div data-testid="messages-frame" className="grid min-h-0 min-w-0 gap-4 lg:min-h-[24rem] lg:flex-1 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
         <div data-testid="messages-left" className="relative flex min-h-0 min-w-0 flex-col gap-3 group-data-[view=chat]/messages:max-lg:hidden lg:overflow-y-auto lg:overscroll-contain">
           {left}
@@ -46,9 +46,13 @@ export function MessagesPane({ laneId, laneName, conn, chatKey, backHref }: { la
         </Link>
       </div>
       <ModuleGate module="messages" params={Promise.resolve({ laneId })}>
-        <Suspense fallback={<ConversationSkeleton />}>
-          <PaneBody laneId={laneId} conn={conn} chatKey={chatKey} backHref={backHref} />
-        </Suspense>
+        {/* The live provider mounts once per company (not per chat: a chat click must not start it again) and `expectLists` is on with nothing reported: it never posts "seen", because the group list does not report which lists it read (the unread dots of
+            accounts and chats the person has not looked at stay). It still follows the company's own activity row for new messages of the open chat. */}
+        <MessagesLiveProvider key={laneId} laneId={laneId} expectLists>
+          <Suspense key={`${conn}:${chatKey}`} fallback={<ConversationSkeleton />}>
+            <PaneBody laneId={laneId} conn={conn} chatKey={chatKey} backHref={backHref} />
+          </Suspense>
+        </MessagesLiveProvider>
       </ModuleGate>
     </>
   );
@@ -59,14 +63,15 @@ async function PaneBody({ laneId, conn, chatKey, backHref }: { laneId: string; c
   // The same two answers the company's page gives: a connect state that needs action is the company page's card, so here only a plain line that leads there.
   if (state.kind !== "connected") {
     return (
-      <p data-testid="group-chat-pane-state" className="rounded-card border border-border p-4 text-body text-muted-foreground">
-        Teams needs attention for this company. Open it to continue.
-      </p>
+      <div className="flex flex-col gap-2">
+        <PhoneBack href={backHref} />
+        <p data-testid="group-chat-pane-state" className="rounded-card border border-border p-4 text-body text-muted-foreground">
+          Teams needs attention for this company. Open it to continue.
+        </p>
+      </div>
     );
   }
   return (
-    <MessagesLiveProvider laneId={laneId}>
-      <ChatsWorkspace laneId={laneId} state={state} searchParams={Promise.resolve({ conn, chat: chatKey })} backHref={backHref} />
-    </MessagesLiveProvider>
+    <ChatsWorkspace laneId={laneId} state={state} searchParams={Promise.resolve({ conn, chat: chatKey })} backHref={backHref} />
   );
 }
