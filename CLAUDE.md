@@ -21,7 +21,7 @@ You are building an internal executive portal for Robert Nichols (sponsor). Tech
 10. Synthetic data and mocks only in code, tests and fixtures. Never use real credentials or real records.
 11. Money = `numeric(18,2)`; time = `timestamptz`; business week = Sat–Fri America/New_York.
 12. Never touch production: no `vercel --prod`, no `supabase db push` to linked projects, no production env vars.
-13. Out of scope: Nichols Law Microsoft 365 tenant, Plaid, payments/transfers/trust disbursements/QuickBooks posting/deletions.
+13. Out of scope: Plaid, payments/transfers/trust disbursements/QuickBooks posting/deletions. (The Nichols Law Microsoft 365 tenant was out of scope until Dec 6, 2026; since D-51 and D-49 were answered it is connected by configuration like any other company's, see `docs/backlog.md` H-117.)
 
 ## Definition of done (every task)
 - Review depth: dev tooling/scripts → one security review, fix BLOCKER only (log HIGH and below in docs/plan-review.md). App code (RLS/data access, auth/MFA, connectors/tokens, approvals) → full security + code review, fix all BLOCKER and HIGH before done.
