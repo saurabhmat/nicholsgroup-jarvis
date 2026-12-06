@@ -162,6 +162,42 @@ describe("headings and the More tab", () => {
   });
 });
 
+describe("groupPathAllowed: the open mail of the group Mail pane (T-373)", () => {
+  it("allows exactly /group/inbox/<CODE>/<id>", () => {
+    for (const p of ["/group/inbox/AA/abc123", "/group/inbox/NCAP/18f3a2b4c5d6e7f8", "/group/inbox/AA/AAMkAGI2%3D%3D", "/group/inbox/AA/a-b_c.d+e:f@g=h", "/group/inbox/AA/x/"]) expect(groupPathAllowed(p), p).toBe(true);
+  });
+  it("refuses everything else that is deeper", () => {
+    for (const p of [
+      "/group/inbox/AA/abc/extra",
+      "/group/inbox/aa/abc",
+      "/group/inbox/ABCDEFGHI/abc",
+      "/group/inbox/A1/abc",
+      "/group/inbox//abc",
+      "/group/inbox/AA/",
+      "/group/inbox/AA",
+      "/group/inbox/AA//",
+      "/group/inbox/AA/a%2Fb",
+      "/group/inbox/AA/a%2fb",
+      "/group/inbox/AA/a%5Cb",
+      "/group/inbox/AA/a%5cb",
+      "/group/inbox/AA/..",
+      "/group/inbox/AA/.",
+      "/group/inbox/AA/%2e%2e",
+      "/group/inbox/AA/a\\b",
+      "/group/inbox/AA/a%00b",
+      "/group/inbox/AA/a b",
+      "/group/inbox/AA/a%",
+      `/group/inbox/AA/${"a".repeat(1537)}`,
+      "/group/messages/AA/abc",
+      "/group/finance/AA/abc",
+      "/group/contacts/AA/abc",
+      "/group/more/AA/abc",
+      "/group/calendar/AA/abc",
+      "/group/Inbox/AA/abc",
+    ]) expect(groupPathAllowed(p), p).toBe(false);
+  });
+});
+
 describe("groupPathAllowed (the proxy's list for /group, from GROUP_PAGES plus More)", () => {
   it("allows the group's own paths only", () => {
     for (const p of ["/group", "/group/", "/group/more", "/group/more/", "/group/contacts", "/group/calendar", "/group/messages", "/group/calendar/", "/group/inbox", "/group/finance", "/group/texts", "/group/texts/"]) expect(groupPathAllowed(p), p).toBe(true);
