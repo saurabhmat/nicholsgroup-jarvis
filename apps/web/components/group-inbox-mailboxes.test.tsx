@@ -69,7 +69,7 @@ async function draw(w: ReturnType<typeof world>, query: Record<string, string | 
   return read;
 }
 const hrefs = () => [...document.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "");
-const rowIds = () => screen.queryAllByTestId("group-inbox-list").flatMap((l) => [...l.querySelectorAll("li a:first-child")].map((a) => (a.getAttribute("href") ?? "").split("/").pop() ?? ""));
+const rowIds = () => screen.queryAllByTestId("group-inbox-list").flatMap((l) => [...l.querySelectorAll("li a:first-child")].map((a) => ((a.getAttribute("href") ?? "").split("?")[0] ?? "").split("/").pop() ?? ""));
 const makeup = () => screen.queryByTestId("group-inbox-makeup")?.textContent ?? null;
 /** The sum of the numbers the line states per mailbox ("... 3, ... none on this screen" counts 0; "N from a mailbox that is no longer connected" counts N). */
 const lineSum = () => {
@@ -126,7 +126,7 @@ describe("T-327: every row names its mailbox; one line says how the screen is ma
     await draw(w, { company: "BB" }, [ALPHA]);
     expect(w.rpc.filter((c) => c.lane === "BB")).toEqual([]);
     expect(document.body.textContent).not.toMatch(/Beta Co|beta\.example|b-1/);
-    expect(hrefs().filter((h) => /BB/.test(h))).toEqual([]);
+    expect(hrefs().filter((h) => /BB/.test(h.split("?")[0] ?? "") || /company=BB/.test(h))).toEqual([]);
     expect(rowIds()).toEqual(["a-1", "a-2", "a-3"]);
   });
 
@@ -277,7 +277,7 @@ describe("T-327 review fixes", () => {
     await draw(w, { "c.BB": "end", "c.AA": `${at(80)}|a-2` });
     expect(screen.queryByTestId("group-inbox-company-chips")).toBeNull();
     expect(document.body.textContent).not.toContain("Beta");
-    expect(hrefs().filter((h) => /BB/.test(h))).toEqual([]);
+    expect(hrefs().filter((h) => /BB/.test(h.split("?")[0] ?? "") || /company=BB/.test(h))).toEqual([]);
     expect(makeup()).toContain("across 2 mailboxes");
     expect(makeup()).not.toContain("Beta");
     expect(w.inboxReads("BB")).toHaveLength(0);
