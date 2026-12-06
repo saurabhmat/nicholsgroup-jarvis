@@ -1,9 +1,9 @@
-// The company list's row link (T-349): the same link as the group list's, plus "selected" when the address names this row's mail. Passed to InboxListRow as its `Anchor`; the group Inbox passes none.
+// The company list's row link (T-349; T-373: the group list uses it too): a link plus "selected" when the address names this row's mail. Passed to InboxListRow as its `Anchor`; the group Inbox passes none.
 "use client";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import { dropListPrev, isMailPath, noteListPrev, phoneScroll } from "@/lib/inbox-links";
+import { dropListPrev, isGroupMailPath, isMailPath, noteListPrev, phoneScroll } from "@/lib/inbox-links";
 import { createIntent, createReadAhead } from "@/lib/read-ahead";
 import { useInboxScope, type OpenMail } from "./inbox-open-context";
 
@@ -34,7 +34,7 @@ export function SelectableRowLink({ href, className, children, open }: { href: s
   const lane = path.split("/")[1] ?? "";
   const mark = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (!selected && open && plainClick(e)) scope?.begin(open); // the mail's header is drawn from this row in the same frame; a new-tab click opens nothing here
-    if (isMailPath(decoded(pathname))) {
+    if (isMailPath(decoded(pathname)) || isGroupMailPath(decoded(pathname))) {
       dropListPrev(lane);
       return;
     }

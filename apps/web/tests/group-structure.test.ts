@@ -19,13 +19,19 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { groupPagePaths } from "@nichols/ui";
+import { groupPagePaths, groupPathAllowed } from "@nichols/ui";
 
 const WEB = resolve(__dirname, "..");
 /** A connector entry point, written in two parts: packages/connectors' boundary test (src/facade/server-only.test.ts) scans every file outside that package for the literal subpath. */
 const GOOGLE_ENTRY = ["@nichols/connectors", "google"].join("/");
 
 // ---------------------------------------------------------------- allow-lists (named; pinned by a test below)
+
+/** T-373: the ONE group file that takes `params` (the lane code of an open mail). */
+export const READER_PAGE = "app/group/inbox/@reader/[laneId]/[messageId]/page.tsx";
+/** T-373: the read part of the Mail pane, split from the compose part; the group view reaches it from the reader page ONLY (a group file never reaches message-page.tsx, mail-compose or reply). */
+export const MAIL_READ_FILE = "components/mail-read.tsx";
+export const MAIL_READ_REACH_ALLOW: Readonly<Record<string, readonly string[]>> = { [READER_PAGE]: ["MailRead"] };
 
 /** Files that may read one of the URL / request tokens (for example `searchParams`), by path relative to apps/web, with the tokens they may use. Empty: a later task adds a file here together with its reason. */
 export const REQUEST_TOKEN_ALLOW: Readonly<Record<string, readonly string[]>> = {
@@ -37,9 +43,22 @@ export const REQUEST_TOKEN_ALLOW: Readonly<Record<string, readonly string[]>> = 
   "app/group/finance/page.tsx": ["searchParams"],
   // T-372: the group Messages page passes the address to GroupMessages, which looks at `company` and `account` only, through lib/group-messages-address.ts: each value is LOOKED UP in what the reads returned (a company that shows chats; a connection of a returned row) and never written into a link otherwise.
   "app/group/messages/page.tsx": ["searchParams"],
+  // T-373 (D-115; Saurabh's answer of Dec 5, 2026: "Read-only pane"): the group Mail's reading pane. ONE file reads the lane code from the address: the reader page. The code is only a NAME: it is compared, exactly, with the group's members
+  // (the access check's list) and only the member's own code goes on; no member, no mail (not found). The list's default page takes `searchParams` like the list page does (the same query, validated by the same reader).
+  [READER_PAGE]: ["params", "searchParams"],
+  "app/group/inbox/default.tsx": ["searchParams"],
 };
 /** Pages under app/group that may take a prop besides `children`, by path, with the names. Only the group Calendar, Inbox and Finance pages, for `searchParams` (see REQUEST_TOKEN_ALLOW). */
-export const PAGE_PROP_ALLOW: Readonly<Record<string, readonly string[]>> = { "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"], "app/group/messages/page.tsx": ["searchParams"] };
+export const PAGE_PROP_ALLOW: Readonly<Record<string, readonly string[]>> = {
+  "app/group/calendar/page.tsx": ["searchParams"],
+  "app/group/inbox/page.tsx": ["searchParams"],
+  "app/group/finance/page.tsx": ["searchParams"],
+  "app/group/messages/page.tsx": ["searchParams"],
+  // T-373: the reader page (`params`, `searchParams`), the list's default page (`searchParams`) and the Mail layout (its `reader` slot: the parallel route's pane).
+  [READER_PAGE]: ["params", "searchParams"],
+  "app/group/inbox/default.tsx": ["searchParams"],
+  "app/group/inbox/layout.tsx": ["reader"],
+};
 /**
  * Connector entry points a file REACHED from a group file may import (T-315: the Messages chat list is a live Microsoft Graph read behind the company page's own loaders, `lib/teams-chats.ts`
  * and the connect state `lib/teams-connection.ts`). By file, with the exact specifiers: a group file itself still imports no connector (BANNED), and any other reached file that imports one is
@@ -55,6 +74,8 @@ export const CONNECTOR_REACH_ALLOW: Readonly<Record<string, Readonly<Record<stri
   // T-313: the company Inbox's list loaders live in lib/inbox.ts, which also builds the "Open in Gmail" address of one message (`gmailThreadUrl`: a pure string function, no call to Google). The group Inbox
   // imports `inboxFor` and `waitingFor` from there and never the message reader (`messageFor`, `openMessage`, which take a body reader from the caller).
   "lib/inbox.ts": { "@nichols/connectors/comms": ["gmailThreadUrl"] },
+  // T-373: the read part of the Mail pane reads ONE mail live (`readBody`, the facade's reader; the proof of the mail and the lane check come before it, in the same file). Reached from the reader page only (MAIL_READ_REACH_ALLOW).
+  "components/mail-read.tsx": { "@nichols/connectors/facade": ["readBody"] },
 };
 /**
  * Database writes that live in a file the group legitimately reaches (T-315: `lib/teams-chats.ts` reads the Teams read markers from `lib/teams-reads.ts`, which also exports `markRead`, a write).
@@ -223,6 +244,12 @@ export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = {
   "components/group-home-attention.tsx": { "components/reply-action": ["ReplyAction"] },
   // T-323: the summary card draws the two client components and reads the combined state (ACTION_REACH_ALLOW says which names).
   "components/group-home-combined-summary.tsx": { "components/combined-summary-auto": ["CombinedSummaryAuto"], "components/combined-summary-menu": ["CombinedSummaryMenu"] },
+  // T-373: the group Mail list's rows are the company list's row link (it marks the open row and shows the pane's header at the click).
+  "components/group-inbox-page.tsx": { "components/selectable-row-link": ["SelectableRowLink"] },
+  // T-373: the Mail layout draws the company Mail page's own two panes (the client frame and its scope).
+  "app/group/inbox/layout.tsx": { "components/inbox-frame": ["InboxFrame"], "components/inbox-scope": ["InboxScope"] },
+  // T-373: the reader page draws the company's own module gate and the READ part of the company pane (never message-page.tsx: that holds Reply, Reply all and Forward).
+  [READER_PAGE]: { "components/module-gate": ["ModuleGate"], "components/mail-read": ["MailRead"], "components/inbox-settled": ["MailSettled"] },
 };
 
 /**
@@ -392,6 +419,14 @@ export function reachableForbidden(start: string, source: string, read: (path: s
       if (toAction) {
         const allowed = ACTION_REACH_ALLOW[cur.path];
         if (!ACTION_REACH_ROOTS.includes(start) || allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
+          out.push([...cur.chain, f.path].join(" > "));
+          continue;
+        }
+      }
+      // T-373: the read part of the Mail pane is reached ONLY from the reader page (as its start), importing exactly `MailRead` (checked on EVERY import). Any other start, importer, name, namespace, default or re-export is reported.
+      if (f.path === MAIL_READ_FILE) {
+        const allowed = MAIL_READ_REACH_ALLOW[cur.path];
+        if (start !== READER_PAGE || allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
           out.push([...cur.chain, f.path].join(" > "));
           continue;
         }
@@ -1166,6 +1201,9 @@ describe("the scanner catches each known evasion", () => {
       "lib/group-home.ts": { "lib/lane-modules": ["emailWriteAllowed"], "lib/reply-microsoft-live": ["microsoftReplyableFor"] },
       "components/group-home-attention.tsx": { "components/reply-action": ["ReplyAction"] },
       "components/group-home-combined-summary.tsx": { "components/combined-summary-auto": ["CombinedSummaryAuto"], "components/combined-summary-menu": ["CombinedSummaryMenu"] },
+      "components/group-inbox-page.tsx": { "components/selectable-row-link": ["SelectableRowLink"] },
+      "app/group/inbox/layout.tsx": { "components/inbox-frame": ["InboxFrame"], "components/inbox-scope": ["InboxScope"] },
+      [READER_PAGE]: { "components/module-gate": ["ModuleGate"], "components/mail-read": ["MailRead"], "components/inbox-settled": ["MailSettled"] },
     });
     expect(REPLY_REACH_ROOTS).toEqual(["app/group/page.tsx", "components/group-home-attention.tsx"]);
     expect(REPLY_REACH_ALLOW).toEqual({
@@ -1180,8 +1218,11 @@ describe("the scanner catches each known evasion", () => {
   it("the allow-lists are pinned: request tokens and fetch are empty, the one company opener is the fan-out file", () => {
     // T-312, T-313, T-314: exactly three files read the address, and they are the only pages that take a prop besides children: Calendar (`view`, `date`), Inbox (`filter`, `view` and the member companies'
     // cursor keys `c.<CODE>`: the one place a lane code takes part in an address key, built from the access check's members) and Finance (`period`).
-    expect(REQUEST_TOKEN_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"], "app/group/messages/page.tsx": ["searchParams"] });
-    expect(PAGE_PROP_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"], "app/group/messages/page.tsx": ["searchParams"] });
+    expect(REQUEST_TOKEN_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"], "app/group/messages/page.tsx": ["searchParams"], [READER_PAGE]: ["params", "searchParams"], "app/group/inbox/default.tsx": ["searchParams"] });
+    expect(PAGE_PROP_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"], "app/group/messages/page.tsx": ["searchParams"], [READER_PAGE]: ["params", "searchParams"], "app/group/inbox/default.tsx": ["searchParams"], "app/group/inbox/layout.tsx": ["reader"] });
+    // T-373: `params` is read by exactly ONE group file.
+    expect(Object.entries(REQUEST_TOKEN_ALLOW).filter(([, t]) => t.includes("params")).map(([f]) => f)).toEqual([READER_PAGE]);
+    expect(MAIL_READ_REACH_ALLOW).toEqual({ [READER_PAGE]: ["MailRead"] });
     // T-315: the connector entry points that files REACHED from the group may import (the company Messages loaders), by file and specifier.
     expect(CONNECTOR_REACH_ALLOW).toEqual({
       "lib/teams-chats.ts": {
@@ -1191,6 +1232,7 @@ describe("the scanner catches each known evasion", () => {
       "lib/teams-connection.ts": { "@nichols/connectors/oauth": ["MAIL_CONNECT_ROLES"], "@nichols/connectors/teams-settings": ["teamsSettingsOf"] },
       "lib/google-connection.ts": { "@nichols/connectors/oauth": ["CONNECT_ROLES", "MAIL_CONNECT_ROLES"], "@nichols/connectors/mail-policy": ["mailAccountAllowed"] },
       "lib/inbox.ts": { "@nichols/connectors/comms": ["gmailThreadUrl"] },
+      "components/mail-read.tsx": { "@nichols/connectors/facade": ["readBody"] },
     });
     expect(WRITE_NAME_DENY).toEqual({ "lib/teams-reads.ts": ["markRead"] });
     expect(FETCH_ALLOW).toEqual([]);
@@ -1576,7 +1618,9 @@ describe("the only server action under app/group is combined-summary-actions.ts 
 describe("pages, loading boundaries and the proxy's list cannot drift", () => {
   const pages = rels("app/group").filter((r) => r.endsWith("/page.tsx"));
   const urlOf = (r: string) => "/" + r.replace(/^app\//, "").replace(/\/page\.tsx$/, "");
-  const real = pages.filter((r) => !r.includes("[...rest]"));
+  // T-373: the pages of the Mail layout's `@reader` slot are not URLs of their own (the slot shares the address of the list); the reader's real address is checked by `groupPathAllowed` (packages/ui) and below.
+  const slotPages = pages.filter((r) => r.includes("/@"));
+  const real = pages.filter((r) => !r.includes("[...rest]") && !r.includes("/@"));
 
   it("every allowed group path has a page, and every page (but the catch-all) is on the allowed list", () => {
     expect(real.map(urlOf).sort()).toEqual([...groupPagePaths()].sort());
@@ -1592,5 +1636,74 @@ describe("pages, loading boundaries and the proxy's list cannot drift", () => {
   });
   it("every group page (except the catch-all) has a sibling loading.tsx", () => {
     for (const r of real) expect(existsSync(join(WEB, r.replace(/page\.tsx$/, "loading.tsx"))), r).toBe(true);
+  });
+  it("T-373: the only slot pages are the Mail pane's three (empty pane, and the open mail, which has a loading boundary and an error boundary)", () => {
+    expect(slotPages.sort()).toEqual(["app/group/inbox/@reader/[laneId]/[messageId]/page.tsx", "app/group/inbox/@reader/page.tsx"]);
+    expect(existsSync(join(WEB, "app/group/inbox/@reader/[laneId]/[messageId]/loading.tsx"))).toBe(true);
+    expect(existsSync(join(WEB, "app/group/inbox/@reader/[laneId]/[messageId]/error.tsx"))).toBe(true);
+    expect(groupPathAllowed("/group/inbox/AA/abc")).toBe(true);
+  });
+});
+
+// T-373 (D-115): the reader page is the ONE group file that reads the lane code of an address, and only to LOOK IT UP among the group's members. This is the test of that rule, with BAD samples proving each evasion is still caught.
+describe("T-373: the reader page looks the lane code up among the members and reads a mail only through the company's read part", () => {
+  const readReal = (p: string) => (existsSync(join(WEB, p)) && statSync(join(WEB, p)).isFile() ? readFileSync(join(WEB, p), "utf8") : null);
+  const reader = () => readFileSync(join(WEB, READER_PAGE), "utf8");
+  /** Uses of the raw `laneId` variable: not a property (`m.laneId`), not an object key (`laneId: code`). Exactly two are allowed: the destructuring of `params` and the member lookup. */
+  const rawUses = (t: string) => [...t.matchAll(/(?<![.\w])laneId(?![\w])(?!\s*:)/g)].length;
+  const readerViolations = (text: string): string[] => {
+    const out: string[] = [];
+    const at = ["await loadGroup()", "group.members.find((m) => m.laneId === laneId)", "notFound()", "<ModuleGate", "<MailRead"].map((k) => text.indexOf(k));
+    if (at.some((i) => i < 0) || at.some((v, i) => i > 0 && v <= (at[i - 1] as number))) out.push("the checks are not in order: loadGroup, member lookup, notFound, ModuleGate, MailRead");
+    if (rawUses(text) !== 2) out.push("the address's lane code is used other than in the member lookup");
+    return out;
+  };
+
+  it("the real reader page: checks in order, the raw code only in the lookup, the scan and the reach are clean", () => {
+    expect(readerViolations(reader())).toEqual([]);
+    expect(scanGroupSource(READER_PAGE, reader())).toEqual([]);
+    expect(reachableForbidden(READER_PAGE, reader(), readReal)).toEqual([]);
+    expect(reader()).toMatch(/<ModuleGate module="comms" params=\{Promise\.resolve\(\{ laneId: code \}\)\}>/);
+    expect(reader()).toMatch(/params=\{Promise\.resolve\(\{ laneId: code, messageId \}\)\}/);
+  });
+
+  it("the read part is reached from the reader page only, and it reaches no compose, reply or approvals module", () => {
+    const text = (rel: string) => readFileSync(join(WEB, rel), "utf8");
+    const specs = importSpecifiers(text(MAIL_READ_FILE), MAIL_READ_FILE);
+    expect(specs.filter((x) => /mail-compose|\/reply|approvals|message-page/.test(x))).toEqual([]);
+    expect(IMPORT_ALLOW_FILE[READER_PAGE]).not.toHaveProperty("components/message-page");
+  });
+
+  it("BAD samples are caught", () => {
+    const good = reader();
+    // a second group page that takes params
+    expect(scanGroupSource("app/group/contacts/page.tsx", "export default async function P({ params }: { params: Promise<unknown> }) { return params; }")).toEqual(expect.arrayContaining(["request or storage token params", "a page or layout under app/group takes more than children"]));
+    expect(scanGroupSource("app/group/inbox/other/page.tsx", "export default async function P({ params }: { params: Promise<unknown> }) { return params; }")).toContain("request or storage token params");
+    // the reader page importing mail-compose, reply, message-page or the approvals module
+    for (const [spec, name] of [["@/components/mail-compose", "MailCompose"], ["@/lib/reply", "replyAllRecipients"], ["@/components/message-page", "MessagePage"], ["@/components/reply-action", "ReplyAction"], ["@nichols/approvals/wire", "approvalsDeps"]] as const) {
+      const bad = `import { ${name} } from "${spec}";\n${good}`;
+      expect([...importViolations(READER_PAGE, bad), ...scanGroupSource(READER_PAGE, bad)].length, spec).toBeGreaterThan(0);
+    }
+    // the same, one file further away: the read part itself must never lead there
+    const files: Record<string, string> = { [MAIL_READ_FILE]: 'import { MailCompose } from "./mail-compose";', "components/mail-compose.tsx": "export const MailCompose = 1;" };
+    expect(reachableForbidden(READER_PAGE, 'import { MailRead } from "@/components/mail-read";', (p) => files[p] ?? null).join("|")).toContain("components/mail-compose.tsx");
+    // another group file reaching the read part (and so `readBody`), by any import form
+    const real = (p: string) => readReal(p);
+    for (const [start, src] of [
+      ["app/group/messages/page.tsx", 'import { MailRead } from "@/components/mail-read";'],
+      ["app/group/inbox/page.tsx", 'import { MailRead } from "@/components/mail-read";'],
+      ["components/group-inbox-page.tsx", 'import { MailRead } from "@/components/mail-read";'],
+      [READER_PAGE, 'import { MessageBody } from "@/components/mail-read";'],
+      [READER_PAGE, 'import * as m from "@/components/mail-read";'],
+      [READER_PAGE, 'export { MailRead } from "@/components/mail-read";'],
+    ] as const) expect(reachableForbidden(start, src, real).join("|"), `${start}: ${src}`).toContain(MAIL_READ_FILE);
+    expect(reachableForbidden("app/group/messages/page.tsx", 'import { readBody } from "@nichols/connectors/facade";', real)).toEqual([]); // a group file's own connector import is the import allow-list's business (below), not the reach walk's
+    expect(scanGroupSource("app/group/messages/page.tsx", 'import { readBody } from "@nichols/connectors/facade";')).toContain("banned import @nichols/connectors/facade");
+    // the reader page using the address's code without the member lookup
+    expect(readerViolations(good.replace("laneId: code, messageId", "laneId, messageId"))).toContain("the address's lane code is used other than in the member lookup");
+    expect(readerViolations(good.replace("group.members.find((m) => m.laneId === laneId)", "{ laneId, name: laneId }"))).not.toEqual([]);
+    expect(readerViolations(good.replace("  if (!member) notFound();\n", ""))).not.toEqual([]);
+    expect(readerViolations(good.replace("<ModuleGate", "<Fragment").replace("</ModuleGate>", "</Fragment>"))).not.toEqual([]); // the company's own gate must stay in front of the read
+    expect(readerViolations(good.replace("await loadGroup()", "await somethingElse()"))).not.toEqual([]);
   });
 });

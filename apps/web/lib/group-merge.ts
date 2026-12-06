@@ -509,6 +509,33 @@ export function inboxAddress(base: string, a: { filter?: string; company?: strin
   return text === "" ? base : `${base}?${text}`;
 }
 
+const PANE_FILTERS = new Set(["unread", "important"]);
+const PANE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A cursor value as the list writes it: `end`, or `<ISO time>|<message id>` (the id's characters are the company route's). Shape only: the list itself checks it again with the company Inbox page's own rules. */
+const PANE_CURSOR = /^\d{4}-\d{2}-\d{2}T[0-9:.]{1,16}(?:Z|[+-]\d{2}:\d{2})\|[A-Za-z0-9_=@.+:-]{1,512}$/;
+
+/**
+ * T-373: the group list's query as it rides on the reading pane's address (`?filter=&view=&company=&mailbox=&c.<CODE>=`), REBUILT from accepted values only (never copied through): `view` only as `waiting`, `filter` only
+ * as `unread` / `important`, `company` only when it is exactly the code of a member (and then, `mailbox` only as a plain uuid), and a cursor key only for a MEMBER's code (built with `cursorKeyOf`) with a value of the
+ * cursor's own shape. "Still waiting" carries nothing else (it has no paging and no choice). Pure. Returns the text after `?` ("" when there is none).
+ */
+export function paneListQuery(address: Record<string, string | string[] | undefined>, members: readonly string[]): string {
+  const one = (v: string | string[] | undefined): string | undefined => (typeof v === "string" ? v : undefined);
+  if (one(address.view) === "waiting") return "view=waiting";
+  const filter = one(address.filter);
+  const asked = one(address[COMPANY_KEY]);
+  const company = asked !== undefined ? members.find((m) => m === asked) : undefined;
+  const box = one(address[MAILBOX_KEY]);
+  const cursors = members.flatMap((laneId) => {
+    const v = one(address[cursorKeyOf(laneId)]);
+    return v !== undefined && (v === CURSOR_END || (PANE_CURSOR.test(v) && !Number.isNaN(Date.parse(v.slice(0, v.indexOf("|")))))) ? [{ laneId, value: v }] : [];
+  });
+  return inboxAddress("", { filter: filter !== undefined && PANE_FILTERS.has(filter) ? filter : "all", company: company ?? null, mailbox: company !== undefined && box !== undefined && PANE_UUID.test(box) ? box.toLowerCase() : null, cursors }).replace(/^\?/, "");
+}
+
+/** T-373: the address of one mail in the group pane: `<base>/<CODE>/<encoded id>` plus the list's query. `laneId` is a member's own code (the row's company), never an address value. */
+export const groupMailHref = (base: string, laneId: string, messageId: string, query: string): string => `${base}/${laneId}/${encodeURIComponent(messageId)}${query === "" ? "" : `?${query}`}`;
+
 /** One company's mailboxes and the rows of its shown list, as the make-up line takes them. */
 export type MakeUpLane = Company & { mailboxes: readonly MailboxTag[] };
 export type MakeUp = { shown: number; mailboxes: number; parts: { connectionId: string; account: string; company: Company; count: number }[]; /** Rows drawn from a connection that Coverage does not list (a disconnected mailbox) in a company that lists others. */ unlisted: number };

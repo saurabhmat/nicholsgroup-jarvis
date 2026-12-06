@@ -13,6 +13,18 @@ export function isMailPath(pathname: string): boolean {
   return parts.length >= 3 && parts[0] !== "group" && parts[1] === "inbox";
 }
 
+/** T-373: whether an address is a mail OPEN in the GROUP Mail pane: `/group/inbox/<CODE>/<id>` (exactly four parts). The company forms above and below are unchanged. */
+export function isGroupMailPath(pathname: string): boolean {
+  const parts = pathname.split("?")[0]?.split("/").filter((p) => p !== "") ?? [];
+  return parts.length === 4 && parts[0] === "group" && parts[1] === "inbox";
+}
+
+/** T-373: whether an address is the group's Mail list itself (`/group/inbox`, with or without a query). */
+export function isGroupListPath(pathname: string): boolean {
+  const parts = pathname.split("?")[0]?.split("/").filter((p) => p !== "") ?? [];
+  return parts.length === 2 && parts[0] === "group" && parts[1] === "inbox";
+}
+
 const LIST_FILTERS = new Set(["unread", "important"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
