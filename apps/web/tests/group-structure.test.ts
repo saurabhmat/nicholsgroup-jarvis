@@ -1512,6 +1512,23 @@ describe("what a group page can write: a reply proposal through the row's own co
     expect([...live.matchAll(/approvalsDeps(\.\w+)?/g)].map((m) => m[0])).toEqual(["approvalsDeps", "approvalsDeps.readFacts"]); // the import, and the one member handed on
     expect(live).not.toMatch(/\bimport\s*\(|require\s*\(/);
   });
+  // T-374 / T-375 (security review M1): the two files the group panes now reach that name the approvals module. The reach walk does not follow `@nichols/approvals/*`, so what they take from it is pinned here by text:
+  // facts and role lists only. A call that approves, executes or sends added to either file fails this test.
+  it("the compose slot and the Teams conversation side take only facts and role lists from the approvals module", () => {
+    const strip = (rel: string) => readFileSync(join(WEB, rel), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    const specifiers = (text: string) => [...text.matchAll(/["']@nichols\/approvals[^"']*["']/g)].map((m) => m[0].slice(1, -1)).sort();
+    const slot = strip("components/compose-slot.tsx");
+    expect(specifiers(slot)).toEqual(["@nichols/approvals/wire"]);
+    expect(slot).toMatch(/const \{ approvalsDeps \} = await import\("@nichols\/approvals\/wire"\);/);
+    expect([...slot.matchAll(/approvalsDeps(\.\w+)?/g)].map((m) => m[0])).toEqual(["approvalsDeps", "approvalsDeps"]); // the import, and the one hand-on to the write-grant check
+    expect(slot).toMatch(/replyableMicrosoftConnections\(approvalsDeps, laneId,/);
+    const chats = strip("components/messages-chats.tsx");
+    expect(specifiers(chats)).toEqual(["@nichols/approvals/server", "@nichols/approvals/wire"]);
+    expect(chats).toMatch(/import \{ approvalsDeps \} from "@nichols\/approvals\/wire";/);
+    expect(chats).toMatch(/import \{ WRITE_ROLES \} from "@nichols\/approvals\/server";/);
+    expect([...chats.matchAll(/approvalsDeps(\.\w+)?/g)].map((m) => m[0])).toEqual(["approvalsDeps", "approvalsDeps.readFacts"]); // the import, and the one member used
+    for (const text of [slot, chats]) expect(text).not.toMatch(/approveAndExecute|sendTeamsMessage|prepareEmailWrite|\bjobRpc\b|\bmailboxAllowed\b|\blaneMailboxes\b/);
+  });
   it("the Reply control is drawn only after the person's own click: no group file starts a proposal, a draft or a send by itself", () => {
     for (const rel of groupFiles) expect(readFileSync(join(WEB, rel), "utf8"), rel).not.toMatch(/propose_reply|draft_reply|reply_context|approve_and_execute|\bapprove\b\s*:/);
   });
