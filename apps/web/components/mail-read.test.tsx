@@ -78,7 +78,7 @@ describe("MailRead with the group's addresses (T-373)", () => {
 
   it("`actions` is drawn in the header row; without it there is no Reply, Reply all or Forward", async () => {
     m.ref = proved();
-    await draw({ hrefs, actions: () => <a data-testid="x-action" href="/AA/inbox/m1">Open in Alpha Co</a> });
+    await draw({ hrefs, actions: () => <span data-testid="x-action">Open in Alpha Co</span> });
     expect(screen.getByTestId("x-action")).toBeTruthy();
     cleanup();
     await draw({ hrefs });
