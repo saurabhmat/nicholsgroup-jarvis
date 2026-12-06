@@ -189,7 +189,7 @@ export function groupSegments(pages: readonly NavKey[] = GROUP_PAGES): string[] 
 /** T-373: a company code in `/group/inbox/<CODE>/<id>` (upper-case letters); the reader page still compares it with the group's members, exactly. */
 const GROUP_MAIL_CODE = /^[A-Z]{1,8}$/;
 /** T-373: a message id as ONE path segment: the characters of the company route's id (letters, digits and `_=@.+:-`, as lib/inbox.ts's MESSAGE_ID) or a `%XX` escape (the id is encoded in every URL), never an encoded `/` or `\`, never `.` or `..`. */
-const GROUP_MAIL_ID = /^(?:[A-Za-z0-9_.+:@=-]|%(?!2[fF]|5[cC])[0-9A-Fa-f]{2}){1,1536}$/;
+const GROUP_MAIL_ID = /^(?:[A-Za-z0-9_.+:@=-]|%(?!2[fF]|5[cC]|[01][0-9A-Fa-f]|7[fF])[0-9A-Fa-f]{2}){1,1536}$/;
 const groupMailIdOk = (id: string): boolean => {
   const plain = id.replace(/%2e/gi, "."); // an escaped dot is a dot
   return plain !== "." && plain !== ".." && GROUP_MAIL_ID.test(id);
