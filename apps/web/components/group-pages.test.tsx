@@ -232,10 +232,10 @@ describe("group Messages placeholder (T-346, D-109 (a))", () => {
 });
 
 describe("group Messages page (T-315)", () => {
-  it("starts one read per verified group, takes no address, and draws the header and the list", async () => {
+  it("starts one read per verified group, takes only the address's query (T-372), and draws the header and the list", async () => {
     const { default: Page } = await import("../app/group/messages/page");
-    expect(Page.length).toBe(0); // no props: no address, no lane
-    const { container } = render(await Page());
+    expect(Page.length).toBe(1); // T-372: one prop, `searchParams` (company and account, looked up); never a lane
+    const { container } = render(await Page({ searchParams: Promise.resolve({}) }));
     expect(readMessages).toHaveBeenCalledTimes(1);
     expect(readMessages.mock.calls[0]).toEqual([GROUP]);
     expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
@@ -245,16 +245,14 @@ describe("group Messages page (T-315)", () => {
 });
 
 describe("group Inbox page (T-313)", () => {
-  it("passes the address and the verified group to the reader, with no extra argument; draws the header and the list", async () => {
+  it("passes the address and the verified group to the reader, with no extra argument; draws the list (the header is the layout's, T-373)", async () => {
     const { default: Page } = await import("../app/group/inbox/page");
     const query = { filter: "unread", "c.AA": "x|y" };
-    const { container } = render(await Page({ searchParams: Promise.resolve(query) }));
+    render(await Page({ searchParams: Promise.resolve(query) }));
     expect(loadGroup).toHaveBeenCalled();
     expect(readInbox).toHaveBeenCalledTimes(1);
     expect(readInbox.mock.calls[0]?.[0]).toBe(GROUP);
     expect(readInbox.mock.calls[0]).toHaveLength(2);
-    expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Mail");
     expect(inboxProps).toHaveBeenCalledTimes(1);
   });
 });

@@ -186,15 +186,26 @@ export function groupSegments(pages: readonly NavKey[] = GROUP_PAGES): string[] 
   return pages.map((k) => navItem(k).segment);
 }
 
+/** T-373: a company code in `/group/inbox/<CODE>/<id>` (upper-case letters); the reader page still compares it with the group's members, exactly. */
+const GROUP_MAIL_CODE = /^[A-Z]{1,8}$/;
+/** T-373: a message id as ONE path segment: the characters of the company route's id (letters, digits and `_=@.+:-`, as lib/inbox.ts's MESSAGE_ID) or a `%XX` escape (the id is encoded in every URL), never an encoded `/` or `\`, never `.` or `..`. */
+const GROUP_MAIL_ID = /^(?:[A-Za-z0-9_.+:@=-]|%(?!2[fF]|5[cC]|[01][0-9A-Fa-f]|7[fF])[0-9A-Fa-f]{2}){1,1536}$/;
+const groupMailIdOk = (id: string): boolean => {
+  const plain = id.replace(/%2e/gi, "."); // an escaped dot is a dot
+  return plain !== "." && plain !== ".." && GROUP_MAIL_ID.test(id);
+};
+
 /**
  * Whether `pathname` (a path under `/group`) is a page the group has: `/group` (with or without a trailing slash), `/group/more`, and one segment per entry of GROUP_PAGES
- * (`/group/contacts`); nothing deeper. The proxy answers every other `/group/...` path with a 404 before anything renders. ONE source: GROUP_PAGES (the nav) plus "more".
+ * (`/group/contacts`); nothing deeper but `/group/inbox/<CODE>/<id>` (T-373). The proxy answers every other `/group/...` path with a 404 before anything renders. ONE source: GROUP_PAGES (the nav) plus "more".
  */
 export function groupPathAllowed(pathname: string, pages: readonly NavKey[] = GROUP_PAGES): boolean {
   if (pathname !== GROUP_BASE && !pathname.startsWith(`${GROUP_BASE}/`)) return false;
   const rest = pathname.slice(GROUP_BASE.length).split("/").slice(1);
   if (rest.length > 0 && rest[rest.length - 1] === "") rest.pop(); // one trailing slash
   if (rest.length === 0) return true;
+  // T-373 (D-115): the ONE deeper form, the open mail in the group Mail pane: `/group/inbox/<CODE>/<id>`. Nothing else is deeper.
+  if (rest.length === 3) return rest[0] === "inbox" && GROUP_MAIL_CODE.test(rest[1] ?? "") && groupMailIdOk(rest[2] ?? "");
   if (rest.length > 1) return false;
   const segment = rest[0] ?? "";
   return segment === "more" || (segment !== "" && groupSegments(pages).includes(segment));

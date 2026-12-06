@@ -1,16 +1,17 @@
 // Group Inbox (T-313, docs/specs/group-view.md 11.2): the mail of each member company's own Inbox page, merged newest first, on `/group/inbox?filter=&view=&c.<CODE>=`. Server components. The page gives the
 // already-started reads (`readInbox`: the company Inbox page's own `inboxFor`, or `waitingFor` for "Still waiting", once per member with that member's own cursor); this waits for all of them, merges with
-// the pure `mergeInbox` and draws the SAME row the company Inbox draws (components/inbox-row.tsx) with a company chip. A row is a link to that message in ITS company (`/{lane}/inbox/{id}`): reading the
-// message (live, from its own provider), replying and everything else stay there. Here: no body is read, no Reply, no mark-read, no script, no action. Subjects and sender names are untrusted text
+// the pure `mergeInbox` and draws the SAME row the company Inbox draws (components/inbox-row.tsx) with a company chip. T-373 (D-115): a row opens its mail in the pane beside the list (`/group/inbox/<CODE>/<id>` plus the list's query,
+// the code being the row's own company); the pane (app/group/inbox/@reader) reads the mail live under that company's own checks. Replying stays in the company. Here: no body is read, no Reply, no mark-read, no action. Subjects and sender names are untrusted text
 // (rule 9): drawn as text, never stored or logged. Per company: a company that hides Mail, was refused, or whose role has no mail view is absent and unnamed; one that could not be read says so, with a link into it.
 import Link from "next/link";
 import { Suspense } from "react";
 import { Badge, EmptyState, GROUP_BASE, laneHref } from "@nichols/ui";
 import { settled, type InboxLaneRead, type InboxRead, type LaneResult } from "@/lib/group-home";
-import { choiceHolds, chipLabel, inboxAddress, makeUpOf, mergeInbox, type Company, type InboxLane, type MakeUpLane, type MergedInboxRow, type NextCursor } from "@/lib/group-merge";
+import { choiceHolds, chipLabel, groupMailHref, inboxAddress, makeUpOf, mergeInbox, type Company, type InboxLane, type MakeUpLane, type MergedInboxRow, type NextCursor } from "@/lib/group-merge";
 import type { MailboxTag, RowSource } from "@/lib/inbox";
 import { freshWindowText } from "@/lib/fresh-window";
 import { InboxListRow, inboxWhen } from "./inbox-row";
+import { SelectableRowLink } from "./selectable-row-link";
 import { CardSkeleton } from "./page-skeleton";
 import { JoinedControl, type JoinedEntry } from "./joined-control";
 import { LaneNotice } from "./group-lane-notice";
@@ -38,7 +39,7 @@ function FilterTabs({ read, company, mailbox }: { read: InboxRead; company: stri
  */
 export function GroupInbox({ read }: { read: InboxRead }) {
   return (
-    <div data-testid="group-inbox" className="flex flex-col gap-4">
+    <div data-testid="group-inbox" className="flex flex-col gap-4 p-3 sm:p-4">
       {read.company === null ? <FilterTabs read={read} company={null} mailbox={null} /> : null}
       <Suspense fallback={<CardSkeleton />}>
         <GroupInboxBody read={read} />
@@ -110,7 +111,19 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
   if (all.every((r) => r.state === "hidden" || r.state === "no_access")) return <EmptyState title="No mail to show" description="No company shows mail to you here." />;
   // "Still waiting" has no paging (the company page lists every waiting thread): no limit and no cursors.
   const merged = mergeInbox(lanes, read.waiting ? Number.MAX_SAFE_INTEGER : read.pageSize);
-  const href = (key: string, id: string) => `${laneHref(key, "inbox")}/${encodeURIComponent(id)}`;
+  // T-373: a row opens its mail in the pane: the address carries the list's own query (filter, view, the choice that holds, and each company's cursor this page was read from), rebuilt from looked-up values only.
+  const paneQuery = read.waiting
+    ? "view=waiting"
+    : inboxAddress("", {
+        filter: read.filter,
+        company,
+        mailbox,
+        cursors: lanes.flatMap((l) => {
+          const v = cursorValue(l.ended ? "end" : l.since);
+          return v === null ? [] : [{ laneId: l.laneId, value: v }];
+        }),
+      }).replace(/^\?/, "");
+  const href = (key: string, id: string) => groupMailHref(BASE, key, id, paneQuery);
   // The next page: the filter, the choice that holds and, per drawn company in group order, ITS cursor (a key is written only for a company of the group).
   const olderHref = () =>
     inboxAddress(BASE, {
@@ -199,6 +212,7 @@ export async function GroupInboxBody({ read }: { read: InboxRead }) {
                 key={`${company.laneId}:${row.messageId}`}
                 row={row}
                 href={href(company.laneId, row.messageId)}
+                Anchor={SelectableRowLink}
                 when={inboxWhen(row.receivedAt, read.now)}
                 chip={
                   <Badge variant="outline" data-testid="inbox-company-chip" data-lane={company.laneId} className="max-w-full shrink-0 whitespace-normal text-left">

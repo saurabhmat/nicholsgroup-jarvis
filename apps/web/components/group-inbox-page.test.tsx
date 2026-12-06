@@ -60,7 +60,7 @@ async function pageThrough(members: GroupMember[], data: Record<string, Msg[]>, 
     const { deps: d } = deps(data);
     const read = readInboxWith({ members }, q, d, NOW);
     render(await GroupInboxBody({ read }));
-    seen.push(...listIds());
+    seen.push(...listIds().map((h) => h.split("?")[0] ?? h)); // the pane address also carries the list's query; the row is the path
     const next = older();
     if (!next) break;
     q = queryOf(next);
@@ -71,7 +71,7 @@ async function pageThrough(members: GroupMember[], data: Record<string, Msg[]>, 
 
 const make = (lane: string, n: number, at: (i: number) => number): Msg[] => Array.from({ length: n }, (_, i) => ({ id: `${lane}-${String(i).padStart(3, "0")}`, at: minute(at(i)) }));
 const timeOf = (data: Record<string, Msg[]>) => new Map(Object.values(data).flat().map((m) => [m.id, m.at] as const));
-const idOf = (href: string) => href.split("/").pop() ?? "";
+const idOf = (href: string) => (href.split("?")[0] ?? "").split("/").pop() ?? "";
 
 describe("group Inbox paging (test 24)", () => {
   it("60 + 60 messages paged forward: every message appears exactly once, newest first, and every row opens in its own company", async () => {
@@ -82,8 +82,8 @@ describe("group Inbox paging (test 24)", () => {
     const t = timeOf(data);
     const times = seen.map((h) => t.get(idOf(h)) as string);
     expect(times).toEqual([...times].sort().reverse());
-    for (const h of seen) expect(h).toMatch(/^\/(AA|BB)\/inbox\/(AA|BB)-\d{3}$/);
-    for (const h of seen) expect(h.split("/")[1]).toBe(idOf(h).split("-")[0]); // a row of one company never links into the other
+    for (const h of seen) expect(h).toMatch(/^\/group\/inbox\/(AA|BB)\/(AA|BB)-\d{3}(?:\?.*)?$/);
+    for (const h of seen) expect(h.split("/")[3]).toBe(idOf(h).split("-")[0]); // a row of one company never links into the other
   });
 
   it("three companies of different sizes (60, 45, 70) with the same timestamps across companies: every message exactly once", async () => {
@@ -142,7 +142,7 @@ describe("group Inbox paging (test 24)", () => {
     const read = readInboxWith({ members: [ALPHA, BETA] }, { "c.AA": `${minute(890)}|AA-010` }, d, NOW);
     render(await GroupInboxBody({ read }));
     expect(calls.map((c) => [c.lane, c.params.before ?? null])).toEqual([["AA", minute(890)], ["BB", null]]);
-    expect(listIds().filter((h) => h.startsWith("/BB/"))).toHaveLength(20);
+    expect(listIds().filter((h) => h.startsWith("/group/inbox/BB/"))).toHaveLength(20);
   });
 });
 
@@ -158,7 +158,7 @@ async function pageThroughFailing(members: GroupMember[], data: Record<string, M
     const d = i === failPage ? ({ ...base.deps, inboxFor: async (g: unknown, l: string, params: Record<string, string>) => { if (l === lane) throw new Error("boom"); return (base.deps as unknown as { inboxFor: (...a: unknown[]) => Promise<InboxView> }).inboxFor(g, l, params); } } as unknown as GroupDeps) : base.deps;
     const read = readInboxWith({ members }, q, d, NOW);
     render(await GroupInboxBody({ read }));
-    seen.push(...listIds());
+    seen.push(...listIds().map((h) => h.split("?")[0] ?? h)); // the pane address also carries the list's query; the row is the path
     notices.push(...screen.queryAllByTestId("group-lane-notice").map((n) => n.textContent ?? ""));
     const next = older();
     if (!next) break;
@@ -185,7 +185,7 @@ describe("group Inbox: a company whose read THROWS on a later page keeps its cur
     const failing = { ...base.deps, inboxFor: async (g: unknown, l: string, params: Record<string, string>) => { if (l === "AA") throw new Error("boom"); return (base.deps as unknown as { inboxFor: (...a: unknown[]) => Promise<InboxView> }).inboxFor(g, l, params); } } as unknown as GroupDeps;
     render(await GroupInboxBody({ read: readInboxWith({ members: [ALPHA, BETA] }, addr2, failing, NOW) }));
     const p2 = listIds();
-    expect(p2.every((h) => h.startsWith("/BB/"))).toBe(true);
+    expect(p2.every((h) => h.startsWith("/group/inbox/BB/"))).toBe(true);
     expect(screen.getByTestId("group-lane-notice").textContent).toContain("older mail could not be loaded");
     const addr3 = queryOf(older() as HTMLAnchorElement);
     expect(addr3["c.AA"]).toBe(addr2["c.AA"]); // exactly the validated value it was given
@@ -202,11 +202,11 @@ describe("group Inbox: a company whose read THROWS on a later page keeps its cur
       if (!n) break;
       q = queryOf(n);
     }
-    const all = [...p1, ...p2, ...rest];
+    const all = [...p1, ...p2, ...rest].map((h) => h.split("?")[0] ?? h); // the path is the row (the query is the list's)
     expect(new Set(all).size).toBe(all.length);
-    expect(all.filter((h) => h.startsWith("/BB/"))).toHaveLength(60);
+    expect(all.filter((h) => h.startsWith("/group/inbox/BB/"))).toHaveLength(60);
     // AA's rows skipped while it was down are still there to be read from its own cursor on the next page
-    expect(all.filter((h) => h.startsWith("/AA/")).length).toBeGreaterThan(0);
+    expect(all.filter((h) => h.startsWith("/group/inbox/AA/")).length).toBeGreaterThan(0);
     w.mockRestore();
   });
 
@@ -244,10 +244,10 @@ describe("group Inbox: a company whose read THROWS on a later page keeps its cur
 describe("group Inbox page (rows, filter, states)", () => {
   const two = { AA: make("AA", 2, (i) => 100 - i * 2), BB: make("BB", 2, (i) => 99 - i * 2) };
 
-  it("rows: company chip, the company Inbox's own row (sender, subject), link to /{lane}/inbox/{id}, no body, no action", async () => {
+  it("rows: company chip, the company Inbox's own row (sender, subject), link to /group/inbox/{CODE}/{id} (the pane), no body, no action", async () => {
     cleanup();
     const { container } = await draw([ALPHA, BETA], {}, deps({ AA: [{ id: "m1", at: minute(5) }, { id: "m2", at: minute(4) }], BB: [{ id: "m3", at: minute(3) }] }).deps);
-    expect(listIds()).toEqual(["/AA/inbox/m1", "/AA/inbox/m2", "/BB/inbox/m3"]);
+    expect(listIds()).toEqual(["/group/inbox/AA/m1", "/group/inbox/AA/m2", "/group/inbox/BB/m3"]);
     const chips = screen.getAllByTestId("inbox-company-chip");
     expect(chips.map((c) => [c.textContent, c.getAttribute("data-lane")])).toEqual([["Alpha Co", "AA"], ["Alpha Co", "AA"], ["Beta Co", "BB"]]);
     expect(container.textContent).toContain("Subject m1");
@@ -290,7 +290,7 @@ describe("group Inbox page (rows, filter, states)", () => {
     cleanup();
     const d = deps(two, { waitingFor: async (_g: unknown, lane: string) => ({ rows: (two[lane as "AA" | "BB"] ?? []).map(row), freshHours: lane === "AA" ? 24 : 48 }) });
     render(await GroupInboxBody({ read: readInboxWith({ members: [ALPHA, BETA] }, { view: "waiting", "c.AA": `${minute(1)}|AA-000` }, d.deps, NOW) }));
-    expect(listIds()).toEqual(["/AA/inbox/AA-000", "/BB/inbox/BB-000", "/AA/inbox/AA-001", "/BB/inbox/BB-001"]);
+    expect(listIds()).toEqual(["/group/inbox/AA/AA-000?view=waiting", "/group/inbox/BB/BB-000?view=waiting", "/group/inbox/AA/AA-001?view=waiting", "/group/inbox/BB/BB-001?view=waiting"]);
     expect(screen.getByTestId("inbox-waiting-note").textContent).toContain("Newest first");
     expect(older()).toBeNull();
   });
@@ -320,7 +320,7 @@ describe("group Inbox page (rows, filter, states)", () => {
     const notice = screen.getByTestId("group-lane-notice");
     expect(notice.textContent).toContain("Alpha Co");
     expect(within(notice).getByRole("link", { name: "Open its Mail" }).getAttribute("href")).toBe("/AA/inbox");
-    expect(listIds()).toEqual(["/BB/inbox/BB-000", "/BB/inbox/BB-001"]);
+    expect(listIds()).toEqual(["/group/inbox/BB/BB-000", "/group/inbox/BB/BB-001"]);
     expect(container.textContent).not.toContain("Reply");
     warn.mockRestore();
   });
@@ -332,5 +332,33 @@ describe("group Inbox page (rows, filter, states)", () => {
     cleanup();
     await draw([ALPHA, BETA], { filter: "unread" }, deps({ AA: [], BB: [] }).deps);
     expect(screen.getByText("No unread mail")).toBeTruthy();
+  });
+});
+
+describe("group Inbox rows open the pane (T-373)", () => {
+  it("a row's address is /group/inbox/<its own company's code>/<encoded id> plus the list's query: filter, the choice that holds and the cursor each company was read from", async () => {
+    cleanup();
+    const data = { AA: make("AA", 60, (i) => 1000 - i * 2), BB: make("BB", 60, (i) => 999 - i * 2) };
+    render(await GroupInboxBody({ read: readInboxWith({ members: [ALPHA, BETA] }, {}, deps(data).deps, NOW) }));
+    const first = listIds();
+    expect(first[0]).toMatch(/^\/group\/inbox\/AA\/AA-000$/); // the first page carries no query at all
+    const next = older() as HTMLAnchorElement;
+    const q = queryOf(next);
+    cleanup();
+    render(await GroupInboxBody({ read: readInboxWith({ members: [ALPHA, BETA] }, { ...q, filter: "all" }, deps(data).deps, NOW) }));
+    const row = listIds()[0] as string;
+    const url = new URL(row, "http://x.test");
+    expect(url.pathname).toMatch(/^\/group\/inbox\/(AA|BB)\/(AA|BB)-\d{3}$/);
+    expect(url.pathname.split("/")[3]).toBe(idOf(row).split("-")[0]); // the code is the row's own company's
+    expect(Object.fromEntries(url.searchParams)).toEqual(q); // the same cursors the page was read from, so Close returns to this very page
+    for (const k of url.searchParams.keys()) expect(["c.AA", "c.BB"]).toContain(k);
+  });
+
+  it("the id is encoded as one path segment and the filter rides on the address", async () => {
+    cleanup();
+    const odd: Record<string, Msg[]> = { AA: [{ id: "A=b@c.d+e:f", at: minute(5) }], BB: [] };
+    render(await GroupInboxBody({ read: readInboxWith({ members: [ALPHA, BETA] }, { filter: "unread" }, deps({ AA: [{ id: "A=b@c.d+e:f", at: minute(5), unread: true }], BB: [] }).deps, NOW) }));
+    expect(odd.AA).toHaveLength(1);
+    expect(listIds()).toEqual(["/group/inbox/AA/A%3Db%40c.d%2Be%3Af?filter=unread"]);
   });
 });

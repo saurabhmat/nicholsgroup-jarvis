@@ -4,7 +4,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { cn } from "@nichols/ui";
-import { isListPath, isMailPath, phoneScroll } from "@/lib/inbox-links";
+import { isGroupListPath, isGroupMailPath, isListPath, isMailPath, phoneScroll } from "@/lib/inbox-links";
 import { mailboxPreviewCss } from "@/lib/inbox-bar";
 import { useInboxScope } from "./inbox-open-context";
 import { InboxOpening } from "./inbox-opening";
@@ -15,7 +15,7 @@ export function InboxFrame({ list, reader }: { list: ReactNode; reader: ReactNod
   const scope = useInboxScope();
   // T-365: a click on a row counts as "a mail is open" from the same frame (the phone shows the pane at once).
   const opening = scope?.opening ?? null;
-  const open = isMailPath(pathname) || opening !== null;
+  const open = isMailPath(pathname) || isGroupMailPath(pathname) || opening !== null; // T-373: the group Mail page uses this frame too (`/group/inbox/<CODE>/<id>`)
   // T-365: a pressed filter narrows the rows already on screen (CSS only; it only HIDES). "Still waiting" is another list: nothing to narrow, and a waiting list is never narrowed.
   const pending = scope?.pending ?? null;
   const preview = pending && scope && scope.current.view !== "waiting" && pending.view !== "waiting" ? pending.view : null;
@@ -37,7 +37,7 @@ export function InboxFrame({ list, reader }: { list: ReactNode; reader: ReactNod
       return;
     }
     const lane = pathname.split("/")[1] ?? "";
-    if (phoneScroll.armed && phoneScroll.lane === lane && isListPath(pathname)) {
+    if (phoneScroll.armed && phoneScroll.lane === lane && (isListPath(pathname) || isGroupListPath(pathname))) {
       phoneScroll.armed = false;
       const y = phoneScroll.y;
       window.scrollTo(0, y);

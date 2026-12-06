@@ -17,8 +17,8 @@ const ok = (laneId: string, laneName: string, value: MessagesRead): Promise<Lane
 const st = (laneId: string, laneName: string, s: "unavailable" | "hidden" | "no_access"): Promise<LaneResult<MessagesRead>> => Promise.resolve({ laneId, laneName, state: s });
 const T = (h: number) => `2026-11-12T${String(h).padStart(2, "0")}:00:00.000Z`;
 
-async function draw(results: Promise<LaneResult<MessagesRead>>[]) {
-  return render(await GroupMessages({ results }));
+async function draw(results: Promise<LaneResult<MessagesRead>>[], query: Record<string, string | string[] | undefined> = {}) {
+  return render(await GroupMessages({ results, query }));
 }
 const rowsOf = () => screen.queryAllByTestId("group-chat-row");
 const text = (e: Element) => (e.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -117,5 +117,76 @@ describe("group Messages (test 26)", () => {
   it("a row of a company is never drawn under another company's chip, and two companies with the same name get the code", async () => {
     await draw([ok("AA", "Same Co", chats([chat("a1", T(10))])), ok("BB", "Same Co", chats([chat("b1", T(9), { conn: CB })]))]);
     expect(rowsOf().map((r) => text(within(r).getByTestId("chat-company-chip")))).toEqual(["Same Co (AA)", "Same Co (BB)"]);
+  });
+});
+
+// T-372: the Company and Account controls.
+const CA2 = "33333333-3333-4333-8333-333333333333";
+const two = () => [
+  ok("AA", "Alpha Co", chats([chat("a1", T(10)), chat("a2", T(8), { conn: CA2, account: "alpha2.example.test", accountName: "sam@alpha2.example.test" })])),
+  ok("BB", "Beta Co", chats([chat("b1", T(12), { conn: CB, account: "beta.example.test", accountName: "lee@beta.example.test" })])),
+];
+const hrefs = (c: HTMLElement) => Array.from(c.querySelectorAll("a")).map((a) => a.getAttribute("href") ?? "");
+const choices = (id: string) => screen.queryAllByTestId(id).map((e) => [text(e), e.getAttribute("href")]);
+
+describe("group Messages controls (T-372)", () => {
+  it("(1) two companies with chats: Company shows All and both; choosing one shows only its rows and its accounts", async () => {
+    await draw(two());
+    expect(choices("group-messages-company-choice")).toEqual([["Alpha Co", "/group/messages?company=AA"], ["Beta Co", "/group/messages?company=BB"]]);
+    expect(rowsOf()).toHaveLength(3);
+    cleanup();
+    await draw(two(), { company: "AA" });
+    expect(rowsOf().map((r) => r.getAttribute("data-lane"))).toEqual(["AA", "AA"]);
+    expect(choices("group-messages-account-choice").map((c) => c[1])).toEqual([`/group/messages?company=AA&account=${CA}`, `/group/messages?company=AA&account=${CA2}`]);
+  });
+
+  it("(2) the Account control narrows to one account; its title and accessible name are the full address", async () => {
+    await draw(two(), { account: CA2 });
+    expect(rowsOf().map((r) => r.getAttribute("data-conn"))).toEqual([CA2]);
+    const entry = screen.getAllByTestId("group-messages-account-choice").find((e) => e.getAttribute("data-account") === CA2) as HTMLElement;
+    expect(entry.getAttribute("title")).toBe("sam@alpha2.example.test");
+    expect(entry.getAttribute("aria-label")).toBe("Account sam@alpha2.example.test");
+    expect(entry.getAttribute("aria-current")).toBe("page");
+  });
+
+  it("(3) an unknown company or account changes nothing and appears in no link; hostile values and arrays too", async () => {
+    const { container: base } = await draw(two());
+    const plain = hrefs(base);
+    cleanup();
+    for (const q of [{ company: "ZZ" }, { account: "99999999-9999-4999-8999-999999999999" }, { company: '"><img src=x>', account: "<script>alert(1)</script>" }, { company: ["AA", "BB"], account: [CA, CB] }, { company: "AA", account: CB }]) {
+      const { container } = await draw(two(), q);
+      const links = hrefs(container);
+      if (!("company" in q) || q.company !== "AA") expect(rowsOf()).toHaveLength(3);
+      for (const h of links) {
+        expect(h).not.toMatch(/ZZ|99999999|script|img|%3C|%22/);
+        if (!("company" in q) || q.company !== "AA") expect(plain).toContain(h);
+      }
+      cleanup();
+    }
+    // A company of the group that shows nothing is not a choice either.
+    await draw([...two(), ok("CC", "Gamma Co", chats([]))], { company: "CC" });
+    expect(rowsOf()).toHaveLength(3);
+  });
+
+  it("(4) one company with one account: no control", async () => {
+    await draw([ok("AA", "Alpha Co", chats([chat("a1", T(10))])), ok("BB", "Beta Co", chats([]))]);
+    expect(screen.queryByTestId("group-messages-controls")).toBeNull();
+    expect(screen.queryByTestId("group-messages-company")).toBeNull();
+    expect(screen.queryByTestId("group-messages-account")).toBeNull();
+  });
+
+  it("one company with two accounts: only the Account control", async () => {
+    await draw([ok("AA", "Alpha Co", chats([chat("a1", T(10)), chat("a2", T(8), { conn: CA2, account: "alpha2.example.test" })]))]);
+    expect(screen.queryByTestId("group-messages-company")).toBeNull();
+    expect(screen.getByTestId("group-messages-account")).toBeTruthy();
+  });
+
+  it("a chosen company shows only its own notices; the row links into the company's Teams page are unchanged", async () => {
+    await draw([ok("AA", "Alpha Co", { kind: "not_connected" }), ok("BB", "Beta Co", chats([chat("b1", T(9), { conn: CB })])), ok("CC", "Gamma Co", chats([chat("c1", T(8), { conn: CA2 })]))], { company: "BB" });
+    expect(screen.queryAllByTestId("group-lane-notice")).toHaveLength(0);
+    expect(rowsOf().map((r) => r.getAttribute("href"))).toEqual([`/BB/messages?conn=${CB}&chat=b1`]);
+    cleanup();
+    await draw([ok("AA", "Alpha Co", { kind: "not_connected" }), ok("BB", "Beta Co", chats([chat("b1", T(9), { conn: CB })])), ok("CC", "Gamma Co", chats([chat("c1", T(8), { conn: CA2 })]))]);
+    expect(screen.getAllByTestId("group-lane-notice")).toHaveLength(1);
   });
 });

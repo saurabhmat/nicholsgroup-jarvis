@@ -271,7 +271,7 @@ describe("group pages: levels of reads per open (T-325)", () => {
 });
 
 describe("group pages: the heading and the skeleton come before any company's data (T-325 acceptance 1)", () => {
-  it.each(GROUP_PAGES_UNDER_TEST.filter((p) => p[0] !== "Inbox, Still waiting"))("%s: the page function returns its heading while NO company read has answered", async (_n, load, query) => {
+  it.each(GROUP_PAGES_UNDER_TEST.filter((p) => p[0] !== "Inbox, Still waiting" && p[0] !== "Inbox"))("%s: the page function returns its heading while NO company read has answered", async (_n, load, query) => {
     t.delay["rpc:inbox_messages"] = 80;
     t.delay["rpc:home_finance"] = 80;
     t.delay["rpc:calendar_events"] = 80;
@@ -284,6 +284,14 @@ describe("group pages: the heading and the skeleton come before any company's da
     // the page's own tree already holds its h1 (PageHeader) as an element: it is part of what is drawn at once
     const text = JSON.stringify(tree, (_k, v) => (typeof v === "function" ? undefined : v));
     expect(text).toMatch(/PageHeader|page-header|"title"/);
+  });
+
+  it("Inbox (T-373): the heading is the layout's: it returns it, with the two panes, while NO company read has answered", async () => {
+    t.delay["rpc:inbox_messages"] = 80;
+    const { default: Layout } = await import("@/app/group/inbox/layout");
+    const tree = (await (Layout as (p: unknown) => Promise<ReactNode>)({ children: null, reader: null })) as ReactElement;
+    expect(t.finished.filter((n) => n.startsWith("rpc:") && n !== "rpc:").length).toBe(0);
+    expect(JSON.stringify(tree, (_k, v) => (typeof v === "function" ? undefined : v))).toMatch(/PageHeader|page-header|"title"/);
   });
 
   it("every group page has a loading.tsx (the skeleton a click shows at once), and Contacts, Messages (texts) and More read nothing", async () => {

@@ -75,7 +75,7 @@ const REVIEWED = new Set([
   "apps/web/lib/home-finance-detail.ts",
   "apps/web/lib/home-finance.ts",
   "apps/web/lib/home.ts",
-  "apps/web/components/message-page.tsx",
+  "apps/web/components/mail-read.tsx", // T-373: the read part of the Mail pane (moved from message-page.tsx; the kind of an error only)
   "apps/web/lib/inbox.ts",
   "apps/web/lib/job-failures.ts",
   "apps/web/lib/microsoft-disconnect.ts",
