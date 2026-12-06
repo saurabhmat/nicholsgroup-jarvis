@@ -48,6 +48,37 @@ describe("InboxFrame", () => {
   });
 });
 
+describe("InboxFrame from a group address (T-373)", () => {
+  it.each([
+    ["/group/inbox", "false"],
+    ["/group/inbox?filter=unread", "false"],
+    ["/group/inbox/AA/18c2f0a1", "true"],
+    ["/group/inbox/AA/a%2Fb%3Fc?filter=unread&company=AA", "true"],
+    ["/group/messages", "false"],
+  ])("%s: data-open=%s, from the address; below lg the other pane is hidden", (path, open) => {
+    nav.path = path;
+    render(<InboxFrame list={<p>list</p>} reader={<p>reader</p>} />);
+    expect(screen.getByTestId("inbox-frame").getAttribute("data-open")).toBe(open);
+    expect(screen.getByTestId("inbox-list-pane").className.includes("max-lg:hidden")).toBe(open === "true");
+    expect(screen.getByTestId("inbox-reader-pane").className.includes("max-lg:hidden")).toBe(open === "false");
+  });
+
+  it("a row of the group list opens its own address with the list's query, marks the open row, and arms the phone's scroll for the group", () => {
+    nav.path = "/group/inbox";
+    window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
+    const { rerender } = render(listRow("/group/inbox/AA/m%201%2F2?filter=unread"));
+    const a = screen.getByRole("link", { name: /Alpha Co plan/ });
+    expect(a.getAttribute("href")).toBe("/group/inbox/AA/m%201%2F2?filter=unread");
+    expect(a.getAttribute("aria-current")).toBeNull();
+    tap();
+    expect(phoneScroll.armed).toBe(true);
+    expect(phoneScroll.lane).toBe("group");
+    nav.path = "/group/inbox/AA/m%201%2F2";
+    rerender(listRow("/group/inbox/AA/m%201%2F2?filter=unread"));
+    expect(screen.getByRole("link", { name: /Alpha Co plan/ }).getAttribute("aria-current")).toBe("true");
+  });
+});
+
 describe("InboxFrame on the phone: the page scroll", () => {
   const phone = (matches: boolean) => {
     window.matchMedia = ((q: string) => ({ matches, media: q, addEventListener: () => undefined, removeEventListener: () => undefined }) as unknown as MediaQueryList) as typeof window.matchMedia;
