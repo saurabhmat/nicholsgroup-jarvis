@@ -27,11 +27,12 @@ import {
 } from "@nichols/approvals/server";
 import { checkContent, domainOf, extractJson, isNoReplyAddress, maskContent, maskFigures, type BriefRef } from "@nichols/briefing/domain";
 import type { LaneClient } from "@nichols/core/lane-router";
-import { z } from "zod";
 import { displayText, isMessageId, rawAddresses } from "./inbox";
 import { derivesFromMail, normalizeLists } from "./recipients";
 import { reSubject } from "./briefing-run";
-import { REPLY_ALL_NOBODY, REPLY_ALL_TOO_MANY, REPLY_MESSAGES, type ReplyErrorCode } from "./reply-messages";
+import { REPLY_MESSAGES, type ReplyErrorCode } from "./reply-messages";
+import { addressSchema, bareAddress, REPLY_ALL_MAX, replyAllRecipients, type ReplyAllResult } from "./reply-all";
+export { addressSchema, bareAddress, REPLY_ALL_MAX, replyAllRecipients, type ReplyAllResult };
 
 export { REPLY_ERROR_CODES, REPLY_MESSAGES, type ReplyErrorCode } from "./reply-messages";
 
@@ -194,49 +195,11 @@ const addressOf = (v: string | null): string | null => (v && /^[^\s@<>,;]+@[^\s@
 
 // ---------------------------------------------------------------------------------------------------------- recipients (T-350)
 
-/** The route's address rule, in ONE place (the approvals route imports it): a plain address, at most 320 characters. */
-export const addressSchema = z.email().max(320);
 export type ReplyMode = "reply" | "reply_all";
 /** T-354: the composer's three modes. `propose_reply` takes the first two only; Forward has its own action. */
 export type ComposeMode = ReplyMode | "forward";
-export const REPLY_ALL_MAX = 50;
 /** Reply and Reply all take up to 100 addresses per list (the payload schema's own limit). */
 export const MAX_PER_LIST = 100;
-
-/** One address from header data: a name part is dropped ("Name <a@b>" gives a@b), lower-cased, and it must pass the route's address rule. Anything else is null. */
-export function bareAddress(v: unknown): string | null {
-  if (typeof v !== "string") return null;
-  const angle = /<([^<>]*)>\s*$/.exec(v);
-  const raw = (angle ? (angle[1] ?? "") : v).trim().toLowerCase();
-  if (raw === "" || raw.length > 320) return null;
-  return addressSchema.safeParse(raw).success ? raw : null;
-}
-
-export type ReplyAllResult = { offered: true; to: string[]; cc: string[] } | { offered: false; reason: string };
-
-/**
- * 3.4.1, from mail METADATA only (never the body): To = the sender then the original To; Cc = the original Cc. Each address is reduced to its bare, lower-case, valid form (invalid ones are dropped); the sending
- * mailbox and no-reply addresses are removed (colleagues stay); duplicates are removed and an address in To leaves Cc. More than 50 addresses in all: not offered. Bcc is never filled in (there is none here).
- * A mail the person sent (the sender is the sending mailbox) therefore keeps the original To list. With nobody left in To the mail has no one to reply to: not offered.
- */
-export function replyAllRecipients(ref: Pick<MessageRef, "fromAddress" | "to" | "cc">, sendingMailbox: string | null): ReplyAllResult {
-  const own = sendingMailbox === null ? null : sendingMailbox.toLowerCase();
-  const seen = new Set<string>();
-  const take = (list: readonly (string | null)[]): string[] => {
-    const out: string[] = [];
-    for (const a of list) {
-      if (a === null || a === own || isNoReplyAddress(a) || seen.has(a)) continue;
-      seen.add(a);
-      out.push(a);
-    }
-    return out;
-  };
-  const to = take([bareAddress(ref.fromAddress), ...(ref.to ?? []).map(bareAddress)]);
-  const cc = take((ref.cc ?? []).map(bareAddress)); // an address already in To is in `seen`: it leaves Cc
-  if (to.length + cc.length > REPLY_ALL_MAX) return { offered: false, reason: REPLY_ALL_TOO_MANY };
-  if (to.length === 0) return { offered: false, reason: REPLY_ALL_NOBODY };
-  return { offered: true, to, cc };
-}
 
 /**
  * The server's own check of the lists the client submits (never trusting the client): each address passes the route's rule and is lower-cased, duplicates are removed (an address in To leaves Cc), at most 100 per list,

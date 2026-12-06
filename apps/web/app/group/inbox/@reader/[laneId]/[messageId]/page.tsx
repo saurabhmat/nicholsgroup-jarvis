@@ -1,7 +1,9 @@
-// T-373 (D-115; Saurabh, Dec 5, 2026): the open mail in the GROUP Mail page's right pane, READ-ONLY. The ONE group file that takes `params` (tests/group-structure.test.ts names it). The lane in the address is only a NAME. In this order, before
+// T-373 (D-115; Saurabh, Dec 5, 2026): the open mail in the GROUP Mail page's right pane. T-374 (D-116, Dec 6): it also offers the company's own Reply, Reply all and Forward. The ONE group file that takes `params` (tests/group-structure.test.ts names it). The lane in the address is only a NAME. In this order, before
 // anything of a mail is read: (a) the group access check (`loadGroup`); (b) the code must equal, exactly, the code of one of the group's member companies for this person, else not found; from here on only the MEMBER's own code is used, never the
 // address string; (c) the company's own module gate (comms) for that member; (d) the company pane's own READ part (components/mail-read.tsx), which makes the lane check, the session check and the proof of the mail itself. Nothing is passed in
-// from here but that code and the id. No Reply, Reply all, Forward: they stay on the company's own page, which this pane links to. Nothing of the mail is stored, cached or logged here.
+// from here but that code and the id. T-374: Reply, Reply all and Forward are the company's OWN `ComposeSlot` (offer, composer, the company's own routes, approvals module), given the member's code and the mail the read part PROVED; the
+// pane adds no access and no kind of action. Its one extra input is `mailBase`, the address the step-up comes back to (`/group/inbox/<member code>`). The company page stays one quieter link. Nothing of the mail is stored, cached or logged here.
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { laneHref } from "@nichols/ui";
@@ -10,6 +12,7 @@ import { groupMailHref, paneListQuery } from "@/lib/group-merge";
 import { ModuleGate } from "@/components/module-gate";
 import { MailRead } from "@/components/mail-read";
 import { MailSettled } from "@/components/inbox-settled";
+import { ComposeSlot, composeModeOf } from "@/components/compose-slot";
 
 export const maxDuration = 60;
 
@@ -30,10 +33,15 @@ export default async function Page({ params, searchParams }: Props) {
         params={Promise.resolve({ laneId: code, messageId })}
         searchParams={Promise.resolve(search)}
         hrefs={({ messageId: id }) => ({ listHref: `/group/inbox${query === "" ? "" : `?${query}`}`, selfHref: groupMailHref("/group/inbox", code, id, query) })}
-        actions={({ msg }) => (
-          <Link href={`${laneHref(code, "inbox")}/${encodeURIComponent(msg.meta.messageId)}`} data-testid="mail-open-in-company" className="order-2 inline-flex shrink-0 items-center rounded-control border border-border px-3 py-1.5 text-body font-medium text-foreground transition-colors hover:bg-accent">
-            Open in {member.name}
-          </Link>
+        actions={({ msg, search: sp }) => (
+          <>
+            <Suspense fallback={null}>
+              <ComposeSlot laneId={code} msg={msg} initialMode={composeModeOf(sp)} mailBase={`/group/inbox/${encodeURIComponent(code)}`} />
+            </Suspense>
+            <Link href={`${laneHref(code, "inbox")}/${encodeURIComponent(msg.meta.messageId)}`} data-testid="mail-open-in-company" className="order-3 inline-flex shrink-0 items-center text-small text-muted-foreground underline underline-offset-2 hover:text-foreground">
+              Open in {member.name}
+            </Link>
+          </>
         )}
       />
       {/* arrives with the pane: the placeholder drawn at the row click has done its work */}

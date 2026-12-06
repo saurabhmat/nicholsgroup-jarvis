@@ -6,6 +6,7 @@
 //   * nothing reads a lane code or a group from the URL, a form, a cookie, headers or storage (`params`, `searchParams`, `useParams`, `usePathname`, `next/headers`, `location`, ...), and a page
 //     or layout under app/group takes nothing but `children`;
 //   * IMPORTS are an allow-list per kind of file (`IMPORT_ALLOW`): a value import that is not named there fails (types are free); only `lib/group-home.ts` may import a per-company loader;
+//   * (T-374, D-116) the group Mail pane draws the company's own Reply slot: the reader page reaches `components/compose-slot.tsx` (COMPOSE_REACH_ALLOW names every edge down to the composer); no other group file reaches it or the composer.
 //   * the whole import GRAPH from every group file (non-group files included) reaches no "use server" file but the pinned sign-out action and none of the named write modules (reply drawer,
 //     reply action, news refresh, briefing auto and actions, the Messages send box, any `-actions` file);
 //   * no route handler and no server action under app/group; no dynamic import with a computed argument;
@@ -32,6 +33,20 @@ export const READER_PAGE = "app/group/inbox/@reader/[laneId]/[messageId]/page.ts
 /** T-373: the read part of the Mail pane, split from the compose part; the group view reaches it from the reader page ONLY (a group file never reaches message-page.tsx, mail-compose or reply). */
 export const MAIL_READ_FILE = "components/mail-read.tsx";
 export const MAIL_READ_REACH_ALLOW: Readonly<Record<string, readonly string[]>> = { [READER_PAGE]: ["MailRead"] };
+/**
+ * T-374 (D-116; Saurabh, Dec 6, 2026): the group Mail pane offers the company's OWN Reply, Reply all and Forward. The slot was split out of message-page.tsx (moved as it was) so the reach is ONE small file, not the company's whole page: the group view
+ * reaches `components/compose-slot.tsx` from the reader page ONLY, importing exactly `ComposeSlot` and `composeModeOf`; message-page.tsx itself stays unreachable. From there the walk may take exactly the edges of COMPOSE_REACH_ALLOW below
+ * (the composer, and the two write-named files the composer imports) and starts only at the reader page. The slot and the composer act in the mail's own company through its own routes and the approvals module (rule 5); adding an edge is a decision, not an edit.
+ */
+export const COMPOSE_SLOT_FILE = "components/compose-slot.tsx";
+export const COMPOSE_REACH_ALLOW: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  [READER_PAGE]: { [COMPOSE_SLOT_FILE]: ["ComposeSlot", "composeModeOf"] },
+  [COMPOSE_SLOT_FILE]: { "components/mail-compose.tsx": ["MailCompose"] },
+  "components/mail-compose.tsx": {
+    "lib/reply-client.ts": ["callApprovals", "errorText", "invalidAddresses", "mailStepUpHref", "splitAddresses"],
+    "lib/mail-compose-drafts.ts": ["draftItem", "mailComposeDrafts"],
+  },
+};
 
 /** Files that may read one of the URL / request tokens (for example `searchParams`), by path relative to apps/web, with the tokens they may use. Empty: a later task adds a file here together with its reason. */
 export const REQUEST_TOKEN_ALLOW: Readonly<Record<string, readonly string[]>> = {
@@ -248,8 +263,9 @@ export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = {
   "components/group-inbox-page.tsx": { "components/selectable-row-link": ["SelectableRowLink"] },
   // T-373: the Mail layout draws the company Mail page's own two panes (the client frame and its scope).
   "app/group/inbox/layout.tsx": { "components/inbox-frame": ["InboxFrame"], "components/inbox-scope": ["InboxScope"] },
-  // T-373: the reader page draws the company's own module gate and the READ part of the company pane (never message-page.tsx: that holds Reply, Reply all and Forward).
-  [READER_PAGE]: { "components/module-gate": ["ModuleGate"], "components/mail-read": ["MailRead"], "components/inbox-settled": ["MailSettled"] },
+  // T-373: the reader page draws the company's own module gate and the READ part of the company pane and (T-374) the company's own Reply slot, split out as components/compose-slot.tsx (never message-page.tsx).
+  // T-374: and the company's own Reply slot (see COMPOSE_REACH_ALLOW), never message-page.tsx.
+  [READER_PAGE]: { "components/module-gate": ["ModuleGate"], "components/mail-read": ["MailRead"], "components/inbox-settled": ["MailSettled"], "components/compose-slot": ["ComposeSlot", "composeModeOf"] },
 };
 
 /**
@@ -372,7 +388,7 @@ function resolveFile(rel: string, spec: string, read: (path: string) => string |
   return null;
 }
 
-const REPLY_TARGETS = new Set(Object.values(REPLY_REACH_ALLOW).flatMap((m) => Object.keys(m)));
+const REPLY_TARGETS = new Set([...Object.values(REPLY_REACH_ALLOW), ...Object.values(COMPOSE_REACH_ALLOW)].flatMap((m) => Object.keys(m)));
 
 /** Parsed value imports per file path (module level, so every group file's walk shares them). */
 const PARSED = new Map<string, { text: string; imports: ImportInfo[]; useServer: boolean }>();
@@ -404,10 +420,12 @@ export function reachableForbidden(start: string, source: string, read: (path: s
       // of that file, before the "already walked" test: a second import statement, or a later file importing it, is the same write.
       for (const n of WRITE_NAME_DENY[f.path] ?? []) if (imp.names.some((x) => x === n || x === "*" || x === "default")) out.push(`${[...cur.chain, f.path].join(" > ")} > ${n}`);
       // T-316: a pinned reply module is reached only along an edge of REPLY_REACH_ALLOW, with exactly the names listed (checked on EVERY import, like the write names above).
+      // T-374: from the reader page the table is COMPOSE_REACH_ALLOW (its own start), from every other start it is the reply one; the two never mix.
+      const fromReader = start === READER_PAGE;
       const pinned = WRITE_MODULE_DENY.test(f.path) && REPLY_TARGETS.has(f.path);
       if (pinned) {
-        const allowed = REPLY_REACH_ALLOW[cur.path]?.[f.path];
-        if (!REPLY_REACH_ROOTS.includes(start) || allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
+        const allowed = (fromReader ? COMPOSE_REACH_ALLOW : REPLY_REACH_ALLOW)[cur.path]?.[f.path];
+        if (!(fromReader || REPLY_REACH_ROOTS.includes(start)) || allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
           out.push([...cur.chain, f.path].join(" > "));
           continue;
         }
@@ -426,6 +444,14 @@ export function reachableForbidden(start: string, source: string, read: (path: s
       // T-373: the read part of the Mail pane is reached ONLY from the reader page (as its start), importing exactly `MailRead` (checked on EVERY import). Any other start, importer, name, namespace, default or re-export is reported.
       if (f.path === MAIL_READ_FILE) {
         const allowed = MAIL_READ_REACH_ALLOW[cur.path];
+        if (start !== READER_PAGE || allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
+          out.push([...cur.chain, f.path].join(" > "));
+          continue;
+        }
+      }
+      // T-374: the Reply slot is reached ONLY from the reader page (as its start), from the reader page itself, importing exactly the names of its edge (checked on EVERY import).
+      if (f.path === COMPOSE_SLOT_FILE) {
+        const allowed = COMPOSE_REACH_ALLOW[cur.path]?.[f.path];
         if (start !== READER_PAGE || allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
           out.push([...cur.chain, f.path].join(" > "));
           continue;
@@ -1203,7 +1229,7 @@ describe("the scanner catches each known evasion", () => {
       "components/group-home-combined-summary.tsx": { "components/combined-summary-auto": ["CombinedSummaryAuto"], "components/combined-summary-menu": ["CombinedSummaryMenu"] },
       "components/group-inbox-page.tsx": { "components/selectable-row-link": ["SelectableRowLink"] },
       "app/group/inbox/layout.tsx": { "components/inbox-frame": ["InboxFrame"], "components/inbox-scope": ["InboxScope"] },
-      [READER_PAGE]: { "components/module-gate": ["ModuleGate"], "components/mail-read": ["MailRead"], "components/inbox-settled": ["MailSettled"] },
+      [READER_PAGE]: { "components/module-gate": ["ModuleGate"], "components/mail-read": ["MailRead"], "components/inbox-settled": ["MailSettled"], "components/compose-slot": ["ComposeSlot", "composeModeOf"] },
     });
     expect(REPLY_REACH_ROOTS).toEqual(["app/group/page.tsx", "components/group-home-attention.tsx"]);
     expect(REPLY_REACH_ALLOW).toEqual({
@@ -1223,6 +1249,11 @@ describe("the scanner catches each known evasion", () => {
     // T-373: `params` is read by exactly ONE group file.
     expect(Object.entries(REQUEST_TOKEN_ALLOW).filter(([, t]) => t.includes("params")).map(([f]) => f)).toEqual([READER_PAGE]);
     expect(MAIL_READ_REACH_ALLOW).toEqual({ [READER_PAGE]: ["MailRead"] });
+    expect(COMPOSE_REACH_ALLOW).toEqual({
+      [READER_PAGE]: { "components/compose-slot.tsx": ["ComposeSlot", "composeModeOf"] },
+      "components/compose-slot.tsx": { "components/mail-compose.tsx": ["MailCompose"] },
+      "components/mail-compose.tsx": { "lib/reply-client.ts": ["callApprovals", "errorText", "invalidAddresses", "mailStepUpHref", "splitAddresses"], "lib/mail-compose-drafts.ts": ["draftItem", "mailComposeDrafts"] },
+    });
     // T-315: the connector entry points that files REACHED from the group may import (the company Messages loaders), by file and specifier.
     expect(CONNECTOR_REACH_ALLOW).toEqual({
       "lib/teams-chats.ts": {
@@ -1650,7 +1681,7 @@ describe("T-373: the reader page looks the lane code up among the members and re
   const readReal = (p: string) => (existsSync(join(WEB, p)) && statSync(join(WEB, p)).isFile() ? readFileSync(join(WEB, p), "utf8") : null);
   const reader = () => readFileSync(join(WEB, READER_PAGE), "utf8");
   /** Uses of the raw `laneId` variable: not a property (`m.laneId`), not an object key (`laneId: code`). Exactly two are allowed: the destructuring of `params` and the member lookup. */
-  const rawUses = (t: string) => [...t.matchAll(/(?<![.\w])laneId(?![\w])(?!\s*:)/g)].length;
+  const rawUses = (t: string) => [...t.matchAll(/(?<![.\w])laneId(?![\w])(?!\s*(?::|=(?!=)))/g)].length;
   const readerViolations = (text: string): string[] => {
     const out: string[] = [];
     const at = ["await loadGroup()", "group.members.find((m) => m.laneId === laneId)", "notFound()", "<ModuleGate", "<MailRead"].map((k) => text.indexOf(k));
@@ -1705,5 +1736,55 @@ describe("T-373: the reader page looks the lane code up among the members and re
     expect(readerViolations(good.replace("  if (!member) notFound();\n", ""))).not.toEqual([]);
     expect(readerViolations(good.replace("<ModuleGate", "<Fragment").replace("</ModuleGate>", "</Fragment>"))).not.toEqual([]); // the company's own gate must stay in front of the read
     expect(readerViolations(good.replace("await loadGroup()", "await somethingElse()"))).not.toEqual([]);
+  });
+
+  // T-374: the reader page may reach the company's Reply slot, by exactly its edge; every other way to the slot, the composer or the writers is still refused.
+  it("T-374: the Reply slot is reached from the reader page only, by its exact names; any other way is reported", () => {
+    const real = (p: string) => readReal(p);
+    // the real graph is clean and does reach the composer (so the edges are really walked)
+    expect(reachableForbidden(READER_PAGE, reader(), real)).toEqual([]);
+    expect(reader()).toMatch(/import \{ ComposeSlot, composeModeOf \} from "@\/components\/compose-slot";/);
+    expect(reader()).not.toMatch(/message-page/);
+    const slot = (names: string) => `import { ${names} } from "@/components/compose-slot";`;
+    for (const [start, src] of [
+      ["app/group/messages/page.tsx", slot("ComposeSlot")], // another group file
+      ["app/group/inbox/page.tsx", slot("ComposeSlot")],
+      ["components/group-inbox-page.tsx", slot("ComposeSlot")],
+      ["components/group-home-attention.tsx", slot("ComposeSlot")],
+      [READER_PAGE, slot("ComposeSlot, COMPOSE_LIMIT_MS")], // another name
+      [READER_PAGE, slot("COMPOSE_LIMIT_MS")],
+      [READER_PAGE, 'import * as s from "@/components/compose-slot";'], // namespace
+      [READER_PAGE, 'import s from "@/components/compose-slot";'], // default
+      [READER_PAGE, 'export { ComposeSlot } from "@/components/compose-slot";'], // re-export
+      [READER_PAGE, 'export * from "@/components/compose-slot";'],
+      [READER_PAGE, 'const s = await import("@/components/compose-slot");'], // dynamic with a literal
+    ] as const) expect(reachableForbidden(start, src, real).join("|"), `${start}: ${src}`).toMatch(/compose-slot|message-page|mail-compose/);
+    // message-page.tsx (the company's whole page, which re-exports the read part and the slot) stays unreachable, and so does the composer directly, from the reader page and from any other group file
+    for (const [start, src] of [
+      [READER_PAGE, 'import { ComposeSlot } from "@/components/message-page";'],
+      [READER_PAGE, 'import { MailCompose } from "@/components/mail-compose";'],
+      [READER_PAGE, 'import { callApprovals } from "@/lib/reply-client";'],
+      [READER_PAGE, 'import { replyAllRecipients } from "@/lib/reply";'],
+      ["app/group/messages/page.tsx", 'import { MailCompose } from "@/components/mail-compose";'],
+      ["app/group/page.tsx", 'import { MailCompose } from "@/components/mail-compose";'],
+    ] as const) expect(reachableForbidden(start, src, real).join("|"), `${start}: ${src}`).not.toBe("");
+    // the slot may import the composer only as `MailCompose`; and the composer only the two named write-named files with their names
+    const files: Record<string, string> = {
+      [COMPOSE_SLOT_FILE]: 'import { MailCompose } from "./mail-compose";',
+      "components/mail-compose.tsx": 'import { callApprovals, send } from "@/lib/reply-client"; import { mailComposeDrafts } from "@/lib/mail-compose-drafts"; import { x } from "@/lib/reply-action";',
+      "lib/reply-client.ts": "export const callApprovals = 1;",
+      "lib/mail-compose-drafts.ts": "export const mailComposeDrafts = 1;",
+      "lib/reply-action.ts": "export const x = 1;",
+    };
+    const bad = reachableForbidden(READER_PAGE, slot("ComposeSlot"), (p) => files[p] ?? null).join("|");
+    expect(bad).toContain("lib/reply-client.ts");
+    expect(bad).toContain("lib/reply-action.ts");
+    expect(bad).not.toContain("lib/mail-compose-drafts.ts");
+    expect(reachableForbidden(READER_PAGE, slot("ComposeSlot"), (p) => (p === COMPOSE_SLOT_FILE ? 'import { MailCompose, other } from "./mail-compose";' : (files[p] ?? null))).join("|")).toContain("components/mail-compose.tsx");
+    // the reply chain of group Home does not open the slot's edges, and the slot's edges do not open the reply chain
+    expect(reachableForbidden("components/group-home-attention.tsx", readReal("components/group-home-attention.tsx") ?? "", real)).toEqual([]);
+    expect(reachableForbidden(READER_PAGE, 'import { ReplyAction } from "@/components/reply-action";', real).join("|")).toContain("components/reply-action.tsx");
+    // the compose-slot file itself must keep the model module and the approvals writers out of the group's graph (the reason for the split)
+    expect(readFileSync(join(WEB, COMPOSE_SLOT_FILE), "utf8")).not.toMatch(/from "@\/lib\/reply"/);
   });
 });
