@@ -130,22 +130,26 @@ export type EditorProject = { laneId: string; id: string; name: string; company:
 
 /**
  * Full editor: drag to reorder, jump to a position, add or remove projects. It ranks ONE company's projects at a time: `lanes` are the companies the person may rank that have projects on the
- * dashboard (a toggle shows when there is more than one); `ranking(laneId)` is that company's ranking now; `onSave(laneId, order)` sends it to that company's own route.
+ * dashboard (a toggle shows when there is more than one); `ranking(laneId)` is that company's ranking now; `held(laneId)` the boards the page holds now; `onSave(laneId, order, known)` sends the order to
+ * that company's own route with the boards the page held WHEN THE ORDER WAS LOADED (a board that became readable while the editor was open is not in the order and must not lose its saved rank).
  */
 export default function PriorityEditor({
   lanes,
   projects,
   ranking,
+  held,
   onSave,
 }: {
   lanes: readonly { code: string; name: string }[];
   projects: readonly EditorProject[];
   ranking: (laneId: string) => string[];
-  onSave: (laneId: string, order: string[]) => void;
+  held: (laneId: string) => string[];
+  onSave: (laneId: string, order: string[], known: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
-  // One state object: the company the order was loaded FOR, its name (for the line when it stops being rankable) and the order. They change together, so an order is never posted to another company.
-  const [edit, setEdit] = useState<{ lane: string; name: string; order: string[] }>({ lane: lanes[0]?.code ?? "", name: lanes[0]?.name ?? "", order: [] });
+  // One state object: the company the order was loaded FOR, its name (for the line when it stops being rankable), the order, and the boards the page held at that moment. They change together, so an
+  // order is never posted to another company, and never with a list of boards the person had not been shown when the order was made.
+  const [edit, setEdit] = useState<{ lane: string; name: string; order: string[]; known: string[] }>({ lane: lanes[0]?.code ?? "", name: lanes[0]?.name ?? "", order: [], known: [] });
   const { lane: laneCode, order } = edit;
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
@@ -156,7 +160,7 @@ export default function PriorityEditor({
   const saved = rankable ? ranking(laneCode).filter((id) => mine.some((p) => p.id === id)) : [];
   const saving = useRef(false);
   const load = (l: { code: string; name: string }) =>
-    setEdit({ lane: l.code, name: l.name, order: ranking(l.code).filter((id) => projects.some((p) => p.laneId === l.code && p.id === id)) });
+    setEdit({ lane: l.code, name: l.name, order: ranking(l.code).filter((id) => projects.some((p) => p.laneId === l.code && p.id === id)), known: held(l.code) });
   const start = (o: boolean) => {
     if (o) {
       saving.current = false;
@@ -354,7 +358,7 @@ export default function PriorityEditor({
               onClick={() => {
                 if (saving.current || !rankable) return; // a double click sends one request; a company that is not rankable now sends none
                 saving.current = true;
-                onSave(laneCode, shown);
+                onSave(laneCode, shown, edit.known);
                 setOpen(false);
               }}
               disabled={!changed || !rankable}

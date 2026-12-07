@@ -26,6 +26,8 @@ afterEach(() => {
 const sameIds = (ids: string[]) => expect.toSatisfy((got: unknown) => Array.isArray(got) && got.length === ids.length && ids.every((i) => got.includes(i)));
 const ONE = "9000000001";
 const TWO = "9000000002";
+/** What the fake page "holds" (the boards Monday returned): the editor takes this list when it loads an order and sends it with Save. */
+const HELD = [ONE, TWO];
 const A: Member = { code: "AAA", name: "Company A" };
 const B: Member = { code: "BBB", name: "Company B" };
 
@@ -37,6 +39,7 @@ function portal(over: Partial<PortalActions> & { rank?: boolean; complete?: bool
     canRank: () => rank,
     canPrioritise: () => priority,
     canComplete: () => complete,
+    held: () => HELD,
     setRanks: vi.fn(),
     setTaskPriority: vi.fn(),
     setCompleted: vi.fn(),
@@ -102,7 +105,7 @@ describe("the Set priorities editor", () => {
     expect(within(d).getByText("Unsaved changes")).toBeTruthy();
     fireEvent.click(within(d).getAllByLabelText("Move up")[1] as HTMLElement);
     fireEvent.click(within(d).getByText("Save"));
-    expect(p.setRanks).toHaveBeenCalledWith("AAA", [TWO, ONE]);
+    expect(p.setRanks).toHaveBeenCalledWith("AAA", [TWO, ONE], HELD);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -120,7 +123,7 @@ describe("the Set priorities editor", () => {
     const again = screen.getByRole("dialog");
     fireEvent.click(within(again).getByText("Clear all"));
     fireEvent.click(within(again).getByText("Save"));
-    expect(p.setRanks).toHaveBeenCalledWith("AAA", []);
+    expect(p.setRanks).toHaveBeenCalledWith("AAA", [], HELD);
   });
 
   it("is not offered to a person who may rank no company on this page", () => {
@@ -158,7 +161,21 @@ describe("the editor, review fixes", () => {
     expect(within(d).getAllByLabelText(/^Position of /)).toHaveLength(1);
     expect((within(d).getByLabelText("Position of Hiring Plan") as HTMLSelectElement).options).toHaveLength(1);
     fireEvent.click(within(d).getByText("Save"));
-    expect(p.setRanks).toHaveBeenCalledWith("AAA", [TWO]);
+    expect(p.setRanks).toHaveBeenCalledWith("AAA", [TWO], HELD);
+  });
+
+  it("R-M1: Save sends the boards the page held when the order was loaded, not the ones it holds at Save (a board that became readable meanwhile keeps its saved rank)", () => {
+    // At open the page holds only ONE (TWO could not be read from Monday that minute, so its saved rank is not in the ranking the editor loads).
+    let now = [ONE];
+    const p = portal({ order: [ONE], held: () => now });
+    view(p);
+    fireEvent.click(screen.getByText("Set priorities"));
+    const d = screen.getByRole("dialog");
+    now = [ONE, TWO]; // a later read returned TWO: the page holds it now, the editor's order was made without it
+    fireEvent.click(within(d).getAllByLabelText("Remove from priorities")[0] as HTMLElement);
+    fireEvent.click(within(d).getByText("Save"));
+    expect(p.setRanks).toHaveBeenCalledTimes(1);
+    expect(p.setRanks).toHaveBeenCalledWith("AAA", [], [ONE]);
   });
 
   describe("R-M2: the editor never changes company by itself", () => {
@@ -223,7 +240,7 @@ describe("the editor, review fixes", () => {
       fireEvent.click(within(d).getByText("Hiring Plan"));
       fireEvent.click(within(d).getByText("Save"));
       expect(p2.setRanks).toHaveBeenCalledTimes(1);
-      expect(p2.setRanks).toHaveBeenCalledWith("AAA", [ONE, TWO]);
+      expect(p2.setRanks).toHaveBeenCalledWith("AAA", [ONE, TWO], HELD);
     });
 
     it("with two rankable companies the toggle reloads that company's saved order each time", () => {
@@ -247,7 +264,7 @@ describe("the editor, review fixes", () => {
     fireEvent(window, new MouseEvent("pointermove", { clientY: 10 })); // below every row's middle (jsdom rows have no height)
     fireEvent(window, new MouseEvent("pointerup"));
     fireEvent.click(within(dialog).getByText("Save"));
-    expect(p.setRanks).toHaveBeenCalledWith("AAA", [TWO, ONE]);
+    expect(p.setRanks).toHaveBeenCalledWith("AAA", [TWO, ONE], HELD);
 
     cleanup();
     const q = portal({ order: [ONE, TWO] });

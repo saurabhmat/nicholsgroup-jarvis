@@ -18,7 +18,10 @@ export type PortalActions = {
   canRank: (laneId: string) => boolean;
   canPrioritise: (laneId: string) => boolean;
   canComplete: (laneId: string) => boolean;
-  setRanks: (laneId: string, order: string[]) => void;
+  /** The boards of a company that the page holds now (the ones Monday returned): the ranking editor takes this list when it loads an order. */
+  held: (laneId: string) => string[];
+  /** `known` = the boards the page held when the order was made; left out, it is the boards the page holds now (an order made in the same click). */
+  setRanks: (laneId: string, order: string[], known?: string[]) => void;
   setTaskPriority: (board: TasksBoard, item: MondayItem, priority: TaskPriorityWord | null) => void;
   setCompleted: (laneId: string, boardId: string, completed: boolean) => void;
 };

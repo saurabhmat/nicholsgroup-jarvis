@@ -479,7 +479,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
             <button onClick={() => setExpanded(expanded.size ? new Set() : new Set(projectCards.map((p) => p.key)))} className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 shadow-sm hover:border-slate-400 hover:bg-slate-50">
               {expanded.size ? "Collapse all" : "Expand all"}
             </button>
-            {portal && rankLanes.length > 0 && <PriorityEditor lanes={rankLanes} projects={editorProjects} ranking={portal.ranking} onSave={portal.setRanks} />}
+            {portal && rankLanes.length > 0 && <PriorityEditor lanes={rankLanes} projects={editorProjects} ranking={portal.ranking} held={portal.held} onSave={portal.setRanks} />}
           </div>
         </div>
         <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-sm">

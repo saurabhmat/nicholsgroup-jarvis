@@ -87,8 +87,9 @@ export default function TasksMain({
               canRank: (laneId: string) => can[laneId]?.rank === true,
               canPrioritise: (laneId: string) => can[laneId]?.priority === true,
               canComplete: (laneId: string) => can[laneId]?.complete === true,
-              setRanks: (laneId: string, order: string[]) =>
-                write(laneId, { action: "set_ranks", dashboard: dashboardId, order, known: knownOf(laneId) }),
+              held: knownOf,
+              setRanks: (laneId: string, order: string[], known?: string[]) =>
+                write(laneId, { action: "set_ranks", dashboard: dashboardId, order, known: (known ?? knownOf(laneId)).slice(0, MAX_KNOWN) }),
               setTaskPriority: (board: TasksBoard, item: MondayItem, priority: TaskPriorityWord | null) =>
                 write(board.laneId, { action: "set_task_priority", dashboard: dashboardId, boardId: board.id, itemId: item.id, priority }),
               setCompleted: (laneId: string, boardId: string, completed: boolean) => write(laneId, { action: "set_project_completed", dashboard: dashboardId, boardId, completed }),
