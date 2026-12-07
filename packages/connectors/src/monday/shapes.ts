@@ -180,3 +180,96 @@ export const parseWorkspaceBoards = (data: unknown): { id: string; name: string;
   (workspaceBoardsShape.parse(data).boards ?? []).filter((b): b is NonNullable<typeof b> => b !== null).map((b) => ({ id: b.id, name: b.name, type: b.type ?? null, folderId: b.board_folder_id ?? null }));
 export const parseBoardNames = (data: unknown): { id: string; name: string }[] =>
   (boardNamesShape.parse(data).boards ?? []).filter((b): b is NonNullable<typeof b> => b !== null).map((b) => ({ id: b.id, name: b.name }));
+
+
+// ---- T-381: the reads of the write side (same rules: strict shape, allow-list, text cleaned)
+const columnId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
+const instant = z.string().nullish().transform((v) => (typeof v === "string" ? v.slice(0, 40) : null));
+export const itemStateShape = z.object({
+  items: z
+    .array(
+      z
+        .object({
+          id: digits,
+          name: maybeText(1000),
+          state: z.string().nullish(),
+          group: z.object({ id: token }).nullish(),
+          board: z.object({ id: digits }).nullish(),
+          parent_item: z.object({ id: digits, board: z.object({ id: digits }).nullish() }).nullish(),
+          column_values: z.array(z.object({ id: columnId, text: maybeText(20_000), value: z.string().nullish() }).nullable()).nullish(),
+        })
+        .nullable(),
+    )
+    .nullish(),
+});
+export type ItemCell = { text: string | null; value: unknown };
+export type ItemState = {
+  id: string;
+  name: string;
+  state: string | null;
+  boardId: string | null;
+  groupId: string | null;
+  parentItemId: string | null;
+  parentBoardId: string | null;
+  cells: Map<string, ItemCell>;
+};
+const parseJson = (v: string | null | undefined): unknown => {
+  if (v == null || v === "") return null;
+  try {
+    return JSON.parse(v) as unknown;
+  } catch {
+    return null;
+  }
+};
+export function parseItemStates(data: unknown): ItemState[] {
+  return (itemStateShape.parse(data).items ?? [])
+    .filter((i): i is NonNullable<typeof i> => i !== null)
+    .map((i) => ({
+      id: i.id,
+      name: i.name ?? "",
+      state: i.state ?? null,
+      boardId: i.board?.id ?? null,
+      groupId: i.group?.id ?? null,
+      parentItemId: i.parent_item?.id ?? null,
+      parentBoardId: i.parent_item?.board?.id ?? null,
+      cells: new Map((i.column_values ?? []).filter((c): c is NonNullable<typeof c> => c !== null).map((c) => [c.id, { text: c.text, value: parseJson(c.value) }] as const)),
+    }));
+}
+
+export const boardSchemaShape = z.object({
+  boards: z
+    .array(z.object({ id: digits, columns: z.array(z.object({ id: columnId, title: text(200), type: z.string().max(64), settings: z.unknown().optional() }).nullable()).nullish(), groups: z.array(z.object({ id: token, title: text(200) }).nullable()).nullish() }).nullable())
+    .nullish(),
+});
+export type BoardSchema = { id: string; columns: RawColumn[]; groups: { id: string; title: string }[] };
+export function parseBoardSchema(data: unknown): BoardSchema | null {
+  const b = boardSchemaShape.parse(data).boards?.find((x) => x !== null);
+  if (!b) return null;
+  return {
+    id: b.id,
+    columns: (b.columns ?? []).filter((c): c is NonNullable<typeof c> => c !== null).map((c) => ({ id: c.id, title: c.title, type: c.type, settings: c.settings ?? null })),
+    groups: (b.groups ?? []).filter((g): g is NonNullable<typeof g> => g !== null),
+  };
+}
+
+const lookupItem = z.object({ id: digits, name: maybeText(1000), state: z.string().nullish(), created_at: instant, creator_id: z.union([z.string(), z.number()]).nullish(), group: z.object({ id: token }).nullish() });
+export type LookupItem = { id: string; name: string; state: string | null; createdAt: string | null; creatorId: string | null; groupId: string | null };
+const lookupOf = (i: z.infer<typeof lookupItem>): LookupItem => ({ id: i.id, name: i.name ?? "", state: i.state ?? null, createdAt: i.created_at, creatorId: i.creator_id == null ? null : String(i.creator_id), groupId: i.group?.id ?? null });
+export const groupItemsShape = z.object({
+  boards: z.array(z.object({ groups: z.array(z.object({ id: token, items_page: z.object({ cursor: z.string().nullish(), items: z.array(lookupItem.nullable()).nullish() }).nullish() }).nullable()).nullish() }).nullable()).nullish(),
+});
+export type LookupPage = { items: LookupItem[]; cursor: string | null };
+export function parseGroupItems(data: unknown): LookupPage {
+  const g = groupItemsShape.parse(data).boards?.find((b) => b !== null)?.groups?.find((x) => x !== null);
+  return { items: (g?.items_page?.items ?? []).filter((i): i is NonNullable<typeof i> => i !== null).map(lookupOf), cursor: g?.items_page?.cursor ?? null };
+}
+export const nextGroupItemsShape = z.object({ next_items_page: z.object({ cursor: z.string().nullish(), items: z.array(lookupItem.nullable()).nullish() }).nullish() });
+export function parseNextGroupItems(data: unknown): LookupPage {
+  const p = nextGroupItemsShape.parse(data).next_items_page;
+  return { items: (p?.items ?? []).filter((i): i is NonNullable<typeof i> => i !== null).map(lookupOf), cursor: p?.cursor ?? null };
+}
+export const subitemsOfShape = z.object({ items: z.array(z.object({ id: digits, subitems: z.array(lookupItem.nullable()).nullish() }).nullable()).nullish() });
+export function parseSubitemsOf(data: unknown): { found: boolean; items: LookupItem[] } {
+  const it = subitemsOfShape.parse(data).items?.find((i) => i !== null);
+  return { found: it !== undefined, items: (it?.subitems ?? []).filter((i): i is NonNullable<typeof i> => i !== null).map(lookupOf) };
+}

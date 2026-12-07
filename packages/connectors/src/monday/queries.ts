@@ -29,6 +29,16 @@ export const MONDAY_QUERIES = {
   // monday.updates: plain text only, `body` (HTML) is never requested
   // one id only, so the default of 25 items is not a limit here
   updates: `query ($ids: [ID!], $limit: Int!) { items(ids: $ids) { id updates(limit: $limit) { id text_body created_at creator { id name } } } }`,
+  // T-381, the READS the write side needs (reads only: the mutations are in ./write-client.ts and nowhere else).
+  // monday.item_state: one item with its cells, for the drift check, the read-back and the lookups. `limit` is the number of ids (see itemPlace).
+  itemState: `query ($ids: [ID!], $limit: Int!) { items(ids: $ids, limit: $limit) { id name state group { id } board { id } parent_item { id board { id } } column_values { id text value } } }`,
+  // monday.board_schema: the live columns and groups of ONE board (a subitems board too): column types, status labels, the groups a move may name.
+  boardSchema: `query ($ids: [ID!]) { boards(ids: $ids) { id columns { id title type settings } groups { id title } } }`,
+  // monday.group_items and monday.next_group_items: the lookup after an unknown outcome of an item create (no sort order is assumed: pages are followed to a cap).
+  groupItems: `query ($ids: [ID!], $group: [String], $limit: Int!) { boards(ids: $ids) { groups(ids: $group) { id items_page(limit: $limit) { cursor items { id name state created_at creator_id } } } } }`,
+  nextGroupItems: `query ($cursor: String!, $limit: Int!) { next_items_page(limit: $limit, cursor: $cursor) { cursor items { id name state created_at creator_id group { id } } } }`,
+  // monday.subitems_of: the lookup after an unknown outcome of a subitem create.
+  subitemsOf: `query ($ids: [ID!], $limit: Int!) { items(ids: $ids, limit: $limit) { id subitems { id name state created_at creator_id } } }`,
 } as const;
 
 export type MondayOperation = keyof typeof MONDAY_QUERIES;

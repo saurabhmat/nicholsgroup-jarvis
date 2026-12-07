@@ -20,7 +20,12 @@ import {
 import type { MondayUpdate, MondayUser, RawBoard, RawColumn } from "./pure";
 import {
   parseBoardNames,
+  parseBoardSchema,
   parseBoards,
+  parseGroupItems,
+  parseItemStates,
+  parseNextGroupItems,
+  parseSubitemsOf,
   parseFolders,
   parseItemPlaces,
   parseMe,
@@ -29,8 +34,11 @@ import {
   parseUpdates,
   parseUsers,
   parseWorkspaceBoards,
+  type BoardSchema,
   type ComplexityState,
   type ItemPlace,
+  type ItemState,
+  type LookupItem,
   type MeAnswer,
 } from "./shapes";
 
@@ -67,7 +75,18 @@ export interface MondayReads {
   itemPlaces(laneId: LaneId, conn: unknown, itemIds: readonly string[], o?: ReadOptions): Promise<ItemPlace[]>;
   /** `monday.updates`: the newest comments of one item, as plain text. */
   updates(laneId: LaneId, conn: unknown, itemId: string, o?: ReadOptions): Promise<MondayUpdate[]>;
+  /** `monday.item_state` (T-381): items with their name, state, place and cells (up to 100 ids). An id Monday does not return is absent from the answer. */
+  itemStates(laneId: LaneId, conn: unknown, itemIds: readonly string[], o?: ReadOptions): Promise<ItemState[]>;
+  /** `monday.board_schema` (T-381): the live columns and groups of one board, or null when Monday returns no such board. */
+  boardSchema(laneId: LaneId, conn: unknown, boardId: string, o?: ReadOptions): Promise<BoardSchema | null>;
+  /** `monday.group_items` (T-381): the items of one group (first page, then at most `maxPages - 1` more), for the lookup after an unknown create. `complete` is false when the pages were cut. */
+  groupItems(laneId: LaneId, conn: unknown, boardId: string, groupId: string, o?: ReadOptions): Promise<{ items: LookupItem[]; complete: boolean }>;
+  /** `monday.subitems_of` (T-381): the subitems of one item; `found` is false when Monday returns no such item. */
+  subitemsOf(laneId: LaneId, conn: unknown, itemId: string, o?: ReadOptions): Promise<{ found: boolean; items: LookupItem[] }>;
 }
+
+/** Pages followed by a lookup (a page is 100 items). */
+export const MONDAY_LOOKUP_PAGES = 5;
 
 const ID = /^[1-9][0-9]{0,19}$/;
 const refuse = (m: string) => new ConnectorError({ kind: "invalid_input", message: m });
@@ -246,6 +265,34 @@ export function createMondayReads(api: MondayApi): MondayReads {
     async updates(laneId, conn, itemId, o) {
       const [id] = ids([itemId], 1);
       return parseUpdates((await whole(laneId, conn, "updates", { ids: [id], limit: MONDAY_UPDATES_LIMIT }, o)).data);
+    },
+
+    async itemStates(laneId, conn, itemIds, o) {
+      const list = ids(itemIds, MONDAY_IDS_PER_QUERY);
+      if (list.length === 0) return [];
+      return parseItemStates((await whole(laneId, conn, "itemState", { ids: list, limit: list.length }, o)).data);
+    },
+
+    async boardSchema(laneId, conn, boardId, o) {
+      const [id] = ids([boardId], 1);
+      return parseBoardSchema((await whole(laneId, conn, "boardSchema", { ids: [id] }, o)).data);
+    },
+
+    async groupItems(laneId, conn, boardId, groupId, o) {
+      const [board] = ids([boardId], 1);
+      if (typeof groupId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(groupId)) throw refuse("A Monday group id is not valid");
+      let page = parseGroupItems((await whole(laneId, conn, "groupItems", { ids: [board], group: [groupId], limit: MONDAY_ITEMS_PAGE }, o)).data);
+      const items = [...page.items];
+      for (let n = 1; page.cursor !== null && n < MONDAY_LOOKUP_PAGES; n++) {
+        page = parseNextGroupItems((await whole(laneId, conn, "nextGroupItems", { cursor: page.cursor, limit: MONDAY_ITEMS_PAGE }, o)).data);
+        items.push(...page.items);
+      }
+      return { items, complete: page.cursor === null };
+    },
+
+    async subitemsOf(laneId, conn, itemId, o) {
+      const [id] = ids([itemId], 1);
+      return parseSubitemsOf((await whole(laneId, conn, "subitemsOf", { ids: [id], limit: 1 }, o)).data);
     },
   };
 }

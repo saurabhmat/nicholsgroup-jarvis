@@ -29,8 +29,8 @@ export type MondayCallOptions = {
   scoped?: boolean;
 };
 
-export interface MondayApi {
-  query(laneId: LaneId, conn: unknown, op: MondayOperation, variables: Record<string, unknown>, opts?: MondayCallOptions): Promise<MondayAnswer>;
+export interface MondayApi<Op extends string = MondayOperation> {
+  query(laneId: LaneId, conn: unknown, op: Op, variables: Record<string, unknown>, opts?: MondayCallOptions): Promise<MondayAnswer>;
   /**
    * The connect flow's check (spec 6.4): `me` with a token that is not stored yet, so there is no connection to guard. The value is used for this one request only; a failure is classified like any other
    * (fixed message) and recorded nowhere (there is no connection row to record it on).
@@ -38,8 +38,13 @@ export interface MondayApi {
   checkToken(laneId: LaneId, token: SecretValue, opts?: Pick<MondayCallOptions, "signal" | "meter">): Promise<MondayAnswer>;
 }
 
-export type MondayApiDeps = {
+export type MondayApiDeps<Op extends string = MondayOperation> = {
   guard: MondayGuard;
+  /**
+   * The closed table of request texts this client may send (default: the read table). The write client (T-381, `./write-client.ts`) is the only other table; a name outside the table is refused before
+   * the guard and any token read. The texts are fixed constants: nothing from data ever becomes query text, only variables.
+   */
+  table?: Readonly<Record<Op, string>>;
   vault: Pick<TokenVault, "getToken">;
   logger?: ConnectorLogger;
   errors?: ApiErrorSink;
@@ -54,7 +59,8 @@ export type MondayApiDeps = {
 const fail = (kind: ConnectorError["info"]["kind"], message: string, extra: { http_status?: number | null; code?: string | null; retry?: number | null } = {}) =>
   new ConnectorError({ kind, message, endpoint: MONDAY_API_PATH, http_status: extra.http_status ?? null, provider_error_code: extra.code ?? null, retry_after_seconds: extra.retry ?? null });
 
-export function createMondayApi(deps: MondayApiDeps): MondayApi {
+export function createMondayApi<Op extends string = MondayOperation>(deps: MondayApiDeps<Op>): MondayApi<Op> {
+  const table = (deps.table ?? MONDAY_QUERIES) as Readonly<Record<string, string>>;
   const now = deps.now ?? Date.now;
 
   /** The ConnectorError for a classified error item (fixed message). */
@@ -83,9 +89,9 @@ export function createMondayApi(deps: MondayApiDeps): MondayApi {
   }
 
   /** One request with a token in hand. `g` is the guarded connection (errors are recorded on it), or null for the connect check. */
-  async function run(laneId: LaneId, g: GuardedMondayConnection | null, token: SecretValue, op: MondayOperation, variables: Record<string, unknown>, opts: MondayCallOptions): Promise<MondayAnswer> {
+  async function run(laneId: LaneId, g: GuardedMondayConnection | null, token: SecretValue, op: string, variables: Record<string, unknown>, opts: MondayCallOptions): Promise<MondayAnswer> {
     {
-      const text = MONDAY_QUERIES[op] as string | undefined;
+      const text = Object.hasOwn(table, op) ? table[op] : undefined;
       if (text === undefined) throw new ConnectorError({ kind: "invalid_input", message: "This Monday operation is not allowed" });
       const capture: MondayFetchCapture = { code: null, retryIn: null, daily: false };
       const http = createMondayHttp(
@@ -150,7 +156,7 @@ export function createMondayApi(deps: MondayApiDeps): MondayApi {
 
   return {
     async query(laneId, conn, op, variables, opts = {}) {
-      if (typeof op !== "string" || !Object.hasOwn(MONDAY_QUERIES, op)) throw new ConnectorError({ kind: "invalid_input", message: "This Monday operation is not allowed" });
+      if (typeof op !== "string" || !Object.hasOwn(table, op)) throw new ConnectorError({ kind: "invalid_input", message: "This Monday operation is not allowed" });
       assertLaneBound(laneId, conn);
       const g = await deps.guard(laneId, conn); // before any token read
       const token = await deps.vault.getToken(laneId, g.conn);

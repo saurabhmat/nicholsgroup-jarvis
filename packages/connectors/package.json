@@ -32,6 +32,7 @@
     "./teams-pure": "./src/teams/pure.ts",
     "./teams-notices": "./src/teams/notices-entry.ts",
     "./monday-pure": "./src/monday/pure.ts",
+    "./monday-write-pure": "./src/monday/write-pure.ts",
     "./monday-discovery": "./src/monday/discovery.ts",
     "./monday-reader": "./src/monday/reader-entry.ts",
     "./monday-settings": "./src/monday/settings-entry.ts"

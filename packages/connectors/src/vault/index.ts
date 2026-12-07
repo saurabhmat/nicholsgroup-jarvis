@@ -30,6 +30,7 @@ import { createMicrosoftSubscriptionStore } from "../microsoft/subscription-stor
 import { createTeamsIdentityReader, createTeamsIdentityWriter } from "../teams/identity";
 import { createTeamsChatReadsStore } from "../teams/chat-reads-store";
 import { createTeamsActionsStore } from "../teams/actions-purge-store";
+import { createMondayActionsStore } from "../monday/actions-purge-store";
 import { createTeamsNoticesStore } from "../teams/notices-store";
 
 const vault = createTokenVault(getLaneJobClient);
@@ -37,6 +38,8 @@ const vault = createTokenVault(getLaneJobClient);
 /** The Monday settings reader and the daily call counter (T-378), built here with the lane's job client like the other stores (the job client itself is not exported). */
 export const mondaySettingsReader = createMondaySettingsReader(getLaneJobClient);
 export const mondayCallStore = createMondayCallStore(getLaneJobClient);
+/** Closes a Monday connection's open write actions (content purged) on disconnect, and lists the ids another action recorded (T-381). */
+export const mondayActionsStore = createMondayActionsStore(getLaneJobClient);
 
 export const { getToken, storeToken, rotateToken, revokeToken } = vault;
 

@@ -21,6 +21,8 @@ export type GuardedMondayConnection = {
   readonly conn: MondayConnection;
   readonly settings: MondayConfig;
   readonly settingsVersion: number;
+  /** `approvals.monday_column_allowlist` of the same settings read (empty = no narrowing). */
+  readonly columnAllowlist: readonly string[];
   readonly [guardedBrand]: true;
 };
 const approved = new WeakSet<object>();
@@ -42,7 +44,7 @@ export function createMondayGuard(deps: MondayGuardDeps): MondayGuard {
     assertStatusUsable(row.status);
     const view = await deps.settings.read(laneId);
     if (view.monday === null || !view.monday.enabled) throw new ConnectorError({ kind: "connection_unavailable", message: MONDAY_NOT_ENABLED_MESSAGE });
-    const guarded = Object.freeze({ conn: row, settings: view.monday, settingsVersion: view.version }) as unknown as GuardedMondayConnection;
+    const guarded = Object.freeze({ conn: row, settings: view.monday, settingsVersion: view.version, columnAllowlist: view.columnAllowlist ?? [] }) as unknown as GuardedMondayConnection;
     approved.add(guarded);
     return guarded;
   };
