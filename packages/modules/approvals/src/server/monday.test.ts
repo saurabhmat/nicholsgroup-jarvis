@@ -261,6 +261,11 @@ describe("columns, values, groups, labels", () => {
     refusedAs(await runMondayEdit(w.deps, w.input(move(76, { groupId: "nope" }))), "group");
     refusedAs(await runMondayEdit(w.deps, w.input(createItem(77, { groupId: "nope" }))), "group");
   });
+  it("B7: the intent accepts null; saw empty (null) against a live status is changed_in_monday, nothing proposed", async () => {
+    const w = world();
+    expect(await runMondayEdit(w.deps, w.input(archive(79, { beforeLabelIndex: null })))).toMatchObject({ status: "changed_in_monday" });
+    expect(w.rows.size).toBe(0);
+  });
   it("a board without the company's archive label cannot archive", async () => {
     const w = world();
     w.deps.writeGuard = { board: async () => ({ verdict: "ok", settings: { archive_labels: ["Archived"] }, columnAllowlist: [] }) as never };

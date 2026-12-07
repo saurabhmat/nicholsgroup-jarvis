@@ -107,4 +107,16 @@ describe("runMondayEdit over the real writer", () => {
     expect(r.status).toBe("saved");
     expect(fake.item(ITEM)!.cells.notes!.text ?? "").toBe("");
   });
+  it("B7: archive of an item whose Status is empty (the person saw it empty) is saved with one change_simple_column_value; a status that appeared since is changed_in_monday with no mutation", async () => {
+    fake.setCell(ITEM, "status", "", null);
+    const w = realWorld();
+    const r = await runMondayEdit(w.deps, w.input({ kind: "archive", boardId: BOARD, clientRequestId: req(9), itemId: ITEM, columnId: "status", beforeLabelIndex: null }));
+    expect(r).toMatchObject({ status: "saved" });
+    expect(fake.mutations.map((m) => m.op)).toEqual(["change_simple_column_value"]);
+    await setup();
+    const w2 = realWorld();
+    const r2 = await runMondayEdit(w2.deps, w2.input({ kind: "archive", boardId: BOARD, clientRequestId: req(10), itemId: ITEM, columnId: "status", beforeLabelIndex: null }));
+    expect(r2).toMatchObject({ status: "changed_in_monday" });
+    expect(fake.mutations).toHaveLength(0);
+  });
 });

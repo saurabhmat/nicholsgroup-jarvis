@@ -153,6 +153,19 @@ describe("monday.item.archive", () => {
     expect(await codeOf(h.writer.executeWrite("PKG", conn, archive({ before_label_index: 2 })))).toBe("target_changed");
     expect(mutationsSent()).toBe(0);
   });
+  it("B7: an item whose Status is empty and was seen empty (before null) is archived with one change_simple_column_value; saw empty but it now has a status is target_changed; saw a number but it is empty is target_changed", async () => {
+    fake.setCell(ITEM, "status", "", null);
+    const a = archive({ before_label_index: null });
+    expect(await h.writer.executeWrite("PKG", conn, a)).toMatchObject({ outcome: "accepted" });
+    expect(fake.mutations.map((m) => m.op)).toEqual(["change_simple_column_value"]);
+    await h.writer.verifyWrite("PKG", conn, a, ITEM);
+    fake.reset();
+    fake.writes = true;
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, archive({ before_label_index: null })))).toBe("target_changed");
+    fake.setCell(ITEM, "status", "", null);
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, archive({ before_label_index: 0 })))).toBe("target_changed");
+    expect(mutationsSent()).toBe(0);
+  });
   it("a board without the Archive label is refused and nothing is created", async () => {
     const a = act("monday.item.archive", { board_id: "9000000008", item_id: "81080000" }, { column_id: "status", label_index: 3, before_label_index: 0 });
     expect(await codeOf(h.writer.executeWrite("PKG", conn, a))).toBe("no_archive_label");

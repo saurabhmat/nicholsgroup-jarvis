@@ -55,7 +55,7 @@ export const mondayPayloadShapes = {
     }, "before keys")
     .refine((p) => JSON.stringify(p.values).length <= 16_384, "size"),
   "monday.item.move": z.strictObject({ group_id: groupId, before_group_id: groupId }),
-  "monday.item.archive": z.strictObject({ column_id: columnId, label_index: labelIndex, before_label_index: labelIndex }),
+  "monday.item.archive": z.strictObject({ column_id: columnId, label_index: labelIndex, before_label_index: labelIndex.nullable() }),
   "monday.item.create": z.strictObject({ name }),
   "monday.subitem.create": z.strictObject({ name }),
   "monday.comment.create": z.strictObject({ text, footer }),
@@ -64,7 +64,7 @@ export const mondayPayloadShapes = {
 export type MondayAction =
   | { type: "monday.item.update"; boardId: string; itemId: string; clientRequestId: string; values: Record<string, unknown>; name: string | undefined; before: Record<string, string> }
   | { type: "monday.item.move"; boardId: string; itemId: string; clientRequestId: string; groupId: string; beforeGroupId: string }
-  | { type: "monday.item.archive"; boardId: string; itemId: string; clientRequestId: string; columnId: string; labelIndex: number; beforeLabelIndex: number }
+  | { type: "monday.item.archive"; boardId: string; itemId: string; clientRequestId: string; columnId: string; labelIndex: number; beforeLabelIndex: number | null }
   | { type: "monday.item.create"; boardId: string; groupId: string; clientRequestId: string; name: string }
   | { type: "monday.subitem.create"; boardId: string; parentItemId: string; clientRequestId: string; name: string }
   | { type: "monday.comment.create"; boardId: string; itemId: string; clientRequestId: string; text: string; footer: string };
@@ -85,7 +85,7 @@ export function parseMondayAction(type: unknown, target: unknown, payload: unkno
     case "monday.item.move":
       return { type, ...common, itemId: tt.item_id as string, groupId: pp.group_id as string, beforeGroupId: pp.before_group_id as string };
     case "monday.item.archive":
-      return { type, ...common, itemId: tt.item_id as string, columnId: pp.column_id as string, labelIndex: pp.label_index as number, beforeLabelIndex: pp.before_label_index as number };
+      return { type, ...common, itemId: tt.item_id as string, columnId: pp.column_id as string, labelIndex: pp.label_index as number, beforeLabelIndex: pp.before_label_index as number | null };
     case "monday.item.create":
       return { type, ...common, groupId: tt.group_id as string, name: pp.name as string };
     case "monday.subitem.create":

@@ -77,7 +77,7 @@ export const mondayIntentSchema = z.discriminatedUnion("kind", [
       return want.length === have.length && want.every((k, n) => k === have[n]);
     }, "before keys"),
   z.strictObject({ kind: z.literal("move"), ...common, itemId: id, groupId, beforeGroupId: groupId }),
-  z.strictObject({ kind: z.literal("archive"), ...common, itemId: id, columnId, beforeLabelIndex: z.number().int().min(0).max(999_999_999) }),
+  z.strictObject({ kind: z.literal("archive"), ...common, itemId: id, columnId, beforeLabelIndex: z.number().int().min(0).max(999_999_999).nullable() }),
   z.strictObject({ kind: z.literal("create_item"), ...common, groupId, name }),
   z.strictObject({ kind: z.literal("create_subitem"), ...common, parentItemId: id, name }),
   z.strictObject({ kind: z.literal("comment"), ...common, itemId: id, text: commentText, textSha256: sha256 }),
