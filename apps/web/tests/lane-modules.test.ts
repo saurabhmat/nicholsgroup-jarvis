@@ -67,11 +67,11 @@ describe("lane gate", () => {
     expect((await loadLaneGate({ schema: () => { throw new Error("boom"); } }, "XX")).limited).toBe(false);
   });
 
-  it("reads the one shared config row and keeps only the three keys it needs (nothing else of the config is carried in the answer)", async () => {
+  it("reads the one shared config row and keeps only the keys it needs (the three module keys and the three Monday booleans; nothing else of the config is carried in the answer)", async () => {
     row = LIMITED;
     const gate = await loadLaneGate(client, "XX");
     expect(selected).toEqual(["config"]);
-    expect(Object.keys(gate).sort()).toEqual(["limited", "newsShown", "visible"]);
+    expect(Object.keys(gate).sort()).toEqual(["limited", "monday", "newsShown", "visible"]);
     expect(JSON.stringify(gate)).not.toContain("must not leak");
   });
 

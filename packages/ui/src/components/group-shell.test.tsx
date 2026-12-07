@@ -30,8 +30,8 @@ describe("nav helpers", () => {
     expect(activeKeyFor({ kind: "lane", laneId: "AA" }, "/AA/finance")).toBe("finance");
   });
   it("the group has Home and Contacts in version 1, and Calendar (T-312), Teams (T-315), Mail (T-313), Finance (T-314) and the Messages placeholder (T-346) in side menu order", () => {
-    expect(GROUP_PAGES).toEqual(["home", "inbox", "messages", "texts", "calendar", "finance", "contacts"]);
-    expect(groupSegments()).toEqual(["", "inbox", "messages", "texts", "calendar", "finance", "contacts"]);
+    expect(GROUP_PAGES).toEqual(["home", "inbox", "messages", "texts", "calendar", "finance", "projects", "contacts"]);
+    expect(groupSegments()).toEqual(["", "inbox", "messages", "texts", "calendar", "finance", "projects", "contacts"]);
     expect(GROUP_FIXED_PAGES).toEqual(["home", "texts", "contacts"]);
   });
 });
@@ -98,16 +98,16 @@ describe("AppShell, group scope", () => {
       </AppShell>,
     );
 
-  it("side menu: only the group's pages (Home, Messages with Mail, Teams and Messages under it, Calendar, Finance, Contacts), linked under /group, plus the note about the company-only pages (test 21)", () => {
+  it("side menu: only the group's pages (Home, Messages with Mail, Teams and Messages under it, Calendar, Finance, Tasks, Contacts), linked under /group, plus the note about the company-only pages (test 21)", () => {
     const { container } = groupShell();
     const nav = screen.getByRole("navigation", { name: "Main" });
     const links = within(nav).getAllByRole("link");
-    expect(links.map((l) => l.textContent)).toEqual(["Home", "Mail", "Teams", "Messages", "Calendar", "Finance", "Contacts"]);
-    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/inbox", "/group/messages", "/group/texts", "/group/calendar", "/group/finance", "/group/contacts"]);
+    expect(links.map((l) => l.textContent)).toEqual(["Home", "Mail", "Teams", "Messages", "Calendar", "Finance", "Tasks", "Contacts"]);
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/group", "/group/inbox", "/group/messages", "/group/texts", "/group/calendar", "/group/finance", "/group/projects", "/group/contacts"]);
     expect(nav.querySelector("details[data-slot=nav-group] > summary")?.textContent).toBe("Messages");
     expect(links[0]?.getAttribute("aria-current")).toBe("page");
     expect(container.querySelector('[data-slot="group-menu-note"]')?.textContent).toBe("Settings, approvals and the assistant are in each company.");
-    for (const absent of ["Claude", "ChatGPT", "Tasks", "Settings"]) expect(within(nav).queryByRole("link", { name: absent })).toBeNull();
+    for (const absent of ["Claude", "ChatGPT", "Settings"]) expect(within(nav).queryByRole("link", { name: absent })).toBeNull();
   });
 
   it("selects Contacts on /group/contacts", () => {
@@ -221,18 +221,18 @@ describe("AppShell, group scope with the optional pages arriving later (T-325)",
     await late(new Promise((resolve) => (release = resolve)));
     const menuBefore = slots("Main");
     const tabsBefore = slots("Tabs");
-    expect(menuBefore).toEqual(["Home", "placeholder", "placeholder", "Messages", "placeholder", "placeholder", "Contacts"]);
+    expect(menuBefore).toEqual(["Home", "placeholder", "placeholder", "Messages", "placeholder", "placeholder", "placeholder", "Contacts"]);
     expect(tabsBefore).toEqual(["Home", "Messages", "placeholder", "More"]);
     for (const label of ["Main", "Tabs"]) for (const c of screen.getByRole("navigation", { name: label }).querySelectorAll('[aria-hidden="true"]')) if (c.tagName !== "svg" && c.closest("svg") === null) {
       expect(c.tagName).not.toBe("A");
       expect(c.querySelector("a, button, [tabindex]")).toBeNull();
       expect(c.textContent).toBe("");
     }
-    await act(async () => release(["inbox", "calendar", "finance", "messages"]));
+    await act(async () => release(["inbox", "calendar", "finance", "projects", "messages"]));
     await screen.findAllByRole("link", { name: "Mail" });
     expect(slots("Main")).toHaveLength(menuBefore.length);
     expect(slots("Tabs")).toHaveLength(tabsBefore.length);
-    expect(slots("Main")).toEqual(["Home", "Mail", "Teams", "Messages", "Calendar", "Finance", "Contacts"]);
+    expect(slots("Main")).toEqual(["Home", "Mail", "Teams", "Messages", "Calendar", "Finance", "Tasks", "Contacts"]);
     expect(slots("Tabs")).toEqual(["Home", "Messages", "Calendar", "More"]);
     expect([...screen.getByRole("navigation", { name: "Main" }).querySelectorAll('[aria-hidden="true"]')].filter((e) => e.tagName.toLowerCase() !== "svg")).toEqual([]);
   });

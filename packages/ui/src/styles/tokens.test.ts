@@ -280,8 +280,10 @@ describe("components use tokens only", () => {
     // T-237 (docs/design/home/*.png): the Reply drawer's "Draft by Jarvis" caption is a small uppercase section label (text-label size).
     // T-345: the Home KPI tiles and the Home Finance section (the other two former users) are gone.
     const ALLOWED = ["components/reply-drawer.tsx"];
+    // T-379: the Tasks page keeps the look of the dashboard it was ported from (docs/specs/tasks-monday.md 11.2, D-120): one exception for the directory, not file by file.
+    const ALLOWED_DIRS = ["components/tasks/"];
     const users = files.filter((f) => /\buppercase\b/.test(readFileSync(f, "utf8"))).map((f) => f.slice(webRoot.length + 1));
-    expect(users.filter((f) => !ALLOWED.includes(f))).toEqual([]);
+    expect(users.filter((f) => !ALLOWED.includes(f) && !ALLOWED_DIRS.some((d) => f.startsWith(d)))).toEqual([]);
   });
 
   it("cards are 24px padded (p-6), white, 12px radius, 1px border, with the soft shadow token", () => {

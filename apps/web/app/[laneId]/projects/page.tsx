@@ -1,10 +1,10 @@
 import { ModuleGate } from "@/components/module-gate";
-import { ModulePage } from "@/components/module-page";
+import { CompanyTasksPage } from "@/components/tasks/company-tasks-page";
 
 export default function Page(props: PageProps<"/[laneId]/projects">) {
   return (
     <ModuleGate module="projects" params={props.params}>
-      <ModulePage module="projects" params={props.params} />
+      <CompanyTasksPage params={props.params} />
     </ModuleGate>
   );
 }

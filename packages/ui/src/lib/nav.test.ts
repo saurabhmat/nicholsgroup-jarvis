@@ -205,8 +205,8 @@ describe("groupPathAllowed (the proxy's list for /group, from GROUP_PAGES plus M
   });
   it("follows the pages list: a later page becomes allowed by being added there", () => {
     expect(groupPathAllowed("/group/projects", ["home", "contacts", "projects"])).toBe(true);
-    expect(groupPagePaths()).toEqual(["/group", "/group/more", "/group/inbox", "/group/messages", "/group/texts", "/group/calendar", "/group/finance", "/group/contacts"]);
-    expect(GROUP_PAGES).toEqual(["home", "inbox", "messages", "texts", "calendar", "finance", "contacts"]);
+    expect(groupPagePaths()).toEqual(["/group", "/group/more", "/group/inbox", "/group/messages", "/group/texts", "/group/calendar", "/group/finance", "/group/projects", "/group/contacts"]);
+    expect(GROUP_PAGES).toEqual(["home", "inbox", "messages", "texts", "calendar", "finance", "projects", "contacts"]);
     expect(GROUP_FIXED_PAGES).toEqual(["home", "texts", "contacts"]);
   });
 });

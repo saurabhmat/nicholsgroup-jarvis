@@ -557,18 +557,44 @@ export function readCombined(group: LoadedGroup): Promise<LaneResult<CombinedLan
 // ---------------------------------------------------------------------------------------------------------------- Menu (T-312, T-315)
 
 /** Which of the pages that depend on a company module the group menu offers: each when at least one member shows the module (its own module list; spec 10.3). Inbox is the mail module (`comms`). */
-export type GroupModulesShown = { inbox: boolean; calendar: boolean; finance: boolean; messages: boolean };
+export type GroupModulesShown = { inbox: boolean; calendar: boolean; finance: boolean; messages: boolean; projects: boolean };
+
+/**
+ * Whether a member company counts for the Tasks page and its menu entry (T-379, one rule for both): its module list shows `projects` and its Monday settings are enabled OR unknown to this person
+ * (a person who is not an owner cannot read `lane_config`: the company's own route then decides). Known and not enabled, or known and absent, does not count.
+ */
+export const countsForTasks = (gate: { visible: (m: LaneModule) => boolean; monday?: { enabled: boolean } | null }): boolean => gate.visible("projects") && (gate.monday == null || gate.monday.enabled);
 
 /** Per company: the module list (`laneGate`, once per member with that member's lane id), by the fan-out. Never throws: a failed company shows nothing. */
 export async function readGroupModulesWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<GroupModulesShown> {
   const gates = await settled(perLane(group, "modules", async (laneId) => okLane(await deps.laneGate(laneId))));
   const any = (m: LaneModule) => gates.some((r) => r.state === "ok" && r.value.visible(m));
-  return { inbox: any("comms"), calendar: any("calendar"), finance: any("finance"), messages: any("messages") };
+  // T-379: Tasks is offered by the same rule as the page (`countsForTasks`): `projects` shown and Monday enabled or unknown to this person (a page that finds no boards says so).
+  const tasks = gates.some((r) => r.state === "ok" && countsForTasks(r.value));
+  return { inbox: any("comms"), calendar: any("calendar"), finance: any("finance"), messages: any("messages"), projects: tasks };
+}
+
+/** A member company the group Tasks page asks (T-379): its code and display name only. */
+export type TasksMember = { code: string; name: string };
+
+/**
+ * The member companies the group Tasks page reads (spec 12): those whose module list shows `projects` and whose settings do not say "no Monday" (enabled, or unknown to this person: the company's own route decides).
+ * Reads the module list only (`laneGate`, which carries the Monday facts of the same settings row): no Monday call, no connector. Never throws.
+ */
+export async function readGroupTasksWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<TasksMember[]> {
+  const gates = await settled(perLane(group, "tasks", async (laneId) => okLane(await deps.laneGate(laneId))));
+  return gates.flatMap((r) => (r.state === "ok" && countsForTasks(r.value) ? [{ code: r.laneId, name: r.laneName }] : []));
 }
 
 /** The group pages to offer: every page of `pages` except those that need a company module no member shows (Inbox: mail; Calendar; Finance; Messages). One rule for the menu (layout) and the More page. */
 export function offeredGroupPages(pages: readonly NavKey[], shown: GroupModulesShown): NavKey[] {
-  return pages.filter((key) => (key === "inbox" ? shown.inbox : key === "calendar" ? shown.calendar : key === "finance" ? shown.finance : key === "messages" ? shown.messages : true));
+  return pages.filter((key) => (key === "inbox" ? shown.inbox : key === "calendar" ? shown.calendar : key === "finance" ? shown.finance : key === "messages" ? shown.messages : key === "projects" ? shown.projects : true));
+}
+
+/** The member companies the group Tasks page reads (see `readGroupTasksWith`), for the group `loadGroup()` returned. */
+export function readGroupTasks(group: LoadedGroup): Promise<TasksMember[]> {
+  if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
+  return readGroupTasksWith(group, realDeps);
 }
 
 /** The group menu's module-dependent pages (see `readGroupModulesWith`), for the group `loadGroup()` returned. */

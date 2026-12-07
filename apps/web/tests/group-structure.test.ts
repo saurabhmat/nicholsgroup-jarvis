@@ -290,6 +290,8 @@ export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = {
   "components/group-messages-page.tsx": { "components/chat-side-pane": ["MessagesPane", "MessagesPaneEmpty", "MessagesPaneFrame"] },
   // T-373: the group Mail list's rows are the company list's row link (it marks the open row and shows the pane's header at the click).
   "components/group-inbox-page.tsx": { "components/selectable-row-link": ["SelectableRowLink"] },
+  // T-379: the group Tasks page draws the ported Tasks app (a client component tree; it reaches no connector value, no approvals code, no server action and no write module: the reach walk below checks it).
+  "components/group-tasks-page.tsx": { "components/tasks/tasks-app": ["TasksApp"] },
   // T-373: the Mail layout draws the company Mail page's own two panes (the client frame and its scope).
   "app/group/inbox/layout.tsx": { "components/inbox-frame": ["InboxFrame"], "components/inbox-scope": ["InboxScope"] },
   // T-373: the reader page draws the company's own module gate and the READ part of the company pane and (T-374) the company's own Reply slot, split out as components/compose-slot.tsx (never message-page.tsx).
@@ -301,9 +303,9 @@ export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = {
  * The ONLY names a group file other than lib/group-home.ts may import (as values) from lib/group-home, with how many arguments each may be called with (A2, review M1). `realDeps` and `perLane` stay
  * inside the fan-out file; a deps override or the wider `group.lanes` cannot be passed from outside. Adding a name is a decision, not an edit.
  */
-export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1 };
+export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1, readGroupTasks: 1 };
 /** Identifiers no group file but the fan-out file may use at all. */
-export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith"];
+export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith", "readGroupTasksWith"];
 const FANOUT_FILE = "lib/group-home.ts";
 const isGroupHomeModule = (p: string) => p.replace(/\.(?:[cm]?[jt]sx?)$/, "") === "lib/group-home";
 
@@ -1238,8 +1240,8 @@ describe("the scanner catches each known evasion", () => {
       "components/theme-toggle": ["ThemeToggle"],
       "app/sign-in/actions": ["signOut"],
     });
-    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1 });
-    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith"]);
+    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1, readGroupTasks: 1 });
+    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith", "readGroupTasksWith"]);
     expect(Object.keys(IMPORT_ALLOW.page).sort()).toEqual(["@nichols/ui", "app/sign-in/actions", "components/home-auto-refresh", "components/page-skeleton", "components/shell", "components/shell-fallback", "components/sign-out-form", "components/theme-toggle", "lib/brand", "lib/format-date", "lib/home-tz", "next/link", "next/navigation", "react"]);
     // only the fan-out kind imports a loader; no other kind lists one
     const LOADERS = ["briefingFor", "latestBriefing", "loadBriefing", "waitingCount", "homeFinanceFor", "homeFinanceDetailFor", "hasFinanceView", "laneGate", "firstNameFor", "homeFor", "inboxFor", "calendarFor", "guards"];
@@ -1265,6 +1267,7 @@ describe("the scanner catches each known evasion", () => {
       "components/group-home-combined-summary.tsx": { "components/combined-summary-auto": ["CombinedSummaryAuto"], "components/combined-summary-menu": ["CombinedSummaryMenu"] },
       "components/group-messages-page.tsx": { "components/chat-side-pane": ["MessagesPane", "MessagesPaneEmpty", "MessagesPaneFrame"] },
       "components/group-inbox-page.tsx": { "components/selectable-row-link": ["SelectableRowLink"] },
+      "components/group-tasks-page.tsx": { "components/tasks/tasks-app": ["TasksApp"] },
       "app/group/inbox/layout.tsx": { "components/inbox-frame": ["InboxFrame"], "components/inbox-scope": ["InboxScope"] },
       [READER_PAGE]: { "components/module-gate": ["ModuleGate"], "components/mail-read": ["MailRead"], "components/inbox-settled": ["MailSettled"], "components/compose-slot": ["ComposeSlot", "composeModeOf"] },
     });

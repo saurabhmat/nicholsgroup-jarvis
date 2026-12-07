@@ -120,6 +120,16 @@ describe("tasks snapshot", () => {
     expect(b.editing.allowed).toBe(false);
   });
 
+  it("carries the two settings the page needs (T-379): done labels and show_on_company_page", async () => {
+    const a = ok(await f.svc.snapshot(req()));
+    expect(a.doneLabels).toEqual(["Done", "Complete", "Completed"]);
+    expect(a.showOnCompanyPage).toBe(true);
+    const b = setup({ config: cfg({ show_on_company_page: false, done_labels: ["Shipped"] }) });
+    const body = ok(await b.svc.snapshot(req()));
+    expect(body.doneLabels).toEqual(["Shipped"]);
+    expect(body.showOnCompanyPage).toBe(false);
+  });
+
   it("single flight: ten parallel requests make one fetch", async () => {
     f.s.delay = 5;
     await Promise.all(Array.from({ length: 10 }, () => f.svc.snapshot(req())));

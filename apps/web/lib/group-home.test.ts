@@ -29,7 +29,7 @@ import { dayWindow } from "@nichols/briefing/domain";
 import { eventsWindow } from "./briefing";
 import { AuthError } from "@nichols/core/auth";
 import type { LaneGate } from "./lane-modules";
-import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readCombined, readCombinedWith, readFinancePage, readFinancePageWith, readGroupModules, readGroupModulesWith, offeredGroupPages, readInbox, readInboxWith, readMessages, readMessagesWith, settled, type GroupDeps, type GroupMember } from "./group-home";
+import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readCombined, readCombinedWith, countsForTasks, readFinancePage, readFinancePageWith, readGroupModules, readGroupModulesWith, readGroupTasks, readGroupTasksWith, offeredGroupPages, readInbox, readInboxWith, readMessages, readMessagesWith, settled, type GroupDeps, type GroupMember } from "./group-home";
 import { HOME_TZ } from "./home-tz";
 import { isLoadedGroup, loadGroup } from "./group-page";
 
@@ -782,21 +782,66 @@ describe("readMessages (public): once per member, for the object loadGroup retur
   });
 });
 
+describe("readGroupTasksWith: once per member, the gate with that member's lane id", () => {
+  it("members without Monday or without the module are left out (once per member)", async () => {
+    const { deps, calls } = fakeDeps({ laneGate: async (id: string) => (calls.laneGate.push([id]), id === "AA" ? ({ ...allVisible, monday: { present: false, enabled: false, showOnCompanyPage: true } } as LaneGate) : allVisible) });
+    expect((await readGroupTasksWith(group, deps)).map((m) => m.code)).toEqual(["BB"]);
+    expect(lanesOf(calls.laneGate)).toEqual(["AA", "BB"]);
+  });
+});
+
 describe("readGroupModulesWith: laneGate once per member with that member's lane id", () => {
   it("Calendar and Messages are offered when at least one member shows the module", async () => {
     const { deps, calls } = fakeDeps({ laneGate: async (id: string) => (calls.laneGate.push([id]), id === "AA" ? ({ ...allVisible, visible: (m: string) => m !== "calendar" && m !== "messages" } as LaneGate) : ({ ...allVisible, visible: (m: string) => m === "calendar" } as LaneGate)) });
-    expect(await readGroupModulesWith(group, deps)).toEqual({ inbox: true, calendar: true, finance: true, messages: false });
+    expect(await readGroupModulesWith(group, deps)).toEqual({ inbox: true, calendar: true, finance: true, messages: false, projects: true });
     expect(lanesOf(calls.laneGate)).toEqual(["AA", "BB"]);
     const none = fakeDeps({ laneGate: async () => ({ ...allVisible, visible: () => false }) as LaneGate });
-    expect(await readGroupModulesWith(group, none.deps)).toEqual({ inbox: false, calendar: false, finance: false, messages: false });
+    expect(await readGroupModulesWith(group, none.deps)).toEqual({ inbox: false, calendar: false, finance: false, messages: false, projects: false });
     const all = fakeDeps();
-    expect(await readGroupModulesWith(group, all.deps)).toEqual({ inbox: true, calendar: true, finance: true, messages: true });
+    expect(await readGroupModulesWith(group, all.deps)).toEqual({ inbox: true, calendar: true, finance: true, messages: true, projects: true });
+  });
+
+  it("T-379: Tasks is offered when a member shows projects and its settings say monday.enabled; unknown or absent settings do not offer it", async () => {
+    const gate = (monday: LaneGate["monday"]) => ({ ...allVisible, monday }) as LaneGate;
+    const on = fakeDeps({ laneGate: async (id: string) => (id === "BB" ? gate({ present: true, enabled: true, showOnCompanyPage: false }) : gate(null)) });
+    expect((await readGroupModulesWith(group, on.deps)).projects).toBe(true);
+    const off = fakeDeps({ laneGate: async () => gate({ present: true, enabled: false, showOnCompanyPage: true }) });
+    expect((await readGroupModulesWith(group, off.deps)).projects).toBe(false);
+    // The same rule as the page: unknown settings (a person who cannot read them) offer the entry; known and disabled, or known and absent, do not.
+    const unknown = fakeDeps({ laneGate: async () => gate(null) });
+    expect((await readGroupModulesWith(group, unknown.deps)).projects).toBe(true);
+    const unset = fakeDeps({ laneGate: async () => allVisible });
+    expect((await readGroupModulesWith(group, unset.deps)).projects).toBe(true);
+    const absent = fakeDeps({ laneGate: async () => gate({ present: false, enabled: false, showOnCompanyPage: true }) });
+    expect((await readGroupModulesWith(group, absent.deps)).projects).toBe(false);
+    const hidden = fakeDeps({ laneGate: async () => ({ ...allVisible, visible: (m: string) => m !== "projects" }) as LaneGate });
+    expect((await readGroupModulesWith(group, hidden.deps)).projects).toBe(false);
+    // One predicate for the menu and the page
+    for (const g of [gate(null), allVisible, gate({ present: true, enabled: true, showOnCompanyPage: true }), gate({ present: true, enabled: false, showOnCompanyPage: true }), gate({ present: false, enabled: false, showOnCompanyPage: true })]) {
+      expect(countsForTasks(g)).toBe((await readGroupTasksWith(group, fakeDeps({ laneGate: async () => g }).deps)).length === 2);
+    }
+  });
+
+});
+
+describe("readGroupTasks (public): once per member, for the object loadGroup returned", () => {
+  it("one gate read per member with its own lane id; members without Monday or without the module are left out; a hand-built group is refused", async () => {
+    const { deps, calls } = fakeDeps({
+      laneGate: async (id: string) => (calls.laneGate.push([id]), id === "AA" ? ({ ...allVisible, monday: { present: false, enabled: false, showOnCompanyPage: true } } as LaneGate) : ({ ...allVisible, monday: { present: true, enabled: true, showOnCompanyPage: false } } as LaneGate)),
+    });
+    expect((await readGroupTasksWith(group, deps)).map((m) => m.code)).toEqual(["BB"]);
+    expect(lanesOf(calls.laneGate)).toEqual(["AA", "BB"]);
+    const unknown = fakeDeps({ laneGate: async () => allVisible });
+    expect((await readGroupTasksWith(group, unknown.deps)).map((m) => m.code)).toEqual(["AA", "BB"]);
+    const hidden = fakeDeps({ laneGate: async () => ({ ...allVisible, visible: (m: string) => m !== "projects" }) as LaneGate });
+    expect(await readGroupTasksWith(group, hidden.deps)).toEqual([]);
+    expect(() => readGroupTasks({ members: group.members } as never)).toThrow(/loadGroup/);
   });
 
   it("a member whose module list cannot be read (a throw) shows nothing, and does not stop the other", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { deps } = fakeDeps({ laneGate: async (id: string) => { if (id === "AA") throw new Error("x"); return allVisible; } });
-    expect(await readGroupModulesWith(group, deps)).toEqual({ inbox: true, calendar: true, finance: true, messages: true });
+    expect(await readGroupModulesWith(group, deps)).toEqual({ inbox: true, calendar: true, finance: true, messages: true, projects: true });
   });
 
 });
@@ -805,7 +850,7 @@ describe("readGroupModules (public): laneGate once per member, for the object lo
   it("the public form takes the object loadGroup returned", async () => {
     const { deps, calls } = fakeDeps();
     const g = await loadedGroup(deps);
-    expect(await readGroupModules(g)).toEqual({ inbox: true, calendar: true, finance: true, messages: true });
+    expect(await readGroupModules(g)).toEqual({ inbox: true, calendar: true, finance: true, messages: true, projects: true });
     expect(lanesOf(calls.laneGate)).toEqual(["AA", "BB"]);
     expect(() => readGroupModules({ members: g.members } as never)).toThrow(/loadGroup/);
   });
@@ -1029,10 +1074,15 @@ describe("readFinancePage (public): the four reads once per member, for the obje
 
 describe("offeredGroupPages: the one rule for which group pages are shown (layout and More)", () => {
   const pages = ["home", "inbox", "calendar", "finance", "contacts", "messages"] as const;
+  it("T-379: Tasks is offered only when a member shows projects with Monday enabled", () => {
+    const all = { inbox: true, calendar: true, finance: true, messages: true };
+    expect(offeredGroupPages(["home", "projects"], { ...all, projects: false })).toEqual(["home"]);
+    expect(offeredGroupPages(["home", "projects"], { ...all, projects: true })).toEqual(["home", "projects"]);
+  });
   it("a page that needs a company module is offered only when a member shows it; the others always are", () => {
-    expect(offeredGroupPages(pages, { inbox: true, calendar: true, finance: true, messages: true })).toEqual([...pages]);
-    expect(offeredGroupPages(pages, { inbox: false, calendar: true, finance: false, messages: false })).toEqual(["home", "calendar", "contacts"]);
-    expect(offeredGroupPages(pages, { inbox: false, calendar: false, finance: false, messages: false })).toEqual(["home", "contacts"]);
+    expect(offeredGroupPages(pages, { inbox: true, calendar: true, finance: true, messages: true, projects: true })).toEqual([...pages]);
+    expect(offeredGroupPages(pages, { inbox: false, calendar: true, finance: false, messages: false, projects: false })).toEqual(["home", "calendar", "contacts"]);
+    expect(offeredGroupPages(pages, { inbox: false, calendar: false, finance: false, messages: false, projects: false })).toEqual(["home", "contacts"]);
   });
 });
 

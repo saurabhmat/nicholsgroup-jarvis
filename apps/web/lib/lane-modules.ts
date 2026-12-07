@@ -12,26 +12,42 @@ import { guards } from "./guards";
 import { laneConfigRow } from "./lane-reads";
 import { timed } from "./timed";
 
+/**
+ * What the company's `lane_config.monday` section says about the Tasks page (T-379): only whether it exists, whether it is enabled and whether the company page shows the boards. `null` on a gate = unknown (the person
+ * cannot read the settings, or they could not be read): the page then asks the company's own snapshot route. Nothing else of the section is kept.
+ */
+export type MondayGate = { present: boolean; enabled: boolean; showOnCompanyPage: boolean };
+
 export type LaneGate = {
   /** True when the lane lists its modules and hides the rest. */
   limited: boolean;
   visible: (module: LaneModule) => boolean;
   /** The GovCon news card: always on for an unlimited lane; for a limited lane only when its own `news.enabled` is true. */
   newsShown: boolean;
+  /** T-379: the Monday section as the settings say (null or absent = not known to this person). */
+  monday?: MondayGate | null;
 };
 
 export const UNLIMITED: LaneGate = { limited: false, visible: () => true, newsShown: true };
 
-type Row = { modules?: unknown; limited?: unknown; news?: unknown } | null;
+type Row = { modules?: unknown; limited?: unknown; news?: unknown; monday?: unknown; mondayKnown?: boolean } | null;
+
+/** The Monday facts of a readable config: no section = `present: false`; a section that is not an object counts as absent (the snapshot route validates the section itself and fails closed). */
+function mondayGateOf(v: unknown): MondayGate {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return { present: false, enabled: false, showOnCompanyPage: true };
+  const m = v as { enabled?: unknown; show_on_company_page?: unknown };
+  return { present: true, enabled: m.enabled === true, showOnCompanyPage: m.show_on_company_page !== false };
+}
 
 /** The gate from the stored row. Unreadable or malformed = unlimited (this only hides screens). */
 export function gateFrom(row: Row): LaneGate {
   if (!row) return UNLIMITED;
   const config = { enabled_modules: row.modules, limit_to_enabled_modules: row.limited };
-  if (row.limited !== true) return UNLIMITED;
+  const monday = row.mondayKnown === true ? mondayGateOf(row.monday) : null;
+  if (row.limited !== true) return monday ? { ...UNLIMITED, monday } : UNLIMITED;
   const news = row.news;
   const newsEnabled = typeof news === "object" && news !== null && !Array.isArray(news) && (news as { enabled?: unknown }).enabled === true;
-  return { limited: true, visible: (m) => moduleVisible(config, m), newsShown: newsEnabled };
+  return { limited: true, visible: (m) => moduleVisible(config, m), newsShown: newsEnabled, monday };
 }
 
 /**
@@ -56,8 +72,8 @@ async function readLaneGate(client: unknown, laneId: string): Promise<LaneGate |
     if (error) return null;
     const config = data?.config;
     if (typeof config !== "object" || config === null || Array.isArray(config)) return UNLIMITED;
-    const c = config as { enabled_modules?: unknown; limit_to_enabled_modules?: unknown; news?: unknown };
-    return gateFrom({ modules: c.enabled_modules, limited: c.limit_to_enabled_modules, news: c.news });
+    const c = config as { enabled_modules?: unknown; limit_to_enabled_modules?: unknown; news?: unknown; monday?: unknown };
+    return gateFrom({ modules: c.enabled_modules, limited: c.limit_to_enabled_modules, news: c.news, monday: c.monday, mondayKnown: true });
   } catch {
     return null;
   }

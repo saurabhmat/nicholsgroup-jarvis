@@ -61,6 +61,10 @@ export type TasksSnapshot = {
   editing: TasksEditing;
   /** The person may mark a project completed or reopen it (an owner of this company). */
   canComplete: boolean;
+  /** `lane_config.monday.done_labels`: the status labels that count as done (T-379: the page counts open tasks and overdue ones with them; a setting, never a constant in the page). */
+  doneLabels: string[];
+  /** `lane_config.monday.show_on_company_page` (T-379: the company page shows its one line when false; a person who cannot read the settings learns it here). */
+  showOnCompanyPage: boolean;
   /** Fixed texts (a board name from the settings may be part of one); never Monday's own message. */
   errors: string[];
   fetchedAt: string;
