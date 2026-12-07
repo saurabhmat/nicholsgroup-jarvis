@@ -1,4 +1,5 @@
-// Static rules for the Tasks view (T-379): Monday text is untrusted data (rule 9) and the view is read-only (no external write, rule 5).
+// Static rules for the Tasks view (T-379, T-380): Monday text is untrusted data (rule 9) and nothing here writes to an external system (rule 5). The ONE request that is not a GET is the POST of the
+// portal's own data (ranks, task priorities, completed projects), built by one function of lib/tasks-client.ts for one company's own route.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,7 +96,6 @@ describe("the Tasks view", () => {
     for (const f of libFiles) {
       const s = text(f);
       expect(s, f).not.toMatch(/dangerouslySetInnerHTML|innerHTML|insertAdjacentHTML|localStorage|sessionStorage|indexedDB|document\.cookie|window\.open|\beval\(/);
-      expect(s, f).not.toMatch(/method:\s*["'](POST|PUT|PATCH|DELETE)["']/);
       for (const m of s.matchAll(/^import\s+(type\s+)?[^;]*?from\s+["']([^"']+)["']/gm)) {
         if (/@nichols\/connectors|modules\/approvals|@nichols\/modules/.test(m[2] ?? "")) expect(m[1], `${f}: ${m[2]}`).toBeTruthy();
       }
@@ -127,7 +127,31 @@ describe("the Tasks view", () => {
     expect(unsafeHrefs("<a {...linkProps}>x</a>")).toHaveLength(1);
     expect(unsafeHrefs("<Link {...rest} />")).toHaveLength(1);
   });
-  it("the view reads only the snapshot and updates routes with GET", () => {
-    for (const f of view) expect(text(f)).not.toMatch(/method:\s*["'](POST|PUT|PATCH|DELETE)["']/);
+  it("the components make no request of their own: every call goes through lib/tasks-client.ts", () => {
+    for (const f of view) expect(text(f), f).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|method:\s*["'](POST|PUT|PATCH|DELETE)["']/);
+  });
+  it("the ONLY request that is not a GET, in the components and the three lib files, is one POST to /api/lanes/<CODE>/tasks/portal built by one function in lib/tasks-client.ts", () => {
+    const writes = [...view, ...libFiles].flatMap((f) => [...text(f).matchAll(/method:\s*["'](POST|PUT|PATCH|DELETE)["']/g)].map(() => f));
+    expect(writes).toEqual([join(WEB, "lib/tasks-client.ts")]);
+    const client = text(join(WEB, "lib/tasks-client.ts"));
+    // the function that holds it: the code is validated first, the path is built from the code and fixed words only, same origin credentials, no other target
+    const fn = /export async function postPortal\([^)]*\)[^{]*\{([\s\S]*?)\n\}\n/.exec(client);
+    expect(fn, "postPortal exists").not.toBeNull();
+    const body = fn?.[1] ?? "";
+    expect(body).toMatch(/if \(!LANE\.test\(code\)\) return/);
+    expect(body.match(/\bfetch\(/g)).toHaveLength(1);
+    expect(body).toMatch(/fetch\(`\/api\/lanes\/\$\{encodeURIComponent\(code\)\}\/tasks\/portal`, \{/);
+    expect(body).toMatch(/method: "POST"/);
+    expect(body).toMatch(/credentials: "same-origin"/);
+    expect(body.indexOf("LANE.test")).toBeLessThan(body.indexOf("fetch("));
+    expect(client.match(/method:\s*["'](POST|PUT|PATCH|DELETE)["']/g)).toHaveLength(1);
+    // every other request of the client is a GET to the snapshot or updates route of the company named by a checked code
+    const targets = [...client.matchAll(/fetch\(`([^`]*)/g)].map((m) => (m[1] ?? "").replace(/\$\{qs \? $/, ""));
+    expect(targets).toHaveLength(3);
+    for (const t of targets) expect(t, t).toMatch(/^\/api\/lanes\/\$\{encodeURIComponent\(code\)\}\/tasks\/(snapshot|updates\?item=\$\{encodeURIComponent\(itemId\)\}|portal)(\$\{qs \? )?$|^\/api\/lanes\/\$\{encodeURIComponent\(code\)\}\/tasks\/updates\?item=\$\{encodeURIComponent\(itemId\)\}$/);
+  });
+  it("negative control: a second POST or a path outside the three routes would be seen", () => {
+    const sample = 'fetch(`/api/other`, { method: "POST" }); fetch(url, { method: "DELETE" });';
+    expect([...sample.matchAll(/method:\s*["'](POST|PUT|PATCH|DELETE)["']/g)]).toHaveLength(2);
   });
 });

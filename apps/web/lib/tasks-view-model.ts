@@ -139,6 +139,8 @@ export type MergedTasks = {
   completed: Record<string, { completedAt: string }>;
   /** `<CODE>.<itemId>` -> Critical | High | Medium | Low (boards without a Priority column). */
   taskPriorities: Record<string, string>;
+  /** What each company's own answer says this person may change (T-380): rank projects, set task priorities, complete projects. Never guessed in the page; absent = no. */
+  can: Record<string, { rank: boolean; priority: boolean; complete: boolean }>;
   /** Companies that returned boards, in member order. */
   shown: Member[];
   /** True when boards of two or more companies are shown (company chips and rank badges with a code, spec 12). */
@@ -270,11 +272,13 @@ export function mergeTasks(members: readonly Member[], results: Readonly<Record<
   const completed: Record<string, { completedAt: string }> = {};
   const taskPriorities: Record<string, string> = {};
   const rankedLanes = new Set<string>();
+  const can: MergedTasks["can"] = {};
   const fetched: string[] = [];
   for (const { member, answer } of oks) {
     // A company that answered for another dashboard than the one shown contributes nothing (its route was asked for this one; a stale answer is never mixed in).
     if (dashboardId !== null && answer.dashboard !== dashboardId) continue;
     fetched.push(answer.fetchedAt);
+    can[member.code] = { rank: answer.canRank === true, priority: answer.taskPrioritiesSavable === true, complete: answer.canComplete === true };
     for (const b of answer.boards) boards.push(asBoard(b, answer, member.name));
     for (const [id, r] of Object.entries(answer.ranks)) {
       ranks[boardKey(member.code, id)] = r;
@@ -296,6 +300,7 @@ export function mergeTasks(members: readonly Member[], results: Readonly<Record<
     ranks,
     completed,
     taskPriorities,
+    can,
     shown,
     multi: shown.length >= 2,
     ranksMulti: rankedLanes.size >= 2,
@@ -454,15 +459,13 @@ export function applyWrite(snap: TasksSnapshot, w: PortalWrite, at: string): Tas
     case "set_ranks":
       return { ...snap, ranksAreDefault: false, ranks: Object.fromEntries(w.order.map((id, i) => [id, i + 1])) };
     case "set_task_priority": {
-      const taskPriorities = { ...snap.taskPriorities };
-      if (w.priority) taskPriorities[w.itemId] = w.priority;
-      else delete taskPriorities[w.itemId];
-      return { ...snap, taskPriorities };
+      const rest = Object.entries(snap.taskPriorities).filter(([id]) => id !== w.itemId);
+      if (w.priority) rest.push([w.itemId, w.priority]);
+      return { ...snap, taskPriorities: Object.fromEntries(rest) };
     }
     case "set_project_completed": {
-      const completed = { ...snap.completed };
-      if (w.completed) completed[w.boardId] = { completedAt: at };
-      else delete completed[w.boardId];
+      const others = Object.entries(snap.completed).filter(([id]) => id !== w.boardId);
+      const completed: TasksSnapshot["completed"] = Object.fromEntries(w.completed ? [...others, [w.boardId, { completedAt: at }]] : others);
       const order = rankedIds(snap.ranks).filter((id) => !(w.completed && id === w.boardId));
       return { ...snap, completed, ranks: Object.fromEntries(order.map((id, i) => [id, i + 1])) };
     }

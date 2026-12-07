@@ -57,7 +57,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   /** Moved when the timer fired with nothing due, so that it is set again. */
   const [rearm, setRearm] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [pendingVersion, setPendingVersion] = useState(0);
+  const [pendingList, setPendingList] = useState<PendingWrite[]>([]);
 
   const codesKey = members.map((m) => m.code).join(",");
   const codes = useMemo(() => (codesKey === "" ? [] : codesKey.split(",")), [codesKey]);
@@ -77,7 +77,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   const lastActivity = useRef(0);
   const pausedRef = useRef(false);
   const behind = useRef(false); // a timer fired while the page was hidden: read when it is visible again
-  /** Writes shown but not yet confirmed by a later read (see the header). Changed only through `setPending`. */
+  /** The same list as `pendingList`, for the callbacks that must see the newest one (see the header). Changed only through `setPending`. */
   const pending = useRef<PendingWrite[]>([]);
   const nextWrite = useRef(0);
   /** Companies that want a read as soon as the one running ends (a write was saved meanwhile). */
@@ -87,7 +87,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
 
   const setPending = useCallback((next: PendingWrite[]) => {
     pending.current = next;
-    setPendingVersion((v) => v + 1);
+    setPendingList(next);
   }, []);
 
   const store = useCallback((next: Results) => {
@@ -212,14 +212,12 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
     rereadAfter.current = new Set();
     // The read numbers start again: a write that was saved before this point is retired by any answer from now on (every read from now on began after it ended).
     if (pending.current.some((p) => p.settledSeq !== null)) setPending(pending.current.map((p) => (p.settledSeq === null ? p : { ...p, settledSeq: 0 })));
-    /* eslint-disable react-hooks/set-state-in-effect -- a new dashboard (or members) starts the feed again from nothing */
     setChosen(asked);
     store({});
     setLoading(true);
     setRefreshing(false);
     setJustRefreshed(false);
     setPaused(false);
-    /* eslint-enable react-hooks/set-state-in-effect */
     pausedRef.current = false;
     lastActivity.current = Date.now();
     void run(codes, false);
@@ -356,9 +354,8 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   const refreshAllowedAt = useMemo(() => refreshAllowedAtOf(results, 0), [results]);
   const dashboards = known.key === codesKey ? known.list : [];
   // The answers with the pending writes laid over them (the timer above works on the plain answers).
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `pendingVersion` stands for the contents of the `pending` ref
-  const shown = useMemo(() => overlayWrites(results, pending.current), [results, pendingVersion]);
-  const saving = pending.current.some((p) => p.settledSeq === null);
+  const shown = useMemo(() => overlayWrites(results, pendingList), [results, pendingList]);
+  const saving = pendingList.some((p) => p.settledSeq === null);
   const dismissSaveError = useCallback(() => setSaveError(null), []);
   return { results: shown, chosen, loading, refreshing, paused, justRefreshed, refresh, now, dashboards, refreshAllowedAt, write, saving, saveError, dismissSaveError };
 }

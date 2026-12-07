@@ -2,7 +2,7 @@
 // The cross-board Tasks view (T-379; ported from the source's TasksView): the filter bar, the three stat cards and the projects table with its open-project task tables. READ-ONLY in this task: no
 // archive column and bar, no task-priority select, no rank select or ranking editor, no "Mark completed" (the edit task and the ranking task add them behind the same props; no dead control is drawn).
 // Everything shown from Monday is text; counts and dates come from the view model (lib/tasks-view-model.ts). "Done" is the company's own `done_labels` (carried on each board), never a constant here.
-import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, Building2, Calendar, CalendarClock, ChevronRight, CircleDashed, Flag, Flame, FolderKanban, ListChecks, Maximize2, SlidersHorizontal, X, Archive } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, Building2, CheckCircle2, Calendar, CalendarClock, ChevronRight, CircleDashed, Flag, Flame, FolderKanban, ListChecks, Maximize2, SlidersHorizontal, X, Archive } from "lucide-react";
 import { Fragment, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { cn } from "@nichols/ui";
 import {
@@ -30,7 +30,7 @@ import {
 import type { ViewActions } from "./board-view";
 import CellEditor, { InlineText } from "./cell-editor";
 import FilterSelect from "./filter-select";
-import { RankBadge } from "./priority-editor";
+import PriorityEditor, { RankBadge, RankSelect } from "./priority-editor";
 
 interface Row {
   item: MondayItem;
@@ -79,6 +79,28 @@ const CARD_FILTERS: Record<CardKey, { due: DueFilter; hideDone: boolean; priorit
 type ProjectView = { status: string; dueSort: "" | "asc" | "desc"; showArchived: boolean };
 const DEFAULT_VIEW: ProjectView = { status: "", dueSort: "", showArchived: false };
 
+/** Priority for a task on a board without a Priority column: saved on the portal, not in Monday (the source's select). Only drawn for an owner of the board's company. */
+function TaskPrioritySelect({ value, onChange }: { value: string | null; onChange: (p: string | null) => void }) {
+  const color = value ? own(TASK_PRIORITY_COLORS, value) : undefined;
+  return (
+    <select
+      value={value ?? ""}
+      onChange={(e) => onChange(e.target.value || null)}
+      title="Priority (saved on this dashboard, not in Monday)"
+      aria-label="Task priority"
+      style={color ? { backgroundColor: color, borderColor: color } : undefined}
+      className={cn("h-7 w-full cursor-pointer rounded-md border pl-2 pr-6 text-xs outline-none focus:ring-2 focus:ring-blue-200", value ? "font-semibold text-white" : "border-slate-300 bg-white text-slate-400")}
+    >
+      <option value="">—</option>
+      {TASK_PRIORITIES.map((p) => (
+        <option key={p} value={p}>
+          {p}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export type TasksViewProps = {
   boards: TasksBoard[];
   /** The dashboard's source-label companies and their boards, for the filters. */
@@ -109,6 +131,9 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Inside each open project: its own status choice and due-date sort
   const [projectView, setProjectView] = useState<Record<string, ProjectView>>({});
+  // Project waiting for the owner's "mark as completed?" confirmation
+  const [confirmComplete, setConfirmComplete] = useState<{ laneId: string; boardId: string; name: string } | null>(null);
+  const portal = actions.portal;
   const viewOf = (id: string): ProjectView => projectView[id] ?? DEFAULT_VIEW;
   const setView = (id: string, patch: Partial<ProjectView>) => setProjectView((prev) => ({ ...prev, [id]: { ...(prev[id] ?? DEFAULT_VIEW), ...patch } }));
   const toggleProject = (id: string) =>
@@ -253,6 +278,11 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
       return { board: b, key: boardKey(b.laneId, b.id), total: mine.length, open: mine.length - doneN, overdue: mine.filter(isOverdue).length };
     });
 
+  // The companies whose projects this person may rank here (the server's word, per company), and their projects of the dashboard in the settings' order.
+  const rankLanes = portal ? members.filter((m) => portal.canRank(m.code) && companies.some((c) => c.boards.some((b) => b.laneId === m.code))) : [];
+  const editorProjects = companies.flatMap((c) => c.boards.filter((b) => rankLanes.some((l) => l.code === b.laneId)).map((b) => ({ laneId: b.laneId, id: b.id, name: b.name, company: c.name })));
+  const canCompleteAny = portal ? projectCards.some((p) => portal.canComplete(p.board.laneId)) : false;
+
   const anyFilter = company || project || task || status || priority || hideDone || due;
   const clear = () => {
     setCompany("");
@@ -274,8 +304,9 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
     return <CellEditor col={col} cell={r.item.values[col.id]} users={r.board.users} />;
   };
 
-  // The priority of a task on a board without a Priority column: set on the portal (read-only here), shown as a coloured label
+  // The priority of a task on a board without a Priority column: set on the portal by an owner of the board's company, else shown as a coloured label
   const portalPriority = (r: Row) => {
+    if (portal?.canPrioritise(r.board.laneId)) return <TaskPrioritySelect value={r.priority} onChange={(p) => portal.setTaskPriority(r.board, r.item, p)} />;
     const color = r.priority ? own(TASK_PRIORITY_COLORS, r.priority) : undefined;
     return (
       <span className={cn("block min-h-[28px] truncate rounded px-2 py-1 text-xs", r.priority ? "font-semibold text-white" : "text-slate-300")} style={color ? { backgroundColor: color } : undefined}>
@@ -440,6 +471,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
             <button onClick={() => setExpanded(expanded.size ? new Set() : new Set(projectCards.map((p) => p.key)))} className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 shadow-sm hover:border-slate-400 hover:bg-slate-50">
               {expanded.size ? "Collapse all" : "Expand all"}
             </button>
+            {portal && rankLanes.length > 0 && <PriorityEditor lanes={rankLanes} projects={editorProjects} ranking={portal.ranking} onSave={portal.setRanks} />}
           </div>
         </div>
         <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-sm">
@@ -451,7 +483,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
                 <col className="w-[130px]" />
                 <col className="w-[84px]" />
                 {hasDue && <col className="w-[92px]" />}
-                <col className="w-[44px]" />
+                <col className={canCompleteAny ? "w-[72px]" : "w-[44px]"} />
               </colgroup>
               <thead>
                 <tr className="border-b border-slate-300 bg-slate-100 text-[11px] font-semibold uppercase tracking-wider text-slate-600">
@@ -509,7 +541,15 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
                           </div>
                         </td>
                         <td className={cn(PROJECT_TD, "truncate text-slate-600")}>{p.board.company}</td>
-                        <td className={PROJECT_TD}>{rank ? <RankBadge rank={rank} code={ranksMulti ? p.board.laneId : undefined} /> : <span className="text-slate-300">—</span>}</td>
+                        <td className={PROJECT_TD} onClick={portal?.canRank(p.board.laneId) ? (e) => e.stopPropagation() : undefined}>
+                          {portal?.canRank(p.board.laneId) ? (
+                            <RankSelect boardId={p.board.id} name={p.board.project} order={portal.ranking(p.board.laneId)} onSave={(order) => portal.setRanks(p.board.laneId, order)} />
+                          ) : rank ? (
+                            <RankBadge rank={rank} code={ranksMulti ? p.board.laneId : undefined} />
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </td>
                         <td className={cn(PROJECT_TD, "text-right font-medium tabular-nums text-slate-900")}>{p.open}</td>
                         {hasDue && (
                           <td className={cn(PROJECT_TD, "text-right tabular-nums")}>
@@ -524,6 +564,19 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
                           </td>
                         )}
                         <td className="whitespace-nowrap px-1 py-2 text-center">
+                          {portal?.canComplete(p.board.laneId) && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmComplete({ laneId: p.board.laneId, boardId: p.board.id, name: p.board.project });
+                              }}
+                              className="rounded-md p-1 text-slate-400 hover:bg-emerald-50 hover:text-emerald-600"
+                              title="Mark project completed"
+                              aria-label={`Mark ${p.board.project} completed`}
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                            </button>
+                          )}
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -644,6 +697,47 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
           </div>
         </div>
       </section>
+
+      {confirmComplete && portal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setConfirmComplete(null)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setConfirmComplete(null);
+          }}
+        >
+          <div role="alertdialog" aria-modal="true" aria-labelledby="complete-title" className="w-full max-w-md rounded-xl border border-slate-300 bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start gap-3 p-5">
+              <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
+                <CheckCircle2 className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <h2 id="complete-title" className="text-base font-semibold text-slate-900">
+                  Mark “{confirmComplete.name}” as completed?
+                </h2>
+                <p className="mt-2 text-sm text-slate-500">
+                  It moves from the dashboard to the <strong>Completed</strong> section on the left, and comes off the priority list. Its tasks can still be opened, and you can reopen it at any time. Monday isn&apos;t changed.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <button onClick={() => setConfirmComplete(null)} className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                Cancel
+              </button>
+              <button
+                autoFocus
+                onClick={() => {
+                  portal.setCompleted(confirmComplete.laneId, confirmComplete.boardId, true);
+                  setConfirmComplete(null);
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700"
+              >
+                <CheckCircle2 className="h-4 w-4" /> Mark completed
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

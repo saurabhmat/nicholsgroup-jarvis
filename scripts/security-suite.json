@@ -21,6 +21,7 @@
       "tests/rule-7-fin-writers.test.ts",
       "tests/security-headers.test.ts",
       "tests/sync-now.test.ts",
+      "tests/tasks-portal-route.test.ts",
       "tests/tasks-routes.test.ts",
       "tests/teams-activity-routes.test.ts",
       "tests/teams-image-route.test.ts",

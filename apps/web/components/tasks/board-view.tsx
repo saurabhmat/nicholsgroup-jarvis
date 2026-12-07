@@ -10,9 +10,23 @@ import CellEditor, { InlineText } from "./cell-editor";
 const colWidth = (col: MondayColumn): string =>
   col.type === "long_text" ? "min-w-[240px] max-w-[240px]" : col.type === "people" ? "min-w-[150px] max-w-[150px]" : col.type === "timeline" ? "min-w-[190px] max-w-[190px]" : "min-w-[140px] max-w-[140px]";
 
+/** The writes into the portal's own tables (T-380). Every one names the company whose route it goes to (rule 1). A company the person may not change answers false: its controls are not drawn. */
+export type PortalActions = {
+  /** A company's ranking now: its board ids in rank order. */
+  ranking: (laneId: string) => string[];
+  canRank: (laneId: string) => boolean;
+  canPrioritise: (laneId: string) => boolean;
+  canComplete: (laneId: string) => boolean;
+  setRanks: (laneId: string, order: string[]) => void;
+  setTaskPriority: (board: TasksBoard, item: MondayItem, priority: string | null) => void;
+  setCompleted: (laneId: string, boardId: string, completed: boolean) => void;
+};
+
 export type ViewActions = {
   /** Opens the item drawer. */
   openItem: (item: MondayItem, board: TasksBoard) => void;
+  /** Absent = read-only (no control is drawn). */
+  portal?: PortalActions;
 };
 
 export default function BoardView({ board, actions }: { board: TasksBoard; actions: ViewActions }) {
