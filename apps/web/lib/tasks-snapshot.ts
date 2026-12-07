@@ -14,7 +14,7 @@
 import type { MondayConfig } from "@nichols/core/lane-config";
 import type { LaneBoundConnection } from "@nichols/connectors/monday-reader";
 import type { MondayBoard, MondayColumn, MondayUser, RawBoard } from "@nichols/connectors/monday-pure";
-import { normalizeBoard, normalizeColumns } from "@nichols/connectors/monday-pure";
+import { cleanLine, normalizeBoard, normalizeColumns } from "@nichols/connectors/monday-pure";
 import type { BoardsResult, MondayCallStore, MondayReads, MondaySettingsView, ReadOptions } from "@nichols/connectors/monday-reader";
 import { isDailyLimit } from "@nichols/connectors/monday-reader";
 import { isConnectorError } from "@nichols/connectors";
@@ -141,7 +141,7 @@ const infoOf = (e: unknown): ErrInfo | null => (isConnectorError(e) ? e.info : n
 
 export function createTasksSnapshot(deps: SnapshotDeps) {
   const now = deps.now ?? Date.now;
-  const users = new Map<string, Entry<{ users: MondayUser[]; slug: string | null }>>();
+  const users = new Map<string, Entry<{ users: MondayUser[]; slug: string | null; mondayUser: string | null }>>();
   const discovery = new Map<string, Entry<ResolvedDashboard[]>>();
   const subcols = new Map<string, Entry<MondayColumn[]>>();
   const snapshots = new Map<string, Fetched>();
@@ -218,15 +218,17 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
     };
   }
 
-  async function usersFor(laneId: LaneId, conn: LaneBoundConnection, io: Io, errors: string[]): Promise<{ users: MondayUser[]; slug: string | null }> {
+  async function usersFor(laneId: LaneId, conn: LaneBoundConnection, io: Io, errors: string[]): Promise<{ users: MondayUser[]; slug: string | null; mondayUser: string | null }> {
     const key = `${prefix(laneId, conn.id)}users`;
     const hit = users.get(key);
     if (hit && now() - hit.at < USERS_TTL_MS) return hit.value;
     let slug: string | null = hit?.value.slug ?? null;
+    let mondayUser: string | null = hit?.value.mondayUser ?? null;
     let failed = false;
     try {
       const me = await io.run(() => deps.reads.me(laneId, conn, io.opts));
       slug = me.slug;
+      mondayUser = typeof me.userName === "string" && me.userName !== "" ? cleanLine(me.userName, 100) : null;
     } catch (e) {
       if (isFatal(e)) throw e;
       failed = true;
@@ -240,7 +242,7 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
       failed = true;
       errors.push("The list of Monday users could not be loaded");
     }
-    const value = { users: list, slug };
+    const value = { users: list, slug, mondayUser };
     // A failed read is not kept for ten minutes: the next fetch asks again (an older entry stays as the fallback until then).
     if (!failed) users.set(key, { at: now(), value });
     return value;
@@ -535,6 +537,7 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
     if (portal.ranks === null) (cfgDash?.default_ranks ?? []).filter((id) => boardIds.includes(id) && !(id in completed)).forEach((id, i) => void (ranks[id] = i + 1));
     else for (const [id, r] of Object.entries(portal.ranks)) if (typeof r === "number" && boardIds.includes(id) && !(id in completed)) ranks[id] = r;
     const knownUsers = users.get(`${prefix(laneId, conn.id)}users`)?.value.users ?? [];
+    const mondayUser = users.get(`${prefix(laneId, conn.id)}users`)?.value.mondayUser ?? null;
     const tNow = now();
     return {
       status: 200,
@@ -545,6 +548,7 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
         dashboard: dashboardId,
         boards: fetched.boards,
         users: knownUsers,
+        mondayUser,
         ranks,
         ranksAreDefault,
         taskPriorities: Object.fromEntries(Object.entries(portal.task_priorities).filter(([, v]) => typeof v === "string")),
@@ -557,6 +561,7 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
         editing: req.editing ?? { allowed: false, reason: req.isOwner ? "not_live" : "not_owner", unlocked: false, unlockedUntil: null },
         canComplete: mayChange,
         doneLabels: [...cfg.done_labels],
+        archiveLabels: [...cfg.archive_labels],
         showOnCompanyPage: cfg.show_on_company_page,
         errors,
         fetchedAt: iso(fetched.at),

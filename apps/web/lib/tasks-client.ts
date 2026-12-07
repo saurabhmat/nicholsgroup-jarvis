@@ -32,6 +32,7 @@ export function readSnapshot(code: string, body: unknown): TasksSnapshot | null 
   return {
     ...(b as unknown as TasksSnapshot),
     users: arr(b.users) as TasksSnapshot["users"],
+    mondayUser: typeof b.mondayUser === "string" && b.mondayUser !== "" ? b.mondayUser : null,
     ranks: rec(b.ranks) as Record<string, number>,
     // What the server says this person may do (an owner of this company); never guessed here.
     editing: readEditing(b.editing),
@@ -42,6 +43,7 @@ export function readSnapshot(code: string, body: unknown): TasksSnapshot | null 
     completed: rec(b.completed) as TasksSnapshot["completed"],
     errors: arr(b.errors).filter((e): e is string => typeof e === "string"),
     doneLabels: arr(b.doneLabels).filter((e): e is string => typeof e === "string"),
+    archiveLabels: arr(b.archiveLabels).filter((e): e is string => typeof e === "string"),
     showOnCompanyPage: b.showOnCompanyPage !== false,
     stale: b.stale && typeof b.stale === "object" ? (b.stale as TasksSnapshot["stale"]) : null,
     justRefreshed: b.justRefreshed === true,

@@ -1,14 +1,22 @@
 "use client";
 // The main area of the Tasks page (T-379; ported from the source's ITDashboard): the heading with breadcrumb, the sync line, "Open in Monday", Refresh, the amber notices, then either the cross-board
 // view or one board, and the item drawer. The data comes from the page's feed (use-tasks-feed.ts), already merged by lib/tasks-view-model.ts: one company on a company page, the members on the group
-// page. Monday itself is read-only here (T-382 adds its editors). The portal's own data (project ranks, task priorities on boards without a Priority column, completed projects) can be changed by an owner of
+// page. Monday can be changed here only where the company's own answer says this person may (T-382: every gate open and the authenticator step-up inside the window: `canEditMonday`); an edit is sent as an
+// INTENT to that board's own company route and shown at once; a company where editing is off gets one "View only" line, and "Unlock editing" runs the existing authenticator step-up and comes back to
+// this address. The portal's own data (project ranks, task priorities on boards without a Priority column, completed projects) can be changed by an owner of
 // the board's company (T-380): each change is shown at once, goes to that company's own route, and is put back with one fixed line if it is refused; a person who may not change a company's boards gets no
 // control for them (the server's answer says so, per company). Monday text is drawn as text; "Open in Monday" only on a `<slug>.monday.com` address.
-import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, ExternalLink, Loader2, RefreshCw, RotateCcw, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, ExternalLink, Loader2, LockKeyhole, RefreshCw, RotateCcw, X } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { cn } from "@nichols/ui";
-import { boardKey, companiesOf, dashboardTitle, formatTime, lineText, mondayBoardHref, NOT_CONNECTED_TEXT, PAUSED_TEXT, rankedKeys, type Member, type MondayItem, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
-import BoardView, { type ViewActions } from "./board-view";
+import { mondayReasonText } from "@nichols/approvals/monday-intent";
+import { archiveIntent, cellIntent, commentIntent, commentProblem, createItemIntent, createSubitemIntent, inputAcceptable, moveIntent, overlayOf, renameIntent, unlockHref } from "@/lib/tasks-edit";
+import { ARCHIVE_CHUNK } from "@/lib/tasks-edit-schema";
+import { newRequestId, sendTextHash } from "@/lib/teams-send-text";
+import { normalizeMondayText } from "@nichols/approvals/monday-intent";
+import { boardKey, canEditMonday, companiesOf, dashboardTitle, formatTime, lineText, mondayBoardHref, NOT_CONNECTED_TEXT, PAUSED_TEXT, rankedKeys, unlockedUntilText, viewOnlyText, type Member, type MondayItem, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
+import BoardView, { type EditActions, type ViewActions } from "./board-view";
+import type { EditItem } from "./use-tasks-feed";
 import type { PortalWrite } from "@/lib/tasks-portal-schema";
 import { MAX_KNOWN } from "@/lib/tasks-portal-limits";
 import type { TaskPriorityWord } from "@/lib/tasks-portal-limits";
@@ -29,6 +37,12 @@ export type FeedView = {
   saving?: boolean;
   saveError?: string | null;
   dismissSaveError?: () => void;
+  /** T-382: Monday edits to one company's own route; absent = nothing can be changed (read-only tests). */
+  edit?: (code: string, items: readonly EditItem[]) => Promise<readonly { keep: boolean; text: string | null }[]>;
+  /** A Monday edit has not been answered yet ("Saving to Monday…"). */
+  savingMonday?: boolean;
+  /** One fixed line for a refusal made in the page itself (a value the server would refuse, a browser that cannot make a request id). */
+  notice?: (text: string) => void;
 };
 
 const timeAgo = (iso: string, now: number): string => {
@@ -99,6 +113,94 @@ export default function TasksMain({
     }),
     [write, can, dashboardId, ranked, knownOf],
   );
+  // ---- the Monday editors (T-382): the server's word per company, then one intent per change to that company's own route
+  const feedEdit = feed.edit;
+  const notice = feed.notice;
+  const editing = merged.editing;
+  const editActions: EditActions | undefined = useMemo(() => {
+    if (!feedEdit) return undefined;
+    const say = (text: string) => notice?.(text);
+    /** Sends one request to the board's company and says whether the change is on its way to Monday (saved, or not sure: the page keeps it and tells the person to check). */
+    const send = async (laneId: string, items: EditItem[]): Promise<"saved" | "failed"> => {
+      const ends = await feedEdit(laneId, items);
+      const e = ends[0];
+      return e !== undefined && e.keep ? "saved" : "failed";
+    };
+    return {
+      can: (laneId) => canEditMonday(editing[laneId]),
+      mondayUser: (laneId) => merged.mondayUsers[laneId] ?? null,
+      cell: (board, item, col, input) => {
+        const id = newRequestId();
+        if (id === null) return say(mondayReasonText("unavailable"));
+        if (!inputAcceptable(col, input)) return say(`Couldn't save to Monday: ${mondayReasonText("value")}`);
+        const intent = cellIntent({ board, item }, col, input, id);
+        if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("value")}`);
+        void feedEdit(board.laneId, [{ intent, overlay: overlayOf(intent, col, board.users) }]);
+      },
+      rename: (board, item, name) => {
+        const id = newRequestId();
+        if (id === null) return say(mondayReasonText("unavailable"));
+        if (name.trim() === "") return;
+        const intent = renameIntent({ board, item }, name, id);
+        if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("value")}`);
+        void feedEdit(board.laneId, [{ intent, overlay: overlayOf(intent, null, board.users) }]);
+      },
+      move: (board, item, groupId) => {
+        const id = newRequestId();
+        if (id === null) return say(mondayReasonText("unavailable"));
+        if (groupId === item.groupId || !board.groups.some((g) => g.id === groupId)) return; // only a group of this board
+        const intent = moveIntent({ board, item }, groupId, id);
+        if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("group")}`);
+        void feedEdit(board.laneId, [{ intent, overlay: overlayOf(intent, null, board.users) }]);
+      },
+      archive: (rows) => {
+        // At most 50 per click; each board's tasks go to that board's company in requests of ten (one action per task).
+        const byBoard = new Map<string, { board: TasksBoard; items: MondayItem[] }>();
+        for (const r of rows.slice(0, 50)) {
+          const k = boardKey(r.board.laneId, r.board.id);
+          const g = byBoard.get(k) ?? { board: r.board, items: [] };
+          g.items.push(r.item);
+          byBoard.set(k, g);
+        }
+        for (const { board, items } of byBoard.values()) {
+          const list: EditItem[] = [];
+          for (const item of items) {
+            const id = newRequestId();
+            if (id === null) return say(mondayReasonText("unavailable"));
+            const intent = archiveIntent({ board, item }, id);
+            if (intent !== null) list.push({ intent, overlay: overlayOf(intent, null, board.users) });
+          }
+          for (let i = 0; i < list.length; i += ARCHIVE_CHUNK) void feedEdit(board.laneId, list.slice(i, i + ARCHIVE_CHUNK));
+        }
+      },
+      createItem: async (board, groupId, name) => {
+        const id = newRequestId();
+        if (id === null) return say(mondayReasonText("unavailable")), false;
+        const intent = createItemIntent(board.id, groupId, name, id);
+        if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("invalid")}`), false;
+        return (await send(board.laneId, [{ intent, overlay: null }])) === "saved";
+      },
+      createSubitem: async (board, parent, name) => {
+        const id = newRequestId();
+        if (id === null) return say(mondayReasonText("unavailable")), false;
+        const intent = createSubitemIntent(board.id, parent.id, name, id);
+        if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("invalid")}`), false;
+        return (await send(board.laneId, [{ intent, overlay: null }])) === "saved";
+      },
+      comment: async (board, item, text) => {
+        if (commentProblem(text) !== null) return "failed";
+        const id = newRequestId();
+        const hash = await sendTextHash(normalizeMondayText(text));
+        if (id === null || hash === null) return say(mondayReasonText("unavailable")), "failed";
+        const intent = commentIntent({ board, item }, text, hash, id);
+        if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("invalid")}`), "failed";
+        const ends = await feedEdit(board.laneId, [{ intent, overlay: null }]);
+        // Only a comment that reached Monday clears the box; when the outcome is not known the text stays and the page says to check the board.
+        return ends[0] !== undefined && ends[0].keep && ends[0].text === null ? "saved" : "failed";
+      },
+    };
+  }, [feedEdit, notice, editing, merged.mondayUsers]);
+  const viewActions: ViewActions = useMemo(() => (editActions ? { ...actions, edit: editActions } : actions), [actions, editActions]);
   const board = merged.boards.find((b) => boardKey(b.laneId, b.id) === selection);
   const found = opened ? findItem(merged.boards, opened) : null;
   const dashName = dashboard ? dashboardTitle(dashboard) : "Tasks";
@@ -107,6 +209,12 @@ export default function TasksMain({
   // A company at a limit named the time Refresh may ask again: the button waits for it (the 30-second clock re-enables it).
   const waitUntil = feed.refreshAllowedAt !== null && feed.refreshAllowedAt > feed.now ? feed.refreshAllowedAt : null;
   const waitText = waitUntil !== null ? `Next refresh at ${formatTime(new Date(waitUntil).toISOString())}` : null;
+  // The companies whose boards are in view (one board's company, or every company shown on the dashboard): what the person may do to Monday in each, as that company's own answer says
+  const viewCodes = board ? [board.laneId] : merged.shown.map((m) => m.code);
+  const nameOf = (code: string) => members.find((m) => m.code === code)?.name ?? code;
+  const viewOnly = [...new Set(viewCodes.flatMap((c) => (feedEdit ? [viewOnlyText(editing[c], nameOf(c))] : [])).filter((t): t is string => t !== null))];
+  const needsUnlock = feedEdit !== undefined && viewCodes.some((c) => editing[c]?.allowed === true && editing[c]?.unlocked !== true);
+  const unlocked = feedEdit !== undefined && !needsUnlock ? viewCodes.map((c) => unlockedUntilText(editing[c])).find((t): t is string => t !== null) ?? null : null;
   const completedAt = board ? merged.completed[boardKey(board.laneId, board.id)]?.completedAt : undefined;
 
   const lines = merged.lines.length > 0 && (
@@ -205,10 +313,16 @@ export default function TasksMain({
             ) : (
               <>
                 <span className={cn("h-1.5 w-1.5 rounded-full", feed.refreshing || feed.saving ? "animate-pulse bg-amber-500" : "bg-emerald-500")} />
-                {feed.saving ? "Saving…" : feed.justRefreshed ? "Just refreshed" : merged.fetchedAt ? `Synced ${timeAgo(merged.fetchedAt, feed.now)}` : "Syncing…"}
+                {feed.savingMonday ? "Saving to Monday…" : feed.saving ? "Saving…" : feed.justRefreshed ? "Just refreshed" : merged.fetchedAt ? `Synced ${timeAgo(merged.fetchedAt, feed.now)}` : "Syncing…"}
               </>
             )}
           </span>
+          {needsUnlock && (
+            <a href={unlockHref(typeof window === "undefined" ? "/" : window.location.pathname, typeof window === "undefined" ? "" : window.location.search)} className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 shadow-sm hover:bg-blue-100">
+              <LockKeyhole className="h-3.5 w-3.5" /> Unlock editing
+            </a>
+          )}
+          {unlocked !== null && <span className="hidden text-xs text-slate-500 md:inline">{unlocked}</span>}
           {boardsHref !== null && (
             <a href={boardsHref} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50">
               Open in Monday <ExternalLink className="h-3.5 w-3.5" />
@@ -229,6 +343,16 @@ export default function TasksMain({
       )}
 
       {lines}
+
+      {viewOnly.length > 0 && (
+        <p data-testid="view-only" className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-600">
+          {viewOnly.map((t) => (
+            <span key={t} className="block">
+              {t}
+            </span>
+          ))}
+        </p>
+      )}
 
       {feed.saveError && (
         <div role="alert" className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -258,7 +382,7 @@ export default function TasksMain({
       )}
 
       {board ? (
-        <BoardView key={`${board.laneId}.${board.id}`} board={board} actions={actions} />
+        <BoardView key={`${board.laneId}.${board.id}`} board={board} actions={viewActions} />
       ) : (
         <TasksView
           // Completed projects live in the inner column's Completed section, not on the dashboard
@@ -268,14 +392,14 @@ export default function TasksMain({
           ranks={merged.ranks}
           ranksMulti={merged.ranksMulti}
           taskPriorities={merged.taskPriorities}
-          actions={actions}
+          actions={viewActions}
           onOpenBoard={onSelect}
           allColumns={Boolean(dashboard?.allColumns)}
           now={feed.now}
         />
       )}
 
-      {found && <ItemDrawer key={`${found.board.laneId}.${found.item.id}`} item={found.item} board={found.board} parent={found.parent} onClose={() => setOpened(null)} />}
+      {found && <ItemDrawer key={`${found.board.laneId}.${found.item.id}`} item={found.item} board={found.board} parent={found.parent} actions={viewActions} onClose={() => setOpened(null)} />}
     </div>
   );
 }

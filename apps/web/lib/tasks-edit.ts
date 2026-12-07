@@ -186,3 +186,18 @@ export function endOf(result: EditResult, n: number): EditEnd {
       return { keep: false, text: `Couldn't save to Monday: ${mondayReasonText(o.reason)}`, relock: o.reason === "step_up_required" };
   }
 }
+
+// ---------------------------------------------------------------- Unlock editing (spec 11.4)
+
+const TASKS_PATH = /^\/(group\/projects|[A-Z]{1,8}\/projects)$/;
+const TASKS_QUERY = /^(\?[A-Za-z0-9=&._-]{0,200})?$/;
+/**
+ * Where "Unlock editing" sends the person: the existing authenticator step-up (`/mfa?reauth=1`) with the SAME Tasks address as the page to come back to (the dashboard and board in the query are kept). Only
+ * the two Tasks pages and a query of ids are accepted here (no other path, no scheme, no host, no open redirect); anything else comes back to the Tasks page's own path, or to the home page. The step-up
+ * page validates `next` again (`safeNextPath`).
+ */
+export function unlockHref(pathname: string, search: string): string {
+  const path = TASKS_PATH.test(pathname) ? pathname : "/";
+  const back = path !== "/" && TASKS_QUERY.test(search) ? `${path}${search}` : path;
+  return `/mfa?reauth=1&next=${encodeURIComponent(back)}`;
+}

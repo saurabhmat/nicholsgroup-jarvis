@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MondayEditIntent } from "@nichols/approvals/monday-intent";
 import { fetchSnapshot, postEdit, postPortal } from "@/lib/tasks-client";
-import { editSignature, endOf, type EditOverlay } from "@/lib/tasks-edit";
+import { editSignature, endOf, type EditEnd, type EditOverlay } from "@/lib/tasks-edit";
 import { dueAt, FAILED_RETRY_MS, FOCUS_MIN_GAP_MS, idleLimitMs, isIdle, MAX_TIMER_MS } from "@/lib/tasks-polling";
 import type { PortalWrite } from "@/lib/tasks-portal-schema";
 import { dashboardsOfResults, overlayWrites, portalErrorText, refreshAllowedAtOf, type CompanyResult, type Member, type MergedDashboard, type PendingEdit, type PendingWrite } from "@/lib/tasks-view-model";
@@ -46,11 +46,14 @@ export type Feed = {
   dismissSaveError: () => void;
   /**
    * T-382: Monday edits to one company's own route. Each item is one intent (made with the schema of `@nichols/approvals/monday-intent`, its own request id) and what it shows at once. One request carries all
-   * the items (an archive is sent in chunks of ten by the caller). The same change while it is still in flight is ignored (a double click).
+   * the items (an archive is sent in chunks of ten by the caller). The same change while it is still in flight is ignored (a double click: the promise answers an empty list). The promise answers how each
+   * item ended (the composer clears its text only for a saved comment).
    */
-  edit: (code: string, items: readonly EditItem[]) => void;
+  edit: (code: string, items: readonly EditItem[]) => Promise<readonly EditEnd[]>;
   /** A Monday edit has not been answered yet ("Saving to Monday…"). */
   savingMonday: boolean;
+  /** One fixed line for a refusal made in the page itself (a value the server would refuse), shown in the same red line as a failed save. */
+  notice: (text: string) => void;
 };
 export type EditItem = { intent: MondayEditIntent; overlay: EditOverlay | null };
 
@@ -380,11 +383,11 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   );
 
   const edit = useCallback(
-    (code: string, items: readonly EditItem[]) => {
-      if (items.length === 0) return;
+    (code: string, items: readonly EditItem[]): Promise<readonly EditEnd[]> => {
+      if (items.length === 0) return Promise.resolve([]);
       const sigs = items.map((i) => editSignature(code, i.intent));
       // The same change as one still in flight is the double click: one request, one action.
-      if (sigs.some((sg) => pending.current.some((p) => "sig" in p && p.code === code && p.settledSeq === null && p.sig === sg))) return;
+      if (sigs.some((sg) => pending.current.some((p) => "sig" in p && p.code === code && p.settledSeq === null && p.sig === sg))) return Promise.resolve([]);
       const first = nextWrite.current;
       nextWrite.current += items.length;
       const at = new Date().toISOString();
@@ -395,9 +398,9 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       const intents = items.map((i) => i.intent);
       const sent = (chains.current[code] ?? Promise.resolve()).then(() => postEdit(code, intents));
       chains.current[code] = sent;
-      void sent.then((r) => {
-        if (!mounted.current) return;
+      return sent.then((r): readonly EditEnd[] => {
         const ends = entries.map((_, n) => endOf(r, n));
+        if (!mounted.current) return ends;
         const seq = seqs.current[code] ?? 0;
         const mine = new Map(entries.map((e, n) => [e.id, ends[n] as ReturnType<typeof endOf>]));
         setPending(
@@ -412,6 +415,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
         if (ends.some((e) => e.relock)) setRelocked((s) => new Set([...s, code]));
         // One reread of the company when its last save has ended (a save still in flight asks for it when it ends).
         if (!pending.current.some((p) => p.code === code && p.settledSeq === null)) reread(code);
+        return ends;
       });
     },
     [setPending, reread],
@@ -440,5 +444,5 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   const saving = pendingList.some((p) => p.settledSeq === null);
   const savingMonday = pendingList.some((p) => "sig" in p && p.settledSeq === null);
   const dismissSaveError = useCallback(() => setSaveError(null), []);
-  return { results: shown, chosen, loading, refreshing, paused, justRefreshed, refresh, now, dashboards, refreshAllowedAt, write, saving, saveError, dismissSaveError, edit, savingMonday };
+  return { results: shown, chosen, loading, refreshing, paused, justRefreshed, refresh, now, dashboards, refreshAllowedAt, write, saving, saveError, dismissSaveError, edit, savingMonday, notice: setSaveError };
 }

@@ -1,6 +1,7 @@
 "use client";
-// The cross-board Tasks view (T-379; ported from the source's TasksView): the filter bar, the three stat cards and the projects table with its open-project task tables. Monday itself is read-only
-// here (no archive column and bar: the edit task adds them). The portal's own data can be changed (T-380) by an owner of the board's company: the rank select and the "Set priorities" editor, the
+// The cross-board Tasks view (T-379; ported from the source's TasksView): the filter bar, the three stat cards and the projects table with its open-project task tables. Monday can be changed here only
+// where `actions.edit` says the person may change that board's company (T-382: allowed AND unlocked): the cell editors, the inline rename, the archive column with its floating bar and confirmation dialog
+// (at most 50 per click; disabled with a reason on a board whose Status has no Archive label); elsewhere none of it is drawn. The portal's own data can be changed (T-380) by an owner of the board's company: the rank select and the "Set priorities" editor, the
 // task-priority select on boards without a Priority column and "Mark completed" with its dialog; they are drawn only when `actions.portal` says the person may (no dead control is drawn).
 // Everything shown from Monday is text; counts and dates come from the view model (lib/tasks-view-model.ts). "Done" is the company's own `done_labels` (carried on each board), never a constant here.
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, Building2, CheckCircle2, Calendar, CalendarClock, ChevronRight, CircleDashed, Flag, Flame, FolderKanban, ListChecks, Maximize2, SlidersHorizontal, X, Archive } from "lucide-react";
@@ -19,6 +20,8 @@ import {
   priorityRank,
   projectOrder,
   safeColor,
+  NO_ARCHIVE_LABEL_TITLE,
+  taskPrefix,
   taskTitle,
   todayET,
   type DueFilter,
@@ -28,7 +31,7 @@ import {
   type MergedBoardRef,
   type TasksBoard,
 } from "@/lib/tasks-view-model";
-import type { ViewActions } from "./board-view";
+import { cellSaver, nameSaver, type ViewActions } from "./board-view";
 import CellEditor, { InlineText } from "./cell-editor";
 import FilterSelect from "./filter-select";
 import type { TaskPriorityWord } from "@/lib/tasks-portal-limits";
@@ -142,6 +145,19 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
     completeTrigger.current?.focus();
   };
   const portal = actions.portal;
+  // Tasks ticked for archiving (`<CODE>.<itemId>` keys) and whether the "archive these?" confirmation is open (T-382)
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmArchive, setConfirmArchive] = useState(false);
+  const editOn = (board: TasksBoard): boolean => actions.edit?.can(board.laneId) === true;
+  const toggleSelected = (keys: string[], on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const k of keys) {
+        if (on) next.add(k);
+        else next.delete(k);
+      }
+      return next;
+    });
   const viewOf = (id: string): ProjectView => projectView[id] ?? DEFAULT_VIEW;
   const setView = (id: string, patch: Partial<ProjectView>) => setProjectView((prev) => ({ ...prev, [id]: { ...(prev[id] ?? DEFAULT_VIEW), ...patch } }));
   const toggleProject = (id: string) =>
@@ -304,12 +320,14 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
 
   // Every other Monday column, in board order (Priority and Status are already the first columns)
   const extraColumns = (board: TasksBoard) => (allColumns ? board.columns.filter((c) => c.id !== board.roles.status && c.id !== board.roles.priority && c.type !== "subtasks") : []);
-  const columnCount = (board: TasksBoard) => (allColumns ? 3 + extraColumns(board).length : hasDue ? 5 : 4);
+  const columnCount = (board: TasksBoard) => (allColumns ? 3 + extraColumns(board).length : hasDue ? 5 : 4) + (editOn(board) ? 1 : 0);
+  /** A task can be ticked for archive when its board has a Status column and a Status with an Archive label (the control is disabled, with its reason, otherwise). */
+  const archiveReason = (board: TasksBoard): string | null => (!board.roles.status ? "This board has no Status column" : !board.canArchive ? NO_ARCHIVE_LABEL_TITLE : null);
 
   const roleCell = (r: Row, colId: string | null) => {
     const col: MondayColumn | undefined = colId ? r.board.columns.find((c) => c.id === colId) : undefined;
     if (!col) return <span className="px-1.5 text-slate-300" title="This board has no such column">n/a</span>;
-    return <CellEditor col={col} cell={r.item.values[col.id]} users={r.board.users} />;
+    return <CellEditor col={col} cell={r.item.values[col.id]} users={r.board.users} onSave={cellSaver(actions, r.board, r.item, col)} archiveLabels={r.board.archiveLabels} />;
   };
 
   // The priority of a task on a board without a Priority column: set on the portal by an owner of the board's company, else shown as a coloured label
@@ -325,14 +343,27 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
 
   // One task row inside a project toggle
   const taskRow = (r: Row) => (
-    <tr key={itemKey(r.board.laneId, r.item.id)} className="group border-b border-slate-200 hover:bg-slate-50">
+    <tr key={itemKey(r.board.laneId, r.item.id)} className={cn("group border-b border-slate-200 hover:bg-slate-50", selected.has(itemKey(r.board.laneId, r.item.id)) && "bg-amber-50/60 hover:bg-amber-50")}>
       <td className="px-1 py-1.5 align-top">{r.board.roles.priority ? roleCell(r, r.board.roles.priority) : portalPriority(r)}</td>
+      {editOn(r.board) && (
+        <td className="px-1 py-1.5 text-center align-top">
+          <input
+            type="checkbox"
+            checked={selected.has(itemKey(r.board.laneId, r.item.id))}
+            onChange={(e) => toggleSelected([itemKey(r.board.laneId, r.item.id)], e.target.checked)}
+            disabled={archiveReason(r.board) !== null}
+            title={archiveReason(r.board) ?? "Select to archive"}
+            aria-label={`Select ${taskTitle(r.item.name)} to archive`}
+            className="mt-1.5 h-4 w-4 cursor-pointer rounded border-slate-300 accent-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+          />
+        </td>
+      )}
       <td className="px-1 py-1.5 align-top">{roleCell(r, r.board.roles.status)}</td>
       <td className="px-2 py-1.5">
         <div className="flex items-start gap-1">
           <div className="min-w-0 flex-1">
             {/* The number in front of the name is hidden here (as in the source) */}
-            <InlineText value={taskTitle(r.item.name)} className="font-medium" />
+            <InlineText value={taskTitle(r.item.name)} onSave={nameSaver(actions, r.board, r.item, taskPrefix(r.item.name))} label={`Rename ${taskTitle(r.item.name)}`} className="font-medium" />
             <p className="truncate px-1.5 text-[11px]" style={{ color: r.groupColor }}>
               {r.group}
               {r.item.subitems.length > 0 && <span className="text-slate-400"> · {r.item.subitems.length} subitems</span>}
@@ -364,6 +395,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
     return (
       <tr key={itemKey(r.board.laneId, r.item.id)} className="border-b border-slate-200 bg-slate-50/80 text-slate-400">
         <td className="px-2.5 py-2 align-top text-xs">{r.board.roles.priority ? text(r.board.roles.priority) : (r.priority ?? "—")}</td>
+        {editOn(r.board) && <td className="px-1 py-2" />}
         <td className="px-1 py-2 align-top">
           <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600">
             <Archive className="h-3 w-3" /> Archived
@@ -396,6 +428,9 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
     );
   };
 
+  // Ticked tasks that are still on the dashboard and can be archived by this person now
+  const selectedRows = rows.filter((r) => selected.has(itemKey(r.board.laneId, r.item.id)) && editOn(r.board) && archiveReason(r.board) === null);
+  const MAX_ARCHIVE = 50;
   const th = (k: SortKey | undefined, children: ReactNode, className?: string) => <Th k={k} sort={sort} onSort={setSort} {...(className ? { className } : {})}>{children}</Th>;
 
   return (
@@ -644,10 +679,35 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
                                 </span>
                               </div>
                               <div className="overflow-x-auto rounded-lg border border-slate-300 bg-white">
-                                <table className="w-full min-w-[760px] table-fixed border-collapse text-sm" style={allColumns ? { minWidth: 500 + extraColumns(p.board).length * 170 } : undefined}>
+                                <table className="w-full min-w-[760px] table-fixed border-collapse text-sm" style={allColumns ? { minWidth: 500 + extraColumns(p.board).length * 170 } : editOn(p.board) ? { minWidth: 844 } : undefined}>
                                   <thead>
                                     <tr className="border-b border-slate-300 bg-slate-100 text-[11px] uppercase tracking-wider text-slate-600">
                                       {th("priority", "Priority", "w-[120px]")}
+                                      {editOn(p.board) && (
+                                        <th className="w-[84px] px-2 py-2 text-center font-medium">
+                                          {(() => {
+                                            const off = archiveReason(p.board) !== null;
+                                            const keys = off ? [] : tasks.map((t) => itemKey(t.board.laneId, t.item.id));
+                                            const all = keys.length > 0 && keys.every((k) => selected.has(k));
+                                            return (
+                                              <label className="inline-flex cursor-pointer items-center gap-1.5 normal-case" title={archiveReason(p.board) ?? "Select every task shown in this project"}>
+                                                <input
+                                                  type="checkbox"
+                                                  checked={all}
+                                                  ref={(el) => {
+                                                    if (el) el.indeterminate = !all && keys.some((k) => selected.has(k));
+                                                  }}
+                                                  onChange={(e) => toggleSelected(keys, e.target.checked)}
+                                                  disabled={keys.length === 0}
+                                                  aria-label="Select all tasks in this project to archive"
+                                                  className="h-3.5 w-3.5 rounded border-slate-300 accent-slate-700"
+                                                />
+                                                <span className="uppercase tracking-wider">Archive</span>
+                                              </label>
+                                            );
+                                          })()}
+                                        </th>
+                                      )}
                                       {th("status", "Status", "w-[140px]")}
                                       {allColumns ? (
                                         <>
@@ -706,6 +766,75 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
           </div>
         </div>
       </section>
+
+      {confirmArchive && selectedRows.length > 0 && actions.edit && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setConfirmArchive(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setConfirmArchive(false);
+          }}
+        >
+          <div role="alertdialog" aria-modal="true" aria-labelledby="archive-title" className="w-full max-w-md rounded-xl border border-slate-300 bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start gap-3 p-5">
+              <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600">
+                <AlertTriangle className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2 id="archive-title" className="text-base font-semibold text-slate-900">
+                  {selectedRows.length === 1 ? "Archive this task?" : `Archive these ${String(selectedRows.length)} tasks?`}
+                </h2>
+                <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto text-sm text-slate-700">
+                  {selectedRows.map((r) => (
+                    <li key={itemKey(r.board.laneId, r.item.id)} className="break-words">
+                      “{taskTitle(r.item.name)}” <span className="text-xs text-slate-400">· {r.board.project}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-3 text-sm text-slate-500">
+                  {selectedRows.length === 1 ? "Its" : "Their"} status in Monday will be set to <strong>Archive</strong> and {selectedRows.length === 1 ? "it" : "they"} will no longer show on this dashboard. To bring {selectedRows.length === 1 ? "it" : "one"} back, change its status in Monday.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <button onClick={() => setConfirmArchive(false)} className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                Cancel
+              </button>
+              <button
+                autoFocus
+                onClick={() => {
+                  actions.edit?.archive(selectedRows.map((r) => ({ board: r.board, item: r.item })));
+                  setSelected(new Set());
+                  setConfirmArchive(false);
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-800 px-4 text-sm font-semibold text-white hover:bg-slate-900"
+              >
+                <Archive className="h-4 w-4" /> Archive {selectedRows.length === 1 ? "task" : `${String(selectedRows.length)} tasks`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Selection bar: archive the ticked tasks together */}
+      {selectedRows.length > 0 && !confirmArchive && (
+        <div className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl bg-slate-900 py-2 pl-4 pr-2 text-white shadow-2xl">
+          <span className="text-sm font-medium tabular-nums">
+            {selectedRows.length} task{selectedRows.length === 1 ? "" : "s"} selected
+          </span>
+          {selectedRows.length > MAX_ARCHIVE && <span className="text-xs text-amber-300">Archive up to {MAX_ARCHIVE} at a time</span>}
+          <button
+            onClick={() => setConfirmArchive(true)}
+            disabled={selectedRows.length > MAX_ARCHIVE}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-sm font-semibold text-slate-900 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Archive className="h-4 w-4" /> Archive
+          </button>
+          <button onClick={() => setSelected(new Set())} className="h-8 rounded-lg px-3 text-sm text-slate-300 hover:bg-white/10 hover:text-white">
+            Clear
+          </button>
+        </div>
+      )}
 
       {confirmComplete && portal && (
         <div

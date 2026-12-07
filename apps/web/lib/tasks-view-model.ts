@@ -96,6 +96,11 @@ export function labelFor(board: Pick<MondayBoard, "columns">, colId: string | nu
   const idx = statusIndex(item.values[colId]);
   return col?.labels?.find((l) => l.index === idx)?.label ?? null;
 }
+/** Whether a status label is one of the company's archive labels (case-insensitive, exact, as the server's own test): never offered in the status picker. */
+export const isArchiveLabelOf = (label: string | null | undefined, archiveLabels: readonly string[]): boolean => {
+  const l = (label ?? "").trim().toLowerCase();
+  return l !== "" && archiveLabels.some((a) => a.trim().toLowerCase() === l);
+};
 /** Whether a status label counts as done: the company's own `done_labels` (case-insensitive, exact), never a constant of this page. */
 export const isDoneLabel = (label: string | null | undefined, doneLabels: readonly string[]): boolean => {
   const l = (label ?? "").trim().toLowerCase();
@@ -108,7 +113,7 @@ export const isDoneLabel = (label: string | null | undefined, doneLabels: readon
 export type Member = { code: string; name: string };
 
 /** A board as the page holds it: Monday's board plus the company it came from (rule 1), that company's done labels and its Monday users. */
-export type TasksBoard = MondayBoard & { laneId: string; laneName: string; doneLabels: readonly string[]; users: readonly MondayUser[] };
+export type TasksBoard = MondayBoard & { laneId: string; laneName: string; doneLabels: readonly string[]; archiveLabels?: readonly string[]; users: readonly MondayUser[] };
 /** `<CODE>.<boardId>`: the key of a board across companies (the address's `board=` value on the group page). */
 export const boardKey = (laneId: string, boardId: string): string => `${laneId}.${boardId}`;
 export const itemKey = (laneId: string, itemId: string): string => `${laneId}.${itemId}`;
@@ -143,6 +148,8 @@ export type MergedTasks = {
   can: Record<string, { rank: boolean; priority: boolean; complete: boolean }>;
   /** What each company's own answer says this person may do to Monday there (T-382): never guessed in the page; absent = no. */
   editing: Record<string, TasksEditing>;
+  /** The Monday user each company's connection posts as (comments say "as <name>"). */
+  mondayUsers: Record<string, string | null>;
   /** Companies that returned boards, in member order. */
   shown: Member[];
   /** True when boards of two or more companies are shown (company chips and rank badges with a code, spec 12). */
@@ -191,7 +198,7 @@ export function staleText(stale: TasksStale, now: number): string {
 
 // ---------------------------------------------------------------- merging (spec 12)
 
-const asBoard = (b: MondayBoard, a: TasksSnapshot, laneName: string): TasksBoard => ({ ...b, laneId: a.laneId, laneName, doneLabels: a.doneLabels, users: a.users });
+const asBoard = (b: MondayBoard, a: TasksSnapshot, laneName: string): TasksBoard => ({ ...b, laneId: a.laneId, laneName, doneLabels: a.doneLabels, ...(a.archiveLabels ? { archiveLabels: a.archiveLabels } : {}), users: a.users });
 
 type MutableDashboard = { d: MergedDashboard };
 /** Merges the dashboards of several companies: the same `id` is one entry (sections by title, then the companies' order); a dashboard only one company has keeps its place. */
@@ -276,12 +283,14 @@ export function mergeTasks(members: readonly Member[], results: Readonly<Record<
   const rankedLanes = new Set<string>();
   const can: MergedTasks["can"] = {};
   const editing: MergedTasks["editing"] = {};
+  const mondayUsers: MergedTasks["mondayUsers"] = {};
   const fetched: string[] = [];
   for (const { member, answer } of oks) {
     // A company that answered for another dashboard than the one shown contributes nothing (its route was asked for this one; a stale answer is never mixed in).
     if (dashboardId !== null && answer.dashboard !== dashboardId) continue;
     fetched.push(answer.fetchedAt);
     editing[member.code] = answer.editing;
+    mondayUsers[member.code] = answer.mondayUser ?? null;
     can[member.code] = { rank: answer.canRank === true, priority: answer.taskPrioritiesSavable === true, complete: answer.canComplete === true };
     for (const b of answer.boards) boards.push(asBoard(b, answer, member.name));
     for (const [id, r] of Object.entries(answer.ranks)) {
@@ -306,6 +315,7 @@ export function mergeTasks(members: readonly Member[], results: Readonly<Record<
     taskPriorities,
     can,
     editing,
+    mondayUsers,
     shown,
     multi: shown.length >= 2,
     ranksMulti: rankedLanes.size >= 2,
@@ -401,6 +411,9 @@ export function taskTitle(name: string): string {
   const m = TASK_NUMBER.exec(name);
   return m && m[0].length < name.length ? name.slice(m[0].length) : name;
 }
+
+/** The number in front of a task name that the page hides, kept in front of what is typed when the task is renamed (the source's rule). */
+export const taskPrefix = (name: string): string => name.slice(0, name.length - taskTitle(name).length);
 
 /** Column helpers shared by the views. */
 export const isSubtasks = (c: MondayColumn): boolean => c.type === "subtasks";

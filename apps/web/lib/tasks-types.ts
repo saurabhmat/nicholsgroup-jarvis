@@ -49,6 +49,8 @@ export type TasksSnapshot = {
   dashboard: string;
   boards: MondayBoard[];
   users: MondayUser[];
+  /** The Monday user of this company's connection (the comments are posted as this user; T-382), or null when it could not be read. */
+  mondayUser?: string | null;
   /** board id -> rank (1 = top), for the boards of this dashboard. */
   ranks: Record<string, number>;
   /** True when no ranking was ever saved for the dashboard and `ranks` is the settings' default order. */
@@ -67,6 +69,8 @@ export type TasksSnapshot = {
   canRank: boolean;
   /** `lane_config.monday.done_labels`: the status labels that count as done (T-379: the page counts open tasks and overdue ones with them; a setting, never a constant in the page). */
   doneLabels: string[];
+  /** `lane_config.monday.archive_labels`: a status label that means archived is never offered in the status picker (archiving is its own action; T-382). */
+  archiveLabels?: string[];
   /** `lane_config.monday.show_on_company_page` (T-379: the company page shows its one line when false; a person who cannot read the settings learns it here). */
   showOnCompanyPage: boolean;
   /** Fixed texts (a board name from the settings may be part of one); never Monday's own message. */
