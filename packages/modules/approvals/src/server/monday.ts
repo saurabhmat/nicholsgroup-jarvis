@@ -21,6 +21,7 @@ import { isConnectorError } from "@nichols/connectors";
 import type { MondayWriteGuard, MondayReads } from "@nichols/connectors/monday-reader";
 import {
   MONDAY_PAYLOAD_VERSION,
+  cellMatches,
   cellText,
   columnVerdict,
   isArchiveLabel,
@@ -32,11 +33,11 @@ import {
   toMondayValue,
   type MondayAction,
 } from "@nichols/connectors/monday-write-pure";
-import { MONDAY_WRITE_FAILURES, mondayFailureCodeOf, mondayLookupWindow, type MondayApprovedAction } from "@nichols/connectors/write";
+import { MONDAY_WRITE_FAILURES, mondayFailureCodeOf, type MondayApprovedAction } from "@nichols/connectors/write";
 import type { LaneBoundConnection } from "@nichols/connectors";
 import type { ExecResult } from "@nichols/connectors";
 import type { LaneId } from "@nichols/core";
-import { MONDAY_ACTION_OF_INTENT, MONDAY_PRODUCT_NAME, mondayFooter, mondayIntentSchema, normalizeMondayText, type MondayEditIntent, type MondayEditStatus } from "../monday-intent";
+import { MONDAY_ACTION_OF_INTENT, MONDAY_EDIT_REASONS, isMondayEditReason, mondayFooter, mondayIntentSchema, normalizeMondayText, type MondayEditIntent, type MondayEditReason, type MondayEditResult, type MondayEditStatus } from "../monday-intent";
 import { audit, checkId, checkLane, type ApproveResult } from "./email";
 import { hashOfRow, firstMondayRow, type MondayActionRow } from "./rows";
 import { settledState } from "./email";
@@ -49,7 +50,7 @@ export type MondayConn = LaneBoundConnection<"monday">;
 /** The approvals-only Monday writer as the executor holds it: execute once and read back. (The reconciler is handed `findWrite`, `verifyWrite` and `settleWrite` only, see reconcile-monday.ts.) */
 export interface MondayWriteSurface {
   executeWrite(laneId: LaneId, conn: MondayConn, action: MondayApprovedAction): Promise<ExecResult>;
-  verifyWrite(laneId: LaneId, conn: MondayConn, action: MondayApprovedAction, externalId: string, window?: { since?: string | undefined }): Promise<void>;
+  verifyWrite(laneId: LaneId, conn: MondayConn, action: MondayApprovedAction, externalId: string): Promise<void>;
 }
 export type MondayEditDeps = ApprovalsPublicDeps & {
   /** The company's Monday connection (lane-bound), or null: from the connector's reader entry. */
@@ -63,46 +64,6 @@ export type MondayEditDeps = ApprovalsPublicDeps & {
   /** Counts one Monday request against the company's daily allowance (best effort). */
   meter?: (laneId: LaneId) => void;
 };
-
-/** Every reason `runMondayEdit` can give. A fixed code: never a Monday text, a name or a value. The failure codes of the writer (`MONDAY_WRITE_FAILURES`) are reasons too. */
-export const MONDAY_EDIT_REASONS = [
-  // the database's gates (act: <text>), in its order
-  "not_owner",
-  "shape",
-  "not_live",
-  "policy",
-  "drafts",
-  "not_connected",
-  "board",
-  // the live guard and the checks of the one user step
-  "owners_only",
-  "item_not_on_board",
-  "item_gone",
-  "subitem_not_supported",
-  "column",
-  "value",
-  "group",
-  "no_archive_label",
-  "changed_in_monday",
-  "text_mismatch",
-  "invalid",
-  // the database's other refusals
-  "step_up_required",
-  "hash_mismatch",
-  "expired",
-  "too_many_pending",
-  "not_supported",
-  "not_found",
-  "request_reused",
-  "request_closed",
-  "in_progress",
-  "sent_unverified",
-  "unavailable",
-  /** An `act:` text that is not one of the above: one generic reason (C2). */
-  "refused",
-] as const;
-export type MondayEditReason = (typeof MONDAY_EDIT_REASONS)[number] | keyof typeof MONDAY_WRITE_FAILURES;
-export type MondayEditResult = { status: MondayEditStatus; actionId: string | null; reason: MondayEditReason | null };
 
 /** The fixed sentence for a reason that is a writer failure code, or null (never text from Monday or from the change). */
 export function mondayEditFailureText(code: string): string | null {
@@ -131,12 +92,14 @@ const GATE_TEXTS: Readonly<Record<string, MondayEditReason>> = {
 };
 /** C2: the reason of a database refusal. The `act: <text>` token decides; a code with no text (P0002, 54000) is read as its own; anything else is one generic fixed reason. */
 export function mondayReasonOf(error: { code?: string | undefined; message?: string | undefined } | null | undefined): MondayEditReason {
+  const code = error?.code;
+  // Errcodes whose text is not a single token come first (A3): the limit of open proposals (`act: too many pending proposals in this lane`) and the connection lookup of a proposal.
+  if (code === "54000") return "too_many_pending";
+  if (code === "23503") return "not_connected";
   const token = /act: ([a-z_]+)/.exec(error?.message ?? "")?.[1];
   if (token !== undefined && Object.hasOwn(GATE_TEXTS, token)) return GATE_TEXTS[token] as MondayEditReason;
   if (token !== undefined) return "refused";
-  const code = error?.code;
   if (code === "P0002") return "not_found";
-  if (code === "54000") return "too_many_pending";
   if (code === "42501") return "not_owner";
   if (code === "22023" || code === "23514") return "shape";
   return "refused";
@@ -145,8 +108,10 @@ const result = (status: MondayEditStatus, actionId: string | null, reason: Monda
 const notSaved = (reason: MondayEditReason, actionId: string | null = null) => result("not_saved", actionId, reason);
 
 /** Failure codes that mean the change may or may not have reached Monday (shown as "Not sure: check the board"). */
-const UNKNOWN_CODES: ReadonlySet<string> = new Set(["outcome_unknown", "ambiguous_match", "verification_mismatch", "outcome_pending", "verification_unavailable", "reconcile_connection_disconnected", "reconcile_sent_unverified", "reconcile_error", "reconcile_payload_changed"]);
+const UNKNOWN_CODES: ReadonlySet<string> = new Set(["outcome_unknown", "ambiguous_match", "verification_mismatch", "outcome_pending", "verification_unavailable"]); // and every `reconcile_*` code, below
 const isUnknownCode = (code: string): boolean => UNKNOWN_CODES.has(code) || code.startsWith("reconcile_");
+/** The reason of a failure code: the code itself when the page has a sentence for it; a swept action's other `reconcile_*` codes (and `reconcile_error`) are an unknown outcome; any other code is the generic refusal. */
+const reasonOfFailure = (code: string): MondayEditReason => (isMondayEditReason(code) ? code : isUnknownCode(code) ? "outcome_unknown" : "refused");
 
 /** What an `ApproveResult` of the executor is, as the page says it. */
 export function mondayResultOf(r: ApproveResult): MondayEditResult {
@@ -154,7 +119,7 @@ export function mondayResultOf(r: ApproveResult): MondayEditResult {
     case "verified":
       return result("saved", r.actionId, null);
     case "failed":
-      return isUnknownCode(r.failureCode) ? result("unknown", r.actionId, r.failureCode as MondayEditReason) : notSaved(r.failureCode as MondayEditReason, r.actionId);
+      return isUnknownCode(r.failureCode) ? result("unknown", r.actionId, reasonOfFailure(r.failureCode)) : notSaved(reasonOfFailure(r.failureCode), r.actionId);
     case "already_in_progress":
       return result("unknown", r.actionId, "in_progress");
     case "sent_unverified":
@@ -174,7 +139,8 @@ function sameHash(a: string, b: string): boolean {
 /** A read of Monday failed before anything was proposed: nothing was saved. */
 function readFailure(e: unknown): MondayEditResult {
   if (isConnectorError(e)) {
-    if (e.info.kind === "reconnect_required" || e.info.kind === "connection_unavailable") return notSaved("connection_unhealthy");
+    if (e.info.kind === "reconnect_required") return notSaved("connection_unhealthy");
+    if (e.info.kind === "connection_unavailable") return notSaved("connection_unavailable");
     if (e.info.kind === "rate_limited") return notSaved("throttled");
     if (e.info.kind === "transient" || e.info.kind === "timeout") return notSaved("monday_unavailable");
   }
@@ -236,13 +202,16 @@ async function buildAction(deps: MondayEditDeps, input: MondayEditInput, intent:
         const v = toMondayValue(column, input2, settings.archive_labels);
         if (!v.ok) return notSaved("value");
         values[col] = v.value;
-        // drift (P-4): what the person saw against what the server reads now
-        if (!sameText(cellText(state.cells.get(col)), intent.before[col] ?? "")) return result("changed_in_monday", null, "changed_in_monday");
-        before[col] = cellText(state.cells.get(col));
+        // drift (P-4): what the person saw against what the server reads now. A cell that already holds the INTENDED value is not drift: a repeat of a saved request finds its action (B1).
+        const seen = intent.before[col] ?? "";
+        if (!sameText(cellText(state.cells.get(col)), seen) && !cellMatches(column.type, v.value, state.cells.get(col))) return result("changed_in_monday", null, "changed_in_monday");
+        // the stored `before` is what the person saw (normalised), so a repeat of the same request has the same hash
+        before[col] = cellText({ text: seen, value: null });
       }
       if (intent.name !== undefined) {
-        if (!sameText(state.name, intent.before.name ?? "")) return result("changed_in_monday", null, "changed_in_monday");
-        before.name = state.name;
+        const seen = intent.before.name ?? "";
+        if (!sameText(state.name, seen) && !sameText(state.name, intent.name)) return result("changed_in_monday", null, "changed_in_monday");
+        before.name = cellText({ text: seen, value: null });
       }
       return { connectionId: conn.id, action: { type: "monday.item.update", ...c, itemId: intent.itemId, values, name: intent.name, before } };
     }
@@ -463,12 +432,13 @@ function writeFailureOf(e: unknown): { code: string; outcome: FailureOutcome } |
   if (code === "ambiguous_match") return { code, outcome: "outcome_unknown" };
   if (code === "verification_mismatch") return { code, outcome: "mismatch" };
   if (code !== null && code !== "outcome_unknown") return { code, outcome: "error" };
-  if (isConnectorError(e) && DEFINITE_KINDS.has(e.info.kind)) return { code: e.info.kind === "reconnect_required" || e.info.kind === "connection_unavailable" ? "connection_unhealthy" : "execution_refused", outcome: "error" };
+  if (isConnectorError(e) && DEFINITE_KINDS.has(e.info.kind)) return { code: e.info.kind === "reconnect_required" ? "connection_unhealthy" : e.info.kind === "connection_unavailable" ? "connection_unavailable" : "execution_refused", outcome: "error" };
   return null;
 }
 function beforeFailureOf(e: unknown): { code: string; outcome: FailureOutcome } {
   if (e instanceof TamperError) return { code: "payload_changed", outcome: "error" };
-  if (isConnectorError(e) && (e.info.kind === "reconnect_required" || e.info.kind === "connection_unavailable")) return { code: "connection_unhealthy", outcome: "error" };
+  if (isConnectorError(e) && e.info.kind === "reconnect_required") return { code: "connection_unhealthy", outcome: "error" };
+  if (isConnectorError(e) && e.info.kind === "connection_unavailable") return { code: "connection_unavailable", outcome: "error" };
   return { code: "execution_refused", outcome: "error" };
 }
 
@@ -504,15 +474,14 @@ export async function executeApprovedMonday(deps: MondayEditDeps, laneId: LaneId
     await audit(deps, laneId, { kind: "service" }, "action.gate_blocked", actionId, { reason }).catch(() => undefined);
     throw new MondayClaimRefusal(reason);
   }
-  const row = firstMondayRow(claimed.data);
-  const approvedBy = row.approvedBy;
-
   let stage: "before" | "send" | "verify" = "before";
   let verified = false;
   let sentRecorded = false;
   let externalId: string | null = null;
   let outcome: "accepted" | "already_applied" = "accepted";
   try {
+    const row = firstMondayRow(claimed.data); // inside the try: a row that cannot be read ends the claimed action as a failure (B7)
+    const approvedBy = row.approvedBy;
     // Immediately before the external call: the stored content must still be what was approved, and the approver is the proposer.
     if (row.laneId !== laneId) throw new TamperError();
     if (hashOfRow(row) !== row.payloadSha256 || row.approvedHash !== row.payloadSha256) throw new TamperError();
@@ -584,4 +553,4 @@ export async function executeApprovedMonday(deps: MondayEditDeps, laneId: LaneId
   return result("saved", actionId, null);
 }
 
-export { mondayLookupWindow, MONDAY_PRODUCT_NAME };
+export { MONDAY_EDIT_REASONS };

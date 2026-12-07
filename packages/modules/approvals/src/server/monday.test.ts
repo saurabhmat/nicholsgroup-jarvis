@@ -9,8 +9,8 @@ import { ConnectorError } from "@nichols/connectors";
 import { MONDAY_WRITE_FAILURES } from "@nichols/connectors/write";
 import type { AuditEntry } from "@nichols/core/audit";
 import { createAudit } from "@nichols/core/audit";
-import { mondayFooter } from "../monday-intent";
-import { executeApprovedMonday, MONDAY_EDIT_REASONS, mondayEditFailureText, mondayReasonOf, runMondayEdit, type MondayEditDeps, type MondayEditResult } from "./monday";
+import { MONDAY_REASON_TEXT, mondayFooter, mondayReasonText, type MondayEditResult } from "../monday-intent";
+import { executeApprovedMonday, MONDAY_EDIT_REASONS, mondayEditFailureText, mondayReasonOf, runMondayEdit, type MondayEditDeps } from "./monday";
 import { listApprovals } from "./email";
 import { reconcileStuckActions } from "./reconcile";
 import { createMondayActionReconciler } from "./reconcile-monday";
@@ -95,7 +95,7 @@ function world(over: Over = {}) {
       case "act_propose": {
         const dup = [...rows.values()].find((r) => r.connection_id === a.p_connection && r.target.client_request_id === (a.p_target as Record<string, unknown>).client_request_id);
         if (dup) return dup.payload_sha256 === a.p_hash ? { data: dup.id, error: null } : err("act: client_request_id_reused", "23505");
-        if ([...rows.values()].filter((r) => r.status === "proposed").length >= 20) return err("too_many_pending", "54000");
+        if ([...rows.values()].filter((r) => r.status === "proposed").length >= 20) return err("act: too many pending proposals in this lane", "54000");
         const id = randomUUID();
         const now = new Date().toISOString();
         rows.set(id, {
@@ -587,6 +587,16 @@ describe("C1: a proposal that cannot be approved is closed at once, so a person 
     };
     saved(await runMondayEdit(w.deps, { ...w.input(update(103)), rpc }));
     expect(w.calls.writes).toBe(1);
+  });
+
+  it("walks the migration header's table of refusal texts with their errcodes (A3): each maps to its fixed reason", () => {
+    const table: [string, string, string][] = [
+      ["act: not_owner", "42501", "not_owner"], ["act: not_supported", "22023", "not_supported"], ["act: shape", "22023", "shape"], ["act: not_live", "P0001", "not_live"], ["act: policy", "P0001", "policy"],
+      ["act: drafts", "P0001", "drafts"], ["act: not_connected", "P0001", "not_connected"], ["act: board", "P0001", "board"], ["act: not_found", "P0002", "not_found"],
+      ["act: hash_mismatch", "P0001", "hash_mismatch"], ["act: client_request_id_reused", "23505", "request_reused"], ["act: too many pending proposals in this lane", "54000", "too_many_pending"],
+      ["act: connection not found", "23503", "not_connected"], ["act: step_up_required", "P0001", "step_up_required"], ["act: expired", "P0001", "expired"],
+    ];
+    for (const [message, code, reason] of table) expect(mondayReasonOf({ message, code }), message).toBe(reason);
   });
 
   it("every database refusal text has a fixed reason; an unknown text is one generic reason and never passes through", () => {

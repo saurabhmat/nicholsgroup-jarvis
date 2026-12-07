@@ -19,7 +19,7 @@ import { ApprovalsError, toApprovalsError } from "./errors";
 import { createQboReconciler } from "./reconcile-qbo";
 import { createTeamsReconciler } from "./reconcile-teams";
 import { createMondayActionReconciler } from "./reconcile-monday";
-import { executeApprovedMonday, runMondayEdit as runMondayEditWith, type MondayConn, type MondayEditDeps, type MondayEditInput, type MondayWriteSurface } from "./monday";
+import { runMondayEdit as runMondayEditWith, type MondayConn, type MondayEditDeps, type MondayEditInput, type MondayWriteSurface } from "./monday";
 import { firstRow, isMondayRaw } from "./rows";
 import { approveAndExecuteTeams, executeApprovedTeams, type TeamsExecDeps } from "./teams";
 import { sendTeamsMessage as sendTeamsMessageWith, type SendTeamsInput } from "./teams-send";
@@ -210,7 +210,7 @@ export function executeApprovedTeamsAction(laneId: Parameters<typeof executeAppr
  */
 const mondayWriteSurface: MondayWriteSurface = Object.freeze({
   executeWrite: (laneId: LaneId, conn: MondayConn, action: MondayApprovedAction) => mondayWriter.executeWrite(laneId, conn, action),
-  verifyWrite: (laneId: LaneId, conn: MondayConn, action: MondayApprovedAction, externalId: string, window?: { since?: string | undefined }) => mondayWriter.verifyWrite(laneId, conn, action, externalId, window),
+  verifyWrite: (laneId: LaneId, conn: MondayConn, action: MondayApprovedAction, externalId: string) => mondayWriter.verifyWrite(laneId, conn, action, externalId),
 });
 const mondayDeps: MondayEditDeps = Object.freeze({
   ...approvalsDeps,
@@ -225,11 +225,6 @@ const mondayDeps: MondayEditDeps = Object.freeze({
 /** The one user step of a Monday edit (T-381): propose + approve the exact change + claim + ONE write + read back. The Tasks edit route (T-382) calls this after its own checks (same site, AAL2, the Monday step-up window, the module). */
 export function runMondayEdit(input: MondayEditInput) {
   return runMondayEditWith(mondayDeps, input);
-}
-
-/** Carries out a Monday edit already approved in the database (a resume); the approver is read from the row. Not called by anything yet. */
-export function executeApprovedMondayAction(laneId: Parameters<typeof executeApprovedMonday>[1], actionId: string) {
-  return executeApprovedMonday(mondayDeps, laneId, actionId);
 }
 
 /** Carries out a QuickBooks disconnect already approved in the database (a resume); the approver is read from the row. */

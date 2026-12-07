@@ -74,8 +74,10 @@ export type FakeMondayFault =
 
 /** What the fake does with the next MUTATION (consumed in order). `lost_*`: the mutation IS applied, the answer is lost. */
 export type FakeWriteFault =
-  | { kind: "lost_500" | "lost_network" | "lost_timeout" | "not_applied_500" | "no_id" | "http_401" | "http_403" | "http_429" }
-  | { kind: "gql_error"; code: string; applied?: false };
+  | { kind: "lost_500" | "lost_network" | "lost_timeout" | "not_applied_500" | "no_id" | "http_401" | "http_403" | "http_429"; /** Runs right after the write was applied (another person changing the item before the read-back). */ after?: () => void }
+  | { kind: "gql_error"; code: string; applied?: false }
+  /** A 200 answer whose body is not JSON (`html`), empty or cut off (`truncated`); `applied: false` = Monday did NOT apply the write (default: it did). */
+  | { kind: "unreadable_200"; body: "html" | "empty" | "truncated"; applied?: boolean };
 export type FakeMutation = { op: string; variables: Record<string, unknown>; query: string };
 export type FakeItem = { id: string; name: string; state: string; boardId: string; groupId: string; parentId: string | null; cells: Record<string, { text: string; value: string | null }>; createdAt: string; creatorId: string };
 
@@ -626,6 +628,18 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
       if (wf?.kind === "http_429") return HttpResponse.json({ errors: [err("Rate Limit Exceeded", 429, authorization, { retry_in_seconds: 30 })] }, { status: 429, headers: { "retry-after": "30" } });
       if (wf?.kind === "not_applied_500") return HttpResponse.json({ errors: [err("InternalServerError", 500, authorization)] }, { status: 500 });
       if (wf?.kind === "gql_error") return HttpResponse.json({ data: { [mutationName]: null }, errors: [err(wf.code, undefined, authorization)] });
+      if (wf?.kind === "unreadable_200") {
+        if (wf.applied !== false) {
+          try {
+            applyMutation(mutationName, json?.variables ?? {}, user);
+          } catch (e) {
+            if (!(e instanceof WriteRefusal)) throw e;
+          }
+        }
+        if (wf.body === "html") return new HttpResponse("<html><body>Bad gateway</body></html>", { status: 200, headers: { "content-type": "text/html" } });
+        if (wf.body === "empty") return new HttpResponse("", { status: 200, headers: { "content-type": "application/json" } });
+        return new HttpResponse('{"data":{"create_item":{"id":"5', { status: 200, headers: { "content-type": "application/json" } });
+      }
       let data: Record<string, unknown>;
       try {
         data = applyMutation(mutationName, json?.variables ?? {}, user);
@@ -633,6 +647,7 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
         if (e instanceof WriteRefusal) return HttpResponse.json({ data: { [mutationName]: null }, errors: [err(e.code, undefined, authorization)] });
         throw e;
       }
+      if (wf && "after" in wf) wf.after?.();
       if (wf?.kind === "lost_500") return HttpResponse.json({ errors: [err("InternalServerError", 500, authorization)] }, { status: 500 });
       if (wf?.kind === "lost_network") return HttpResponse.error();
       if (wf?.kind === "lost_timeout") {

@@ -28,10 +28,11 @@ import { connectorLog, type ConnectorLogger } from "../log/index";
 import type { ActionClaimReader } from "../vault/write-policy";
 import { mondayComparable, mondayCommentBody, MONDAY_ACTION_TYPES, parseMondayAction, type MondayAction } from "./action-schema";
 import { MONDAY_PROVIDER } from "./constants";
+import { MONDAY_UNREADABLE_CODE } from "./errors";
 import { assertMondayConnection, type GuardedMondayConnection, type MondayGuard } from "./guard";
 import { statusLabels, isArchiveLabel } from "./pure";
 import type { MondayReads } from "./reader";
-import { cellMatches, cellText, sameText } from "./values";
+import { cellMatches, cellText, sameText, valueFitsType } from "./values";
 import { columnVerdict, createMondayWriteGuard, itemVerdict } from "./write-guard";
 import { createdId, type MondayMutation, type MondayWriteClient } from "./write-client";
 
@@ -58,6 +59,7 @@ export const MONDAY_WRITE_FAILURES = Object.freeze({
   /** The disconnect purge of an executing action (a code every layer treats as an unknown outcome: `reconcile_` prefix). */
   reconcile_connection_disconnected: "The Monday connection was removed while this was being saved; it may have reached Monday. Check the board before doing it again",
   connection_disconnected: "The Monday connection was removed before this was saved, so nothing was saved",
+  connection_unavailable: "Monday is not available for this company right now, so nothing was saved",
   expired: "This change expired before it was saved, so nothing was saved. Try again",
   /** Not a final state: nothing found yet, so the action stays `executing` and the sweep looks again. */
   outcome_pending: "The change may not have reached Monday yet; it is being checked",
@@ -90,6 +92,7 @@ const KIND_OF_CODE: Record<MondayWriteFailureCode, Kind> = {
   outcome_unknown: "provider_error",
   reconcile_connection_disconnected: "provider_error",
   connection_disconnected: "connection_unavailable",
+  connection_unavailable: "connection_unavailable",
   expired: "invalid_input",
   outcome_pending: "timeout",
   verification_unavailable: "timeout",
@@ -179,7 +182,7 @@ export type ReadBack = "applied" | "unchanged" | "different";
 /** The read-only half of the writer (read-back, lookups): what the reconciler holds. It has no `executeWrite` and no write client. */
 export interface MondayReadback {
   /** Reads the result back by its id and compares it with the approved payload. Throws `verification_mismatch` on a difference, a `not_found` ConnectorError when it is not (yet) there, and whatever the read raised otherwise. */
-  verifyWrite(laneId: LaneId, conn: LaneBoundConnection<typeof MONDAY_PROVIDER>, action: MondayApprovedAction, externalId: string, window?: MondayLookupWindow): Promise<void>;
+  verifyWrite(laneId: LaneId, conn: LaneBoundConnection<typeof MONDAY_PROVIDER>, action: MondayApprovedAction, externalId: string): Promise<void>;
   /** Creates and comments only: the ids of the connection's Monday user's matching entries since `window.since` (at most 5), minus any another action recorded. Writes nothing. */
   findWrite(laneId: LaneId, conn: LaneBoundConnection<typeof MONDAY_PROVIDER>, action: MondayApprovedAction, window?: MondayLookupWindow): Promise<string[]>;
   /** Update, move and archive only: is the change there, still as before, or something else. Writes nothing. */
@@ -252,6 +255,7 @@ export function createMondayReadback(deps: ReadbackDeps) {
 
   /** Creates and comments: the matching entries since `sinceMs`. */
   async function lookup(laneId: LaneId, conn: LaneBoundConnection<typeof MONDAY_PROVIDER>, p: PreparedMondayWrite, actionId: string, sinceMs: number): Promise<string[]> {
+    let complete = true;
     const a = p.action;
     const me = mondayUserOf(conn);
     if (me === null) throw refused("The Monday user of this connection is not known");
@@ -262,7 +266,9 @@ export function createMondayReadback(deps: ReadbackDeps) {
       if (ids.length < MAX_FOUND) ids.push(id);
     };
     if (a.type === "monday.item.create") {
+      // No order is assumed (Monday's `items_page` order is not confirmed), so the whole group is read, up to the page cap; `complete` says whether it was.
       const page = await deps.reads.groupItems(laneId, conn, a.boardId, a.groupId, meter(laneId));
+      complete = page.complete;
       for (const i of page.items) if (sameText(i.name, a.name)) take(i.id, i.createdAt, i.creatorId, i.state);
     } else if (a.type === "monday.subitem.create") {
       const subs = await deps.reads.subitemsOf(laneId, conn, a.parentItemId, meter(laneId));
@@ -274,9 +280,14 @@ export function createMondayReadback(deps: ReadbackDeps) {
         if (mondayComparable(u.text) === want) take(u.id, u.createdAt || null, u.creator?.id ?? null, null);
       }
     } else throw refused("This change has no lookup");
-    if (ids.length === 0 || deps.claimed === undefined) return ids;
-    const taken = new Set(await deps.claimed.claimedExternalIds(laneId, conn.id, actionId, ids));
-    return ids.filter((id) => !taken.has(id));
+    let found = ids;
+    if (ids.length > 0 && deps.claimed !== undefined) {
+      const taken = new Set(await deps.claimed.claimedExternalIds(laneId, conn.id, actionId, ids));
+      found = ids.filter((id) => !taken.has(id));
+    }
+    // A6: when the pages were cut, ONE match proves nothing (a second one may be on a page not read): undecided, never `already_applied`. Two or more are ambiguous whatever the cut.
+    if (!complete && found.length === 1) throw fail("outcome_pending");
+    return found;
   }
 
   const readback: MondayReadback = {
@@ -288,7 +299,7 @@ export function createMondayReadback(deps: ReadbackDeps) {
       const p = await prepareMondayWrite(deps, laneId, conn, action);
       return lookup(laneId, conn, p, action.id, sinceOf(window));
     },
-    async verifyWrite(laneId, conn, action, externalId, window) {
+    async verifyWrite(laneId, conn, action, externalId) {
       const p = await prepareMondayWrite(deps, laneId, conn, action);
       if (typeof externalId !== "string" || !EXTERNAL_ID.test(externalId)) throw refused("The Monday id is not valid");
       const a = p.action;
@@ -316,11 +327,10 @@ export function createMondayReadback(deps: ReadbackDeps) {
       if (a.type === "monday.item.create") {
         if (it.boardId !== a.boardId || it.groupId !== a.groupId || it.parentItemId !== null) throw mismatch();
       } else if (it.parentItemId !== a.parentItemId) throw mismatch();
-      // `window`: an id FOUND by the lookup was already filtered by creator and time there; the id a mutation just returned is ours by construction (no clock comparison).
-      void window;
+      // No clock comparison here: an id FOUND by the lookup was already filtered by creator and time there; the id a mutation just returned is ours by construction.
     },
   };
-  return { readback, itemOf, placeOf, typesOf, meter, notFound };
+  return { readback, itemOf, placeOf, typesOf, meter };
 }
 
 const indexOf = (v: unknown): number | null => (typeof v === "object" && v !== null && typeof (v as { index?: unknown }).index === "number" ? (v as { index: number }).index : null);
@@ -340,8 +350,9 @@ export function createMondayWriter(deps: MondayWriterDeps): MondayWriter {
     const i = e.info;
     switch (i.kind) {
       case "reconnect_required":
-      case "connection_unavailable":
         return "connection_unhealthy";
+      case "connection_unavailable":
+        return "connection_unavailable";
       case "rate_limited":
         return "throttled";
       case "forbidden":
@@ -353,8 +364,13 @@ export function createMondayWriter(deps: MondayWriterDeps): MondayWriter {
       case "unsupported_op":
         return "execution_refused";
       case "provider_error": {
+        // Definite only when Monday NAMED an error and applied nothing: a real 4xx status, or a parsed GraphQL error item (a code) inside a 2xx answer. A 2xx whose body could not be read, an answer with
+        // no status, a 5xx or an error with no code is an unknown outcome (T-381 A1, B8).
         const st = i.http_status;
-        return typeof st === "number" && st >= 500 ? null : "write_rejected"; // an answer that names an error and applied nothing
+        if (typeof st !== "number") return null;
+        if (st >= 400 && st < 500) return "write_rejected";
+        if (st >= 200 && st < 300 && typeof i.provider_error_code === "string" && i.provider_error_code !== MONDAY_UNREADABLE_CODE) return "write_rejected";
+        return null;
       }
       default:
         return null; // timeout, transient, anything else: it may have been processed
@@ -386,10 +402,6 @@ export function createMondayWriter(deps: MondayWriterDeps): MondayWriter {
     if (!(await deps.claims.claimOpen(laneId, action.id, action.payload_sha256, action.approved_by))) {
       throw new ConnectorError({ kind: "forbidden", message: "This action is not approved and claimed for execution" });
     }
-    // At most one mutation per action in this process (whether the earlier attempt applied is not known here: an unknown-outcome answer, never "nothing was sent").
-    if (attempted.has(action.id)) throw fail("outcome_pending");
-    attempted.add(action.id);
-    if (attempted.size > 5000) attempted.delete(attempted.values().next().value as string);
 
     const started = nowMs();
     const executedAt = () => new Date(nowMs()).toISOString();
@@ -448,6 +460,15 @@ export function createMondayWriter(deps: MondayWriterDeps): MondayWriter {
           // update: the columns exist on the item's own board and are editable; the item still holds what the person saw
           const columns = await typesOf(laneId, conn, itemBoard);
           for (const col of Object.keys(a.values)) if (columnVerdict(columns.get(col), gate.columnAllowlist) !== "ok") throw fail("column_refused");
+          // A4: the stored value must fit the column's LIVE type (it may have changed since the proposal), and a status value is never the Archive label (archiving is its own action).
+          for (const [col, value] of Object.entries(a.values)) {
+            const c = columns.get(col);
+            if (!c || !valueFitsType(c.type, value)) throw fail("column_refused");
+            if (c.type === "status" && Object.keys(value as object).length > 0) {
+              const label = statusLabels(c.settings).find((l) => l.index === (value as { index: number }).index);
+              if (!label || isArchiveLabel(label.label, settings.archive_labels)) throw fail("target_changed");
+            }
+          }
           const it = await itemOf(laneId, conn, a.itemId);
           if (!it || (it.state !== null && it.state !== "active")) throw fail("target_gone");
           for (const col of Object.keys(a.values)) if (!sameText(cellText(it.cells.get(col)), a.before[col] ?? "")) throw fail("target_changed");
@@ -460,6 +481,11 @@ export function createMondayWriter(deps: MondayWriterDeps): MondayWriter {
       throw beforeFailure(e);
     }
     if (step.skip) return step.skip;
+    // At most one mutation per action in this process (whether the earlier attempt applied is not known here: an unknown-outcome answer, never "nothing was sent"). Recorded only now that a mutation is
+    // about to be sent, so a refusal before it never blocks a later honest attempt (B7).
+    if (attempted.has(action.id)) throw fail("outcome_pending");
+    attempted.add(action.id);
+    if (attempted.size > 5000) attempted.delete(attempted.values().next().value as string);
 
     baseLog.child({ laneId, provider: MONDAY_PROVIDER, connectionId: conn.id }).info("monday.write.send", { laneId, actionType: a.type });
     const unknownOutcome = async (): Promise<ExecResult> => {

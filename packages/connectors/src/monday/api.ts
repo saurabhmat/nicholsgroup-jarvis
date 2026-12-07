@@ -15,7 +15,7 @@ import type { OnReconnectRequired } from "../quickbooks/reconnect";
 import type { SecretValue } from "../vault/secret";
 import type { TokenVault } from "../vault/tokens";
 import { MONDAY_API_PATH, MONDAY_API_VERSION, MONDAY_MESSAGES } from "./constants";
-import { firstFatal, isDailyLimit, parseMondayErrors, safeCode, secondsToMidnightUtc, waitSeconds, type MondayErrorItem } from "./errors";
+import { MONDAY_UNREADABLE_CODE, firstFatal, isDailyLimit, parseMondayErrors, safeCode, secondsToMidnightUtc, waitSeconds, type MondayErrorItem } from "./errors";
 import type { GuardedMondayConnection, MondayGuard } from "./guard";
 import { createMondayHttp, type MondayFetchCapture } from "./http";
 import { MONDAY_QUERIES, type MondayOperation } from "./queries";
@@ -40,11 +40,6 @@ export interface MondayApi<Op extends string = MondayOperation> {
 
 export type MondayApiDeps<Op extends string = MondayOperation> = {
   guard: MondayGuard;
-  /**
-   * The closed table of request texts this client may send (default: the read table). The write client (T-381, `./write-client.ts`) is the only other table; a name outside the table is refused before
-   * the guard and any token read. The texts are fixed constants: nothing from data ever becomes query text, only variables.
-   */
-  table?: Readonly<Record<Op, string>>;
   vault: Pick<TokenVault, "getToken">;
   logger?: ConnectorLogger;
   errors?: ApiErrorSink;
@@ -59,8 +54,18 @@ export type MondayApiDeps<Op extends string = MondayOperation> = {
 const fail = (kind: ConnectorError["info"]["kind"], message: string, extra: { http_status?: number | null; code?: string | null; retry?: number | null } = {}) =>
   new ConnectorError({ kind, message, endpoint: MONDAY_API_PATH, http_status: extra.http_status ?? null, provider_error_code: extra.code ?? null, retry_after_seconds: extra.retry ?? null });
 
-export function createMondayApi<Op extends string = MondayOperation>(deps: MondayApiDeps<Op>): MondayApi<Op> {
-  const table = (deps.table ?? MONDAY_QUERIES) as Readonly<Record<string, string>>;
+/** The READ client: the closed table of query texts (`./queries.ts`). It cannot be given another table. */
+export function createMondayApi(deps: MondayApiDeps<MondayOperation>): MondayApi<MondayOperation> {
+  return createMondayApiFor(deps, MONDAY_QUERIES);
+}
+
+/**
+ * The factory over a closed table of request texts. A RESTRICTED NAME (lint + write-boundary.test.ts): only this file and the write client (`./write-client.ts`, which passes the mutation table) may name it, so
+ * there is exactly one way to build a client that can write. A name outside the table is refused before the guard and any token read. The texts are fixed constants: nothing from data ever becomes
+ * query text, only variables.
+ */
+export function createMondayApiFor<Op extends string>(deps: MondayApiDeps<Op>, tableOf: Readonly<Record<Op, string>>): MondayApi<Op> {
+  const table = tableOf as Readonly<Record<string, string>>;
   const now = deps.now ?? Date.now;
 
   /** The ConnectorError for a classified error item (fixed message). */
@@ -133,13 +138,15 @@ export function createMondayApi<Op extends string = MondayOperation>(deps: Monda
         } else if (info.kind === "transient" || info.kind === "timeout" || (st !== null && st >= 500)) error = fail("transient", MONDAY_MESSAGES.transient, { http_status: st, code });
         else if (st === null && info.kind === "invalid_input") throw e; // our own refusal (a header the client would not send), nothing reached Monday
         else if (st === 404) error = fail("not_found", MONDAY_MESSAGES.not_found, { http_status: st, code });
+        // A success status whose body could not be read (not JSON, empty, too large): Monday may have applied a write. Its own code, so a writer never reads it as a refusal (T-381 A1).
+        else if (st !== null && st >= 200 && st < 300) error = fail("provider_error", MONDAY_MESSAGES.provider_error, { http_status: st, code: MONDAY_UNREADABLE_CODE });
         else error = fail("provider_error", MONDAY_MESSAGES.provider_error, { http_status: st, code });
       }
       if (error === null) {
         // HTTP 200 (or another success status): look inside the body.
         const items = parseMondayErrors(body);
         const data = typeof body === "object" && body !== null && typeof (body as { data?: unknown }).data === "object" && (body as { data?: unknown }).data !== null ? ((body as { data: Record<string, unknown> }).data) : {};
-        if (typeof body !== "object" || body === null) error = fail("provider_error", MONDAY_MESSAGES.provider_error, { http_status: status });
+        if (typeof body !== "object" || body === null) error = fail("provider_error", MONDAY_MESSAGES.provider_error, { http_status: status, code: MONDAY_UNREADABLE_CODE });
         else if (items.length > 0) {
           const fatal = firstFatal(items);
           const hasData = Object.values(data).some((v) => v !== null && v !== undefined);

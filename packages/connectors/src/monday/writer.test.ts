@@ -110,7 +110,9 @@ describe("monday.item.update", () => {
 
   it("a status label that does not exist is never created: Monday refuses it and the action fails (nothing written)", async () => {
     const e = await failure(h.writer.executeWrite("PKG", conn, update({ values: { status: { index: 9 } }, name: undefined, before: { status: "Working on it" } })));
-    expect(mondayFailureCodeOf(e)).toBe("write_rejected");
+    // T-381 A4: the writer checks the label index against the live board before sending, so nothing is sent at all
+    expect(mondayFailureCodeOf(e)).toBe("target_changed");
+    expect(mutationsSent()).toBe(0);
     expect(fake.item(ITEM)!.cells.status!.text).toBe("Working on it");
   });
 });
@@ -327,9 +329,16 @@ describe("one mutation per action, never a blind retry, and the unknown-outcome 
     expect(fake.mutations.map((m) => m.op)).toEqual(["create_subitem", "create_update"]);
   });
   it("an action id already sent by this process is refused, never sent twice", async () => {
+    fake.writeFault({ kind: "not_applied_500" });
     const a = update();
-    await h.writer.executeWrite("PKG", conn, a);
     expect(await codeOf(h.writer.executeWrite("PKG", conn, a))).toBe("outcome_pending");
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, a))).toBe("outcome_pending"); // the second call is refused before it sends: the first may have applied
+    expect(mutationsSent()).toBe(1);
+    // an applied write seen again is a definite refusal (the item changed), still one mutation
+    await setup();
+    const b = update();
+    await h.writer.executeWrite("PKG", conn, b);
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, b))).toBe("target_changed");
     expect(mutationsSent()).toBe(1);
   });
 });
@@ -460,5 +469,118 @@ describe("the reconciler read side", () => {
     const r = await h.writer.executeWrite("PKG", conn, a);
     const other = act("monday.comment.create", { board_id: "9000000001", item_id: ITEM }, { text: "something else", footer: FOOTER });
     expect(await codeOf(h.reconciler.verifyWrite("PKG", conn, other, r.external_id!))).toBe("verification_mismatch");
+  });
+});
+
+describe("A1: a 2xx answer whose body cannot be read is an UNKNOWN outcome, never a refusal (T-381 review)", () => {
+  const bodies = ["html", "empty", "truncated"] as const;
+  for (const body of bodies) {
+    it(`${body}: item create (applied) is found by the lookup; the same answer when nothing was applied stays executing; one mutation each time, never write_rejected`, async () => {
+      fake.writeFault({ kind: "unreadable_200", body });
+      const a = act("monday.item.create", { board_id: "9000000001", group_id: "doing" }, { name: `${NAME_CANARY} unreadable-${body}` });
+      const r = await h.writer.executeWrite("PKG", conn, a);
+      expect(r).toMatchObject({ outcome: "already_applied" });
+      expect(mutationsSent()).toBe(1);
+      fake.writeFault({ kind: "unreadable_200", body, applied: false });
+      const b = act("monday.item.create", { board_id: "9000000001", group_id: "doing" }, { name: `${NAME_CANARY} none-${body}` });
+      expect(await codeOf(h.writer.executeWrite("PKG", conn, b))).toBe("outcome_pending");
+      expect(mutationsSent()).toBe(2);
+    });
+    it(`${body}: a comment and an update are looked up / read back the same way`, async () => {
+      fake.writeFault({ kind: "unreadable_200", body });
+      const c = act("monday.comment.create", { board_id: "9000000001", item_id: ITEM }, { text: `${TEXT_CANARY} ${body}`, footer: FOOTER });
+      expect(await h.writer.executeWrite("PKG", conn, c)).toMatchObject({ outcome: "already_applied" });
+      fake.writeFault({ kind: "unreadable_200", body });
+      expect(await h.writer.executeWrite("PKG", conn, update())).toMatchObject({ outcome: "already_applied", external_id: ITEM });
+      expect(mutationsSent()).toBe(2);
+      await setup();
+      fake.writeFault({ kind: "unreadable_200", body, applied: false });
+      expect(await codeOf(h.writer.executeWrite("PKG", conn, update()))).toBe("outcome_pending");
+      expect(mutationsSent()).toBe(1);
+    });
+  }
+  it("a refusal Monday NAMED (a GraphQL error item with a code at 200, a real 4xx) is still a definite refusal; an error item with no code is not", async () => {
+    fake.writeFault({ kind: "gql_error", code: "ColumnValueException" });
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, update()))).toBe("write_rejected");
+  });
+});
+
+describe("A4: the stored value must still fit the column's live type, and a status value is never the Archive label", () => {
+  it("a value shaped for another type than the column's is refused with nothing sent", async () => {
+    const a = update({ values: { notes: { index: 1 } }, name: undefined, before: { notes: "note 0" } });
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, a))).toBe("column_refused");
+    expect(mutationsSent()).toBe(0);
+  });
+  it("an update to a status that is the Archive label (index 3) is refused: archiving is its own action", async () => {
+    const a = update({ values: { status: { index: 3 } }, name: undefined, before: { status: "Working on it" } });
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, a))).toBe("target_changed");
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, update({ values: { status: { index: 77 } }, name: undefined, before: { status: "Working on it" } })))).toBe("target_changed");
+    expect(mutationsSent()).toBe(0);
+  });
+  it("the clear forms fit their types (text \"\", status {})", async () => {
+    const a = update({ values: { notes: "" }, name: undefined, before: { notes: "note 0" } });
+    expect(await h.writer.executeWrite("PKG", conn, a)).toMatchObject({ outcome: "accepted" });
+    expect(mutationsSent()).toBe(1);
+  });
+});
+
+describe("A6: a look-up over incomplete pages never calls one match proof", () => {
+  it("more items than the page cap in the group: one match is NOT already_applied; the action stays executing (with the pages complete it is)", async () => {
+    const twin = { boardId: "9000000001", groupId: "doing", name: `${NAME_CANARY} deep`, creatorId: "100001" };
+    fake.addItem(twin); // made by the connection's Monday user, inside the first page
+    fake.writeFault({ kind: "lost_500" });
+    const a = act("monday.item.create", { board_id: "9000000001", group_id: "doing" }, { name: twin.name });
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, a))).toBe("ambiguous_match"); // the item the write made AND the twin: two matches
+  });
+  it("one match with the pages cut is undecided; the same match with complete pages is found", async () => {
+    fake.addItem({ boardId: "9000000001", groupId: "doing", name: `${NAME_CANARY} lone`, creatorId: "100001" });
+    const a = act("monday.item.create", { board_id: "9000000001", group_id: "doing" }, { name: `${NAME_CANARY} lone` });
+    expect(await h.reconciler.findWrite("PKG", conn, a)).toHaveLength(1);
+    for (let i = 0; i < 520; i++) fake.addItem({ boardId: "9000000001", groupId: "doing", name: `filler ${i}`, creatorId: "100002" });
+    await expect(h.reconciler.findWrite("PKG", conn, a)).rejects.toMatchObject({ info: { message: MONDAY_WRITE_FAILURES.outcome_pending } });
+    expect(mutationsSent()).toBe(0);
+  });
+});
+
+describe("the S1 matrix on an owners-only board", () => {
+  it("an item of another board is refused whatever the dashboard's owners-only flag; an item of the declared owners-only board is written (the person is an owner)", async () => {
+    const s = settingsOf();
+    s.dashboards[0]!.owners_only = true;
+    h.lanes.PKG = s;
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, act("monday.comment.create", { board_id: "9000000001", item_id: "81020000" }, { text: "hi", footer: FOOTER })))).toBe("board_mismatch");
+    expect(mutationsSent()).toBe(0);
+    await h.writer.executeWrite("PKG", conn, act("monday.comment.create", { board_id: "9000000001", item_id: ITEM }, { text: "hi", footer: FOOTER }));
+    expect(mutationsSent()).toBe(1);
+  });
+});
+
+describe("B10: lost answers for move and archive; a lookup with none and with two found; a different read-back", () => {
+  it("move and archive, answer lost: the state read-back finds the change; one mutation each", async () => {
+    fake.writeFault({ kind: "lost_500" });
+    const mv = act("monday.item.move", { board_id: "9000000001", item_id: ITEM }, { group_id: "doing", before_group_id: fake.item(ITEM)!.groupId });
+    expect(await h.writer.executeWrite("PKG", conn, mv)).toMatchObject({ outcome: "already_applied", external_id: ITEM });
+    expect(fake.item(ITEM)!.groupId).toBe("doing");
+    expect(mutationsSent()).toBe(1);
+    fake.writeFault({ kind: "lost_500" });
+    const ar = act("monday.item.archive", { board_id: "9000000001", item_id: ITEM }, { column_id: "status", label_index: 3, before_label_index: 0 });
+    expect(await h.writer.executeWrite("PKG", conn, ar)).toMatchObject({ outcome: "already_applied", external_id: ITEM });
+    expect(mutationsSent()).toBe(2);
+  });
+  it("subitem and comment, answer lost: none found stays executing; two found is ambiguous_match", async () => {
+    fake.writeFault({ kind: "not_applied_500" });
+    const sub = act("monday.subitem.create", { board_id: "9000000001", parent_item_id: ITEM }, { name: `${NAME_CANARY} s1` });
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, sub))).toBe("outcome_pending");
+    fake.writeFault({ kind: "lost_500" });
+    const sub2 = act("monday.subitem.create", { board_id: "9000000001", parent_item_id: ITEM }, { name: `${NAME_CANARY} s2` });
+    // a twin made by the same Monday user in the window: two matches
+    fake.addItem({ boardId: "9000000001", groupId: "doing", name: `${NAME_CANARY} s2`, parentId: ITEM, creatorId: "100001" });
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, sub2))).toBe("ambiguous_match");
+  });
+  it("an update whose read-back says `different` through executeWrite is a verification_mismatch", async () => {
+    const a = update({ values: { status: { index: 1 } }, name: undefined, before: { status: "Working on it" } });
+    // another person changes the status to a third value right after the write was applied and before the read-back
+    fake.writeFault({ kind: "lost_500", after: () => fake.setCell(ITEM, "status", "Stuck", JSON.stringify({ index: 2 })) });
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, a))).toBe("verification_mismatch");
+    expect(mutationsSent()).toBe(1);
   });
 });

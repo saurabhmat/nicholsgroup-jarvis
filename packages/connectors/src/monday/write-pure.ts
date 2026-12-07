@@ -20,7 +20,7 @@ export {
   type MondayAction,
   type MondayActionType,
 } from "./action-schema";
-export { cellMatches, cellText, isEditableType, isIsoDate, sameText, toMondayValue, type CellInput, type ValueRefusal, type ValueResult } from "./values";
+export { PEOPLE_ID, cellMatches, cellText, isEditableType, isIsoDate, sameText, toMondayValue, valueFitsType, type CellInput, type ValueRefusal, type ValueResult } from "./values";
 export { columnVerdict, itemVerdict, settingsVerdict, topLevelFolderOf, type BoardVerdict, type ColumnVerdict, type ItemVerdict } from "./write-guard";
 export { detectRoles, isArchiveLabel, statusLabels, type BoardRoles, type MondayLabel } from "./pure";
 export type { ItemCell, ItemState, BoardSchema } from "./shapes";

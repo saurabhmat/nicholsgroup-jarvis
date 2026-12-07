@@ -30,17 +30,30 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 
 export const isEditableType = (type: string): boolean => MONDAY_EDITABLE_TYPES.has(type);
 
-/** `archiveLabels` (the company's settings) keeps the archive label out of the status picker. */
+/** The id of a person in a people cell: at most 15 digits, so that `Number(id)` never loses a digit (T-381 B3). */
+export const PEOPLE_ID = /^[1-9][0-9]{0,14}$/;
+const isEmpty = (v: unknown): boolean => v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0);
+
+/**
+ * `archiveLabels` (the company's settings) keeps the archive label out of the status picker.
+ * CLEARING (T-381 B4), with the forms the source application uses (taken from it, not confirmed against Monday's reference page): the input `null`, `""` or `[]` clears; `text` and `numbers` clear with `""`;
+ * `long_text`, `status`, `people`, `date`, `timeline`, `link`, `email` and `phone` with `{}`; an unchecked `checkbox` with `{}`. A timeline with only one end and a link without a url are a clear. A status clear
+ * never touches the Archive rule (archiving is its own action type).
+ */
 export function toMondayValue(column: Pick<RawColumn, "type" | "settings">, input: unknown, archiveLabels: readonly string[]): ValueResult {
   if (!isEditableType(column.type)) return refuse("type_not_editable");
   switch (column.type) {
     case "text":
-      return textOk(input, 2000, false) ? ok(input) : refuse("invalid_value");
+      if (isEmpty(input)) return ok("");
+      return textOk(input, 2000, false) && input.trim() !== "" ? ok(input) : refuse("invalid_value");
     case "long_text":
-      return textOk(input, 10_000, true) ? ok({ text: input }) : refuse("invalid_value");
+      if (isEmpty(input)) return ok({});
+      return textOk(input, 10_000, true) && input.trim() !== "" ? ok({ text: input }) : refuse("invalid_value");
     case "numbers":
-      return typeof input === "string" && (input === "" || /^-?\d{1,15}(\.\d{1,8})?$/.test(input)) ? ok(input) : refuse("invalid_value");
+      if (isEmpty(input)) return ok("");
+      return typeof input === "string" && /^-?\d{1,15}(\.\d{1,8})?$/.test(input) ? ok(input) : refuse("invalid_value");
     case "status": {
+      if (isEmpty(input)) return ok({});
       if (typeof input !== "string" || input.trim() === "") return refuse("invalid_value");
       const hit = statusLabels(column.settings).find((l) => l.label === input.trim());
       if (!hit) return refuse("label_not_found");
@@ -48,33 +61,76 @@ export function toMondayValue(column: Pick<RawColumn, "type" | "settings">, inpu
       return ok({ index: hit.index });
     }
     case "people":
-      return Array.isArray(input) && input.length <= 50 && input.every((x) => typeof x === "string" && /^[1-9][0-9]{0,19}$/.test(x)) && new Set(input).size === input.length
+      if (isEmpty(input)) return ok({});
+      return Array.isArray(input) && input.length <= 50 && input.every((x) => typeof x === "string" && PEOPLE_ID.test(x)) && new Set(input).size === input.length
         ? ok({ personsAndTeams: (input as string[]).map((id) => ({ id: Number(id), kind: "person" })) })
         : refuse("invalid_value");
     case "date":
+      if (isEmpty(input)) return ok({});
       return isIsoDate(input) ? ok({ date: input }) : refuse("invalid_value");
-    case "timeline":
-      return isObj(input) && isIsoDate(input.from) && isIsoDate(input.to) && input.from <= input.to ? ok({ from: input.from, to: input.to }) : refuse("invalid_value");
+    case "timeline": {
+      if (isEmpty(input)) return ok({});
+      if (!isObj(input)) return refuse("invalid_value");
+      if (isEmpty(input.from) || isEmpty(input.to)) return ok({}); // one end only: a clear (as the source application)
+      return isIsoDate(input.from) && isIsoDate(input.to) && input.from <= input.to ? ok({ from: input.from, to: input.to }) : refuse("invalid_value");
+    }
     case "link": {
-      if (!isObj(input) || typeof input.url !== "string" || !textOk(input.text, 200, false) || input.url.length > 2000) return refuse("invalid_value");
+      if (isEmpty(input)) return ok({});
+      if (!isObj(input)) return refuse("invalid_value");
+      if (isEmpty(input.url)) return ok({}); // a link without a url: a clear
+      if (typeof input.url !== "string" || !textOk(input.text ?? "", 200, false) || input.url.length > 2000 || MONDAY_HIDDEN_CHARS.test(input.url) || CONTROL.test(input.url)) return refuse("invalid_value");
       try {
         const u = new URL(input.url);
         if (!["http:", "https:", "mailto:"].includes(u.protocol)) return refuse("invalid_value");
       } catch {
         return refuse("invalid_value");
       }
-      return ok({ url: input.url, text: input.text });
+      return ok({ url: input.url, text: input.text ?? "" });
     }
     case "checkbox":
-      return typeof input === "boolean" ? ok({ checked: input ? "true" : "false" }) : refuse("invalid_value");
+      if (input === null || input === undefined) return ok({});
+      return typeof input === "boolean" ? ok(input ? { checked: "true" } : {}) : refuse("invalid_value");
     case "email":
-      return typeof input === "string" && input.length <= 254 && /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[^\s@<>"]{2,}$/.test(input) ? ok({ email: input, text: input }) : refuse("invalid_value");
+      if (isEmpty(input)) return ok({});
+      return typeof input === "string" && input.length <= 254 && !MONDAY_HIDDEN_CHARS.test(input) && /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[^\s@<>"]{2,}$/.test(input) ? ok({ email: input, text: input }) : refuse("invalid_value");
     case "phone":
+      if (isEmpty(input)) return ok({});
       return isObj(input) && typeof input.phone === "string" && /^\+?[0-9 ()-]{5,20}$/.test(input.phone) && typeof input.country === "string" && /^[A-Z]{2}$/.test(input.country)
         ? ok({ phone: input.phone, countryShortName: input.country })
         : refuse("invalid_value");
     default:
       return refuse("type_not_editable");
+  }
+}
+
+/** Whether a value built by `toMondayValue` has the shape the live column TYPE takes (a clear form included): checked again by the writer, because the type can change between the proposal and the claim (T-381 A4). */
+export function valueFitsType(type: string, value: unknown): boolean {
+  const keys = isObj(value) ? Object.keys(value) : [];
+  const only = (...allowed: string[]) => isObj(value) && keys.every((k) => allowed.includes(k));
+  switch (type) {
+    case "text":
+    case "numbers":
+      return typeof value === "string";
+    case "long_text":
+      return only("text") && (keys.length === 0 || typeof (value as { text: unknown }).text === "string");
+    case "status":
+      return only("index") && (keys.length === 0 || Number.isInteger((value as { index: unknown }).index));
+    case "people":
+      return only("personsAndTeams") && (keys.length === 0 || Array.isArray((value as { personsAndTeams: unknown }).personsAndTeams));
+    case "date":
+      return only("date") && (keys.length === 0 || typeof (value as { date: unknown }).date === "string");
+    case "timeline":
+      return only("from", "to") && (keys.length === 0 || keys.length === 2);
+    case "link":
+      return only("url", "text") && (keys.length === 0 || typeof (value as { url: unknown }).url === "string");
+    case "checkbox":
+      return only("checked") && (keys.length === 0 || (value as { checked: unknown }).checked === "true");
+    case "email":
+      return only("email", "text") && (keys.length === 0 || typeof (value as { email: unknown }).email === "string");
+    case "phone":
+      return only("phone", "countryShortName") && (keys.length === 0 || keys.length === 2);
+    default:
+      return false;
   }
 }
 
@@ -93,6 +149,7 @@ export function cellMatches(type: string, expected: unknown, cell: ItemCell | un
     case "text":
       return norm(typeof v === "string" ? v : (cell?.text ?? "")) === norm(typeof expected === "string" ? expected : "");
     case "long_text":
+      if (isObj(expected) && expected.text === undefined) return norm(typeof rec.text === "string" ? rec.text : (cell?.text ?? "")) === ""; // a clear: an empty cell is the proof
       return isObj(expected) && norm(typeof rec.text === "string" ? rec.text : (cell?.text ?? "")) === norm(String(expected.text ?? ""));
     case "numbers": {
       const e = typeof expected === "string" ? expected : "";
@@ -100,6 +157,7 @@ export function cellMatches(type: string, expected: unknown, cell: ItemCell | un
       return e === "" || a === "" ? e === a : Number(e) === Number(a);
     }
     case "status":
+      if (isObj(expected) && expected.index === undefined) return (rec.index === undefined || rec.index === null) && norm(cell?.text ?? "") === ""; // a clear: no label
       return isObj(expected) && rec.index === expected.index;
     case "people": {
       const want = isObj(expected) && Array.isArray(expected.personsAndTeams) ? (expected.personsAndTeams as { id: unknown }[]).map((p) => String(p.id)).sort() : [];
@@ -107,17 +165,30 @@ export function cellMatches(type: string, expected: unknown, cell: ItemCell | un
       return want.length === have.length && want.every((x, i) => x === have[i]);
     }
     case "date":
+      if (isObj(expected) && expected.date === undefined) return !rec.date;
       return isObj(expected) && rec.date === expected.date;
     case "timeline":
+      if (isObj(expected) && expected.from === undefined) return !rec.from && !rec.to;
       return isObj(expected) && rec.from === expected.from && rec.to === expected.to;
     case "link":
+      if (isObj(expected) && expected.url === undefined) return !rec.url;
       return isObj(expected) && rec.url === expected.url;
-    case "checkbox":
-      return isObj(expected) && String(rec.checked ?? "false") === String(expected.checked);
+    case "checkbox": {
+      if (!isObj(expected)) return false;
+      const want = expected.checked === "true" || expected.checked === true;
+      return (rec.checked === true || rec.checked === "true") === want;
+    }
     case "email":
+      if (isObj(expected) && expected.email === undefined) return !rec.email;
       return isObj(expected) && rec.email === expected.email;
-    case "phone":
-      return isObj(expected) && digitsOnly(rec.phone) === digitsOnly(expected.phone);
+    case "phone": {
+      if (!isObj(expected)) return false;
+      const e = digitsOnly(expected.phone);
+      const a = digitsOnly(rec.phone);
+      if (e === "") return a === ""; // a clear
+      // Monday may add a country prefix: equal, or one ends with the other (at least 7 digits)
+      return a === e || (Math.min(a.length, e.length) >= 7 && (a.endsWith(e) || e.endsWith(a)));
+    }
     default:
       return false;
   }

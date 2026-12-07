@@ -10,7 +10,7 @@ import type { LaneId } from "@nichols/core";
 import { z } from "zod";
 import { ConnectorError } from "../contract/errors";
 import type { MondayAnswer, MondayApiDeps } from "./api";
-import { createMondayApi } from "./api";
+import { createMondayApiFor } from "./api";
 
 export const MONDAY_MUTATIONS = {
   /** The item NAME is the key `name` of the same JSON (vendor facts F). `values` is a JSON string. */
@@ -53,10 +53,10 @@ export interface MondayWriteClient {
   mutate(laneId: LaneId, conn: unknown, op: MondayMutation, variables: Record<string, unknown>, opts?: MondayWriteOptions): Promise<MondayAnswer>;
 }
 
-export type MondayWriteClientDeps = Omit<MondayApiDeps<MondayMutation>, "table">;
+export type MondayWriteClientDeps = MondayApiDeps<MondayMutation>;
 
 export function createMondayWriteClient(deps: MondayWriteClientDeps): MondayWriteClient {
-  const api = createMondayApi<MondayMutation>({ ...deps, table: MONDAY_MUTATIONS });
+  const api = createMondayApiFor<MondayMutation>(deps, MONDAY_MUTATIONS);
   return {
     async mutate(laneId, conn, op, variables, opts = {}) {
       if (typeof op !== "string" || !Object.hasOwn(MONDAY_MUTATIONS, op)) throw new ConnectorError({ kind: "invalid_input", message: "This Monday write is not allowed" });

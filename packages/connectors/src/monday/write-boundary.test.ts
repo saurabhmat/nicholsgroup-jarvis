@@ -26,6 +26,33 @@ function production(): string[] {
 const rel = (f: string) => relative(root, f);
 const text = (f: string) => readFileSync(f, "utf8");
 const M = "packages/connectors/src/monday/";
+// The scans, as named constants so that negative controls can prove each one catches what it must (T-381 A2).
+const MUTATION_TEXT = /[`"']\s*mutation\b\s*[A-Za-z_({$]/;
+const WRITER_ENTRY_REF = /(?:from\s*|import\s*\(\s*|require\s*\(\s*|import\s+)["'](?:\.\.?\/)+(?:monday\/)?writer-entry["']/;
+const WRITE_SUBPATH_REF = /(?:from\s*|import\s*\(\s*|require\s*\(\s*|import\s+)["']@nichols\/connectors\/write["']/;
+const API_FACTORY_REF = /\bcreateMondayApiFor\b|\bMONDAY_MUTATIONS\b/;
+
+describe("the scans find what they must (negative controls)", () => {
+  it("the mutation-text scan catches an anonymous and a NAMED mutation in each kind of string, and not a query", () => {
+    for (const t of ["`mutation { a }`", '"mutation ($a: ID!) { a }"', "`mutation Rename($a: ID!) { a }`", "'mutation  X{a}'", "`\nmutation\n($a: ID!)`"]) expect(MUTATION_TEXT.test(t), t).toBe(true);
+    for (const t of ["`query ($a: ID!) { a }`", '"the mutation was applied"', "`mutations`"]) expect(MUTATION_TEXT.test(t), t).toBe(false);
+  });
+  it("the writer-entry scan catches a static import, a dynamic import, a require and a re-export, relative at any depth", () => {
+    for (const t of ['import { x } from "./writer-entry";', 'export { x } from "../monday/writer-entry";', 'const m = await import("./writer-entry");', 'const m = require("../../monday/writer-entry");', 'import "./writer-entry";', "export * from '../writer-entry';"]) expect(WRITER_ENTRY_REF.test(t), t).toBe(true);
+    for (const t of ['import { x } from "./writer";', 'import { x } from "./other-writer-entry-x";']) expect(WRITER_ENTRY_REF.test(t), t).toBe(false);
+  });
+  it("the write-subpath scan catches static, dynamic and re-exported uses, and not another subpath", () => {
+    for (const t of ['import { w } from "@nichols/connectors/write";', 'export { w } from "@nichols/connectors/write";', 'const m = await import("@nichols/connectors/write");', 'import "@nichols/connectors/write";']) expect(WRITE_SUBPATH_REF.test(t), t).toBe(true);
+    for (const t of ['import { w } from "@nichols/connectors/writer";', 'import { w } from "@nichols/connectors";']) expect(WRITE_SUBPATH_REF.test(t), t).toBe(false);
+  });
+  it("only the API file, the write client and this test name the table-taking factory or the mutation table", () => {
+    const named = production().filter((f) => API_FACTORY_REF.test(text(f))).map(rel).filter((f) => !f.startsWith("packages/eslint-plugin/src/")).sort();
+    expect(named).toEqual([`${M}api.ts`, `${M}write-client.ts`]);
+    expect(API_FACTORY_REF.test("createMondayApiFor(deps, t)")).toBe(true);
+    expect(API_FACTORY_REF.test("MONDAY_MUTATIONS.x")).toBe(true);
+    expect(API_FACTORY_REF.test("createMondayApi(deps)")).toBe(false);
+  });
+});
 
 describe("the Monday write path is reachable only from approvals", () => {
   it("only the write client, the writer (a type) and the writer wiring (and the test harness) name the factory or the client type, and exactly two files build a client", () => {
@@ -50,7 +77,7 @@ describe("the Monday write path is reachable only from approvals", () => {
     expect(named.filter((f) => !f.startsWith("packages/modules/approvals/"))).toEqual([`${M}writer-entry.ts`, "packages/connectors/src/write/index.ts"]);
     expect(named.filter((f) => f.startsWith("packages/modules/approvals/"))).toEqual(["packages/modules/approvals/src/server/wire.ts"]);
     const importers = production()
-      .filter((f) => /from "(\.\.?\/)+(monday\/)?writer-entry"/.test(text(f)))
+      .filter((f) => WRITER_ENTRY_REF.test(text(f)))
       .map(rel)
       .sort();
     expect(importers).toEqual(["packages/connectors/src/write/index.ts"]);
@@ -62,7 +89,7 @@ describe("the Monday write path is reachable only from approvals", () => {
     expect(wiring).toEqual([`${M}reader-entry.ts`, `${M}settings-entry.ts`, `${M}writer-entry.ts`]);
     // nothing outside approvals imports the write subpath (apps, other modules, jobs, tools)
     const importsWrite = production()
-      .filter((f) => /(?:from|import\()\s*["']@nichols\/connectors\/write["']/.test(text(f)))
+      .filter((f) => WRITE_SUBPATH_REF.test(text(f)))
       .map(rel)
       .filter((f) => !f.startsWith("packages/modules/approvals/") && !f.startsWith("packages/eslint-plugin/src/"));
     expect(importsWrite).toEqual([]);
@@ -70,7 +97,7 @@ describe("the Monday write path is reachable only from approvals", () => {
 
   it("a mutation text exists in the write client only; the read table holds no mutation and the write table holds no query", () => {
     const withMutation = production()
-      .filter((f) => rel(f).startsWith("packages/connectors/src/") && /[`"']\s*mutation\s*[({$]/.test(text(f)))
+      .filter((f) => rel(f).startsWith("packages/connectors/src/") && MUTATION_TEXT.test(text(f)))
       .map(rel);
     expect(withMutation).toEqual([`${M}write-client.ts`]);
     for (const t of Object.values(MONDAY_QUERIES)) expect(t.trimStart().startsWith("query"), t).toBe(true);

@@ -88,7 +88,7 @@ export function createMondayActionReconciler(deps: MondayReconcilerDeps): Action
       if (ids.length === 0) return { kind: "undecided", code: "outcome_unknown" };
       if (ids.length > 1) return { kind: "failed", code: "ambiguous_match", outcome: "outcome_unknown" };
       try {
-        await deps.reconciler.verifyWrite(laneId, conn, action, ids[0] as string, window);
+        await deps.reconciler.verifyWrite(laneId, conn, action, ids[0] as string);
         return { kind: "verified", externalId: ids[0] as string, outcome: "already_applied" };
       } catch (e) {
         if (isMismatch(e)) return { kind: "failed", code: "verification_mismatch", outcome: "mismatch" };

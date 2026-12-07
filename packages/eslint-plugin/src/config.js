@@ -215,6 +215,17 @@ export const RESTRICTED_NAMES = {
     allowReexport: [],
     hint: "only the approvals-only Monday writer wiring (monday/writer-entry.ts) builds the write client",
   },
+  // T-381 A2: the table-taking API factory and the mutation table are the two halves of "a client that can write": only the API file and the write client name them (the read client is built by `createMondayApi`).
+  createMondayApiFor: {
+    allow: ["packages/connectors/src/monday/api.ts", "packages/connectors/src/monday/write-client.ts", "packages/connectors/src/monday/write-boundary.test.ts"],
+    allowReexport: [],
+    hint: "only the Monday API file and the write client build a client over a table; use createMondayApi for reads",
+  },
+  MONDAY_MUTATIONS: {
+    allow: ["packages/connectors/src/monday/write-client.ts", "packages/connectors/src/monday/write-boundary.test.ts", "packages/connectors/src/monday/writer.test.ts"],
+    allowReexport: [],
+    hint: "the mutation table belongs to the Monday write client",
+  },
   mondayWriter: {
     allow: [...APPROVALS, "packages/connectors/src/monday/writer-entry.ts", "packages/connectors/src/monday/write-boundary.test.ts"],
     allowReexport: CONNECTORS,
@@ -227,7 +238,6 @@ export const RESTRICTED_NAMES = {
   },
   // T-381: the one user step of a Monday edit (propose + approve + claim + ONE write + read back). The ONE caller outside the approvals package is the Tasks edit route (T-382).
   runMondayEdit: { allow: [...APPROVALS, MONDAY_EDIT_ROUTE], allowReexport: [], hint: "only the approvals package and the Tasks edit route (T-382) edit Monday" },
-  executeApprovedMondayAction: { allow: APPROVALS, allowReexport: [], hint: "only the approvals package carries out a Monday edit" },
   // T-286 review L3: the entries that propose and carry out a Teams send are called by the approvals package and, from T-288, by ONE route: the Messages send route. No other route, page, job or tool may name them.
   proposeTeamsAction: { allow: [...APPROVALS, TEAMS_SEND_ROUTE], allowReexport: [], hint: "only the approvals package and the Messages send route (T-288) propose a Teams message" },
   approveAndExecuteTeamsAction: { allow: [...APPROVALS, TEAMS_SEND_ROUTE], allowReexport: [], hint: "only the approvals package and the Messages send route (T-288) carry out a Teams message" },

@@ -1,6 +1,6 @@
 // The value converter and the read-back comparison of the Monday write side (T-381; spec 9.1, 9.2). Synthetic data (rule 10).
 import { describe, expect, it } from "vitest";
-import { cellMatches, cellText, isEditableType, isIsoDate, sameText, toMondayValue } from "./values";
+import { PEOPLE_ID, cellMatches, cellText, isEditableType, isIsoDate, sameText, toMondayValue, valueFitsType } from "./values";
 
 const status = { type: "status", settings: { labels: { "0": "Working", "1": "Done", "2": "Stuck" } } };
 const col = (type: string) => ({ type, settings: null });
@@ -31,18 +31,18 @@ describe("toMondayValue", () => {
   it("refuses an unknown status label, the company's archive label (archiving is its own action) and a label that is not a string", () => {
     expect(val(status, "Nope")).toMatchObject({ ok: false });
     expect(val(status, "Done")).toMatchObject({ ok: false });
-    expect(val(status, "")).toMatchObject({ ok: false });
     expect(val(status, 1)).toMatchObject({ ok: false });
+    expect(val(status, "  ")).toMatchObject({ ok: false }); // whitespace is not a label; "" is the clear
   });
   it("refuses a malformed value of each type, never a coerced one", () => {
     expect(val(col("numbers"), "12a")).toMatchObject({ ok: false });
     expect(val(col("numbers"), 12)).toMatchObject({ ok: false });
     expect(val(col("date"), "2026-13-40")).toMatchObject({ ok: false });
-    expect(val(col("date"), "")).toMatchObject({ ok: false });
     expect(val(col("timeline"), { from: "2026-12-24", to: "2026-12-01" })).toMatchObject({ ok: false });
     expect(val(col("link"), { url: "javascript:alert(1)", text: "x" })).toMatchObject({ ok: false });
     expect(val(col("link"), { url: "not a url", text: "x" })).toMatchObject({ ok: false });
     expect(val(col("people"), ["1", "1"])).toMatchObject({ ok: false });
+    expect(val(col("text"), "   ")).toMatchObject({ ok: false }); // whitespace only is neither a value nor a clear
     expect(val(col("people"), ["abc"])).toMatchObject({ ok: false });
     expect(val(col("checkbox"), "true")).toMatchObject({ ok: false });
     expect(val(col("email"), "not an address")).toMatchObject({ ok: false });
@@ -52,6 +52,81 @@ describe("toMondayValue", () => {
   });
   it("a value is never the browser's raw object: a status given as an index object is refused", () => {
     expect(val(status, { index: 1 })).toMatchObject({ ok: false });
+  });
+});
+
+describe("clearing a value (B4: the forms of the source application, not confirmed against Monday's reference page)", () => {
+  const clears: [string, { type: string; settings: unknown }, unknown][] = [
+    ["text", col("text"), ""], ["numbers", col("numbers"), ""], ["long_text", col("long_text"), {}], ["status", status, {}], ["people", col("people"), {}], ["date", col("date"), {}],
+    ["timeline", col("timeline"), {}], ["link", col("link"), {}], ["email", col("email"), {}], ["phone", col("phone"), {}], ["checkbox", col("checkbox"), {}],
+  ];
+  it("null, an empty string and an empty list clear with each type's form; an unchecked checkbox is {}, a checked one {checked:'true'}", () => {
+    for (const [name, c, form] of clears) {
+      for (const input of [null, "", []]) {
+        if (name === "checkbox" && input !== null) continue;
+        expect(val(c, input), `${name} ${JSON.stringify(input)}`).toEqual({ ok: true, value: form });
+      }
+    }
+    expect(val(col("checkbox"), false)).toEqual({ ok: true, value: {} });
+    expect(val(col("checkbox"), true)).toEqual({ ok: true, value: { checked: "true" } });
+  });
+  it("a timeline with one end and a link without a url are a clear", () => {
+    expect(val(col("timeline"), { from: "2026-12-01", to: "" })).toEqual({ ok: true, value: {} });
+    expect(val(col("timeline"), { from: "", to: "2026-12-01" })).toEqual({ ok: true, value: {} });
+    expect(val(col("link"), { url: "", text: "x" })).toEqual({ ok: true, value: {} });
+  });
+  it("a status clear never touches the archive rule: clearing is allowed, picking the archive label is not", () => {
+    expect(val(status, "")).toEqual({ ok: true, value: {} });
+    expect(val(status, "Done")).toMatchObject({ ok: false });
+  });
+  it("an empty cell read back is the proof of a clear, for each type; a cell that still holds a value is not", () => {
+    const empty = { text: "", value: null };
+    for (const [name, , form] of clears) expect(cellMatches(name, form, empty), name).toBe(true);
+    expect(cellMatches("text", "", { text: "x", value: "x" })).toBe(false);
+    expect(cellMatches("status", {}, { text: "Working", value: { index: 0 } })).toBe(false);
+    expect(cellMatches("people", {}, { text: "A", value: { personsAndTeams: [{ id: 1, kind: "person" }] } })).toBe(false);
+    expect(cellMatches("date", {}, { text: "2026-12-01", value: { date: "2026-12-01" } })).toBe(false);
+    expect(cellMatches("checkbox", {}, { text: "v", value: { checked: true } })).toBe(false);
+    expect(cellMatches("phone", {}, { text: "1", value: { phone: "15550100" } })).toBe(false);
+  });
+});
+
+describe("people ids never lose digits (B3)", () => {
+  it("15 digits pass; 16 and 17 are refused, and so are leading zeros and non-digits", () => {
+    expect(val(col("people"), ["123456789012345"])).toMatchObject({ ok: true });
+    expect(val(col("people"), ["1234567890123456"])).toMatchObject({ ok: false });
+    expect(val(col("people"), ["12345678901234567"])).toMatchObject({ ok: false });
+    expect(val(col("people"), ["0123"])).toMatchObject({ ok: false });
+    expect(PEOPLE_ID.test("999999999999999")).toBe(true);
+    expect(Number("999999999999999")).toBe(999999999999999); // exact below 2^53
+  });
+});
+
+describe("edge values (B10)", () => {
+  it("-0 is a number and equals 0 on read-back; a timeline with one end is a clear; a date cell that already holds a time still matches its date", () => {
+    expect(val(col("numbers"), "-0")).toEqual({ ok: true, value: "-0" });
+    expect(cellMatches("numbers", "-0", { text: "0", value: "0" })).toBe(true);
+    expect(cellMatches("date", { date: "2026-12-01" }, { text: "2026-12-01 09:30", value: { date: "2026-12-01", time: "09:30:00" } })).toBe(true);
+    expect(cellMatches("date", { date: "2026-12-02" }, { text: "2026-12-01 09:30", value: { date: "2026-12-01", time: "09:30:00" } })).toBe(false);
+  });
+  it("whitespace-only text and long text are refused", () => {
+    expect(val(col("long_text"), " \n ")).toMatchObject({ ok: false });
+    expect(val(col("text"), "\t")).toMatchObject({ ok: false });
+  });
+  it("a phone read back with a country prefix matches when one digit string ends with the other (7 digits at least); a short tail does not (B5)", () => {
+    expect(cellMatches("phone", { phone: "555 0100", countryShortName: "US" }, { text: "", value: { phone: "+1 555 0100" } })).toBe(true);
+    expect(cellMatches("phone", { phone: "0100", countryShortName: "US" }, { text: "", value: { phone: "+1 555 0100" } })).toBe(false);
+    expect(cellMatches("phone", { phone: "+1 555 0100", countryShortName: "US" }, { text: "", value: { phone: "+1 555 0199" } })).toBe(false);
+  });
+  it("valueFitsType: each type takes its own shape and the clear form, and nothing else", () => {
+    expect(valueFitsType("status", { index: 2 })).toBe(true);
+    expect(valueFitsType("status", {})).toBe(true);
+    expect(valueFitsType("status", "x")).toBe(false);
+    expect(valueFitsType("text", { index: 1 })).toBe(false);
+    expect(valueFitsType("text", "")).toBe(true);
+    expect(valueFitsType("people", { personsAndTeams: [] })).toBe(true);
+    expect(valueFitsType("date", { index: 1 })).toBe(false);
+    expect(valueFitsType("formula", "x")).toBe(false);
   });
 });
 
