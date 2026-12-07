@@ -7,6 +7,7 @@ import type { GoogleSectionView } from "@/lib/google-connection";
 import type { MicrosoftSectionView } from "@/lib/microsoft-connection";
 import type { TeamsSectionView } from "@/lib/teams-connection";
 import type { QuickBooksSectionView } from "@/lib/quickbooks-connection";
+import type { MondaySectionView } from "@/lib/monday-connection";
 import type { CoverageView } from "@/lib/coverage";
 import { CoverageList } from "./coverage-list";
 import { JobFailureBanner } from "./job-failure-banner";
@@ -17,6 +18,7 @@ import { ConnectionsHeader } from "./connection-rows";
 import { GoogleNotes, GoogleNotices, GoogleRows } from "./google-connection-section";
 import { MicrosoftNotes, MicrosoftNotices, MicrosoftRows } from "./microsoft-connection-section";
 import { TeamsNotes, TeamsNotices, TeamsRows } from "./teams-connection-section";
+import { MondayNotes, MondayRows } from "./monday-connection-section";
 import { QuickBooksNotes, QuickBooksNotices, QuickBooksRows } from "./quickbooks-connection-section";
 
 /**
@@ -35,7 +37,7 @@ export function SyncBar({ laneId, views }: { laneId: string; views: ReadonlyArra
   );
 }
 
-export function ConnectionsSection({ laneId, google, microsoft = null, teams = null, quickbooks, composio, coverage = null, jobFailures = null, tz = "America/New_York", now = new Date() }: { laneId: string; google: GoogleSectionView | null; microsoft?: MicrosoftSectionView | null; teams?: TeamsSectionView | null; quickbooks: QuickBooksSectionView | null; composio: ComposioSectionView | null; coverage?: CoverageView | null; jobFailures?: JobFailureItem[] | null; tz?: string; now?: Date }) {
+export function ConnectionsSection({ laneId, google, microsoft = null, teams = null, monday = null, quickbooks, composio, coverage = null, jobFailures = null, tz = "America/New_York", now = new Date() }: { laneId: string; google: GoogleSectionView | null; microsoft?: MicrosoftSectionView | null; teams?: TeamsSectionView | null; monday?: MondaySectionView | null; quickbooks: QuickBooksSectionView | null; composio: ComposioSectionView | null; coverage?: CoverageView | null; jobFailures?: JobFailureItem[] | null; tz?: string; now?: Date }) {
   return (
     <section aria-labelledby="connections-title">
       <Card>
@@ -58,12 +60,14 @@ export function ConnectionsSection({ laneId, google, microsoft = null, teams = n
           {microsoft ? <MicrosoftRows laneId={laneId} view={microsoft} /> : null}
           {teams ? <TeamsRows laneId={laneId} view={teams} /> : null}
           {quickbooks ? <QuickBooksRows laneId={laneId} view={quickbooks} /> : null}
+          {monday ? <MondayRows laneId={laneId} view={monday} /> : null}
           {composio ? <ComposioRows laneId={laneId} view={composio} /> : null}
         </ul>
         {google ? <GoogleNotes /> : null}
         {microsoft ? <MicrosoftNotes view={microsoft} /> : null}
         {teams ? <TeamsNotes view={teams} /> : null}
         {quickbooks ? <QuickBooksNotes laneId={laneId} now={now} /> : null}
+        {monday ? <MondayNotes /> : null}
         {composio ? <ComposioNotes view={composio} /> : null}
         {coverage ? <CoverageList view={coverage} tz={tz} now={now} /> : null}
       </Card>

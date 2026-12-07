@@ -30,7 +30,11 @@
     "./teams-settings": "./src/teams/settings-entry.ts",
     "./teams-reader": "./src/teams/reader-entry.ts",
     "./teams-pure": "./src/teams/pure.ts",
-    "./teams-notices": "./src/teams/notices-entry.ts"
+    "./teams-notices": "./src/teams/notices-entry.ts",
+    "./monday-pure": "./src/monday/pure.ts",
+    "./monday-discovery": "./src/monday/discovery.ts",
+    "./monday-reader": "./src/monday/reader-entry.ts",
+    "./monday-settings": "./src/monday/settings-entry.ts"
   },
   "scripts": {
     "typecheck": "tsc -b",

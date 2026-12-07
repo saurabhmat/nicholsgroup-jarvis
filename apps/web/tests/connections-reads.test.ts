@@ -32,6 +32,7 @@ const READS: Record<string, [Kind, number]> = {
   "apps/web/lib/google-connection.ts": ["filtered", 1], // .eq("provider", provider) for google / microsoft
   "apps/web/lib/home.ts": ["excluded", 1], // .neq("provider", "microsoft_teams"): Home's feeds and attention list
   "apps/web/lib/quickbooks-connection.ts": ["filtered", 1], // provider quickbooks
+  "apps/web/lib/monday-connection.ts": ["filtered", 1], // T-378: provider monday, on purpose (the Monday row of Settings; id, status and last_sync_at only)
   "apps/web/lib/teams-connection.ts": ["filtered", 1], // provider microsoft_teams, on purpose (the Teams section)
   "packages/connectors/src/composio/store.ts": ["filtered", 4], // transport composio
   "packages/connectors/src/health/store.ts": ["all", 5], // token health: every usable native connection, Teams has its own checker and skip

@@ -33,6 +33,9 @@ describe("every caller of requireStepUp and every reader of the step-up time (T-
       [
         "apps/web/app/api/session/step-up/route.ts: maxAge",
         "apps/web/lib/approvals.ts: facts.stepUpMaxAgeS",
+        // T-378: the Monday token form. The window is the company's `approvals.step_up_max_age_s` (30 - 900, default 300), read on the server; no option, so the default bound applies. The first call only decides whether the form is offered.
+        "apps/web/lib/monday-connection.ts: window",
+        "apps/web/lib/monday-connection.ts: window",
         'apps/web/lib/teams-api.ts: await deps.send.window(laneId as LaneId), { window: "teams" }); // throws AuthError step_up_required -> 403 {error: "step_up_required"}',
       ].sort().map((c) => c.replace(/\); \/\/.*$/, "")),
     );

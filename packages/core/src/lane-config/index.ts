@@ -291,6 +291,10 @@ export const mondaySchema = z
     skipped_group_titles: z.array(mondayText(1, 100)).max(20).default(["Project Summary"]),
     done_labels: z.array(mondayText(1, 50)).max(10).default(["Done", "Complete", "Completed"]),
     archive_labels: z.array(mondayText(1, 50)).max(5).default(["Archive", "Archived"]),
+    // T-378 (spec 7.5): Monday limits calls per account and day. The fresh time of a snapshot entry and the page's poll interval; the pause after no activity; the most calls the portal makes for this company per UTC day.
+    refresh_seconds: z.int().min(30).max(900).default(60),
+    idle_pause_minutes: z.int().min(5).max(120).default(10),
+    daily_call_budget: z.int().min(100).max(25000).default(500),
   })
   .superRefine((m, ctx) => {
     if (m.enabled && m.dashboards.length < 1) ctx.addIssue({ code: "custom", message: "an enabled company needs at least one dashboard", path: ["dashboards"] });

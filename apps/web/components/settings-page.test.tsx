@@ -71,6 +71,9 @@ vi.mock("@/lib/mail-providers", () => ({ mailProvidersFor: async () => { m.provi
 vi.mock("@/lib/microsoft-connection", () => ({ microsoftSectionFor: async (_g: unknown, _l: string, providers: unknown) => { m.providersSeen.push(providers); return m.microsoft; } }));
 // T-280: the Teams section loader (its own tests are in lib/teams-connection.test.ts). Recorded in `m.started` like the other loaders, so the parallel-start rule (T-276) is asserted for it too.
 vi.mock("@/lib/teams-connection", () => ({ teamsSectionFor: (g: unknown) => loader("teams", () => m.teams)(g), reconnectAccountOf: () => null }));
+// T-378: the Monday row loader (its own tests are in lib/monday-connection.test.ts and monday-connection-section.test.tsx); not recorded in `m.started`.
+vi.mock("@/lib/monday-connection", () => ({ mondaySectionFor: async () => null }));
+vi.mock("@/lib/monday-wiring", () => ({ mondaySectionDeps: async () => ({}) }));
 vi.mock("@/lib/composio-availability", () => ({ availability: () => ({}), missingSettings: () => ({}) }));
 vi.mock("@/lib/composio-connection", () => ({ composioSectionFor: (g: unknown) => loader("composio", () => m.composio)(g) }));
 vi.mock("@/lib/news-settings", () => ({ newsSectionFor: async () => { m.newsCalls += 1; return m.news; } }));

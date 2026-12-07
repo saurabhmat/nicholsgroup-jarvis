@@ -5,7 +5,7 @@
 -- the lane_config guard (another company's board, another company's folder, a board twice, hidden is not owning, a company's own re-save, current settings only).
 -- Synthetic ids only. Everything rolls back.
 begin;
-select plan(145);
+select plan(146);
 \ir helpers/lane_rls.psql
 
 update core.lanes set enabled = true where code = 'APK';
@@ -72,7 +72,7 @@ select is((select count(*)::int from pg_policy where polrelid in ('work.monday_p
   'each work table has four policies (select, insert, update, delete)');
 select is((select count(*)::int from pg_policy where polrelid in ('work.monday_project_ranks'::regclass, 'work.monday_task_priorities'::regclass, 'work.monday_completed_projects'::regclass)
   and polroles <> array[(select oid from pg_roles where rolname = 'authenticated')]::oid[]), 0, 'every policy is for authenticated only (none for anon or public)');
-select is((select count(*)::int from information_schema.columns where table_schema = 'work' and column_name = 'lane_id'), 3, 'each work table has lane_id');
+select is((select count(*)::int from information_schema.columns where table_schema = 'work' and table_name in ('monday_project_ranks', 'monday_task_priorities', 'monday_completed_projects') and column_name = 'lane_id'), 3, 'each work table has lane_id');
 select is(has_table_privilege('anon', 'work.monday_project_ranks', 'select, insert, update, delete') or has_table_privilege('anon', 'work.monday_task_priorities', 'select, insert, update, delete')
   or has_table_privilege('anon', 'work.monday_completed_projects', 'select, insert, update, delete') or has_schema_privilege('anon', 'work', 'usage'), false, 'anon has no access to the work schema or its tables');
 select is(has_function_privilege('anon', 'core.tasks_save_ranks(text, text, text[], text[])', 'execute') or has_function_privilege('anon', 'core.tasks_portal_state(text, text, text[], text[])', 'execute')
@@ -307,6 +307,8 @@ select is(pg_temp.ver('P', pg_temp.cfg2(null, null)), 'ok', 'a folder_id of JSON
 select is(pg_temp.ver('P', pg_temp.cfg2('9100000071', '9100000072')), 'ok', 'two different folders pass');
 select ok(pg_temp.ver('NC', pg_temp.cfg(array['9000000071'])) !~ '9000000071', 'the guard error names no board id');
 select ok(pg_temp.ver('NC', pg_temp.cfg(array['9000000072'], '9100000071')) !~ '91000000|9000000072', 'and no folder id');
+
+select is((select count(*)::int from information_schema.tables t where t.table_schema = 'work' and t.table_type = 'BASE TABLE' and not exists (select 1 from information_schema.columns c where c.table_schema = 'work' and c.table_name = t.table_name and c.column_name = 'lane_id')), 0, 'every table in schema work has a lane_id column');
 
 select * from finish();
 rollback;

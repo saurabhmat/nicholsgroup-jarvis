@@ -21,6 +21,7 @@
       "tests/rule-7-fin-writers.test.ts",
       "tests/security-headers.test.ts",
       "tests/sync-now.test.ts",
+      "tests/tasks-routes.test.ts",
       "tests/teams-activity-routes.test.ts",
       "tests/teams-image-route.test.ts",
       "tests/teams-messages-routes.test.ts",
@@ -34,6 +35,7 @@
       "src/oauth/handlers-consent.test.ts",
       "src/oauth/handlers-env.test.ts",
       "src/vault/canary-sinks.test.ts",
+      "src/monday/connect.test.ts",
       "src/vault/canary.test.ts",
       "src/webhooks/spoofing-catalog.test.ts"
     ],
