@@ -22,6 +22,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The ids the page held, in any order (R-M1): exactly these and no others. */
+const sameIds = (ids: string[]) => expect.toSatisfy((got: unknown) => Array.isArray(got) && got.length === ids.length && ids.every((i) => got.includes(i)));
 const ONE = "9000000001";
 const TWO = "9000000002";
 const A: Member = { code: "AAA", name: "Company A" };
@@ -157,6 +159,84 @@ describe("the editor, review fixes", () => {
     expect((within(d).getByLabelText("Position of Hiring Plan") as HTMLSelectElement).options).toHaveLength(1);
     fireEvent.click(within(d).getByText("Save"));
     expect(p.setRanks).toHaveBeenCalledWith("AAA", [TWO]);
+  });
+
+  describe("R-M2: the editor never changes company by itself", () => {
+    const BA2 = "9100000001";
+    const BB2 = "9100000002";
+    const two = [
+      { name: "Alpha Co", boards: [{ id: ONE, name: "Website Refresh", laneId: "AAA" }, { id: TWO, name: "Hiring Plan", laneId: "AAA" }] },
+      { name: "Beta Co", boards: [{ id: BA2, name: "Beta One", laneId: "BBB" }, { id: BB2, name: "Beta Two", laneId: "BBB" }] },
+    ];
+    const orders: Record<string, string[]> = { AAA: [ONE], BBB: [BA2] };
+    const mk = (rankable: string[]) => {
+      const p = portal({ ranking: (l: string) => orders[l] ?? [], canRank: (l: string) => rankable.includes(l) });
+      const el = (pp: PortalActions) => (
+        <TasksView
+          boards={boards().map((b) => tasksBoard(b, "AAA", "Company A"))}
+          companies={two}
+          members={[A, B]}
+          ranks={{}}
+          ranksMulti
+          taskPriorities={{}}
+          actions={{ openItem: vi.fn(), portal: pp }}
+          onOpenBoard={() => undefined}
+          now={NOW}
+        />
+      );
+      return { p, el, ...render(el(p)) };
+    };
+
+    it("the company it was opened for stops being rankable: it stays on it, says so, Save is disabled and nothing is sent to the other company", () => {
+      const m = mk(["AAA", "BBB"]);
+      fireEvent.click(screen.getByText("Set priorities"));
+      const group = within(screen.getByRole("dialog")).getByRole("group", { name: "Company" });
+      fireEvent.click(within(group).getByText("Company B"));
+      fireEvent.click(within(screen.getByRole("dialog")).getByText("Beta Two")); // an unsaved change for B
+      const p2 = portal({ ranking: (l: string) => orders[l] ?? [], canRank: (l: string) => l === "AAA" });
+      m.rerender(m.el(p2));
+      const d = screen.getByRole("dialog");
+      expect(within(d).getByText("Priorities for Company B cannot be changed right now.")).toBeTruthy();
+      expect(within(d).queryByText("Website Refresh")).toBeNull(); // not company A's list
+      const save = within(d).getByText("Save").closest("button") as HTMLButtonElement;
+      expect(save.disabled).toBe(true);
+      fireEvent.click(save);
+      expect(p2.setRanks).not.toHaveBeenCalled();
+      expect(m.p.setRanks).not.toHaveBeenCalled();
+    });
+
+    it("the toggle still works: picking the company that is rankable loads its own order, and an order loaded for B is never posted to A", () => {
+      const m = mk(["AAA", "BBB"]);
+      fireEvent.click(screen.getByText("Set priorities"));
+      fireEvent.click(within(within(screen.getByRole("dialog")).getByRole("group", { name: "Company" })).getByText("Company B"));
+      fireEvent.click(within(screen.getByRole("dialog")).getByText("Beta Two"));
+      const p2 = portal({ ranking: (l: string) => orders[l] ?? [], canRank: (l: string) => l === "AAA" });
+      m.rerender(m.el(p2));
+      expect(within(screen.getByRole("dialog")).getByText("Priorities for Company B cannot be changed right now.")).toBeTruthy();
+      // the toggle is gone with one rankable company, so pick A by closing and opening again: a fresh open loads A's order
+      fireEvent.click(within(screen.getByRole("dialog")).getByText("Cancel"));
+      fireEvent.click(screen.getByText("Set priorities"));
+      const d = screen.getByRole("dialog");
+      expect(within(d).queryByText(/cannot be changed right now/)).toBeNull();
+      expect(within(d).getByText("Website Refresh")).toBeTruthy();
+      expect(within(d).queryByText("Beta Two")).toBeNull();
+      fireEvent.click(within(d).getByText("Hiring Plan"));
+      fireEvent.click(within(d).getByText("Save"));
+      expect(p2.setRanks).toHaveBeenCalledTimes(1);
+      expect(p2.setRanks).toHaveBeenCalledWith("AAA", [ONE, TWO]);
+    });
+
+    it("with two rankable companies the toggle reloads that company's saved order each time", () => {
+      mk(["AAA", "BBB"]);
+      fireEvent.click(screen.getByText("Set priorities"));
+      const d = screen.getByRole("dialog");
+      const group = within(d).getByRole("group", { name: "Company" });
+      fireEvent.click(within(group).getByText("Company B"));
+      expect(within(d).getByText("Beta One")).toBeTruthy();
+      fireEvent.click(within(group).getByText("Company A"));
+      expect(within(d).getByText("Website Refresh")).toBeTruthy();
+      expect(within(d).queryByText(/cannot be changed right now/)).toBeNull();
+    });
   });
 
   it("drag by pointer: grab a grip, move past the other row, release: the row moved; pointercancel ends the drag without a change", () => {
@@ -333,7 +413,7 @@ describe("the page: optimistic change, rollback, one company at a time", () => {
     expect((screen.getByLabelText("Priority for Hiring Plan") as HTMLSelectElement).value).toBe("0");
     expect((screen.getByLabelText("Priority for Website Refresh") as HTMLSelectElement).value).toBe("1");
     await flush(10);
-    expect(s.posts).toEqual([{ url: "/api/lanes/AAA/tasks/portal", body: { action: "set_ranks", dashboard: "main", order: [TWO, ONE] } }]);
+    expect(s.posts).toEqual([{ url: "/api/lanes/AAA/tasks/portal", body: { action: "set_ranks", dashboard: "main", order: [TWO, ONE], known: sameIds([ONE, TWO]) } }]);
   });
 
   it("a refusal puts the old ranking back and shows one fixed line", async () => {
@@ -392,7 +472,7 @@ describe("the page: optimistic change, rollback, one company at a time", () => {
     expect(within(menu).getByText("Priority for")).toBeTruthy();
     fireEvent.click(within(menu).getByText("Remove from priorities"));
     await flush(10);
-    expect(s.posts[0]?.body).toEqual({ action: "set_ranks", dashboard: "main", order: [] });
+    expect(s.posts[0]?.body).toEqual({ action: "set_ranks", dashboard: "main", order: [], known: sameIds([ONE, TWO]) });
     cleanup();
     server(() => answers({ AAA: false, BBB: false }));
     render(<TasksApp members={[A]} groupName="Test Group" />);
@@ -419,7 +499,7 @@ describe("the page: optimistic change, rollback, one company at a time", () => {
     fireEvent.click(within(d).getByText("Beta One"));
     fireEvent.click(within(d).getByText("Save"));
     await flush(10);
-    expect(s.posts).toEqual([{ url: "/api/lanes/BBB/tasks/portal", body: { action: "set_ranks", dashboard: "main", order: [BB, BA] } }]);
+    expect(s.posts).toEqual([{ url: "/api/lanes/BBB/tasks/portal", body: { action: "set_ranks", dashboard: "main", order: [BB, BA], known: sameIds([BA, BB]) } }]);
   });
 
   it("in the group a person who owns only one company gets the editor for that company alone (no toggle) and no control for the other", async () => {

@@ -107,7 +107,8 @@ const JSON_SAME = { "sec-fetch-site": "same-origin", "content-type": "applicatio
 const post = (body: unknown, lane = "AAA", headers: Record<string, string> = JSON_SAME, raw?: string) =>
   new Request(`http://localhost:3000/api/lanes/${lane}/tasks/portal`, { method: "POST", headers, body: raw ?? JSON.stringify(body) });
 const bodyOf = async (r: Response) => (await r.json()) as Record<string, unknown>;
-const ranks = (order: string[], dashboard = "main") => ({ action: "set_ranks", dashboard, order });
+/** `known` is what the page held when the order was made; by default the boards of the order. */
+const ranks = (order: string[], dashboard = "main", known: string[] = order) => ({ action: "set_ranks", dashboard, order, known });
 const prio = (boardId: string, itemId: string, priority: string | null = "High") => ({ action: "set_task_priority", dashboard: "main", boardId, itemId, priority });
 const done = (boardId: string, completed = true, dashboard = "main") => ({ action: "set_project_completed", dashboard, boardId, completed });
 
@@ -368,8 +369,33 @@ describe("a ranking save can never wipe the saved rank of a board Monday did not
   });
   it("positive control: everything readable, the ranks with a saved rank left out of the order (removed on purpose) are saved", async () => {
     const { routes, writes } = setup({ savedRanks: { [A1]: 1, [A2]: 2 } });
-    expect((await routes.portal(post(ranks([A2])), "AAA")).status).toBe(200);
+    expect((await routes.portal(post(ranks([A2], "main", [A1, A2])), "AAA")).status).toBe(200);
     expect(writes()).toHaveLength(1);
+  });
+  it("(R-M1) a board that was unreadable on the page is readable at the route now: it has a saved rank, is in neither order nor known: 503, no write", async () => {
+    const { routes, writes } = setup({ savedRanks: { [A1]: 1, [A2]: 2 } }); // the route's own snapshot holds A2, the page did not
+    const r = await routes.portal(post(ranks([A1], "main", [A1])), "AAA");
+    expect(r.status).toBe(503);
+    expect(await bodyOf(r)).toEqual({ error: "unavailable" });
+    expect(writes()).toEqual([]);
+  });
+  it("(R-M1) a board in known and left out of the order is removed on purpose (saved); known never reaches the database; ids of known that are not on the list are ignored", async () => {
+    const { routes, writes } = setup({ savedRanks: { [A1]: 1, [A2]: 2 } });
+    expect((await routes.portal(post(ranks([A1], "main", [A1, A2, "9999999999"])), "AAA")).status).toBe(200);
+    expect(writes()).toEqual([{ fn: "tasks_save_ranks", args: { p_lane: "AAA", p_dashboard: "main", p_board_ids: [A1, A2], p_order: [A1] } }]);
+    expect(JSON.stringify(writes())).not.toContain("known");
+  });
+  it("(R-M1) known is required, at most 500 ids, each a Monday id, without duplicates", async () => {
+    const { routes, writes } = setup();
+    const missing = { action: "set_ranks", dashboard: "main", order: [A1] };
+    expect((await routes.portal(post(missing), "AAA")).status).toBe(400);
+    const many = Array.from({ length: 501 }, (_, i) => String(i + 1));
+    expect((await routes.portal(post(ranks([A1], "main", many)), "AAA")).status).toBe(400);
+    expect((await routes.portal(post(ranks([A1], "main", Array.from({ length: 500 }, (_, i) => String(i + 1)))), "AAA")).status).not.toBe(400);
+    expect((await routes.portal(post(ranks([A1], "main", ["0012"])), "AAA")).status).toBe(400);
+    expect((await routes.portal(post(ranks([A1], "main", [A1, A1])), "AAA")).status).toBe(400);
+    expect((await routes.portal(post({ ...ranks([A1]), known: "x" }), "AAA")).status).toBe(400);
+    expect(writes().length).toBeLessThanOrEqual(1);
   });
   it("(S-M2) a portal state that cannot be read refuses every ranking save with 503, and nothing is written", async () => {
     const { routes, writes } = setup({ stateError: true });

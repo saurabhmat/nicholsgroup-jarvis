@@ -180,10 +180,11 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
           }
         }
 
-        // The database nulls the rank of every board of the dashboard that is not in the order sent. A board that Monday did not return in this snapshot (unreadable this minute, or one that a failed discovery left
-        // out) is not in the editor's ranking, so a save would silently wipe its saved rank. The saved ranking is read here with the person's own client (what the snapshot reads too): the save is refused
-        // (503 unavailable, "try again in a minute") when a board that has a saved rank is neither in the order sent nor among the boards this snapshot has, or when this snapshot's own board check failed.
-        // (Completing a project is safe without this: the database closes the gap from the STORED ranks, so an unreadable board is renumbered correctly.) A portal state that cannot be read refuses any ranking.
+        // The database nulls the rank of every board of the dashboard that is not in the order sent. A board the owner's page did not hold (Monday did not return it, or a failed discovery left it out) is not in
+        // the editor's ranking, so a save would silently wipe its saved rank. The body therefore says which boards the page held (`known`; this route's own snapshot may be newer than what the owner saw, so it
+        // is not used for this). The saved ranking is read with the person's own client: the save is refused (503 unavailable, "try again in a minute") when a board with a saved rank is in neither `order`
+        // nor `known`, or when this snapshot's own board check failed, or when the portal state cannot be read. Only boards on the live list are covered: rank rows of boards hidden in settings, no longer
+        // discovered or moved to another dashboard are dropped by the database's documented behaviour. (Completing a project is safe without this: the database closes the gap from the STORED ranks.)
         if (write.action === "set_ranks") {
           const saved = await (ctx.client as unknown as Rpc).schema("core").rpc("tasks_portal_state", { p_lane: ctx.laneId, p_dashboard: write.dashboard, p_board_ids: liveIds, p_item_board_ids: [] });
           const d = saved.data as { ranks?: unknown } | null;

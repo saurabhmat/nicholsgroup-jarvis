@@ -144,27 +144,34 @@ export default function PriorityEditor({
   onSave: (laneId: string, order: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [lane, setLane] = useState<string>(lanes[0]?.code ?? "");
-  const [order, setOrder] = useState<string[]>([]);
+  // One state object: the company the order was loaded FOR, its name (for the line when it stops being rankable) and the order. They change together, so an order is never posted to another company.
+  const [edit, setEdit] = useState<{ lane: string; name: string; order: string[] }>({ lane: lanes[0]?.code ?? "", name: lanes[0]?.name ?? "", order: [] });
+  const { lane: laneCode, order } = edit;
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
 
-  const laneCode = lanes.some((l) => l.code === lane) ? lane : (lanes[0]?.code ?? "");
-  const mine = projects.filter((p) => p.laneId === laneCode);
-  const saved = ranking(laneCode).filter((id) => mine.some((p) => p.id === id));
+  // The chosen company can stop being rankable while the popover is open (the page keeps reading): the editor then stays on it (never changes company by itself), shows nothing to order and cannot save.
+  const rankable = lanes.some((l) => l.code === laneCode);
+  const mine = rankable ? projects.filter((p) => p.laneId === laneCode) : [];
+  const saved = rankable ? ranking(laneCode).filter((id) => mine.some((p) => p.id === id)) : [];
   const saving = useRef(false);
+  const load = (l: { code: string; name: string }) =>
+    setEdit({ lane: l.code, name: l.name, order: ranking(l.code).filter((id) => projects.some((p) => p.laneId === l.code && p.id === id)) });
   const start = (o: boolean) => {
     if (o) {
       saving.current = false;
-      setLane(laneCode);
-      setOrder(saved);
+      const first = lanes[0];
+      const current = lanes.find((l) => l.code === laneCode);
+      const l = current ?? first; // a fresh open of a company that is no longer rankable starts on the first rankable one; the order is loaded for it
+      if (l) load(l);
     }
     setOpen(o);
   };
   const pickLane = (code: string) => {
-    setLane(code);
-    setOrder(ranking(code).filter((id) => projects.some((p) => p.laneId === code && p.id === id)));
+    const l = lanes.find((x) => x.code === code);
+    if (l) load(l);
   };
+  const setOrder = (fn: string[] | ((o: string[]) => string[])) => setEdit((e) => ({ ...e, order: typeof fn === "function" ? fn(e.order) : fn }));
 
   // The order was copied when the popover opened and the page keeps reading: what is shown, counted and saved is that order cut down to the projects that are still this company's rankable projects.
   const shown = order.filter((id) => mine.some((p) => p.id === id));
@@ -331,6 +338,12 @@ export default function PriorityEditor({
           </div>
         )}
 
+        {!rankable && (
+          <p role="status" className="px-4 pb-3 text-sm text-amber-700">
+            Priorities for {edit.name} cannot be changed right now.
+          </p>
+        )}
+
         <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-3 py-2.5">
           <span className="text-xs text-slate-400">{changed ? "Unsaved changes" : ""}</span>
           <div className="flex gap-2">
@@ -339,12 +352,12 @@ export default function PriorityEditor({
             </button>
             <button
               onClick={() => {
-                if (saving.current) return; // a double click sends one request
+                if (saving.current || !rankable) return; // a double click sends one request; a company that is not rankable now sends none
                 saving.current = true;
                 onSave(laneCode, shown);
                 setOpen(false);
               }}
-              disabled={!changed}
+              disabled={!changed || !rankable}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-40"
             >
               <Check className="h-3.5 w-3.5" /> Save

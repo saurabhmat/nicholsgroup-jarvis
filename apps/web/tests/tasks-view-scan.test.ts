@@ -154,7 +154,13 @@ describe("the Tasks view", () => {
   const requestProblems = (src: string): string[] => {
     const bad: string[] = [];
     if (/\bnew Request\(/.test(src)) bad.push("new Request(");
-    for (const m of src.matchAll(/\bfetch\(\s*(.)/g)) if (m[1] !== "`" || !/\bfetch\(\s*`\/api\/lanes\//.test(src.slice(m.index ?? 0, (m.index ?? 0) + 40))) bad.push(`fetch( with another first argument`);
+    for (const m of src.matchAll(/\bfetch\s*\(\s*(.)/g)) if (m[1] !== "`" || !/\bfetch\s*\(\s*`\/api\/lanes\//.test(src.slice(m.index ?? 0, (m.index ?? 0) + 40))) bad.push(`fetch( with another first argument`);
+    // R-L: every other way to send a request or to reach fetch
+    if (/\bsendBeacon\b/.test(src)) bad.push("sendBeacon");
+    if (/\bXMLHttpRequest\b/.test(src)) bad.push("XMLHttpRequest");
+    if (/\.\s*method\s*=(?!=)/.test(src)) bad.push(".method =");
+    if (/<form\b[^>]*\bmethod\b/i.test(src)) bad.push("<form method");
+    if (/\b(window|globalThis|self)\s*\.\s*fetch\b|\bfetch\s*(\?\.\s*\(|\.\s*(call|apply|bind)\b)|\[\s*["']fetch["']\s*\]/.test(src)) bad.push("fetch reached by another name");
     for (const m of src.matchAll(/\bmethod\s*:\s*(.)/g)) if (m[1] !== '"' && m[1] !== "'") bad.push("method: that is not a string literal");
     return bad;
   };
@@ -168,6 +174,20 @@ describe("the Tasks view", () => {
     expect(requestProblems("fetch(`/other/${x}`)")).toHaveLength(1);
     expect(requestProblems("fetch(`/api/lanes/${c}/tasks/portal`, { method: verb })")).toHaveLength(1);
     expect(requestProblems('fetch(`/api/lanes/${c}/tasks/portal`, { method: "POST" })')).toEqual([]);
+  });
+  it("R-L negative controls: other ways to send a request are seen, the allowed form is not", () => {
+    expect(requestProblems("fetch (url)")).toHaveLength(1);
+    expect(requestProblems("fetch\n(url)")).toHaveLength(1);
+    expect(requestProblems("navigator.sendBeacon(u, d)")).toHaveLength(1);
+    expect(requestProblems("new XMLHttpRequest()")).toHaveLength(1);
+    expect(requestProblems("init.method = verb")).toHaveLength(1);
+    expect(requestProblems('<form method="post" action="/x">')).toHaveLength(1);
+    expect(requestProblems("<form\n  method='post'>")).toHaveLength(1);
+    expect(requestProblems("window.fetch(`/api/lanes/${c}/x`)")).toHaveLength(1);
+    expect(requestProblems("fetch.call(null, u)")).toHaveLength(1);
+    expect(requestProblems('globalThis["fetch"](u)')).toHaveLength(1);
+    expect(requestProblems("if (a.method === b) {}")).toEqual([]);
+    expect(requestProblems("<form onSubmit={x}>")).toEqual([]);
   });
   it("negative control: a second POST or a path outside the three routes would be seen", () => {
     const sample = 'fetch(`/api/other`, { method: "POST" }); fetch(url, { method: "DELETE" });';
