@@ -29,7 +29,7 @@ as $$
   select p_type in ('monday.item.update', 'monday.item.move', 'monday.item.archive', 'monday.item.create', 'monday.subitem.create', 'monday.comment.create');
 $$;
 revoke all on function act.is_monday_type(text) from public, anon, authenticated;
-grant execute on function act.is_monday_type(text) to authenticated, service_role;
+-- No grant: unlike act.is_teams_type (used by the select policy of act.proposed_actions) nothing that runs as a caller needs this helper, and a callable function would enter the reviewed lists of 050 and 336.
 
 create or replace function act.is_allowed_type(p_type text) returns boolean
 language sql
@@ -80,7 +80,7 @@ as $$
     join core.lane_config_current lc on lc.lane_id = c.lane_id
     where c.id = p_connection and c.lane_id = p_lane
       and c.provider = 'monday' and c.status in ('active', 'degraded')
-      and lc.config -> 'monday' ->> 'enabled' = 'true');
+      and lc.config -> 'monday' -> 'enabled' = 'true'::jsonb); -- the JSON boolean true only (a string "true" is not enabled)
 $$;
 comment on function act.monday_connection_ok(text, uuid) is 'T-381: the Monday connection is usable: provider monday, active or degraded, and the lane''s current settings have monday.enabled true.';
 revoke all on function act.monday_connection_ok(text, uuid) from public, anon, authenticated;
