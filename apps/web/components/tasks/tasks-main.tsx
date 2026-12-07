@@ -10,9 +10,8 @@ import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, ExternalLink, L
 import { useCallback, useMemo, useState } from "react";
 import { cn } from "@nichols/ui";
 import { mondayReasonText } from "@nichols/approvals/monday-intent";
-import { archiveIntent, cellIntent, commentIntent, commentProblem, createItemIntent, createSubitemIntent, inputAcceptable, moveIntent, overlayOf, renameIntent, unlockHref } from "@/lib/tasks-edit";
+import { archiveIntent, cellIntent, commentIntent, commentProblem, createItemIntent, createSubitemIntent, inputAcceptable, moveIntent, newRequestId, overlayOf, renameIntent, sendTextHash, unlockHref } from "@/lib/tasks-edit";
 import { ARCHIVE_CHUNK } from "@/lib/tasks-edit-schema";
-import { newRequestId, sendTextHash } from "@/lib/teams-send-text";
 import { normalizeMondayText } from "@nichols/approvals/monday-intent";
 import { boardKey, canEditMonday, companiesOf, dashboardTitle, formatTime, lineText, mondayBoardHref, NOT_CONNECTED_TEXT, PAUSED_TEXT, rankedKeys, unlockedUntilText, viewOnlyText, type Member, type MondayItem, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
 import BoardView, { type EditActions, type ViewActions } from "./board-view";

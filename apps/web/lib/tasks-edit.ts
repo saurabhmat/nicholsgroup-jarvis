@@ -72,7 +72,7 @@ export function commentProblem(raw: string): CommentProblem | null {
   if ([...text].length > COMMENT_MAX) return "too_long";
   return validIntent({ kind: "comment", boardId: "1", clientRequestId: "00000000-0000-4000-8000-000000000000", itemId: "1", text, textSha256: "0".repeat(64) }) === null ? "refused" : null;
 }
-/** The comment as it is sent: the canonical text and its hash (computed by the caller with `sendTextHash`, lib/teams-send-text.ts). */
+/** The comment as it is sent: the canonical text and its hash (computed by the caller with `sendTextHash` below). */
 export function commentIntent(t: EditTarget, rawText: string, sha256: string, requestId: string): MondayEditIntent | null {
   return validIntent({ kind: "comment", boardId: t.board.id, clientRequestId: requestId, itemId: t.item.id, text: normalizeMondayText(rawText), textSha256: sha256 });
 }
@@ -244,4 +244,22 @@ export function unlockHref(pathname: string, search: string): string {
   const path = TASKS_PATH.test(pathname) ? pathname : "/";
   const back = path !== "/" && TASKS_QUERY.test(search) ? `${path}${search}` : path;
   return `/mfa?reauth=1&next=${encodeURIComponent(back)}`;
+}
+
+/** A fresh request id for one edit (null where the browser has no crypto: the caller then does not send). Local on purpose: the group view's import graph may not reach the Teams send module. */
+export function newRequestId(): string | null {
+  const c = globalThis.crypto;
+  return typeof c?.randomUUID === "function" ? c.randomUUID() : null;
+}
+
+/** SHA-256 of the canonical comment text as lower-case hex (null where unavailable). */
+export async function sendTextHash(canonical: string): Promise<string | null> {
+  try {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return null;
+    const digest = await subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return null;
+  }
 }

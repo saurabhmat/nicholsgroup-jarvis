@@ -112,7 +112,7 @@ export default function CellEditor({ col, cell, users, full = false, onSave, arc
     }
     case "people": {
       const ids = peopleIds(cell);
-      if (ids.length === 0) return text ? <span className="block min-h-[28px] truncate px-1.5 py-1" title={text}>{text}</span> : <span className="block min-h-[28px] px-1.5 py-1">{dash}</span>;
+      if (ids.length === 0) return text ? <span className="block min-h-[28px] truncate px-1.5 py-1" title={readOnlyTitle ?? text}>{text}</span> : <span className="block min-h-[28px] px-1.5 py-1">{dash}</span>;
       const assigned = ids.map((id) => users.find((u) => u.id === id));
       const names = text.split(", ");
       return (

@@ -66,6 +66,9 @@ const ROUTES: Record<string, Needs> = {
   "api/lanes/[laneId]/sync-now/route.ts": R({ via: [`${WEB_LIB}/sync-now.ts`], methods: ["POST"], origin: true }),
   // T-378: the two read routes of the Tasks page. Session at AAL2 + membership by requireLane, the `projects` module and view and the owners-only dashboards inside lib/tasks-api.ts; no role guard (a view, not a role).
   // T-380: the portal route (ranks, task priorities, completed projects: the portal's own tables, not Monday). Same guards as the reads, then an owner of THAT company decided in `begin` from the database.
+  // T-382: the edit route (a change to a Monday board). Same guards as the portal route plus its own limiter; the owner, "live", policy, the step-up window and the board checks are decided by `runMondayEdit` and the
+  // database at every action (no `requireStepUp` here: the window is enforced by act.approve, and a lapsed window answers "step_up_required" so the page asks again).
+  "api/lanes/[laneId]/tasks/edit/route.ts": R({ via: [`${WEB_LIB}/tasks-api.ts`], methods: ["POST"], origin: true }),
   "api/lanes/[laneId]/tasks/portal/route.ts": R({ via: [`${WEB_LIB}/tasks-api.ts`], methods: ["POST"], origin: true }),
   "api/lanes/[laneId]/tasks/snapshot/route.ts": R({ via: [`${WEB_LIB}/tasks-api.ts`], methods: ["GET"], role: false, origin: true }),
   "api/lanes/[laneId]/tasks/updates/route.ts": R({ via: [`${WEB_LIB}/tasks-api.ts`], methods: ["GET"], role: false, origin: true }),
@@ -141,6 +144,7 @@ const PROOF: Record<string, string[]> = {
   "api/lanes/[laneId]/messages/send/route.ts": [`${W}/tests/teams-send-route.test.ts`],
   "api/lanes/[laneId]/route.ts": [`${W}/tests/guards.test.ts`, `${W}/tests/lane-page.test.ts`],
   "api/lanes/[laneId]/sync-now/route.ts": [`${W}/tests/sync-now.test.ts`],
+  "api/lanes/[laneId]/tasks/edit/route.ts": [`${W}/tests/tasks-edit-route.test.ts`, `${W}/tests/tasks-edit-e2e.test.ts`],
   "api/lanes/[laneId]/tasks/portal/route.ts": [`${W}/tests/tasks-portal-route.test.ts`],
   "api/lanes/[laneId]/tasks/snapshot/route.ts": [`${W}/tests/tasks-routes.test.ts`],
   "api/lanes/[laneId]/tasks/updates/route.ts": [`${W}/tests/tasks-routes.test.ts`],

@@ -11,7 +11,8 @@
     "./ui": "./src/ui/index.ts",
     "./server": "./src/server/index.ts",
     "./wire": "./src/server/wire.ts",
-    "./monday-intent": "./src/monday-intent.ts"
+    "./monday-intent": "./src/monday-intent.ts",
+    "./testing/monday-world": "./src/server/test-stubs/monday-world.ts"
   },
   "scripts": {
     "typecheck": "tsc -b",

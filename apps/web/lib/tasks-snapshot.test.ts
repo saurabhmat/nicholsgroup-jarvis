@@ -120,6 +120,20 @@ describe("tasks snapshot", () => {
     expect(b.editing.allowed).toBe(false);
   });
 
+  it("carries the person's `editing` as given (it is computed per person outside the cache), the Monday user and the Archive labels (T-382)", async () => {
+    const editing = { allowed: true, reason: null, unlocked: true, unlockedUntil: "2026-12-07T17:05:00.000Z" } as const;
+    const a = ok(await f.svc.snapshot(req({ editing })));
+    expect(a.editing).toEqual(editing);
+    expect(a.mondayUser).toBe("Syn");
+    expect(Array.isArray(a.archiveLabels)).toBe(true);
+    // a second person asking right after (the answer is cached per company) gets THEIR OWN flags, never the first person's
+    const other = ok(await f.svc.snapshot(req({ editing: { allowed: false, reason: "not_owner", unlocked: false, unlockedUntil: null } })));
+    expect(other.editing).toEqual({ allowed: false, reason: "not_owner", unlocked: false, unlockedUntil: null });
+    const none = ok(await f.svc.snapshot(req()));
+    expect(none.editing.allowed).toBe(false);
+    expect(none.editing.unlocked).toBe(false);
+  });
+
   it("carries the two settings the page needs (T-379): done labels and show_on_company_page", async () => {
     const a = ok(await f.svc.snapshot(req()));
     expect(a.doneLabels).toEqual(["Done", "Complete", "Completed"]);

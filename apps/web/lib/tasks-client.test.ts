@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { snapshot } from "../tests/support/tasks-fixture";
 import type { PortalWrite } from "./tasks-portal-schema";
-import { FETCH_DEADLINE_MS, fetchSnapshot, fetchUpdates, postPortal, readSnapshot } from "./tasks-client";
+import { FETCH_DEADLINE_MS, fetchSnapshot, fetchUpdates, postEdit, postPortal, readSnapshot } from "./tasks-client";
 
 const json = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
 afterEach(() => vi.unstubAllGlobals());
@@ -142,5 +142,93 @@ describe("T-380: the one write of the page", () => {
     expect(r).toMatchObject({ canRank: false, canComplete: false, taskPrioritiesSavable: false });
     expect(readSnapshot("AAA", { ...snapshot("AAA"), canRank: "yes" })?.canRank).toBe(false);
     expect(readSnapshot("AAA", { ...snapshot("AAA"), canRank: true })?.canRank).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------- T-382: the edit request
+import type { MondayEditIntent } from "@nichols/approvals/monday-intent";
+
+const EID = "00000000-0000-4000-8000-000000000001";
+const intent = (n = 1): MondayEditIntent => ({ kind: "update", boardId: "9000000001", clientRequestId: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, itemId: "5000000001", values: { text_1: "x" }, before: { text_1: "" } }) as MondayEditIntent;
+const okBody = (n = 1) => ({ results: Array.from({ length: n }, () => ({ status: "saved", actionId: EID, reason: null })) });
+
+describe("postEdit: one POST to the company's own route", () => {
+  it("sends only `{intents}` as JSON, same origin, no-store; passes the fixed codes on", async () => {
+    const f = vi.fn((...args: [string, RequestInit]) => (void args, json(200, okBody())));
+    vi.stubGlobal("fetch", f);
+    const r = await postEdit("AAA", [intent()]);
+    expect(r).toEqual({ ok: true, results: [{ status: "saved", reason: null }] });
+    const [url, init] = f.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/lanes/AAA/tasks/edit");
+    expect(init).toMatchObject({ method: "POST", credentials: "same-origin", cache: "no-store", headers: { "content-type": "application/json" } });
+    expect(Object.keys(JSON.parse(String(init.body)))).toEqual(["intents"]);
+  });
+  it("refuses a bad company code or no intents without a request", async () => {
+    const f = vi.fn();
+    vi.stubGlobal("fetch", f);
+    expect(await postEdit("aaa", [intent()])).toEqual({ ok: false, kind: "failed" });
+    expect(await postEdit("AAA/../BBB", [intent()])).toEqual({ ok: false, kind: "failed" });
+    expect(await postEdit("AAA", [])).toEqual({ ok: false, kind: "failed" });
+    expect(f).not.toHaveBeenCalled();
+  });
+  it("maps the statuses: 401/403 signed out, 404 not found, 429 rate limited, 503 unavailable, 5xx unknown, other 4xx failed", async () => {
+    for (const [status, kind] of [[401, "signed_out"], [403, "signed_out"], [404, "not_found"], [429, "rate_limited"], [503, "unavailable"], [500, "unknown"], [502, "unknown"], [400, "failed"], [413, "failed"]] as const) {
+      vi.stubGlobal("fetch", vi.fn(() => json(status, { error: "x" })));
+      expect(await postEdit("AAA", [intent()]), String(status)).toEqual({ ok: false, kind });
+    }
+  });
+  it("a count that does not match the intents is an unknown outcome; an odd status or reason is replaced by fixed codes", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => json(200, okBody(2))));
+    expect(await postEdit("AAA", [intent()])).toEqual({ ok: false, kind: "unknown" });
+    vi.stubGlobal("fetch", vi.fn(() => json(200, { results: [{ status: "exploded CANARY", actionId: EID, reason: "Monday said CANARY" }] })));
+    const r = await postEdit("AAA", [intent()]);
+    expect(r).toEqual({ ok: true, results: [{ status: "unknown", reason: null }] });
+    expect(JSON.stringify(r)).not.toContain("CANARY");
+  });
+  it("when no answer came at all it sends the SAME body once more (same request ids); a second loss is an unknown outcome", async () => {
+    const bodies: string[] = [];
+    let n = 0;
+    vi.stubGlobal("fetch", vi.fn((_u: string, init: RequestInit) => {
+      bodies.push(String(init.body));
+      n += 1;
+      return n === 1 ? Promise.reject(new TypeError("network")) : json(200, okBody());
+    }));
+    expect((await postEdit("AAA", [intent()])).ok).toBe(true);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toBe(bodies[1]);
+    n = -5;
+    const f = vi.fn(() => Promise.reject(new TypeError("network")));
+    vi.stubGlobal("fetch", f);
+    expect(await postEdit("AAA", [intent()])).toEqual({ ok: false, kind: "unknown" });
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+  it("a caller's abort is an unknown outcome and is not repeated", async () => {
+    const ac = new AbortController();
+    const f = vi.fn((_u: string, init: RequestInit) => new Promise<Response>((_res, rej) => init.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")))));
+    vi.stubGlobal("fetch", f);
+    const p = postEdit("AAA", [intent()], ac.signal);
+    ac.abort();
+    expect(await p).toEqual({ ok: false, kind: "unknown" });
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("readSnapshot: what `editing`, `mondayUser` and `archiveLabels` come out as", () => {
+  const base = () => JSON.parse(JSON.stringify(snapshot("AAA"))) as Record<string, unknown>;
+  it("a well-formed `editing` is kept; anything else is 'off'", () => {
+    const on = { allowed: true, reason: null, unlocked: true, unlockedUntil: "2026-12-07T17:05:00.000Z" };
+    expect(readSnapshot("AAA", { ...base(), editing: on })?.editing).toEqual(on);
+    for (const bad of [undefined, null, "yes", { allowed: "true" }, { allowed: true, reason: "weird", unlocked: true, unlockedUntil: null }]) {
+      const e = readSnapshot("AAA", { ...base(), editing: bad })?.editing;
+      expect(e?.allowed === true && e.unlocked === true, JSON.stringify(bad)).toBe(false);
+    }
+  });
+  it("`mondayUser` is text only; `archiveLabels` a short list of strings", () => {
+    const s = readSnapshot("AAA", { ...base(), mondayUser: "Robot User", archiveLabels: ["Archive"] });
+    expect(s?.mondayUser).toBe("Robot User");
+    expect(s?.archiveLabels).toEqual(["Archive"]);
+    const t = readSnapshot("AAA", { ...base(), mondayUser: { x: 1 }, archiveLabels: [1, {}] });
+    expect(t?.mondayUser ?? null).toBeNull();
+    expect(t?.archiveLabels ?? []).toEqual([]);
   });
 });

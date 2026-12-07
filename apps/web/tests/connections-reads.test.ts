@@ -46,7 +46,7 @@ const READS: Record<string, [Kind, number]> = {
   "packages/connectors/src/teams/identity.ts": ["by-id", 1],
   "packages/connectors/src/vault/connections.ts": ["filtered", 5], // ensure/find by provider and account, listMailAccounts .in(google, microsoft)
   "packages/connectors/src/vault/loader.ts": ["by-id", 1],
-  "packages/modules/approvals/src/server/wire.ts": ["by-id", 1],
+  "packages/modules/approvals/src/server/wire.ts": ["filtered", 2], // one by id (the connection of an action), and T-382 `mondayEditingFacts`: .eq("provider", "monday"), active or degraded, ids only (never a token), to tell the page whether Monday is connected
   "packages/modules/briefing/src/jobs/index.ts": ["filtered", 1], // .in("provider", google, microsoft): who owns a mailbox
 };
 const rel = (f: string) => relative(root, f);

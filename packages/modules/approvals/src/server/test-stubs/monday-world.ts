@@ -4,7 +4,7 @@ import { ConnectorError } from "@nichols/connectors";
 import { MONDAY_WRITE_FAILURES } from "@nichols/connectors/write";
 import type { AuditEntry } from "@nichols/core/audit";
 import { createAudit } from "@nichols/core/audit";
-import type { MondayEditDeps } from "../monday";
+import { runMondayEdit, type MondayEditDeps, type MondayEditInput } from "../monday";
 import type { CapabilityFacts, Rpc } from "../types";
 
 export const OWNER = "00000000-0000-4000-8000-0000000000a1";
@@ -285,3 +285,6 @@ export function world(over: Over = {}) {
   return { rows, claims, audits, calls, flags, deps, input, rpcFor, jobRpc, facts, monday, mondayCalls, states, places };
 }
 
+
+/** The one user step over these deps, for a test outside this package (the name `runMondayEdit` is restricted by lint to the approvals package and the edit route). */
+export const editRunner = (deps: MondayEditDeps) => (input: MondayEditInput) => runMondayEdit(deps, input);
