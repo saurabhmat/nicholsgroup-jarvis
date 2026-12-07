@@ -1,3 +1,4 @@
+// T-170 (security suite): Monday writes (T-381), rule 5 and rule 6 proof.
 // The live write guard (T-381; spec 9.5 items 8 and 9; security review S1): settings verdicts, the exact folder check of discovery, owners-only, the item's place for every type and the column check.
 // Synthetic data (rule 10).
 import { describe, expect, it, vi } from "vitest";
@@ -60,7 +61,8 @@ describe("board (the guard)", () => {
   });
   it("owners-only: a person who is not an owner is refused on a board only owners-only dashboards hold; an owner is not", async () => {
     const settings = settingsOf();
-    settings.dashboards[0]!.owners_only = true;
+    const first = settings.dashboards[0];
+    if (first) first.owners_only = true;
     const { g } = guardFor(settings);
     expect((await g.board("PKG", {}, BOARD, { isOwner: false })).verdict).toBe("owners_only");
     expect((await g.board("PKG", {}, BOARD, { isOwner: true })).verdict).toBe("ok");

@@ -40,7 +40,7 @@ import { MONDAY_ACTION_OF_INTENT, MONDAY_PRODUCT_NAME, mondayFooter, mondayInten
 import { audit, checkId, checkLane, type ApproveResult } from "./email";
 import { hashOfRow, firstMondayRow, type MondayActionRow } from "./rows";
 import { settledState } from "./email";
-import type { ApprovalsPublicDeps, Rpc, UserCtx } from "./types";
+import type { ApprovalsPublicDeps, Rpc } from "./types";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_CONNECTION = "00000000-0000-0000-0000-000000000000";

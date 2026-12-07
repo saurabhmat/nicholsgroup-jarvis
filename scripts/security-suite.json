@@ -66,8 +66,7 @@
     "336_security_function_isolation.test.sql",
     "337_security_secret_sinks.test.sql",
     "338_security_approval_gate_matrix.test.sql",
-    "339_security_rules_6_7.test.sql",
-    "352_monday_writes.test.sql"
+    "339_security_rules_6_7.test.sql"
   ],
   "older_proof_files_note": "The files cited by apps/web/tests/route-inventory.test.ts as proof of each route's guards are part of this command, so the suite runs the proof it points to."
 }

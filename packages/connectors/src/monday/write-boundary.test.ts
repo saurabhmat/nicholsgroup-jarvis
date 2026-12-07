@@ -1,3 +1,4 @@
+// T-170 (security suite): Monday writes (T-381), rule 5 and rule 6 proof.
 // Rule 5 boundary for the Monday write path (T-381): the Monday write client is BUILT in exactly one file, the approvals-only writer wiring (monday/writer-entry.ts), which only the connectors write subpath
 // re-exports to packages/modules/approvals; no production file but the write client names a mutation; the reader's query table still holds no mutation; and no route, page, job or tool can reach the
 // writer. A test file is not production. The first assertions prove the scan finds what it must.

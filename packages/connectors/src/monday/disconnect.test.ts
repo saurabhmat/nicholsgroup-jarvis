@@ -1,3 +1,4 @@
+// T-170 (security suite): Monday writes (T-381), rule 5 and rule 6 proof.
 // The Monday disconnect closes what the portal holds for the connection (T-381): the purgers run after the token is deleted, a failing purger is logged by class only and never blocks, and a connection of
 // another lane or provider reaches no purger.
 import { describe, expect, it, vi } from "vitest";
@@ -32,7 +33,7 @@ describe("disconnect with purgers", () => {
     expect(await d("PKG", CONN, USER)).toBe(true);
     expect(log.warn).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(log.warn.mock.calls)).not.toContain("CANARY-purge");
-    expect(log.warn.mock.calls[0]![1]).toMatchObject({ laneId: "PKG", connectionId: CONN, purger: "monday_actions" });
+    expect(log.warn.mock.calls[0]?.[1]).toMatchObject({ laneId: "PKG", connectionId: CONN, purger: "monday_actions" });
   });
   it("a row of another provider, or a bad user, reaches no purger and no vault call", async () => {
     const purge = vi.fn();

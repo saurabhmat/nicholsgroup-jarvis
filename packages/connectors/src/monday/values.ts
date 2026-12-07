@@ -14,7 +14,6 @@ export type CellInput = string | boolean | readonly string[] | { from: string; t
 export type ValueRefusal = "type_not_editable" | "invalid_value" | "label_not_found" | "label_is_archive";
 export type ValueResult = { ok: true; value: unknown } | { ok: false; reason: ValueRefusal };
 
-// eslint-disable-next-line no-control-regex -- the point is to refuse control characters
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 export const isIsoDate = (s: unknown): s is string => {

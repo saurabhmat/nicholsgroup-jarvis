@@ -1,3 +1,4 @@
+// T-170 (security suite): Monday writes (T-381), rule 5 and rule 6 proof.
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- tests index into data they just built */
 // The approvals module for Monday edits (T-381) over an in-memory twin of the act.* functions, a fake connector read side and a fake Monday writer. The SQL is pinned by pgTAP (352) and the writer by
 // connectors/src/monday/writer.test.ts; here: the one user step's own rules (the gates by name with zero Monday calls, S1, the drift check, the proposer-only approve and claim, one write for a double

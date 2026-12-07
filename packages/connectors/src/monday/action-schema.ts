@@ -22,9 +22,7 @@ const requestId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const labelIndex = z.number().int().min(0).max(999_999_999);
 
 /** Controls the database refuses in a name (everything below U+0020 and U+007F-U+009F). */
-// eslint-disable-next-line no-control-regex -- the point is to refuse control characters
 const NAME_CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-// eslint-disable-next-line no-control-regex -- newline and tab are allowed in a comment
 const TEXT_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 /** S4 (T-381 security review): direction controls, line and paragraph separators, BOM and zero-width space are refused in a name and a comment (the joiners U+200C and U+200D stay: emoji sequences and some scripts need them). The database shape check does not do this. */
 export const MONDAY_HIDDEN_CHARS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\ufeff\u200b]/;

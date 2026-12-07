@@ -1,3 +1,4 @@
+// T-170 (security suite): Monday writes (T-381), rule 5 and rule 6 proof.
 // The Monday edit intent (T-381; spec 9.3, security review S4): the strict schema both the browser and the server import. Synthetic data (rule 10).
 import { describe, expect, it } from "vitest";
 import { mondayFooter, mondayIntentSchema, normalizeMondayName, normalizeMondayText, MONDAY_PRODUCT_NAME } from "./monday-intent";

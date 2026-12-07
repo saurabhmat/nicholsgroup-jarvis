@@ -1,3 +1,4 @@
+// T-170 (security suite): Monday writes (T-381), rule 5 and rule 6 proof.
 // The service-side closing of a Monday connection's open write actions (T-381): which function is called, with which lane and connection, and fixed errors.
 import { describe, expect, it, vi } from "vitest";
 import { createMondayActionsStore } from "./actions-purge-store";

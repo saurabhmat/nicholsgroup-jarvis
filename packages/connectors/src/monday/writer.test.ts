@@ -1,3 +1,4 @@
+// T-170 (security suite): Monday writes (T-381), rule 5 and rule 6 proof.
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- tests index into data they just built */
 // The Monday writer (T-381; docs/specs/tasks-monday.md 9.1 - 9.6) against the fake Monday server: every row of the execute / verify / unknown-outcome table, one mutation per action and never a blind
 // retry, the live write guard (board, item place S1, column), no label creation, the fixed errors, the daily counter and "no content and no token anywhere". Synthetic data only (rule 10).
