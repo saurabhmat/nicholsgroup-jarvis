@@ -270,21 +270,21 @@ describe("provider coverage: every provider the contract names has a receiver or
     google: { receiver: "none", why: "polling only; no push channel exists (no x-goog-channel handling anywhere)" },
     stripe: { receiver: "none", why: "no connector exists yet (provider name only)" },
     gohighlevel: { receiver: "none", why: "no connector exists yet (provider name only)" },
-    monday: { receiver: "none", why: "no connector exists yet (provider name only)" },
+    monday: { receiver: "none", why: "polling only: the Tasks snapshot is read live and cached for seconds; Monday webhooks are not used (T-378, read-only connector)" },
     notion: { receiver: "none", why: "no connector exists yet (provider name only)" },
     timesolv: { receiver: "none", why: "no connector exists yet (provider name only)" },
   };
   it("the table covers exactly the contract's provider names", () => {
     expect(Object.keys(CLASS).sort()).toEqual([...PROVIDERS].sort());
   });
-  it("'registry' providers are in WEBHOOK_PROVIDERS and the 'none' ones really have no receiver, no registry key and (except google) no connector folder", () => {
+  it("'registry' providers are in WEBHOOK_PROVIDERS and the 'none' ones really have no receiver, no registry key and (except google and monday, which poll) no connector folder", () => {
     const registered = Object.values(WEBHOOK_PROVIDERS).map((p) => p.provider as string);
     const dirs = readdirSync(connectorsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
     for (const [name, c] of Object.entries(CLASS)) {
       if (c.receiver === "registry") expect(registered, name).toContain(name);
       if (c.receiver === "none") {
         expect(registered, `${name} gained a registry entry: add a spec and classify it`).not.toContain(name);
-        if (name !== "google") expect(dirs, `${name} gained a connector folder: classify its webhook story`).not.toContain(name);
+        if (name !== "google" && name !== "monday") expect(dirs, `${name} gained a connector folder: classify its webhook story`).not.toContain(name);
       }
     }
     expect(existsSync(join(connectorsDir, "webhooks", "microsoft.ts"))).toBe(true);

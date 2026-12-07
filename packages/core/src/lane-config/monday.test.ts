@@ -30,6 +30,9 @@ describe("monday section (T-377)", () => {
       skipped_group_titles: ["Project Summary"],
       done_labels: ["Done", "Complete", "Completed"],
       archive_labels: ["Archive", "Archived"],
+      refresh_seconds: 60,
+      idle_pause_minutes: 10,
+      daily_call_budget: 500,
     });
     const d = mondaySchema.parse(ok()).dashboards[0];
     expect(d).toMatchObject({ icon: "dashboard", folder_id: null, new_boards_section: "New Boards", no_due_dates: false, all_columns: false, owners_only: false, default_ranks: [] });
@@ -185,5 +188,18 @@ describe("approvals settings for Monday (T-377)", () => {
       expect(laneConfigSchema.parse({ approvals: { expire_after_hours: { [k]: 1 } } }).approvals.expire_after_hours[k as (typeof ACTION_TYPES)[number]]).toBe(1);
     }
     expect(laneConfigSchema.safeParse({ approvals: { expire_after_hours: { "monday.item.delete": 1 } } }).success).toBe(false);
+  });
+});
+
+describe("monday call budget settings (T-378, spec 7.5)", () => {
+  const edge = (key: string, lo: number, hi: number) => {
+    for (const v of [lo, hi]) expect(mondaySchema.safeParse(ok({ [key]: v })).success).toBe(true);
+    for (const v of [lo - 1, hi + 1, 0.5 + lo, "60", null, -1]) bad(ok({ [key]: v }));
+  };
+  it("refresh_seconds is an integer 30..900 (default 60)", () => edge("refresh_seconds", 30, 900));
+  it("idle_pause_minutes is an integer 5..120 (default 10)", () => edge("idle_pause_minutes", 5, 120));
+  it("daily_call_budget is an integer 100..25,000 (default 500)", () => edge("daily_call_budget", 100, 25000));
+  it("takes the stored values", () => {
+    expect(mondaySchema.parse(ok({ refresh_seconds: 120, idle_pause_minutes: 30, daily_call_budget: 4000 }))).toMatchObject({ refresh_seconds: 120, idle_pause_minutes: 30, daily_call_budget: 4000 });
   });
 });

@@ -1,6 +1,7 @@
 // The token vault wired to the lane router's job client (T-033). Server-only (the lane router is). Not exported from
 // the package root: connector implementations import from here; everything else asks a connector.
 import { getLaneJobClient } from "@nichols/core/lane-router";
+import type { JobClientFor } from "./tokens";
 import { createConnectionStore } from "./connections";
 import { createLaneConfigReader } from "./lane-config";
 import { createActionClaimReader, createWritePolicyReader } from "./write-policy";
@@ -31,6 +32,9 @@ import { createTeamsActionsStore } from "../teams/actions-purge-store";
 import { createTeamsNoticesStore } from "../teams/notices-store";
 
 const vault = createTokenVault(getLaneJobClient);
+
+/** The lane's job client, for the connectors' own small stores (the Monday settings reader and call counter, T-378). Connector wirings only: nothing outside packages/connectors imports this module. */
+export const connectorJobClient: JobClientFor = getLaneJobClient;
 
 export const { getToken, storeToken, rotateToken, revokeToken } = vault;
 

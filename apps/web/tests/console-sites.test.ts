@@ -79,10 +79,12 @@ const REVIEWED = new Set([
   "apps/web/lib/inbox.ts",
   "apps/web/lib/job-failures.ts",
   "apps/web/lib/microsoft-disconnect.ts",
+  "apps/web/lib/monday-connection.ts", // T-378: the class of an error only
   "apps/web/lib/news-run.ts",
   "apps/web/lib/reply.ts",
   "apps/web/lib/server-timing.ts",
   "apps/web/lib/sync-now.ts",
+  "apps/web/lib/tasks-api.ts", // T-378: the class of an error only
   "apps/web/lib/teams-api.ts",
   "apps/web/lib/teams-chats.ts",
   "packages/ai/src/anthropic.ts",

@@ -72,7 +72,7 @@ select is((select count(*)::int from pg_policy where polrelid in ('work.monday_p
   'each work table has four policies (select, insert, update, delete)');
 select is((select count(*)::int from pg_policy where polrelid in ('work.monday_project_ranks'::regclass, 'work.monday_task_priorities'::regclass, 'work.monday_completed_projects'::regclass)
   and polroles <> array[(select oid from pg_roles where rolname = 'authenticated')]::oid[]), 0, 'every policy is for authenticated only (none for anon or public)');
-select is((select count(*)::int from information_schema.columns where table_schema = 'work' and column_name = 'lane_id'), 3, 'each work table has lane_id');
+select is((select count(*)::int from information_schema.columns where table_schema = 'work' and table_name in ('monday_project_ranks', 'monday_task_priorities', 'monday_completed_projects') and column_name = 'lane_id'), 3, 'each work table has lane_id');
 select is(has_table_privilege('anon', 'work.monday_project_ranks', 'select, insert, update, delete') or has_table_privilege('anon', 'work.monday_task_priorities', 'select, insert, update, delete')
   or has_table_privilege('anon', 'work.monday_completed_projects', 'select, insert, update, delete') or has_schema_privilege('anon', 'work', 'usage'), false, 'anon has no access to the work schema or its tables');
 select is(has_function_privilege('anon', 'core.tasks_save_ranks(text, text, text[], text[])', 'execute') or has_function_privilege('anon', 'core.tasks_portal_state(text, text, text[], text[])', 'execute')

@@ -105,6 +105,8 @@ insert into security_definer_ok values
   ('core.tasks_ranks_audit', 'trigger function of work.monday_project_ranks: one audit row per statement that changed rows (fixed action names, operation, counts, dashboard id); refuses rows of two companies; no API execute (T-377)'),
   ('core.tasks_priorities_audit', 'trigger function of work.monday_task_priorities: same shape; board id and the fixed priority word; no API execute (T-377)'),
   ('core.tasks_completed_audit', 'trigger function of work.monday_completed_projects: same shape; board id; no API execute (T-377)'),
+  ('core.monday_calls_add', 'adds Monday API calls to the company''s count of today (UTC) in work.monday_call_days; service_role only (the app server''s job client after the route''s guards), lane code and 0..1000 checked; counts only (T-378)'),
+  ('core.monday_calls_today', 'reads the company''s Monday call count of today (UTC); service_role only; one integer (T-378)'),
   ('core.lane_config_monday_guard', 'trigger on core.lane_config: refuses a settings version whose Monday board or folder belongs to another company, or repeats a board; reads other companies'' current settings, writes nothing; no API execute (T-377)'),
   ('core.allowed_lanes', 'reads memberships for RLS; own uid at aal2 only (T-012)'),
   ('core.has_lane_role', 'role check for actions; own uid at aal2 only (T-012)'),

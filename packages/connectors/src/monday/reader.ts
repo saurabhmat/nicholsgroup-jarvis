@@ -1,0 +1,228 @@
+// The Monday reads (T-378; spec 6.2): one function per operation over the guarded API client. Reads only. Every answer is parsed with a strict shape and projected to its allow-list (./shapes.ts).
+// Paging is explicit (an explicit `limit`, a page cap), boards go in batches of at most 5 (a batch Monday refuses as too large is retried once as single-board queries), and a board that is missing from
+// an answer, or that the token's user cannot read, is reported per board (`not_found`, `forbidden`) instead of failing the whole read (spec 6.5).
+import type { LaneId } from "@nichols/core";
+import { ConnectorError, isConnectorError } from "../contract/errors";
+import type { MondayApi, MondayCallOptions } from "./api";
+import { isComplexityTooBig } from "./errors";
+import {
+  MONDAY_BOARDS_PER_QUERY,
+  MONDAY_DISCOVER_BOARDS_PAGE,
+  MONDAY_FOLDERS_PAGE,
+  MONDAY_IDS_PER_QUERY,
+  MONDAY_ITEMS_PAGE,
+  MONDAY_MAX_ITEM_PAGES,
+  MONDAY_MAX_SCAN_PAGES,
+  MONDAY_UPDATES_LIMIT,
+  MONDAY_USERS_PAGE,
+} from "./constants";
+import type { MondayUpdate, MondayUser, RawBoard, RawColumn } from "./pure";
+import {
+  parseBoardNames,
+  parseBoards,
+  parseFolders,
+  parseItemPlaces,
+  parseMe,
+  parseNextItems,
+  parseSubitemColumns,
+  parseUpdates,
+  parseUsers,
+  parseWorkspaceBoards,
+  type ComplexityState,
+  type ItemPlace,
+  type MeAnswer,
+} from "./shapes";
+
+export type ReadOptions = Pick<MondayCallOptions, "signal" | "meter">;
+export type BoardProblem = "not_found" | "forbidden";
+export type BoardsResult = {
+  boards: Map<string, RawBoard>;
+  /** Boards asked for that did not come back, and why. */
+  problems: Map<string, BoardProblem>;
+  /** Boards whose items were cut at the page cap. */
+  truncated: Set<string>;
+  /** The newest complexity reading of the answers (spec 7.3 budget awareness). */
+  complexity: ComplexityState | null;
+};
+export type ScanResult = { folders: { id: string; name: string; parent: string | null }[]; boards: { id: string; name: string; type: string | null; folderId: string | null }[] };
+
+export interface MondayReads {
+  /** `monday.me`: the token's user and the account. */
+  me(laneId: LaneId, conn: unknown, o?: ReadOptions): Promise<MeAnswer>;
+  /** `monday.users`: active users, `id` and `name` only, paged. */
+  users(laneId: LaneId, conn: unknown, o?: ReadOptions): Promise<MondayUser[]>;
+  /** `monday.discover`: the folders and active boards of the given workspaces, paged. */
+  discover(laneId: LaneId, conn: unknown, workspaceIds: readonly string[], o?: ReadOptions): Promise<ScanResult>;
+  /** `monday.board_names`: the active boards among `ids` with their live names (a board not returned is gone or not visible). */
+  boardNames(laneId: LaneId, conn: unknown, ids: readonly string[], o?: ReadOptions): Promise<{ id: string; name: string }[]>;
+  /** `monday.boards` + `monday.next_items`: the boards with every item (paged). */
+  boards(laneId: LaneId, conn: unknown, ids: readonly string[], o?: ReadOptions): Promise<BoardsResult>;
+  /** `monday.subitem_columns`: the columns of a subitems board. */
+  subitemColumns(laneId: LaneId, conn: unknown, boardId: string, o?: ReadOptions): Promise<RawColumn[]>;
+  /** `monday.item_place`: the board, group and parent of items. */
+  itemPlaces(laneId: LaneId, conn: unknown, itemIds: readonly string[], o?: ReadOptions): Promise<ItemPlace[]>;
+  /** `monday.updates`: the newest comments of one item, as plain text. */
+  updates(laneId: LaneId, conn: unknown, itemId: string, o?: ReadOptions): Promise<MondayUpdate[]>;
+}
+
+const ID = /^[1-9][0-9]{0,19}$/;
+const refuse = (m: string) => new ConnectorError({ kind: "invalid_input", message: m });
+const ids = (list: readonly string[], max: number): string[] => {
+  if (!Array.isArray(list) || list.length > max || list.some((i) => typeof i !== "string" || !ID.test(i))) throw refuse("A Monday id is not valid");
+  return [...new Set(list)];
+};
+const chunks = <T>(list: readonly T[], n: number): T[][] => {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n));
+  return out;
+};
+
+/** Failures that are about the thing asked for (a board), not about the connection or the account. */
+const boardProblemOf = (e: unknown): BoardProblem | null => (isConnectorError(e) ? (e.info.kind === "forbidden" ? "forbidden" : e.info.kind === "not_found" ? "not_found" : null) : null);
+
+export function createMondayReads(api: MondayApi): MondayReads {
+  const call = (laneId: LaneId, conn: unknown, op: Parameters<MondayApi["query"]>[2], vars: Record<string, unknown>, o: ReadOptions | undefined, scoped = false) =>
+    api.query(laneId, conn, op, vars, { ...(o?.signal ? { signal: o.signal } : {}), ...(o?.meter ? { meter: o.meter } : {}), scoped });
+
+  /** A call that is not about one board: any error left in a partial answer is an error of the call. */
+  const whole = async (laneId: LaneId, conn: unknown, op: Parameters<MondayApi["query"]>[2], vars: Record<string, unknown>, o?: ReadOptions) => {
+    const ans = await call(laneId, conn, op, vars, o);
+    const bad = ans.errors.find((e) => e.class === "denied" || e.class === "other" || e.class === "not_found");
+    if (bad) throw new ConnectorError({ kind: bad.class === "denied" ? "reconnect_required" : "provider_error", message: bad.class === "denied" ? "Monday needs a new token" : "Monday could not complete the request", http_status: bad.status ?? 200, provider_error_code: bad.code });
+    return ans;
+  };
+
+  /** One `boards` query for `batch`: the boards that came back and the error items that came with the answer. */
+  async function boardsOnce(laneId: LaneId, conn: unknown, batch: string[], o: ReadOptions | undefined) {
+    const ans = await call(laneId, conn, "boards", { ids: batch, limit: MONDAY_ITEMS_PAGE }, o, true);
+    return { read: parseBoards(ans.data), errors: ans.errors };
+  }
+
+  async function readBatch(laneId: LaneId, conn: unknown, batch: string[], o: ReadOptions | undefined, out: BoardsResult, cursors: Map<string, string | null>): Promise<void> {
+    let result: Awaited<ReturnType<typeof boardsOnce>>;
+    try {
+      result = await boardsOnce(laneId, conn, batch, o);
+    } catch (e) {
+      const problem = boardProblemOf(e);
+      const tooBig = isConnectorError(e) && isComplexityTooBig(e.info.provider_error_code);
+      if (batch.length > 1 && (problem !== null || tooBig)) {
+        for (const id of batch) await readBatch(laneId, conn, [id], o, out, cursors);
+        return;
+      }
+      if (batch.length === 1 && problem !== null) {
+        out.problems.set(batch[0] as string, problem);
+        return;
+      }
+      throw e;
+    }
+    for (const b of result.read.boards) {
+      out.boards.set(b.board.id, b.board);
+      cursors.set(b.board.id, b.cursor);
+    }
+    if (result.read.complexity) out.complexity = result.read.complexity;
+    const missing = batch.filter((id) => !out.boards.has(id));
+    if (missing.length === 0) return;
+    if (batch.length === 1) {
+      // The one board did not come back: refused to the token's user, or gone (Monday leaves out a board that does not exist without an error).
+      out.problems.set(batch[0] as string, result.errors.some((e) => e.class === "denied") ? "forbidden" : "not_found");
+      return;
+    }
+    if (result.errors.length === 0) {
+      for (const id of missing) out.problems.set(id, "not_found");
+      return;
+    }
+    // An error came with a partial answer: ask for the missing boards one by one so each gets its own reason.
+    for (const id of missing) await readBatch(laneId, conn, [id], o, out, cursors);
+  }
+
+  return {
+    async me(laneId, conn, o) {
+      return parseMe((await whole(laneId, conn, "me", {}, o)).data);
+    },
+
+    async users(laneId, conn, o) {
+      const all: MondayUser[] = [];
+      let op: "users" | "usersPlain" = "users";
+      for (let page = 1; page <= MONDAY_MAX_SCAN_PAGES; page++) {
+        let batch: MondayUser[];
+        try {
+          batch = parseUsers((await whole(laneId, conn, op, { limit: MONDAY_USERS_PAGE, page }, o)).data);
+        } catch (e) {
+          // The filtered form was refused as a malformed query (an argument spelling): once, without the filter.
+          if (op === "users" && page === 1 && isConnectorError(e) && e.info.kind === "provider_error") {
+            op = "usersPlain";
+            batch = parseUsers((await whole(laneId, conn, op, { limit: MONDAY_USERS_PAGE, page }, o)).data);
+          } else throw e;
+        }
+        all.push(...batch);
+        if (batch.length < MONDAY_USERS_PAGE) break;
+      }
+      const seen = new Set<string>();
+      return all.filter((u) => (seen.has(u.id) ? false : (seen.add(u.id), true))).sort((a, b) => a.name.localeCompare(b.name));
+    },
+
+    async discover(laneId, conn, workspaceIds, o) {
+      const ws = ids(workspaceIds, 10);
+      const folders: ScanResult["folders"] = [];
+      const boards: ScanResult["boards"] = [];
+      if (ws.length === 0) return { folders, boards };
+      for (let page = 1; page <= MONDAY_MAX_SCAN_PAGES; page++) {
+        const got = parseFolders((await whole(laneId, conn, "folders", { ws, limit: MONDAY_FOLDERS_PAGE, page }, o)).data);
+        folders.push(...got);
+        if (got.length < MONDAY_FOLDERS_PAGE) break;
+      }
+      for (let page = 1; page <= MONDAY_MAX_SCAN_PAGES; page++) {
+        const got = parseWorkspaceBoards((await whole(laneId, conn, "workspaceBoards", { ws, limit: MONDAY_DISCOVER_BOARDS_PAGE, page }, o)).data);
+        boards.push(...got);
+        if (got.length < MONDAY_DISCOVER_BOARDS_PAGE) break;
+      }
+      return { folders, boards };
+    },
+
+    async boardNames(laneId, conn, boardIds, o) {
+      const out: { id: string; name: string }[] = [];
+      for (const batch of chunks(ids(boardIds, 5000), MONDAY_IDS_PER_QUERY)) {
+        out.push(...parseBoardNames((await whole(laneId, conn, "boardNames", { ids: batch, limit: MONDAY_IDS_PER_QUERY }, o)).data));
+      }
+      return out;
+    },
+
+    async boards(laneId, conn, boardIds, o) {
+      const out: BoardsResult = { boards: new Map(), problems: new Map(), truncated: new Set(), complexity: null };
+      const cursors = new Map<string, string | null>();
+      for (const batch of chunks(ids(boardIds, 500), MONDAY_BOARDS_PER_QUERY)) await readBatch(laneId, conn, batch, o, out, cursors);
+      // The remaining pages of each board, one after another.
+      for (const [id, first] of cursors) {
+        let cursor = first;
+        const board = out.boards.get(id);
+        for (let page = 1; cursor && board; page++) {
+          if (page >= MONDAY_MAX_ITEM_PAGES) {
+            out.truncated.add(id);
+            break;
+          }
+          const next = parseNextItems((await whole(laneId, conn, "nextItems", { cursor, limit: MONDAY_ITEMS_PAGE }, o)).data);
+          board.items.push(...next.items);
+          if (next.complexity) out.complexity = next.complexity;
+          cursor = next.cursor;
+        }
+      }
+      return out;
+    },
+
+    async subitemColumns(laneId, conn, boardId, o) {
+      const [id] = ids([boardId], 1);
+      return parseSubitemColumns((await whole(laneId, conn, "subitemColumns", { ids: [id] }, o)).data).filter((c) => c.type !== "name");
+    },
+
+    async itemPlaces(laneId, conn, itemIds, o) {
+      const out: ItemPlace[] = [];
+      for (const batch of chunks(ids(itemIds, 500), MONDAY_IDS_PER_QUERY)) out.push(...parseItemPlaces((await whole(laneId, conn, "itemPlace", { ids: batch }, o)).data));
+      return out;
+    },
+
+    async updates(laneId, conn, itemId, o) {
+      const [id] = ids([itemId], 1);
+      return parseUpdates((await whole(laneId, conn, "updates", { ids: [id], limit: MONDAY_UPDATES_LIMIT }, o)).data);
+    },
+  };
+}

@@ -64,6 +64,9 @@ const ROUTES: Record<string, Needs> = {
   "api/lanes/[laneId]/messages/send/route.ts": R({ via: [`${WEB_LIB}/teams-api.ts`], methods: ["POST"], origin: true, stepUp: true }),
   "api/lanes/[laneId]/route.ts": R({ via: [], methods: ["GET"], role: false }),
   "api/lanes/[laneId]/sync-now/route.ts": R({ via: [`${WEB_LIB}/sync-now.ts`], methods: ["POST"], origin: true }),
+  // T-378: the two read routes of the Tasks page. Session at AAL2 + membership by requireLane, the `projects` module and view and the owners-only dashboards inside lib/tasks-api.ts; no role guard (a view, not a role).
+  "api/lanes/[laneId]/tasks/snapshot/route.ts": R({ via: [`${WEB_LIB}/tasks-api.ts`], methods: ["GET"], role: false, origin: true }),
+  "api/lanes/[laneId]/tasks/updates/route.ts": R({ via: [`${WEB_LIB}/tasks-api.ts`], methods: ["GET"], role: false, origin: true }),
   "api/session/step-up/route.ts": R({ via: [], methods: ["GET"], lane: false, role: false, stepUp: true }),
   "api/webhooks/[provider]/route.ts": R({ via: [`${CONN}/webhooks/handler.ts`], methods: ["POST"], session: false, aal2: false, lane: false, role: false, publicBecause: "provider signature (HMAC) is the credential; lane comes from the stored connection" }),
   "api/webhooks/microsoft/route.ts": R({ via: [`${CONN}/webhooks/microsoft.ts`], methods: ["POST"], session: false, aal2: false, lane: false, role: false, publicBecause: "per-subscription clientState; lane comes from the stored subscription" }),
@@ -136,6 +139,8 @@ const PROOF: Record<string, string[]> = {
   "api/lanes/[laneId]/messages/send/route.ts": [`${W}/tests/teams-send-route.test.ts`],
   "api/lanes/[laneId]/route.ts": [`${W}/tests/guards.test.ts`, `${W}/tests/lane-page.test.ts`],
   "api/lanes/[laneId]/sync-now/route.ts": [`${W}/tests/sync-now.test.ts`],
+  "api/lanes/[laneId]/tasks/snapshot/route.ts": [`${W}/tests/tasks-routes.test.ts`],
+  "api/lanes/[laneId]/tasks/updates/route.ts": [`${W}/tests/tasks-routes.test.ts`],
   "api/session/step-up/route.ts": [`${W}/tests/guards.test.ts`, "packages/core/src/auth/auth.test.ts"],
   "api/webhooks/[provider]/route.ts": [`${W}/tests/webhook-route.test.ts`, `${CONN}/webhooks/spoofing-catalog.test.ts`],
   "api/webhooks/microsoft/route.ts": [`${W}/tests/microsoft-webhook-route.test.ts`, `${CONN}/webhooks/spoofing-catalog.test.ts`],
@@ -273,6 +278,8 @@ describe("server actions inventory", () => {
     "[laneId]/briefing-actions.ts": /requireRole/,
     // T-323: the group's own session (`listLanes`, AAL2), then each company's owner check inside lib/combined-summary-run.ts; nothing else is read from the caller.
     "group/combined-summary-actions.ts": /g\.listLanes\(\)/,
+    // T-378: the Monday token actions; the guards are called inside lib/monday-connection.ts (checked next to this table).
+    "[laneId]/monday-actions.ts": /createMondayActions\(\{\s*guards,/,
     "[laneId]/news-actions.ts": /requireRole\(laneId as LaneId, \["owner"\]\)/,
     "mfa/actions.ts": /mfa\(\)/,
     "sign-in/actions.ts": /auth\(\)/,
@@ -282,5 +289,15 @@ describe("server actions inventory", () => {
   });
   it.each(Object.entries(ACTIONS))("%s uses its guard", (file, re) => {
     expect(src(join(APP, file))).toMatch(re);
+  });
+  it("the Monday actions check same origin, owner or admin_technical, AAL2, the projects module and (for a token) a fresh step-up, in lib/monday-connection.ts", () => {
+    const lib = strip(src("apps/web/lib/monday-connection.ts"));
+    const begin = slice(lib, /async function begin\(/, /\n  const guard = async/);
+    expect(begin).toMatch(/deps\.sameOrigin\(\)/);
+    expect(begin).toMatch(/g\.requireRole\(laneId as LaneId, \[\.\.\.MONDAY_ROLES\]\)/);
+    expect(begin).toMatch(/\.visible\("projects"\)/);
+    expect(begin).toMatch(/g\.requireStepUp\(window\)/);
+    expect(lib).toMatch(/MONDAY_ROLES = \["owner", "admin_technical"\]/);
+    expect(lib).toMatch(/begin\(laneId, \{ stepUp: true \}\)/); // connect / replace
   });
 });
