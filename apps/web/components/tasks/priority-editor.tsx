@@ -4,7 +4,7 @@
 // of that company's board ids in rank order, and saves through `onSave(order)`; the caller sends it to that company's own route. A person who may not rank gets no control at all (the callers render only
 // the badge). Project names are Monday text: drawn as text. Dragging is pointer-based (mouse, trackpad, touch); the buttons and the select do the same without a pointer.
 import { ArrowDown, ArrowUp, Check, ChevronsUp, GripVertical, ListOrdered, Plus, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@nichols/ui";
 import { MAX_RANKED } from "@/lib/tasks-portal-limits";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -169,7 +169,7 @@ export default function PriorityEditor({
   // The order was copied when the popover opened and the page keeps reading: what is shown, counted and saved is that order cut down to the projects that are still this company's rankable projects.
   const shown = order.filter((id) => mine.some((p) => p.id === id));
   /** Changes the list that is shown (never the stale ids that `order` may still hold). */
-  const commit = useCallback((fn: (o: string[]) => string[]) => setOrder((o) => fn(o.filter((id) => mine.some((p) => p.id === id)))), [mine]);
+  const commit = (fn: (o: string[]) => string[]) => setOrder((o) => fn(o.filter((id) => mine.some((p) => p.id === id))));
   const others = mine.filter((p) => !shown.includes(p.id));
   const changed = shown.join() !== saved.join();
 
@@ -198,7 +198,7 @@ export default function PriorityEditor({
       if (at !== null) {
         // Dropping below its own slot shifts everything up by one
         const from = shown.indexOf(dragId);
-        commit((o) => placeAt(o, dragId, from !== -1 && from < at ? at - 1 : at));
+        setOrder(placeAt(shown, dragId, from !== -1 && from < at ? at - 1 : at));
       }
       dropRef.current = null;
       setDragId(null);
@@ -218,7 +218,7 @@ export default function PriorityEditor({
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
     };
-  }, [dragId, shown, commit]);
+  }, [dragId, shown]);
 
   const grab = (id: string) => (e: React.PointerEvent) => {
     e.preventDefault();
