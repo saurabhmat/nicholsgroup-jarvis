@@ -7,7 +7,7 @@
 -- (default, a lane value, both clamps; Teams and email unchanged); the 1-hour expiry; the waiting count without monday.*; the disconnect purge; grants against the Teams twins; the audit rows
 -- hold ids, type, hash and codes and never content. Synthetic data only: the seeded lanes PKG and APK stand for two companies, ids like 9000000001, example.test addresses.
 begin;
-select plan(249);
+select plan(256);
 \ir helpers/lane_rls.psql
 
 create function pg_temp.claims_amr(p_email text, p_aal text, p_at bigint) returns text language sql as $$
@@ -231,7 +231,12 @@ insert into cases (label, typ, tgt, pl, want) values
   ('archive with a negative label', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1), '{"column_id": "status", "label_index": -1, "before_label_index": 1}', false),
   ('archive with a fractional label', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1), '{"column_id": "status", "label_index": 1.5, "before_label_index": 1}', false),
   ('archive with a label as text', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1), '{"column_id": "status", "label_index": "5", "before_label_index": 1}', false),
-  ('archive with a null before label', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1), '{"column_id": "status", "label_index": 5, "before_label_index": null}', false),
+  ('archive with a null before label (an item whose Status is empty)', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1), '{"column_id": "status", "label_index": 5, "before_label_index": null}', true),
+  ('archive with a string before label', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1), '{"column_id": "status", "label_index": 5, "before_label_index": "1"}', false),
+  ('archive with a boolean before label', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1), '{"column_id": "status", "label_index": 5, "before_label_index": false}', false),
+  ('archive with an object before label', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1), '{"column_id": "status", "label_index": 5, "before_label_index": {}}', false),
+  ('archive with a null label_index (still a number only)', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1), '{"column_id": "status", "label_index": null, "before_label_index": 1}', false),
+  ('archive without the before label key', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1), '{"column_id": "status", "label_index": 5}', false),
   ('archive with a column id in capitals', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1), '{"column_id": "Status", "label_index": 5, "before_label_index": 1}', false),
   ('create with a name of 255 characters', 'monday.item.create', pg_temp.tgt('monday.item.create', 1), jsonb_build_object('name', repeat('n', 255)), true),
   ('create with a name of 256 characters', 'monday.item.create', pg_temp.tgt('monday.item.create', 1), jsonb_build_object('name', repeat('n', 256)), false),
@@ -774,6 +779,17 @@ select pg_temp.cfg('PKG', 'approvals', '{"monday_step_up_max_age_s": 100000}');
 select pg_temp.void(pg_temp.mk('jn3', 'monday.item.move', 1172));
 select is(pg_temp.ta('jn3', 'owner@example.test', 'aal2', 43300), '42501 act: step_up_required', 'window as a JSON number above the cap is capped at 43,200');
 select pg_temp.cfg('PKG', 'approvals', '{"monday_step_up_max_age_s": 300}');
+select pg_temp.tidy();
+
+-- an item whose Status is empty: before_label_index JSON null, through the real functions, and kept as null at a terminal state
+select is((select pg_temp.tp('nl1', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1200), '{"column_id": "status", "label_index": 5, "before_label_index": null}')), 'ok', 'archive: before_label_index JSON null is accepted by propose');
+select is((select pg_temp.tp('nl2', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1201), '{"column_id": "status", "label_index": 5, "before_label_index": "1"}')), '22023 act: shape', 'archive: a string before_label_index is refused with shape');
+select is((select pg_temp.tp('nl3', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1202), '{"column_id": "status", "label_index": 5, "before_label_index": true}')), '22023 act: shape', 'archive: a boolean is refused with shape');
+select is((select pg_temp.tp('nl4', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1203), '{"column_id": "status", "label_index": 5, "before_label_index": {"a": 1}}')), '22023 act: shape', 'archive: an object is refused with shape');
+select is((select pg_temp.tp('nl5', 'monday.item.archive', pg_temp.tgt('monday.item.archive', 1204), '{"column_id": "status", "label_index": 5}')), '22023 act: shape', 'archive: a missing before_label_index key is refused with shape');
+select is(pg_temp.ta('nl1') || '|' || pg_temp.tc('nl1'), 'ok|ok', 'archive with a null before label can be approved and claimed');
+select pg_temp.done('nl1');
+select is(pg_temp.kept('nl1'), 'verified:true:true:true:true:{"column_id": "status", "label_index": 5, "before_label_index": null}', 'after the terminal state the kept payload still holds before_label_index null');
 select pg_temp.tidy();
 
 -- ---------------------------------------------------------------- the audit rows hold ids, type, hash and codes, never content

@@ -236,7 +236,8 @@ as $$
             and act.monday_keys(p_payload) = array['before_label_index', 'column_id', 'label_index']::text[]
             and pg_catalog.jsonb_typeof(p_payload -> 'column_id') = 'string' and p_payload ->> 'column_id' ~ '^[a-z0-9_]{1,100}$'
             and pg_catalog.jsonb_typeof(p_payload -> 'label_index') = 'number' and (p_payload ->> 'label_index') ~ '^[0-9]{1,9}$'
-            and pg_catalog.jsonb_typeof(p_payload -> 'before_label_index') = 'number' and (p_payload ->> 'before_label_index') ~ '^[0-9]{1,9}$'
+            and (pg_catalog.jsonb_typeof(p_payload -> 'before_label_index') = 'null' -- an item whose Status is empty: the key is required, its value is a label index or JSON null
+                 or (pg_catalog.jsonb_typeof(p_payload -> 'before_label_index') = 'number' and (p_payload ->> 'before_label_index') ~ '^[0-9]{1,9}$'))
           when 'monday.item.create' then
             act.monday_keys(p_target) = array['board_id', 'client_request_id', 'group_id']::text[] and act.monday_group_ok(p_target -> 'group_id')
             and act.monday_keys(p_payload) = array['name']::text[] and act.monday_name_ok(p_payload -> 'name', 255)
