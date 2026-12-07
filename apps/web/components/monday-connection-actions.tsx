@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Alert, AlertDescription, Button, Input, Label } from "@nichols/ui";
 import { checkMondayNow, connectMondayToken, disconnectMondayToken } from "@/app/[laneId]/monday-actions";
-import { MONDAY_ACTION_TEXT, type MondayActionCode } from "@/lib/monday-connection";
+import { MONDAY_ACTION_TEXT, type MondayActionCode } from "@/lib/monday-action-text";
 
 type Message = { tone: "ok" | "error"; text: string } | null;
 const textOf = (code: unknown): string => (typeof code === "string" && code in MONDAY_ACTION_TEXT ? MONDAY_ACTION_TEXT[code as MondayActionCode] : MONDAY_ACTION_TEXT.unavailable);
