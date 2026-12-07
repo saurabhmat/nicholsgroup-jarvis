@@ -45,6 +45,9 @@ insert into custom_policy_ok values
   ('brain.imports', 'standard expression AND user_id = auth.uid(): an import is its user''s alone (T-210)'),
   ('brain.import_candidates', 'standard expression AND user_id = auth.uid() AND created_at within 24 h: candidates are their user''s alone and expire (T-210)'),
   ('brain.section_completions', 'standard expression AND user_id = auth.uid(): completion is its user''s alone (T-227)'),
+  ('work.monday_project_ranks', 'AAL2 + the projects view of the row''s lane to read; insert, update and delete also need the owner role of that lane: four policies, one per command (T-377)'),
+  ('work.monday_task_priorities', 'same as work.monday_project_ranks (T-377)'),
+  ('work.monday_completed_projects', 'same as work.monday_project_ranks (T-377)'),
   ('core.connections', 'standard expression for the connections view (health of the lane) OR (owner_user_id = auth.uid() AND own_mail view): a member''s own mailbox rows (T-247)'),
   ('comms.message_index', 'AAL2 + own_mail view + connection_id in the caller''s own mailboxes (core.mailbox_ids): mail is readable only through mailbox ownership (T-247)'),
   ('cal.event_index', 'AAL2 + own_mail view + connection_id in the caller''s own mailboxes (core.mailbox_ids): events are readable only through mailbox ownership (T-247)'),
@@ -57,6 +60,10 @@ insert into custom_policy_ok values
 -- Tables where authenticated may write directly (grants or write policies). Empty: writes go through service code or
 -- reviewed security-definer functions.
 create temp table user_dml_ok (name text primary key, why text not null) on commit drop;
+insert into user_dml_ok values
+  ('work.monday_project_ranks', 'the Tasks page tables (T-377): an owner of the lane writes through core.tasks_* (invoker functions); RLS needs AAL2, the projects view and the owner role'),
+  ('work.monday_task_priorities', 'same as work.monday_project_ranks (T-377)'),
+  ('work.monday_completed_projects', 'same as work.monday_project_ranks (T-377)');
 
 -- Materialized views or foreign tables authenticated may read (they bypass RLS). Empty.
 create temp table unprotected_read_ok (name text primary key, why text not null) on commit drop;
@@ -94,6 +101,8 @@ insert into security_definer_ok values
   ('core.finance_default_basis', 'the default profit and loss basis (lane_config finance.accounting_method: accrual or cash); one word; null unless the caller holds the finance view at aal2 (T-333)'),
   ('core.finance_exclusion_marks_ready', 'one boolean: has the normalizer counted dropped invoices (counts.exclusion_marks) in the latest run of every current connection; false unless the caller holds the finance view at aal2 (T-336)'),
   ('core.finance_ar_total_readable', 'one boolean: may QuickBooks'' AR total be shown (latest normalize run of every current connection counted no payroll/employee/entity invoice); false unless the caller holds the finance view at aal2 (T-300)'),
+  ('core.tasks_audit', 'audit row of a Tasks portal write: aal2 and the owner role of the lane checked inside, five fixed action names, ids and counts only (T-377)'),
+  ('core.lane_config_monday_guard', 'trigger on core.lane_config: refuses a settings version whose Monday board or folder belongs to another company, or repeats a board; reads other companies'' current settings, writes nothing; no API execute (T-377)'),
   ('core.allowed_lanes', 'reads memberships for RLS; own uid at aal2 only (T-012)'),
   ('core.has_lane_role', 'role check for actions; own uid at aal2 only (T-012)'),
   ('core.lane_config_public', 'non-sensitive config subset for lane members (T-011)'),
@@ -194,6 +203,13 @@ insert into security_definer_ok values
 -- App functions authenticated may execute (callable through the API). Each one is reviewed.
 create temp table authenticated_exec_ok (name text primary key, why text not null) on commit drop;
 insert into authenticated_exec_ok values
+  ('core.tasks_audit', 'definer helper of the Tasks writers: aal2 and the owner role of the lane checked inside; five fixed action names (T-377)'),
+  ('core.tasks_check', 'invoker: lane format, aal2, the projects view (and the owner role) of the lane for auth.uid() (T-377)'),
+  ('core.tasks_ids_ok', 'pure: a list of digit ids within a size limit (T-377)'),
+  ('core.tasks_portal_state', 'invoker: ranks, task priorities and completed marks of one lane for a member with the projects view; RLS applies (T-377)'),
+  ('core.tasks_save_ranks', 'invoker: saves a dashboard ranking; owner of the lane at aal2; writes one audit row (T-377)'),
+  ('core.tasks_set_task_priority', 'invoker: sets or clears a task priority; owner of the lane at aal2; writes one audit row (T-377)'),
+  ('core.tasks_set_completed', 'invoker: marks a project completed or reopens it; owner of the lane at aal2; writes one audit row (T-377)'),
   ('core.combined_lanes_readable', 'RLS helper of brief.combined_summaries (definer): answers only about the caller (auth.uid()) (T-320 review M1)'),
   ('core.briefing_claim_combined', 'owner combined-summary claim (definer): aal2, owner role, own_mail and policy summary checked inside (T-320)'),
   ('core.briefing_claim_combined_release', 'owner releases their own combined claim (definer): aal2 and own_mail checked inside, own row only (T-320)'),

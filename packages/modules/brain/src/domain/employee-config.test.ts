@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ACTION_TYPES } from "@nichols/core/lane-config";
-import { ACTION_TYPE_MAP, PROPOSING_ROLES, checkEmployeeConfig, effectivePermissions, effectivePermissionsByLane, employeeConfigSchema, kpisForLane } from "./employee-config";
+import { ACTION_TYPE_MAP, EMPLOYEE_ACTION_TYPES, NON_EMPLOYEE_ACTION_TYPES, PROPOSING_ROLES, checkEmployeeConfig, effectivePermissions, effectivePermissionsByLane, employeeConfigSchema, kpisForLane } from "./employee-config";
 
 const settings = { AAA: { mailboxes: ["boss@example.test"], kpis: ["mrr", "ar_total"] }, BBB: { mailboxes: ["ops@example.test"], kpis: [] } };
 const settingsFor = (l: string) => (l in settings ? settings[l as keyof typeof settings] : null);
@@ -52,13 +52,23 @@ describe("checkEmployeeConfig", () => {
 
 describe("action-type mapping table", () => {
   it("covers every ACTION_TYPES value and maps to the SQL and approvals spellings", () => {
-    expect(Object.keys(ACTION_TYPE_MAP).sort()).toEqual([...ACTION_TYPES].sort());
+    // Every ACTION_TYPES value is either mapped or on the explicit list of types an employee can never have (the six monday.* Tasks writes, T-377).
+    expect([...Object.keys(ACTION_TYPE_MAP), ...NON_EMPLOYEE_ACTION_TYPES].sort()).toEqual([...ACTION_TYPES].sort());
+    for (const t of NON_EMPLOYEE_ACTION_TYPES) expect(Object.keys(ACTION_TYPE_MAP)).not.toContain(t);
     expect(ACTION_TYPE_MAP["email.draft"]).toMatchObject({ policy: "email_draft", approvals: "email.save_draft" });
     expect(ACTION_TYPE_MAP["email.save_draft"]).toMatchObject({ policy: "email_draft", approvals: "email.save_draft" });
     expect(ACTION_TYPE_MAP["email.send"]).toMatchObject({ policy: "email_send", approvals: "email.send" });
     expect(ACTION_TYPE_MAP["calendar.event"].policy).toBe("calendar");
     expect(ACTION_TYPE_MAP["monday.item"].policy).toBe("monday");
     expect(ACTION_TYPE_MAP["notion.page"].policy).toBe("notion");
+  });
+  it("an employee can never be given a Tasks (monday.*) write: the schema refuses it and the list matches ACTION_TYPES", () => {
+    expect([...EMPLOYEE_ACTION_TYPES].sort()).toEqual(Object.keys(ACTION_TYPE_MAP).sort());
+    for (const t of NON_EMPLOYEE_ACTION_TYPES) {
+      expect(ACTION_TYPES).toContain(t);
+      expect(employeeConfigSchema.safeParse({ lanes: ["AAA"], permissions: { propose: [t] } }).success).toBe(false);
+    }
+    expect(employeeConfigSchema.safeParse({ lanes: ["AAA"], permissions: { propose: ["monday.item"] } }).success).toBe(true);
   });
   it("policy spellings are the ones the lane_policies check constraint allows", () => {
     const allowed = ["email_draft", "email_send", "calendar", "monday", "notion"];
@@ -87,7 +97,7 @@ describe("effectivePermissions (permission ceiling)", () => {
     expect(effectivePermissions(["email.save_draft"], policy(["email_draft"], false), "owner").denied).toEqual([{ type: "email.save_draft", reason: "drafts_not_stored" }]);
   });
   it("an empty lane policy allows nothing", () => {
-    expect(effectivePermissions([...ACTION_TYPES], policy([]), "owner").allowed).toEqual([]);
+    expect(effectivePermissions([...EMPLOYEE_ACTION_TYPES], policy([]), "owner").allowed).toEqual([]);
   });
 });
 

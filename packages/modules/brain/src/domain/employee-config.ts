@@ -4,7 +4,13 @@
 import { z } from "zod";
 import { ACTION_TYPES, KPI_IDS, email, hhmm, laneCode } from "@nichols/core/lane-config";
 
-export type ActionType = (typeof ACTION_TYPES)[number];
+/**
+ * T-377: the six `monday.*` write types belong to the Tasks page (spec tasks-monday 2.4: no AI access to tasks). They are in ACTION_TYPES (company
+ * settings, approval expiry) but an AI employee can never be given them: the employee schema, the mapping table and ActionType below leave them out.
+ */
+export const NON_EMPLOYEE_ACTION_TYPES = ["monday.item.update", "monday.item.move", "monday.item.archive", "monday.item.create", "monday.subitem.create", "monday.comment.create"] as const;
+export type ActionType = Exclude<(typeof ACTION_TYPES)[number], (typeof NON_EMPLOYEE_ACTION_TYPES)[number]>;
+export const EMPLOYEE_ACTION_TYPES = ACTION_TYPES.filter((t): t is ActionType => !(NON_EMPLOYEE_ACTION_TYPES as readonly string[]).includes(t)) as [ActionType, ...ActionType[]];
 
 const sender = z.union([email, z.string().regex(/^@[a-z0-9.-]+\.[a-z]{2,}$/)]); // same shape as lane_config.priority_senders
 
@@ -68,8 +74,8 @@ export const employeeConfigSchema = z.strictObject({
   permissions: z
     .strictObject({
       propose: z
-        .array(z.enum(ACTION_TYPES))
-        .max(ACTION_TYPES.length)
+        .array(z.enum(EMPLOYEE_ACTION_TYPES))
+        .max(EMPLOYEE_ACTION_TYPES.length)
         .transform((a) => [...new Set(a.map((t) => (t === "email.draft" ? "email.save_draft" : t)))])
         .default(["email.save_draft"]),
     })
@@ -83,7 +89,7 @@ export type EmployeeConfig = z.infer<typeof employeeConfigSchema>;
 export type PolicyAction = "email_draft" | "email_send" | "calendar" | "monday" | "notion";
 export type ApprovalsActionType = "email.save_draft" | "email.send" | "calendar.event" | "monday.item" | "notion.page";
 
-/** One row per `ACTION_TYPES` value: config spelling -> lane_policies.write_actions_allowed spelling -> approvals action type. */
+/** One row per `EMPLOYEE_ACTION_TYPES` value (every `ACTION_TYPES` value except `NON_EMPLOYEE_ACTION_TYPES`): config spelling -> lane_policies.write_actions_allowed spelling -> approvals action type. */
 export const ACTION_TYPE_MAP: Readonly<Record<ActionType, Readonly<{ policy: PolicyAction; approvals: ApprovalsActionType; email: boolean }>>> = Object.freeze({
   "email.save_draft": { policy: "email_draft", approvals: "email.save_draft", email: true },
   "email.draft": { policy: "email_draft", approvals: "email.save_draft", email: true }, // alias of email.save_draft
