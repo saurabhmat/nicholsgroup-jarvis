@@ -214,6 +214,9 @@ export default function TasksMain({
   const nameOf = (code: string) => members.find((m) => m.code === code)?.name ?? code;
   const viewOnly = [...new Set(viewCodes.flatMap((c) => (feedEdit ? [viewOnlyText(editing[c], nameOf(c))] : [])).filter((t): t is string => t !== null))];
   const needsUnlock = feedEdit !== undefined && viewCodes.some((c) => editing[c]?.allowed === true && editing[c]?.unlocked !== true);
+  const unlockPath = typeof window === "undefined" ? "/" : window.location.pathname;
+  const unlockSearch = typeof window === "undefined" ? "" : window.location.search;
+  const unlockLink = needsUnlock ? unlockHref(unlockPath, unlockSearch) : null;
   const unlocked = feedEdit !== undefined && !needsUnlock ? viewCodes.map((c) => unlockedUntilText(editing[c])).find((t): t is string => t !== null) ?? null : null;
   const completedAt = board ? merged.completed[boardKey(board.laneId, board.id)]?.completedAt : undefined;
 
@@ -317,8 +320,8 @@ export default function TasksMain({
               </>
             )}
           </span>
-          {needsUnlock && (
-            <a href={unlockHref(typeof window === "undefined" ? "/" : window.location.pathname, typeof window === "undefined" ? "" : window.location.search)} className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 shadow-sm hover:bg-blue-100">
+          {unlockLink !== null && (
+            <a href={unlockLink} className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 shadow-sm hover:bg-blue-100">
               <LockKeyhole className="h-3.5 w-3.5" /> Unlock editing
             </a>
           )}

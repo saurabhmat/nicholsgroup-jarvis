@@ -1,11 +1,10 @@
 // What the editors of the Tasks page send and what they show while it is on its way (T-382; docs/specs/tasks-monday.md 9.1, 9.3, 11.2, 11.3). Plain functions, no directive and no server import (only the plain
-// intent module of the approvals package and the pure helpers of the Monday connector), so a client component can import values from here.
+// intent module of the approvals package; no connector code reaches the browser), so a client component can import values from here.
 //   * INTENTS: the editor's OUTPUT (a label name, a date, a list of person ids, a timeline, a link, a boolean) plus what the person SAW (`before`), never a Monday value, a column type or a query. Every
 //     intent is validated with the schema of `@nichols/approvals/monday-intent` before it is sent (the server validates it again). Each edit gets its own client request id; it is made ONCE per edit by the
 //     caller and reused only for a retry of that same edit.
 //   * OVERLAYS: the change shown at once (the source's `optimisticCell`, `mapItems`, archive filter), laid over the company's snapshot until the server's own state has been read (use-tasks-feed.ts).
 // A name, a cell text or a comment here is the person's own typing or Monday text: it is data, never markup, and it is never logged (rule 6, rule 9).
-import { MONDAY_COMMENT_MAX, toMondayValue } from "@nichols/connectors/monday-write-pure";
 import { mondayIntentSchema, mondayReasonText, normalizeMondayName, normalizeMondayText, type MondayEditIntent } from "@nichols/approvals/monday-intent";
 import type { EditFailure, EditOutcome, EditResult } from "./tasks-client";
 import { CHANGED_IN_MONDAY_TEXT, UNKNOWN_OUTCOME_TEXT, statusIndex, type EditOverlay, type MondayCell, type MondayColumn, type MondayItem, type MondayUser, type TasksBoard } from "./tasks-view-model";
@@ -70,7 +69,7 @@ export type CommentProblem = "empty" | "too_long" | "refused";
 export function commentProblem(raw: string): CommentProblem | null {
   const text = normalizeMondayText(raw);
   if (text === "") return "empty";
-  if ([...text].length > MONDAY_COMMENT_MAX) return "too_long";
+  if ([...text].length > COMMENT_MAX) return "too_long";
   return validIntent({ kind: "comment", boardId: "1", clientRequestId: "00000000-0000-4000-8000-000000000000", itemId: "1", text, textSha256: "0".repeat(64) }) === null ? "refused" : null;
 }
 /** The comment as it is sent: the canonical text and its hash (computed by the caller with `sendTextHash`, lib/teams-send-text.ts). */
@@ -78,13 +77,58 @@ export function commentIntent(t: EditTarget, rawText: string, sha256: string, re
   return validIntent({ kind: "comment", boardId: t.board.id, clientRequestId: requestId, itemId: t.item.id, text: normalizeMondayText(rawText), textSha256: sha256 });
 }
 
+/** The comment length limit of the intent schema (`MONDAY_COMMENT_MAX`): the schema still decides, this only names the limit for the counter. */
+const COMMENT_MAX = 10_000;
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const isIsoDate = (v: unknown): boolean => {
+  const m = typeof v === "string" ? ISO_DATE.exec(v) : null;
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+};
+const isEmptyInput = (v: unknown): boolean => v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0);
+
 /**
- * Whether a cell input would be refused by the server's value rules, checked here so that the person is told at once and nothing is sent (the server checks again). A status is chosen from the board's
- * labels, so it is not checked here. Returns true when the value is acceptable.
+ * Whether a cell input would obviously be refused by the server's value rules (a number that is not a number, an e-mail without an @, a link that is not http, https or mailto, a date that is not a date), so
+ * that the person is told at once and nothing is sent. Convenience only: the intent schema and the server (`toMondayValue`) decide again. A status is chosen from the board's labels, so it is not checked here.
+ * Returns true when the value may be sent.
  */
 export function inputAcceptable(col: Pick<MondayColumn, "type">, input: CellInput): boolean {
-  if (col.type === "status") return input === null || typeof input === "string";
-  return toMondayValue({ type: col.type, settings: undefined }, input, []).ok;
+  if (isEmptyInput(input)) return true; // a clear (the writer clears every editable type)
+  const o = obj(input);
+  switch (col.type) {
+    case "status":
+      return typeof input === "string";
+    case "text":
+      return typeof input === "string" && [...input].length <= 2000 && !input.includes("\n") && input.trim() !== "";
+    case "long_text":
+      return typeof input === "string" && [...input].length <= 10_000 && input.trim() !== "";
+    case "numbers":
+      return typeof input === "string" && /^-?\d{1,15}(\.\d{1,8})?$/.test(input);
+    case "people":
+      return Array.isArray(input) && input.length <= 50 && input.every((x) => typeof x === "string" && /^[1-9][0-9]{0,14}$/.test(x)) && new Set(input).size === input.length;
+    case "date":
+      return isIsoDate(input);
+    case "timeline":
+      return typeof o.from === "string" && typeof o.to === "string" && (o.from === "" || o.to === "" || (isIsoDate(o.from) && isIsoDate(o.to) && o.from <= o.to));
+    case "link": {
+      if (typeof o.url !== "string" || o.url === "") return true; // a link without a url is a clear
+      if (o.url.length > 2000 || (typeof o.text === "string" && [...o.text].length > 200)) return false;
+      try {
+        return ["http:", "https:", "mailto:"].includes(new URL(o.url).protocol);
+      } catch {
+        return false;
+      }
+    }
+    case "checkbox":
+      return typeof input === "boolean";
+    case "email":
+      return typeof input === "string" && input.length <= 254 && /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[^\s@<>"]{2,}$/.test(input);
+    case "phone":
+      return typeof o.phone === "string" && /^\+?[0-9 ()-]{5,20}$/.test(o.phone) && o.phone.replace(/\D/g, "").length >= 5 && typeof o.country === "string" && /^[A-Z]{2}$/.test(o.country);
+    default:
+      return false;
+  }
 }
 
 /** A single edit's identity for the double click: the same change to the same thing, whatever its request id. */
