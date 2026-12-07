@@ -170,3 +170,29 @@ describe("text helpers", () => {
     expect(isIsoDate(20260228)).toBe(false);
   });
 });
+
+describe("second pass: phone and email", () => {
+  const ph = (phone: string) => ({ phone, countryShortName: "US" });
+  const cellOf = (phone: string) => ({ text: "", value: { phone } });
+  it("a phone needs at least 5 digits: the punctuation-only value is refused", () => {
+    expect(val(col("phone"), { phone: "((( )", country: "US" })).toMatchObject({ ok: false });
+    expect(val(col("phone"), { phone: "(1) 2-3", country: "US" })).toMatchObject({ ok: false });
+    expect(val(col("phone"), { phone: "12345", country: "US" })).toMatchObject({ ok: true });
+  });
+  it("the read-back bridges a country prefix of at most 3 digits, no more", () => {
+    expect(cellMatches("phone", ph("5550100"), cellOf("+1 555 0100"))).toBe(true);
+    expect(cellMatches("phone", ph("5550100"), cellOf("+123 555 0100"))).toBe(true);
+    expect(cellMatches("phone", ph("5550100"), cellOf("+1234 555 0100"))).toBe(false);
+    expect(cellMatches("phone", ph("12345678901234"), cellOf("5678901234"))).toBe(false); // 4 extra digits
+  });
+  it("when the BEFORE value is also the same number under the tolerant compare, only exact digits prove the write", () => {
+    const expected = ph("555 0100");
+    expect(cellMatches("phone", expected, cellOf("+1 555 0100"), { before: "+1 555 0100" })).toBe(false); // unchanged: not saved
+    expect(cellMatches("phone", expected, cellOf("555 0100"), { before: "+1 555 0100" })).toBe(true);
+    expect(cellMatches("phone", expected, cellOf("+1 555 0100"), { before: "555 0199" })).toBe(true); // a different before: tolerant
+  });
+  it("an e-mail with a control character is refused", () => {
+    expect(val(col("email"), "a\u0007b@example.com")).toMatchObject({ ok: false });
+    expect(val(col("email"), "ab@example.com")).toMatchObject({ ok: true });
+  });
+});

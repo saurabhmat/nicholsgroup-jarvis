@@ -221,6 +221,12 @@ export const RESTRICTED_NAMES = {
     allowReexport: [],
     hint: "only the Monday API file and the write client build a client over a table; use createMondayApi for reads",
   },
+  // T-381 second pass: the HTTP client posts any query text it is given, so it is a third way to send a mutation: only the API file builds one.
+  createMondayHttp: {
+    allow: ["packages/connectors/src/monday/api.ts", "packages/connectors/src/monday/write-boundary.test.ts"],
+    allowReexport: [],
+    hint: "only the Monday API file builds the HTTP client",
+  },
   MONDAY_MUTATIONS: {
     allow: ["packages/connectors/src/monday/write-client.ts", "packages/connectors/src/monday/write-boundary.test.ts", "packages/connectors/src/monday/writer.test.ts"],
     allowReexport: [],

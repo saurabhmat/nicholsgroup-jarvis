@@ -485,6 +485,21 @@ describe("the reconciler read side", () => {
   });
 });
 
+describe("A1 (second pass): a 400 is a definite refusal, a 200 error without a code is an unknown outcome", () => {
+  it("a 400 answer is write_rejected after exactly one mutation", async () => {
+    fake.writeFault({ kind: "http_400" });
+    const a = act("monday.item.create", { board_id: "9000000001", group_id: "doing" }, { name: `${NAME_CANARY} four-hundred` });
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, a))).toBe("write_rejected");
+    expect(mutationsSent()).toBe(1);
+  });
+  it("a 200 with errors holding a message and no code is outcome_pending after exactly one mutation", async () => {
+    fake.writeFault({ kind: "gql_error_nocode" });
+    const a = act("monday.item.create", { board_id: "9000000001", group_id: "doing" }, { name: `${NAME_CANARY} no-code` });
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, a))).toBe("outcome_pending");
+    expect(mutationsSent()).toBe(1);
+  });
+});
+
 describe("A1: a 2xx answer whose body cannot be read is an UNKNOWN outcome, never a refusal (T-381 review)", () => {
   const bodies = ["html", "empty", "truncated"] as const;
   for (const body of bodies) {
@@ -551,6 +566,27 @@ describe("A6: a look-up over incomplete pages never calls one match proof", () =
     expect(await h.reconciler.findWrite("PKG", conn, a)).toHaveLength(1);
     for (let i = 0; i < 520; i++) fake.addItem({ boardId: "9000000001", groupId: "doing", name: `filler ${i}`, creatorId: "100002" });
     await expect(h.reconciler.findWrite("PKG", conn, a)).rejects.toMatchObject({ info: { message: MONDAY_WRITE_FAILURES.outcome_pending } });
+    expect(mutationsSent()).toBe(0);
+  });
+});
+
+describe("second pass: comment look-up completeness, archive of an empty status needs empty text, phone read-back", () => {
+  it("a full page of updates with exactly one match is outcome_pending, never already_applied", async () => {
+    for (let i = 0; i < 29; i++) await h.writer.executeWrite("PKG", conn, act("monday.comment.create", { board_id: "9000000001", item_id: ITEM }, { text: `filler ${i}`, footer: FOOTER }));
+    fake.writeFault({ kind: "lost_500" });
+    const c = act("monday.comment.create", { board_id: "9000000001", item_id: ITEM }, { text: "the one", footer: FOOTER });
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, c))).toBe("outcome_pending");
+    expect(fake.comments(ITEM)).toHaveLength(30);
+  });
+  it("a status cell with text but no index is not empty: an archive that saw null is target_changed, nothing sent", async () => {
+    fake.setCell(ITEM, "status", "Mystery", null);
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, act("monday.item.archive", { board_id: "9000000001", item_id: ITEM }, { column_id: "status", label_index: 3, before_label_index: null })))).toBe("target_changed");
+    expect(mutationsSent()).toBe(0);
+  });
+  it("an update: column A already holds the intended value but column B differs from before is target_changed, nothing sent", async () => {
+    fake.setCell(ITEM, "notes", `${NAME_CANARY}-note`, JSON.stringify(`${NAME_CANARY}-note`)); // A = the intended value
+    fake.setCell(ITEM, "status", "Done", JSON.stringify({ index: 1 })); // B differs from before
+    expect(await codeOf(h.writer.executeWrite("PKG", conn, update()))).toBe("target_changed");
     expect(mutationsSent()).toBe(0);
   });
 });

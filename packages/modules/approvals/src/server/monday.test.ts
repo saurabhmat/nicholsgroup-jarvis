@@ -115,6 +115,27 @@ describe("double click and replay: one action, one write", () => {
     refusedAs(await runMondayEdit(w.deps, w.input(update(35, { values: { text_x: "yet another" }, before: { text_x: "something older" } }))), "changed_in_monday", "changed_in_monday");
   });
 
+  it("second pass B1 edge: column A already holds the intended value but column B differs from what the person saw is changed_in_monday, nothing proposed or written", async () => {
+    const w = world();
+    w.states.get(ITEM)!.cells.set("text_x", { text: "new", value: "new" }); // A = the intended value
+    const r = await runMondayEdit(w.deps, w.input(update(36, { values: { text_x: "new", status: "Stuck" }, before: { text_x: "old", status: "Done" } })));
+    expect(r).toMatchObject({ status: "changed_in_monday" });
+    expect(w.rows.size).toBe(0);
+    expect(w.calls.writes).toBe(0);
+  });
+
+  it("second pass: a status cell with text but no index is not empty (drift against a null before); a before longer than its cell type allows is refused", async () => {
+    const w = world();
+    w.states.get(ITEM)!.cells.set("status", { text: "Mystery", value: null });
+    expect(await runMondayEdit(w.deps, w.input(archive(37, { beforeLabelIndex: null })))).toMatchObject({ status: "changed_in_monday" });
+    w.states.get(ITEM)!.cells.set("status", { text: "", value: null });
+    const ok = await runMondayEdit(w.deps, w.input(archive(38, { beforeLabelIndex: null })));
+    expect(ok).toMatchObject({ status: "saved" });
+    const long = await runMondayEdit(w.deps, w.input(update(39, { values: { text_x: "new" }, before: { text_x: "x".repeat(2001) } })));
+    expect(long).toMatchObject({ status: "not_saved", reason: "value" });
+    expect(w.calls.writes).toBe(1);
+  });
+
   it("two concurrent presses: one action, ONE request to Monday", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));

@@ -27,15 +27,20 @@ const rel = (f: string) => relative(root, f);
 const text = (f: string) => readFileSync(f, "utf8");
 const M = "packages/connectors/src/monday/";
 // The scans, as named constants so that negative controls can prove each one catches what it must (T-381 A2).
-const MUTATION_TEXT = /[`"']\s*mutation\b\s*[A-Za-z_({$]/;
+// No quote is required before the word: a GraphQL comment or a line break may come first ("# c\nmutation X{a}"). Comments of the SOURCE file are stripped first (`stripComments`), the pattern is not weakened.
+// A text built by concatenation ("mut" + "ation X {a}") cannot be caught by any regex: that case relies on the restricted names (createMondayHttp, createMondayApiFor, MONDAY_MUTATIONS) instead.
+const MUTATION_TEXT = /\bmutation\b\s*[A-Za-z_({$]/;
+const stripComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+const HTTP_FACTORY_REF = /\bcreateMondayHttp\b/;
+const TEST_HARNESS_REF = /@nichols\/connectors\/testing\/monday\b/;
 const WRITER_ENTRY_REF = /(?:from\s*|import\s*\(\s*|require\s*\(\s*|import\s+)["'](?:\.\.?\/)+(?:monday\/)?writer-entry["']/;
 const WRITE_SUBPATH_REF = /(?:from\s*|import\s*\(\s*|require\s*\(\s*|import\s+)["']@nichols\/connectors\/write["']/;
 const API_FACTORY_REF = /\bcreateMondayApiFor\b|\bMONDAY_MUTATIONS\b/;
 
 describe("the scans find what they must (negative controls)", () => {
   it("the mutation-text scan catches an anonymous and a NAMED mutation in each kind of string, and not a query", () => {
-    for (const t of ["`mutation { a }`", '"mutation ($a: ID!) { a }"', "`mutation Rename($a: ID!) { a }`", "'mutation  X{a}'", "`\nmutation\n($a: ID!)`"]) expect(MUTATION_TEXT.test(t), t).toBe(true);
-    for (const t of ["`query ($a: ID!) { a }`", '"the mutation was applied"', "`mutations`"]) expect(MUTATION_TEXT.test(t), t).toBe(false);
+    for (const t of ["# c\nmutation X{a}", "`# c\nmutation X{a}`", "`mutation { a }`", '"mutation ($a: ID!) { a }"', "`mutation Rename($a: ID!) { a }`", "'mutation  X{a}'", "`\nmutation\n($a: ID!)`"]) expect(MUTATION_TEXT.test(t), t).toBe(true);
+    for (const t of ["`query ($a: ID!) { a }`", '"the mutation. Done"', "`mutations`"]) expect(MUTATION_TEXT.test(t), t).toBe(false);
   });
   it("the writer-entry scan catches a static import, a dynamic import, a require and a re-export, relative at any depth", () => {
     for (const t of ['import { x } from "./writer-entry";', 'export { x } from "../monday/writer-entry";', 'const m = await import("./writer-entry");', 'const m = require("../../monday/writer-entry");', 'import "./writer-entry";', "export * from '../writer-entry';"]) expect(WRITER_ENTRY_REF.test(t), t).toBe(true);
@@ -97,7 +102,7 @@ describe("the Monday write path is reachable only from approvals", () => {
 
   it("a mutation text exists in the write client only; the read table holds no mutation and the write table holds no query", () => {
     const withMutation = production()
-      .filter((f) => rel(f).startsWith("packages/connectors/src/") && MUTATION_TEXT.test(text(f)))
+      .filter((f) => rel(f).startsWith("packages/connectors/src/") && MUTATION_TEXT.test(stripComments(text(f))))
       .map(rel);
     expect(withMutation).toEqual([`${M}write-client.ts`]);
     for (const t of Object.values(MONDAY_QUERIES)) expect(t.trimStart().startsWith("query"), t).toBe(true);
@@ -148,5 +153,25 @@ describe("the Monday write path is reachable only from approvals", () => {
     const d = text(join(root, `${M}disconnect.ts`));
     expect(d).not.toMatch(/write-client|writer|fetch\(/);
     expect(text(join(root, `${M}monday-wiring.ts`))).toMatch(/purgers: \[\{ name: "monday_actions"/);
+  });
+});
+
+describe("T-381 second pass: the HTTP client factory and the test harness subpath", () => {
+  it("stripComments removes block and line comments, so a comment naming a mutation is not a hit, and a real text still is", () => {
+    expect(MUTATION_TEXT.test(stripComments("// a mutation Foo here\n/** one mutation (x) */ const a = 1;"))).toBe(false);
+    expect(MUTATION_TEXT.test(stripComments('const q = `mutation X { a }`; // fine'))).toBe(true);
+    // a concatenated text is NOT caught by the regex (documented above): the restricted names cover it
+    expect(MUTATION_TEXT.test('"mut" + "ation X {a}"')).toBe(false);
+  });
+  it("only api.ts names createMondayHttp among production files", () => {
+    const named = production().filter((f) => HTTP_FACTORY_REF.test(text(f))).map(rel).filter((f) => !f.startsWith("packages/eslint-plugin/src/")).sort();
+    expect(named).toEqual([`${M}api.ts`, `${M}http.ts`]);
+    expect(HTTP_FACTORY_REF.test("createMondayHttp({})")).toBe(true);
+    expect(HTTP_FACTORY_REF.test("createMondayApi({})")).toBe(false);
+  });
+  it("no production file imports the connectors test harness subpath", () => {
+    const hits = production().filter((f) => TEST_HARNESS_REF.test(text(f))).map(rel).filter((f) => !f.startsWith("packages/eslint-plugin/src/"));
+    expect(hits).toEqual([]);
+    expect(TEST_HARNESS_REF.test('import { x } from "@nichols/connectors/testing/monday";')).toBe(true);
   });
 });

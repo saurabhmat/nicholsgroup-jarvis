@@ -27,7 +27,7 @@ import { computePayloadSha256, type ApprovedActionShape, type ConnectorWriter } 
 import { connectorLog, type ConnectorLogger } from "../log/index";
 import type { ActionClaimReader } from "../vault/write-policy";
 import { mondayComparable, mondayCommentBody, MONDAY_ACTION_TYPES, parseMondayAction, type MondayAction } from "./action-schema";
-import { MONDAY_PROVIDER } from "./constants";
+import { MONDAY_PROVIDER, MONDAY_UPDATES_LIMIT } from "./constants";
 import { MONDAY_UNREADABLE_CODE } from "./errors";
 import { assertMondayConnection, type GuardedMondayConnection, type MondayGuard } from "./guard";
 import { statusLabels, isArchiveLabel } from "./pure";
@@ -228,7 +228,7 @@ export function createMondayReadback(deps: ReadbackDeps) {
     if (a.type === "monday.item.archive") {
       const it = await itemOf(laneId, conn, a.itemId);
       if (!it) throw notFound();
-      const idx = indexOf(it.cells.get(a.columnId)?.value);
+      const idx = statusOf(it.cells.get(a.columnId));
       return idx === a.labelIndex ? "applied" : idx === a.beforeLabelIndex ? "unchanged" : "different";
     }
     if (a.type === "monday.item.update") {
@@ -241,7 +241,7 @@ export function createMondayReadback(deps: ReadbackDeps) {
       let allBefore = true;
       for (const [col, expected] of Object.entries(a.values)) {
         const type = columns.get(col)?.type ?? "";
-        if (!cellMatches(type, expected, it.cells.get(col))) allApplied = false;
+        if (!cellMatches(type, expected, it.cells.get(col), { before: a.before[col] })) allApplied = false;
         if (!sameText(cellText(it.cells.get(col)), a.before[col] ?? "")) allBefore = false;
       }
       if (a.name !== undefined) {
@@ -276,7 +276,10 @@ export function createMondayReadback(deps: ReadbackDeps) {
       for (const i of subs.items) if (sameText(i.name, a.name)) take(i.id, i.createdAt, i.creatorId, i.state);
     } else if (a.type === "monday.comment.create") {
       const want = mondayComparable(`${a.text} ${a.footer}`);
-      for (const u of await deps.reads.updates(laneId, conn, a.itemId, meter(laneId))) {
+      const updates = await deps.reads.updates(laneId, conn, a.itemId, meter(laneId));
+      // Monday's `updates(limit)` order is not confirmed (newest first assumed): a full page may have cut the one we look for
+      if (updates.length >= MONDAY_UPDATES_LIMIT) complete = false;
+      for (const u of updates) {
         if (mondayComparable(u.text) === want) take(u.id, u.createdAt || null, u.creator?.id ?? null, null);
       }
     } else throw refused("This change has no lookup");
@@ -333,6 +336,12 @@ export function createMondayReadback(deps: ReadbackDeps) {
   return { readback, itemOf, placeOf, typesOf, meter };
 }
 
+/** The status a cell holds, for the archive compare: its index; null when EMPTY (no index AND no text); undefined when it has text but no index (not empty, not a known label: always drift). */
+const statusOf = (cell: { value?: unknown; text?: string | null } | undefined): number | null | undefined => {
+  const i = indexOf(cell?.value);
+  if (i !== null) return i;
+  return (cell?.text ?? "").trim() === "" ? null : undefined;
+};
 const indexOf = (v: unknown): number | null => (typeof v === "object" && v !== null && typeof (v as { index?: unknown }).index === "number" ? (v as { index: number }).index : null);
 
 export function createMondayWriter(deps: MondayWriterDeps): MondayWriter {
@@ -452,7 +461,7 @@ export function createMondayWriter(deps: MondayWriterDeps): MondayWriter {
           if (!label || !isArchiveLabel(label.label, settings.archive_labels)) throw fail("no_archive_label");
           const it = await itemOf(laneId, conn, a.itemId);
           if (!it) throw fail("target_gone");
-          const idx = indexOf(it.cells.get(a.columnId)?.value);
+          const idx = statusOf(it.cells.get(a.columnId));
           if (idx === a.labelIndex) step = { op: "changeSimple", variables: {}, target: a.itemId, skip: applied(a.itemId) };
           else if (idx !== a.beforeLabelIndex) throw fail("target_changed");
           else step = { op: "changeSimple", variables: { board: itemBoard, item: a.itemId, column: a.columnId, value: label.label }, target: a.itemId };

@@ -92,10 +92,10 @@ export function toMondayValue(column: Pick<RawColumn, "type" | "settings">, inpu
       return typeof input === "boolean" ? ok(input ? { checked: "true" } : {}) : refuse("invalid_value");
     case "email":
       if (isEmpty(input)) return ok({});
-      return typeof input === "string" && input.length <= 254 && !MONDAY_HIDDEN_CHARS.test(input) && /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[^\s@<>"]{2,}$/.test(input) ? ok({ email: input, text: input }) : refuse("invalid_value");
+      return typeof input === "string" && input.length <= 254 && !MONDAY_HIDDEN_CHARS.test(input) && !CONTROL.test(input) && /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[^\s@<>"]{2,}$/.test(input) ? ok({ email: input, text: input }) : refuse("invalid_value");
     case "phone":
       if (isEmpty(input)) return ok({});
-      return isObj(input) && typeof input.phone === "string" && /^\+?[0-9 ()-]{5,20}$/.test(input.phone) && typeof input.country === "string" && /^[A-Z]{2}$/.test(input.country)
+      return isObj(input) && typeof input.phone === "string" && /^\+?[0-9 ()-]{5,20}$/.test(input.phone) && input.phone.replace(/\D/g, "").length >= 5 && typeof input.country === "string" && /^[A-Z]{2}$/.test(input.country)
         ? ok({ phone: input.phone, countryShortName: input.country })
         : refuse("invalid_value");
     default:
@@ -142,7 +142,11 @@ export const sameText = (a: string, b: string): boolean => norm(a) === norm(b);
 const digitsOnly = (s: unknown): string => String(s ?? "").replace(/\D/g, "");
 
 /** Whether `cell` (read back from Monday) holds `expected` (the value built by `toMondayValue`) for a column of `type`. Tolerant of the extra keys Monday adds to a stored value. */
-export function cellMatches(type: string, expected: unknown, cell: ItemCell | undefined): boolean {
+/** Two phone digit strings are the same number when they are equal or the longer ends with the shorter and the extra leading digits are a country prefix (at most 3; the shorter one at least 7 digits). */
+const phoneBridges = (a: string, e: string): boolean => a === e || (Math.min(a.length, e.length) >= 7 && Math.abs(a.length - e.length) <= 3 && (a.endsWith(e) || e.endsWith(a)));
+
+/** `opts.before`: what the cell held before the write (its text). For a phone that the tolerant compare cannot tell from the expected value, "applied" needs exact digit equality (an unchanged phone must not read as saved). */
+export function cellMatches(type: string, expected: unknown, cell: ItemCell | undefined, opts: { before?: string } = {}): boolean {
   const v = cell?.value;
   const rec = isObj(v) ? v : {};
   switch (type) {
@@ -186,8 +190,9 @@ export function cellMatches(type: string, expected: unknown, cell: ItemCell | un
       const e = digitsOnly(expected.phone);
       const a = digitsOnly(rec.phone);
       if (e === "") return a === ""; // a clear
-      // Monday may add a country prefix: equal, or one ends with the other (at least 7 digits)
-      return a === e || (Math.min(a.length, e.length) >= 7 && (a.endsWith(e) || e.endsWith(a)));
+      // Monday may add a country prefix (at most 3 digits): tolerant, unless the BEFORE value is also the same number under that compare: then only exact digits prove the write
+      if (opts.before !== undefined && phoneBridges(digitsOnly(opts.before), e)) return a === e;
+      return phoneBridges(a, e);
     }
     default:
       return false;

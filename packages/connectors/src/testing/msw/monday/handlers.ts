@@ -74,7 +74,7 @@ export type FakeMondayFault =
 
 /** What the fake does with the next MUTATION (consumed in order). `lost_*`: the mutation IS applied, the answer is lost. */
 export type FakeWriteFault =
-  | { kind: "lost_500" | "lost_network" | "lost_timeout" | "not_applied_500" | "no_id" | "http_401" | "http_403" | "http_429"; /** Runs right after the write was applied (another person changing the item before the read-back). */ after?: () => void }
+  | { kind: "lost_500" | "lost_network" | "lost_timeout" | "not_applied_500" | "no_id" | "http_400" | "http_401" | "http_403" | "http_429" | "gql_error_nocode"; /** Runs right after the write was applied (another person changing the item before the read-back). */ after?: () => void }
   | { kind: "gql_error"; code: string; applied?: false }
   /** A 200 answer whose body is not JSON (`html`), empty or cut off (`truncated`); `applied: false` = Monday did NOT apply the write (default: it did). */
   | { kind: "unreadable_200"; body: "html" | "empty" | "truncated"; applied?: boolean };
@@ -623,6 +623,9 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
       if (!wstate.writes) return HttpResponse.json({ errors: [err("WriteNotAllowedInTests", 400, authorization)] }, { status: 400 });
       const user = users.get((authorization ?? "").trim()) ?? FAKE_USERS[0];
       const wf = wstate.writeFaults.shift();
+      if (wf?.kind === "http_400") return HttpResponse.json({ errors: [err("ArgumentError", 400, authorization)] }, { status: 400 });
+      // 200 with an error that has a message and NO code: Monday did not name a refusal (T-381 A1)
+      if (wf?.kind === "gql_error_nocode") return HttpResponse.json({ data: { [mutationName]: null }, errors: [{ message: "something went wrong" }] });
       if (wf?.kind === "http_401") return HttpResponse.json({ errors: [err("Unauthorized", 401, authorization)] }, { status: 401 });
       if (wf?.kind === "http_403") return HttpResponse.json({ errors: [err("UserUnauthorizedException", 403, authorization)] }, { status: 403 });
       if (wf?.kind === "http_429") return HttpResponse.json({ errors: [err("Rate Limit Exceeded", 429, authorization, { retry_in_seconds: 30 })] }, { status: 429, headers: { "retry-after": "30" } });

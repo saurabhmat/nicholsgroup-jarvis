@@ -204,12 +204,14 @@ async function buildAction(deps: MondayEditDeps, input: MondayEditInput, intent:
         values[col] = v.value;
         // drift (P-4): what the person saw against what the server reads now. A cell that already holds the INTENDED value is not drift: a repeat of a saved request finds its action (B1).
         const seen = intent.before[col] ?? "";
+        if ([...seen].length > (column.type === "long_text" ? 10_000 : 2000)) return notSaved("value"); // the person's "before" cannot be longer than the cell text of its type
         if (!sameText(cellText(state.cells.get(col)), seen) && !cellMatches(column.type, v.value, state.cells.get(col))) return result("changed_in_monday", null, "changed_in_monday");
         // the stored `before` is what the person saw (normalised), so a repeat of the same request has the same hash
         before[col] = cellText({ text: seen, value: null });
       }
       if (intent.name !== undefined) {
         const seen = intent.before.name ?? "";
+        if ([...seen].length > 255) return notSaved("value");
         if (!sameText(state.name, seen) && !sameText(state.name, intent.name)) return result("changed_in_monday", null, "changed_in_monday");
         before.name = cellText({ text: seen, value: null });
       }
@@ -232,7 +234,9 @@ async function buildAction(deps: MondayEditDeps, input: MondayEditInput, intent:
       const state = (await deps.reads.itemStates(laneId, conn, [intent.itemId], meter)).find((s) => s.id === intent.itemId);
       if (!state || (state.state !== null && state.state !== "active")) return notSaved("item_gone");
       const raw = state.cells.get(intent.columnId)?.value;
-      const idx = typeof raw === "object" && raw !== null && typeof (raw as { index?: unknown }).index === "number" ? (raw as { index: number }).index : null;
+      const numeric = typeof raw === "object" && raw !== null && typeof (raw as { index?: unknown }).index === "number" ? (raw as { index: number }).index : null;
+      // "empty" is no index AND no text; text without an index is drift against null (T-381 second pass)
+      const idx = numeric !== null ? numeric : (state.cells.get(intent.columnId)?.text ?? "").trim() === "" ? null : undefined;
       if (idx !== intent.beforeLabelIndex && idx !== label.index) return result("changed_in_monday", null, "changed_in_monday");
       return { connectionId: conn.id, action: { type: "monday.item.archive", ...c, itemId: intent.itemId, columnId: intent.columnId, labelIndex: label.index, beforeLabelIndex: intent.beforeLabelIndex } };
     }
