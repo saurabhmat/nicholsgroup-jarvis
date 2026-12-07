@@ -98,7 +98,7 @@ A new optional strict section of `laneConfigSchema` (`packages/core/src/lane-con
 | `workspaces` | array of `{ id: digits(1..20), discover: boolean }`, max 10 | `[]` | Monday workspaces this company's boards live in. Discovery (5.2) scans only those with `discover: true`. |
 | `discovery` | boolean | `false` | Master switch for discovery (5.2). |
 | `dashboards` | array, 1..30 when `enabled` | `[]` | See 5.1.1. Order = the switcher's order. |
-| `default_dashboard` | dashboard id | first dashboard | Must name a dashboard of the list (refine). |
+| `default_dashboard` | dashboard id | absent = the first dashboard (the reader picks it; nothing is stored) | Must name a dashboard of the list (refine). |
 | `hidden_board_ids` | array of digits, max 200 | `[]` | Boards never shown, never written, even when discovered. |
 | `skipped_group_titles` | array of text 1..100, max 20 | `["Project Summary"]` | Monday groups left out with their items (case-insensitive exact title, as the source). |
 | `done_labels` | array of text 1..50, max 10 | `["Done", "Complete", "Completed"]` | Status labels that count as done (case-insensitive). |
@@ -134,6 +134,8 @@ A new optional strict section of `laneConfigSchema` (`packages/core/src/lane-con
 - `approvals.monday_step_up_max_age_s`: integer 300..43,200, default 300. The authenticator window for `monday.*` actions (P-3). `act.approve` clamps it the same way (§9.2).
 - `approvals.expire_after_hours`: accepts the new `monday.*` keys; `ACTION_TYPES` gains them. Default expiry of `monday.*` in SQL: 1 hour (approved at once, as Teams).
 - `approvals.monday_column_allowlist` (exists, unused today): when not empty it narrows editable columns to these column ids; empty = no extra narrowing (it never widens the type list of §9.1).
+- AI employees (brain module): the six `monday.*` action types can never be given to an AI employee (an explicit exclusion list with a test; §2.4). The older single key `monday.item` is left as it was in T-377 (stored employee settings may hold it; nothing executes it); T-381 decides what becomes of it.
+- Refines added after the reviews: two dashboards of one company may not share a `folder_id`; `default_ranks` are unique and name boards of their own dashboard; `hidden_board_ids` are unique and a configured board may not also be hidden.
 - `enabled_modules`: a company limited to its listed modules must list `projects` for its Tasks page and its group membership of Tasks (`moduleVisible`).
 
 ### 5.4 Checks across companies (database, T-377)
@@ -257,7 +259,7 @@ No text of Monday in them: ids, a fixed priority word, ranks, people (portal use
 
 **RLS.** Select: `(select auth.jwt() ->> 'aal') = 'aal2' and lane_id = any (core.allowed_lanes((select auth.uid()), 'projects'))`. Insert, update, delete: the same and `core.has_lane_role((select auth.uid()), lane_id, array['owner'])`. No policy for `anon`.
 
-**Functions** (security invoker, so RLS decides; `set search_path = ''`; each writes one audit row with ids and counts only):
+**Functions** (security invoker, so RLS decides; `set search_path = ''`). **Audit (changed after the reviews of T-377, Dec 7):** `audit.log` cannot be called by an invoker function, and no function that a signed-in person can call may write audit rows on request. So the audit rows are written by AFTER triggers on the three tables (definer trigger functions with no EXECUTE grant): one row per statement that really changed rows, with fixed action names, ids and counts only. `tasks_portal_state` is a read on every poll and writes none. **Ids:** a board, item, folder or workspace id is `^[1-9][0-9]{0,19}$` in the settings schema, the table checks and the functions (no leading zero: Monday reads `012` and `12` as one id). **Bounds:** a dashboard holds at most 500 boards in the settings (the functions refuse more than 500 ids). A ranking save sets the rank of every other row of that dashboard to null and gives a completed board no rank; it takes a transaction lock per company and dashboard. The seed's synthetic ids are shorter than real ones (the seed guard forbids long digit runs).
 - `core.tasks_portal_state(p_lane, p_dashboard, p_board_ids text[], p_item_board_ids text[])` → ranks of the dashboard (or `null` when none saved, then the app uses `default_ranks`), task priorities of the boards without a Priority column, completed marks of the boards.
 - `core.tasks_save_ranks(p_lane, p_dashboard, p_board_ids text[], p_order text[])` → one row per board of the dashboard (ranked or `null`), as the source; refuses an id in `p_order` not in `p_board_ids`, more than 50, duplicates.
 - `core.tasks_set_task_priority(p_lane, p_board_id, p_item_id, p_priority)` (`null` clears: delete with a `where`, safeupdate-proof).
