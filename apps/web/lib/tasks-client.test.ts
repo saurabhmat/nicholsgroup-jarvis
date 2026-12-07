@@ -107,11 +107,29 @@ describe("T-380: the one write of the page", () => {
     for (const bad of ["aaa", "../x", "AAA/../BBB", "AAA?x=1", "", "AAAAAAAAA"]) expect(await postPortal(bad, W)).toEqual({ ok: false, reason: "failed" });
     expect(f).not.toHaveBeenCalled();
   });
-  it("maps the answers to fixed reasons and never throws", async () => {
-    for (const [status, reason] of [[401, "forbidden"], [403, "forbidden"], [404, "not_found"], [429, "rate_limited"], [503, "unavailable"], [502, "failed"], [500, "failed"], [413, "failed"]] as const) {
-      vi.stubGlobal("fetch", vi.fn(() => json(status, { error: "x" })));
-      expect(await postPortal("AAA", W)).toEqual({ ok: false, reason });
+  it("maps the answers to fixed reasons, reading the route's own word only from a closed list, and never throws (C-M2)", async () => {
+    const cases: [number, unknown, string][] = [
+      [401, { error: "unauthorized" }, "signed_out"],
+      [403, { error: "not_owner" }, "not_owner"],
+      [403, { error: "mfa_required" }, "mfa_required"],
+      [403, { error: "forbidden" }, "failed"], // cross-site: not a statement about the person
+      [403, { error: "something else, ids 9000000001" }, "failed"],
+      [404, { error: "not_found" }, "not_found"],
+      [429, { error: "rate_limited" }, "rate_limited"],
+      [503, { error: "not_connected" }, "not_connected"],
+      [503, { error: "reconnect_required" }, "reconnect_required"],
+      [503, { error: "unavailable" }, "unavailable"],
+      [503, { error: "made up" }, "unavailable"],
+      [502, { error: "not_saved" }, "failed"],
+      [500, { error: "x" }, "failed"],
+      [413, { error: "too_large" }, "failed"],
+    ];
+    for (const [status, body, reason] of cases) {
+      vi.stubGlobal("fetch", vi.fn(() => json(status, body)));
+      expect(await postPortal("AAA", W), `${String(status)} ${JSON.stringify(body)}`).toEqual({ ok: false, reason });
     }
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("not json", { status: 503 }))));
+    expect(await postPortal("AAA", W)).toEqual({ ok: false, reason: "unavailable" });
     vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
     expect(await postPortal("AAA", W)).toEqual({ ok: false, reason: "failed" });
   });

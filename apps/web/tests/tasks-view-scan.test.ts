@@ -150,6 +150,25 @@ describe("the Tasks view", () => {
     expect(targets).toHaveLength(3);
     for (const t of targets) expect(t, t).toMatch(/^\/api\/lanes\/\$\{encodeURIComponent\(code\)\}\/tasks\/(snapshot|updates\?item=\$\{encodeURIComponent\(itemId\)\}|portal)(\$\{qs \? )?$|^\/api\/lanes\/\$\{encodeURIComponent\(code\)\}\/tasks\/updates\?item=\$\{encodeURIComponent\(itemId\)\}$/);
   });
+  /** Problems of one source against the request rules of S-L4. */
+  const requestProblems = (src: string): string[] => {
+    const bad: string[] = [];
+    if (/\bnew Request\(/.test(src)) bad.push("new Request(");
+    for (const m of src.matchAll(/\bfetch\(\s*(.)/g)) if (m[1] !== "`" || !/\bfetch\(\s*`\/api\/lanes\//.test(src.slice(m.index ?? 0, (m.index ?? 0) + 40))) bad.push(`fetch( with another first argument`);
+    for (const m of src.matchAll(/\bmethod\s*:\s*(.)/g)) if (m[1] !== '"' && m[1] !== "'") bad.push("method: that is not a string literal");
+    return bad;
+  };
+  it("S-L4: no `new Request(`, every fetch( starts with a /api/lanes/ template, every method: is a string literal (in the components and the lib files)", () => {
+    for (const f of [...view, ...libFiles]) expect(requestProblems(text(f)), f).toEqual([]);
+  });
+  it("S-L4 negative controls: each way round the rule is seen", () => {
+    expect(requestProblems("new Request(url)")).toHaveLength(1);
+    expect(requestProblems("fetch(url, {})")).toHaveLength(1);
+    expect(requestProblems('fetch("/api/lanes/AAA")')).toHaveLength(1);
+    expect(requestProblems("fetch(`/other/${x}`)")).toHaveLength(1);
+    expect(requestProblems("fetch(`/api/lanes/${c}/tasks/portal`, { method: verb })")).toHaveLength(1);
+    expect(requestProblems('fetch(`/api/lanes/${c}/tasks/portal`, { method: "POST" })')).toEqual([]);
+  });
   it("negative control: a second POST or a path outside the three routes would be seen", () => {
     const sample = 'fetch(`/api/other`, { method: "POST" }); fetch(url, { method: "DELETE" });';
     expect([...sample.matchAll(/method:\s*["'](POST|PUT|PATCH|DELETE)["']/g)]).toHaveLength(2);

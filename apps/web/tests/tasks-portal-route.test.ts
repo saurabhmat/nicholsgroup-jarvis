@@ -1,13 +1,16 @@
 // POST /api/lanes/<CODE>/tasks/portal (T-380): the three writes into the portal's own tables. Every refusal, each in the documented order, and the proof that a write reaches the database only through
 // the `core.tasks_*` functions with the PERSON's own client, for the company named in the URL, for ids that are on that company's live dashboard. The Monday reads are faked (their rules are tested in
 // packages/connectors); the snapshot cache is the real one. Synthetic ids and names only.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { AuthError } from "@nichols/core/auth";
+import { ConnectorError } from "@nichols/connectors";
 import { mondaySchema, type MondayConfig } from "@nichols/core/lane-config";
 import type { LaneBoundConnection, MondayReads } from "@nichols/connectors/monday-reader";
 import { createTasksRoutes } from "@/lib/tasks-api";
 import { createTasksSnapshot } from "@/lib/tasks-snapshot";
 
+afterEach(() => vi.restoreAllMocks());
 const ME = "00000000-0000-4000-8000-0000000000aa";
 const A1 = "9000000001"; // AAA: no Priority column
 const A2 = "9000000002"; // AAA: has a Priority column
@@ -35,16 +38,25 @@ const rawBoard = (id: string) => ({
 });
 const itemOf = (board: string) => `${board}1`;
 
-type Opts = { ownerOf?: string[]; views?: string[]; moduleVisible?: boolean; connected?: boolean; laneError?: unknown; limit?: number; configs?: Record<string, MondayConfig | null>; rpcError?: boolean };
+type Opts = { savedRanks?: Record<string, number | null> | null; stateError?: boolean; unreadable?: string[]; discoveryFails?: boolean; connStatus?: string; ownerOf?: string[]; views?: string[]; moduleVisible?: boolean; connected?: boolean; laneError?: unknown; limit?: number; configs?: Record<string, MondayConfig | null>; rpcError?: boolean };
 function setup(opts: Opts = {}) {
-  const log = { reads: [] as string[], rpc: [] as { fn: string; args: Record<string, unknown> }[], lanes: [] as string[], clients: new Set<unknown>() };
+  const ctl = { clock: Date.parse("2026-12-07T15:00:00Z"), failReads: false };
+  const log = { reads: [] as string[], errors: [] as string[], rpc: [] as { fn: string; args: Record<string, unknown> }[], lanes: [] as string[], clients: new Set<unknown>() };
   const cfg = opts.configs ?? configs();
   const reads = {
     me: async () => ({ userId: "1", userName: "U", accountId: "2", slug: "acme" }),
     users: async () => [],
-    discover: async () => ({ folders: [], boards: [] }),
+    discover: async () => {
+      if (opts.discoveryFails) throw new Error("scan failed");
+      return { folders: [], boards: [] };
+    },
     boardNames: async (_l: string, _c: unknown, ids: readonly string[]) => ids.map((id) => ({ id, name: id })),
-    boards: async (l: string, _c: unknown, ids: readonly string[]) => (log.reads.push(`${l}:${ids.join(",")}`), { boards: new Map(ids.map((id) => [id, rawBoard(id)])), problems: new Map(), truncated: new Set(), dropped: new Map(), complexity: null }),
+    boards: async (l: string, _c: unknown, ids: readonly string[]) => {
+      if (ctl.failReads) throw new ConnectorError({ kind: "transient", message: "fixed" });
+      log.reads.push(`${l}:${ids.join(",")}`);
+      const bad = new Set(opts.unreadable ?? []);
+      return { boards: new Map(ids.filter((id) => !bad.has(id)).map((id) => [id, rawBoard(id)])), problems: new Map(ids.filter((id) => bad.has(id)).map((id) => [id, "unreadable"])), truncated: new Set(), dropped: new Map(), complexity: null };
+    },
     subitemColumns: async () => [],
     itemPlaces: async () => [],
     updates: async () => [],
@@ -52,8 +64,9 @@ function setup(opts: Opts = {}) {
   const service = createTasksSnapshot({
     reads,
     settings: async (l) => ({ version: 1, monday: cfg[l] ?? null }),
-    connection: async (l) => (opts.connected === false ? null : ({ id: `c-${l}`, lane_id: l, provider: "monday", status: "active" } as unknown as LaneBoundConnection)),
+    connection: async (l) => (opts.connected === false ? null : ({ id: `c-${l}`, lane_id: l, provider: "monday", status: opts.connStatus ?? "active" } as unknown as LaneBoundConnection)),
     calls: { add: async () => 0, today: async () => 0 },
+    now: () => ctl.clock,
   });
   const client = {
     schema: () => ({
@@ -63,7 +76,8 @@ function setup(opts: Opts = {}) {
         if (fn === "has_lane_role") return { data: (opts.ownerOf ?? ["AAA"]).includes(args.p_lane as string), error: null };
         if (fn === "tasks_portal_state") {
           log.rpc.push({ fn, args });
-          return { data: { ranks: null, task_priorities: {}, completed: {} }, error: null };
+          if (opts.stateError) return { data: null, error: { message: "db down" } };
+          return { data: { ranks: opts.savedRanks === undefined ? null : opts.savedRanks, task_priorities: {}, completed: {} }, error: null };
         }
         log.rpc.push({ fn, args });
         return opts.rpcError ? { data: null, error: { message: `boom ${A1} secret text` } } : { data: null, error: null };
@@ -83,8 +97,10 @@ function setup(opts: Opts = {}) {
     limiter: { take: () => 0 },
     portalLimiter: opts.limit === undefined ? { take: () => 0 } : { take: () => opts.limit as number },
   });
+  const spy = vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void log.errors.push(a.join(" ")));
+  void spy;
   const writes = () => log.rpc.filter((c) => c.fn !== "tasks_portal_state");
-  return { routes, log, writes };
+  return { routes, log, writes, ctl };
 }
 
 const JSON_SAME = { "sec-fetch-site": "same-origin", "content-type": "application/json" };
@@ -258,11 +274,11 @@ describe("the live dashboard decides which boards may be written", () => {
     expect(writes()).toEqual([{ fn: "tasks_set_task_priority", args: { p_lane: "AAA", p_board_id: A1, p_item_id: itemOf(A1), p_priority: "Critical" } }]);
   });
 
-  it("Monday not connected (the live list cannot be known) is a fixed 503 and nothing is written", async () => {
+  it("Monday not connected (the live list cannot be known) is a fixed 503 with its own word and nothing is written", async () => {
     const { routes, writes } = setup({ connected: false });
     const r = await routes.portal(post(ranks([A1])), "AAA");
     expect(r.status).toBe(503);
-    expect(await bodyOf(r)).toEqual({ error: "unavailable" });
+    expect(await bodyOf(r)).toEqual({ error: "not_connected" });
     expect(writes()).toEqual([]);
   });
 });
@@ -311,7 +327,7 @@ describe("the writes", () => {
     expect((await snap("?dashboard=main")).status).toBe(200);
     expect((await snap("?dashboard=main")).status).toBe(200);
     expect(log.reads).toHaveLength(1);
-    expect(log.rpc.filter((c) => c.fn === "tasks_portal_state")).toHaveLength(2); // one per page read, none for the writes: the portal state is never cached
+    expect(log.rpc.filter((c) => c.fn === "tasks_portal_state")).toHaveLength(3); // one per page read, plus the ranking's own check of the saved ranks before a ranking save: the portal state is never cached
     expect(writes()).toHaveLength(2);
   });
 
@@ -322,5 +338,126 @@ describe("the writes", () => {
     const viewer = setup({ ownerOf: [] });
     const other = await (await viewer.routes.snapshot(new Request("http://localhost:3000/api/lanes/AAA/tasks/snapshot?dashboard=main", { headers: { "sec-fetch-site": "same-origin" } }), "AAA")).json();
     expect(other).toMatchObject({ canRank: false, canComplete: false, taskPrioritiesSavable: false, ranksSavable: false, completedSavable: false });
+  });
+});
+
+// ---------------------------------------------------------------- review fixes (S-M1, S-M2, S-L1, S-L5, C-M2, C-M4)
+
+describe("a ranking save can never wipe the saved rank of a board Monday did not return (S-M1)", () => {
+  it("one board is unreadable this minute and has a saved rank that the order leaves out: 503 unavailable and no write", async () => {
+    const { routes, writes } = setup({ unreadable: [A2], savedRanks: { [A1]: 1, [A2]: 2 } });
+    const r = await routes.portal(post(ranks([A1])), "AAA"); // the editor could not know A2's rank, so it is not in the order
+    expect(r.status).toBe(503);
+    expect(await bodyOf(r)).toEqual({ error: "unavailable" });
+    expect(writes()).toEqual([]);
+  });
+  it("the same unreadable board with its rank kept in the order is saved; an unreadable board with no saved rank does not block", async () => {
+    const a = setup({ unreadable: [A2], savedRanks: { [A1]: 1, [A2]: 2 } });
+    expect((await a.routes.portal(post(ranks([A1, A2])), "AAA")).status).toBe(200);
+    const b = setup({ unreadable: [A2], savedRanks: { [A1]: 1, [A2]: null } });
+    expect((await b.routes.portal(post(ranks([A1])), "AAA")).status).toBe(200);
+    const c = setup({ unreadable: [A2], savedRanks: null });
+    expect((await c.routes.portal(post(ranks([A1])), "AAA")).status).toBe(200);
+  });
+  it("a failed check for new boards (the list may be incomplete): 503 and no write", async () => {
+    const configsWithDiscovery = configs({ AAA: mondaySchema.parse({ enabled: true, discovery: true, workspaces: [{ id: "9200000001", discover: true }], dashboards: [dash("main", "Main", [A1, A2])] }) });
+    const { routes, writes } = setup({ discoveryFails: true, configs: configsWithDiscovery, savedRanks: { [A1]: 1 } });
+    const r = await routes.portal(post(ranks([A1])), "AAA");
+    expect(r.status).toBe(503);
+    expect(writes()).toEqual([]);
+  });
+  it("positive control: everything readable, the ranks with a saved rank left out of the order (removed on purpose) are saved", async () => {
+    const { routes, writes } = setup({ savedRanks: { [A1]: 1, [A2]: 2 } });
+    expect((await routes.portal(post(ranks([A2])), "AAA")).status).toBe(200);
+    expect(writes()).toHaveLength(1);
+  });
+  it("(S-M2) a portal state that cannot be read refuses every ranking save with 503, and nothing is written", async () => {
+    const { routes, writes } = setup({ stateError: true });
+    const r = await routes.portal(post(ranks([A1])), "AAA");
+    expect(r.status).toBe(503);
+    expect(await bodyOf(r)).toEqual({ error: "unavailable" });
+    expect(writes()).toEqual([]);
+  });
+  it("completing a project needs no such check: the database closes the gap from the stored ranks, so an unreadable board is renumbered correctly", async () => {
+    const { routes, writes } = setup({ unreadable: [A2], savedRanks: { [A1]: 1, [A2]: 2 } });
+    expect((await routes.portal(post(done(A1)), "AAA")).status).toBe(200);
+    expect(writes()).toEqual([{ fn: "tasks_set_completed", args: { p_lane: "AAA", p_dashboard: "main", p_board_id: A1, p_completed: true } }]);
+  });
+});
+
+describe("the snapshot the route relies on (S-L5)", () => {
+  const minutes = (n: number) => n * 60_000;
+  it("a stale snapshot within 15 minutes is accepted; older than 15 minutes with Monday failing is a 503", async () => {
+    const { routes, ctl, writes } = setup();
+    expect((await routes.portal(post(ranks([A1])), "AAA")).status).toBe(200); // warms the cache
+    ctl.failReads = true;
+    ctl.clock += minutes(5); // not fresh any more, Monday fails: the stale entry is used
+    expect((await routes.portal(post(ranks([A1])), "AAA")).status).toBe(200);
+    ctl.clock += minutes(20);
+    const r = await routes.portal(post(ranks([A1])), "AAA");
+    expect(r.status).toBe(503);
+    expect(await bodyOf(r)).toEqual({ error: "unavailable" });
+    expect(writes()).toHaveLength(2);
+  });
+  it("a connection that needs a new token is refused with its own word", async () => {
+    const { routes, writes } = setup({ connStatus: "reconnect_required" });
+    const r = await routes.portal(post(ranks([A1])), "AAA");
+    expect(r.status).toBe(503);
+    expect(await bodyOf(r)).toEqual({ error: "reconnect_required" });
+    expect(writes()).toEqual([]);
+  });
+});
+
+describe("the request checks (S-L1, S-L5)", () => {
+  it("an Origin header must be this request's own origin; none at all is accepted", async () => {
+    const { routes } = setup();
+    expect((await routes.portal(post(ranks([A1]), "AAA", { ...JSON_SAME, origin: "https://evil.test" }), "AAA")).status).toBe(403);
+    expect((await routes.portal(post(ranks([A1]), "AAA", { ...JSON_SAME, origin: "http://localhost:3000.evil.test" }), "AAA")).status).toBe(403);
+    expect((await routes.portal(post(ranks([A1]), "AAA", { ...JSON_SAME, origin: "http://localhost:3000" }), "AAA")).status).toBe(200);
+    expect((await routes.portal(post(ranks([A1]), "AAA", JSON_SAME), "AAA")).status).toBe(200);
+  });
+  it("a request without Sec-Fetch-Site is accepted, as on the read routes: a browser always sends the header, so only a non-browser caller omits it, and the JSON content type still has to be right", async () => {
+    const { routes } = setup();
+    expect((await routes.portal(post(ranks([A1]), "AAA", { "content-type": "application/json" }), "AAA")).status).toBe(200);
+  });
+  it("an empty body and a body that is not JSON are 400", async () => {
+    const { routes, writes } = setup();
+    expect((await routes.portal(post(null, "AAA", JSON_SAME, ""), "AAA")).status).toBe(400);
+    expect((await routes.portal(post(null, "AAA", JSON_SAME, "<html>"), "AAA")).status).toBe(400);
+    expect(writes()).toEqual([]);
+  });
+  it("the log line of a refused database write holds the action word only: no id, no database text", async () => {
+    const { routes, log } = setup({ rpcError: true });
+    expect((await routes.portal(post(done(A1)), "AAA")).status).toBe(502);
+    expect(log.errors).toEqual(["[api/tasks] portal write refused: set_project_completed"]);
+  });
+});
+
+describe("the RPC argument names are the migration's own (C-M4)", () => {
+  const sql = readFileSync(new URL("../../../supabase/core/supabase/migrations/20261216100000_tasks_monday.sql", import.meta.url), "utf8");
+  const paramsOf = (fn: string): string[] => {
+    const m = new RegExp(`create function core\\.${fn}\\(([^)]*)\\)`).exec(sql);
+    expect(m, fn).not.toBeNull();
+    return (m?.[1] ?? "").split(",").map((x) => x.trim().split(/\s+/)[0] ?? "");
+  };
+  it("each call of the handler names exactly the parameters of its function", async () => {
+    const { routes, log } = setup();
+    await routes.portal(post(ranks([A1])), "AAA");
+    await routes.portal(post(prio(A1, itemOf(A1))), "AAA");
+    await routes.portal(post(done(A1)), "AAA");
+    await routes.snapshot(new Request("http://localhost:3000/api/lanes/AAA/tasks/snapshot?dashboard=main", { headers: { "sec-fetch-site": "same-origin" } }), "AAA");
+    const used = (fn: string) => Object.keys(log.rpc.find((c) => c.fn === fn)?.args ?? {});
+    for (const fn of ["tasks_save_ranks", "tasks_set_task_priority", "tasks_set_completed", "tasks_portal_state"]) expect(used(fn).sort(), fn).toEqual(paramsOf(fn).sort());
+  });
+});
+
+describe("the fixed words of a refusal (C-M2)", () => {
+  it("a non-owner, an ended session and a missing second factor each have their own word", async () => {
+    const a = await setup({ ownerOf: [] }).routes.portal(post(ranks([A1])), "AAA");
+    expect([a.status, await bodyOf(a)]).toEqual([403, { error: "not_owner" }]);
+    const b = await setup({ laneError: new AuthError("no_session") }).routes.portal(post(ranks([A1])), "AAA");
+    expect(b.status).toBe(401);
+    const c = await setup({ laneError: new AuthError("mfa_required") }).routes.portal(post(ranks([A1])), "AAA");
+    expect([c.status, await bodyOf(c)]).toEqual([403, { error: "mfa_required" }]);
   });
 });

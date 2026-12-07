@@ -127,6 +127,84 @@ describe("the Set priorities editor", () => {
   });
 });
 
+describe("the editor, review fixes", () => {
+  const open = (p: PortalActions, props: Partial<React.ComponentProps<typeof TasksView>> = {}) => {
+    const r = view(p, props);
+    fireEvent.click(screen.getByText("Set priorities"));
+    return { ...r, dialog: screen.getByRole("dialog") };
+  };
+
+  it("C-M3: a board that leaves the page while the editor is open leaves the list, the positions and what Save sends", () => {
+    const p = portal({ order: [ONE] });
+    const { rerender, dialog } = open(p);
+    fireEvent.click(within(dialog).getByText("Hiring Plan")); // the copy now holds both
+    expect(within(dialog).getAllByLabelText(/^Position of /)).toHaveLength(2);
+    rerender(
+      <TasksView
+        boards={boards().map((b) => tasksBoard(b, "AAA", "Company A"))}
+        companies={[{ name: "Alpha Co", boards: [{ id: TWO, name: "Hiring Plan", laneId: "AAA" }] }]}
+        members={[A]}
+        ranks={{}}
+        ranksMulti={false}
+        taskPriorities={{}}
+        actions={{ openItem: vi.fn(), portal: p }}
+        onOpenBoard={() => undefined}
+        now={NOW}
+      />,
+    );
+    const d = screen.getByRole("dialog");
+    expect(within(d).getAllByLabelText(/^Position of /)).toHaveLength(1);
+    expect((within(d).getByLabelText("Position of Hiring Plan") as HTMLSelectElement).options).toHaveLength(1);
+    fireEvent.click(within(d).getByText("Save"));
+    expect(p.setRanks).toHaveBeenCalledWith("AAA", [TWO]);
+  });
+
+  it("drag by pointer: grab a grip, move past the other row, release: the row moved; pointercancel ends the drag without a change", () => {
+    const p = portal({ order: [ONE, TWO] });
+    const { dialog } = open(p);
+    const grips = () => within(dialog).getAllByTitle("Drag to reorder");
+    fireEvent.pointerDown(grips()[0] as HTMLElement);
+    fireEvent(window, new MouseEvent("pointermove", { clientY: 10 })); // below every row's middle (jsdom rows have no height)
+    fireEvent(window, new MouseEvent("pointerup"));
+    fireEvent.click(within(dialog).getByText("Save"));
+    expect(p.setRanks).toHaveBeenCalledWith("AAA", [TWO, ONE]);
+
+    cleanup();
+    const q = portal({ order: [ONE, TWO] });
+    const second = open(q);
+    fireEvent.pointerDown(within(second.dialog).getAllByTitle("Drag to reorder")[0] as HTMLElement);
+    fireEvent(window, new MouseEvent("pointermove", { clientY: 10 }));
+    fireEvent(window, new Event("pointercancel"));
+    fireEvent(window, new MouseEvent("pointerup")); // nothing is dragged any more
+    expect((within(second.dialog).getByText("Save").closest("button") as HTMLButtonElement).disabled).toBe(true);
+    expect(within(second.dialog).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("a double click on Save sends one request", () => {
+    const p = portal();
+    const { dialog } = open(p);
+    fireEvent.click(within(dialog).getByText("Hiring Plan"));
+    const save = within(dialog).getByText("Save").closest("button") as HTMLButtonElement;
+    fireEvent.click(save);
+    fireEvent.click(save);
+    expect(p.setRanks).toHaveBeenCalledTimes(1);
+  });
+
+  it("50 ranked projects are sent as 50, and a 51st cannot be added", () => {
+    const ids = Array.from({ length: 51 }, (_, i) => String(9300000000 + i + 1));
+    const many = ids.map((id) => board(id, `Project ${id}`, [item(String(Number(id) + 1), id, "T", { status: 0 })]));
+    const p = portal({ order: ids.slice(0, 50) });
+    const { dialog } = open(p, { boards: many.map((b) => tasksBoard(b, "AAA", "Company A")), companies: [{ name: "Alpha Co", boards: ids.map((id) => ({ id, name: `Project ${id}`, laneId: "AAA" })) }], ranks: {} });
+    fireEvent.click(within(dialog).getByText(`Project ${ids[50] as string}`));
+    expect(within(dialog).queryByText("Unsaved changes")).toBeNull(); // nothing was added
+    fireEvent.click(within(dialog).getAllByLabelText("Move to top")[3] as HTMLElement);
+    fireEvent.click(within(dialog).getByText("Save"));
+    const sent = (p.setRanks as unknown as { mock: { calls: [string, string[]][] } }).mock.calls[0]?.[1] ?? [];
+    expect(sent).toHaveLength(50);
+    expect(sent).not.toContain(ids[50]);
+  });
+});
+
 describe("Mark completed", () => {
   it("asks first; the project's name is drawn as text; Cancel does nothing and Mark completed sends the company and the board", () => {
     const p = portal();
@@ -144,6 +222,20 @@ describe("Mark completed", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByText("Mark completed"));
     expect(p.setCompleted).toHaveBeenCalledWith("AAA", ONE, true);
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("C-L4: Escape closes the dialog from the confirm button, and focus goes back to the button that opened it", () => {
+    const p = portal();
+    view(p);
+    const trigger = screen.getByLabelText("Mark Website Refresh completed");
+    trigger.focus();
+    fireEvent.click(trigger);
+    const confirm = within(screen.getByRole("alertdialog")).getByText("Mark completed").closest("button") as HTMLElement;
+    confirm.focus();
+    fireEvent.keyDown(confirm, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(p.setCompleted).not.toHaveBeenCalled();
   });
 
   it("only the company the person owns gets the button", () => {
@@ -342,6 +434,33 @@ describe("the page: optimistic change, rollback, one company at a time", () => {
     expect(within(d).queryByText("Beta One")).toBeNull();
     expect(screen.queryByLabelText("Mark Beta One completed")).toBeNull();
     expect(screen.getByLabelText("Mark Website Refresh completed")).toBeTruthy();
+  });
+
+  it("S-M2: when the portal tables could not be read the answer offers no control and says so", async () => {
+    const a = answers({ AAA: false, BBB: false });
+    server(() => ({ AAA: { ...a.AAA, errors: ["Project priorities could not be read"] }, BBB: a.BBB }));
+    render(<TasksApp members={[A]} groupName="Test Group" />);
+    await flush(10);
+    expect(screen.getByRole("status").textContent).toContain("Project priorities could not be read");
+    expect(screen.queryByText("Set priorities")).toBeNull();
+    expect(screen.queryByLabelText(/^Priority for /)).toBeNull();
+    expect(screen.queryByLabelText(/completed$/)).toBeNull();
+  });
+
+  it("C-M2: a session that ended and a connection that needs a new token are not reported as 'only an owner'", async () => {
+    server(() => answers({ AAA: true, BBB: false }), () => reply({ error: "x" }, 401));
+    render(<TasksApp members={[A]} groupName={null} />);
+    await flush(10);
+    fireEvent.change(screen.getByLabelText("Priority for Hiring Plan"), { target: { value: "0" } });
+    await flush(10);
+    expect(screen.getByRole("alert").textContent).toContain("Your session ended. Sign in again.");
+    cleanup();
+    server(() => answers({ AAA: true, BBB: false }), () => reply({ error: "reconnect_required" }, 503));
+    render(<TasksApp members={[A]} groupName={null} />);
+    await flush(10);
+    fireEvent.change(screen.getByLabelText("Priority for Hiring Plan"), { target: { value: "0" } });
+    await flush(10);
+    expect(screen.getByRole("alert").textContent).toContain("Monday needs a new token: an owner replaces it in Settings.");
   });
 
   it("a person who owns no company sees the ranks and no control", async () => {

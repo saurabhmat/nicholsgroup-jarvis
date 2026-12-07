@@ -253,6 +253,10 @@ describe("T-380: writes shown at once (pure)", () => {
     expect(a.ranksAreDefault).toBe(false);
     expect(applyWrite(snap(), { ...w, dashboard: "other" }, AT)).toEqual(snap());
   });
+  it("C-L7: a ranking sent while a completion is pending leaves the completed board off", () => {
+    const base = snap({ completed: { "9000000001": { completedAt: AT } } });
+    expect(applyWrite(base, { action: "set_ranks", dashboard: "main", order: ["9000000001", "9000000002"] }, AT).ranks).toEqual({ "9000000002": 1 });
+  });
   it("set_task_priority sets and clears one item", () => {
     const base = snap({ taskPriorities: { "5000000001": "Low", "5000000002": "High" } });
     expect(applyWrite(base, { action: "set_task_priority", dashboard: "main", boardId: "9000000001", itemId: "5000000001", priority: "Critical" }, AT).taskPriorities).toEqual({ "5000000002": "High", "5000000001": "Critical" });
@@ -288,6 +292,11 @@ describe("T-380: writes shown at once (pure)", () => {
   });
   it("the error lines are fixed words, one per kind", () => {
     expect(portalErrorText("set_ranks", "not_owner")).toBe("Couldn't save project priorities: only an owner of this company can change it");
+    expect(portalErrorText("set_ranks", "signed_out")).toBe("Your session ended. Sign in again.");
+    expect(portalErrorText("set_ranks", "mfa_required")).toBe("A second sign-in step is needed. Sign in again.");
+    expect(portalErrorText("set_ranks", "rate_limited")).toBe("Too many changes. Wait a moment.");
+    expect(portalErrorText("set_task_priority", "reconnect_required")).toBe("Monday needs a new token: an owner replaces it in Settings.");
+    expect(portalErrorText("set_ranks", "not_connected")).toBe("Couldn't save project priorities: Monday is not connected for this company");
     expect(portalErrorText("set_task_priority", "failed")).toBe("Couldn't save the task priority: try again");
     expect(portalErrorText("set_project_completed", "unavailable")).toBe("Couldn't update the project: Monday did not answer, try again in a minute");
   });
