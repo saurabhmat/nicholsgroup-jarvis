@@ -255,7 +255,8 @@ export const teamsViewSchema = z.object({ teams: teamsSchema.optional() });
  * The database trigger `core.lane_config_monday_guard` repeats the duplicate checks and adds the cross-company ones (spec 5.4).
  */
 export const MONDAY_DASHBOARD_ICONS = ["monitor", "calendar", "landmark", "wallet", "megaphone", "users", "briefcase", "book", "archive", "compass", "dashboard"] as const;
-const mondayId = z.string().regex(/^[0-9]{1,20}$/);
+// A Monday id: digits without a leading zero (Monday reads "012" and "12" as one id, so both spellings must never be two claims).
+const mondayId = z.string().regex(/^[1-9][0-9]{0,19}$/);
 const mondayText = (min: number, max: number) => z.string().min(min).max(max).regex(/^[^\u0000-\u001f\u007f]+$/);
 const mondayBoard = z.strictObject({ id: mondayId, name: mondayText(1, 120) });
 const mondayCompany = z.strictObject({ name: mondayText(1, 80), boards: z.array(mondayBoard).min(1).max(50) });
@@ -276,6 +277,8 @@ export const mondayDashboardSchema = z.strictObject({
 export function mondayDashboardBoardIds(d: { sections: { companies: { boards: { id: string }[] }[] }[] }): string[] {
   return d.sections.flatMap((s) => s.companies.flatMap((c) => c.boards.map((b) => b.id)));
 }
+/** The most boards one dashboard may hold (the portal functions take at most this many ids). */
+export const MONDAY_MAX_BOARDS_PER_DASHBOARD = 500;
 export const mondaySchema = z
   .strictObject({
     enabled: z.boolean().default(false),
@@ -296,12 +299,24 @@ export const mondaySchema = z
     if (m.default_dashboard !== undefined && !ids.includes(m.default_dashboard))
       ctx.addIssue({ code: "custom", message: "default_dashboard must name a dashboard of the list", path: ["default_dashboard"] });
     const seen = new Set<string>();
+    const folders = new Set<string>();
     m.dashboards.forEach((d, di) => {
-      for (const b of mondayDashboardBoardIds(d)) {
+      const own = mondayDashboardBoardIds(d);
+      if (own.length > MONDAY_MAX_BOARDS_PER_DASHBOARD) ctx.addIssue({ code: "custom", message: `a dashboard holds at most ${String(MONDAY_MAX_BOARDS_PER_DASHBOARD)} boards`, path: ["dashboards", di] });
+      for (const b of own) {
         if (seen.has(b)) ctx.addIssue({ code: "custom", message: "a board id appears twice in the dashboards", path: ["dashboards", di] });
         seen.add(b);
       }
+      if (d.folder_id !== null) {
+        if (folders.has(d.folder_id)) ctx.addIssue({ code: "custom", message: "two dashboards may not share a folder_id", path: ["dashboards", di, "folder_id"] });
+        folders.add(d.folder_id);
+      }
+      if (new Set(d.default_ranks).size !== d.default_ranks.length) ctx.addIssue({ code: "custom", message: "default_ranks must be unique", path: ["dashboards", di, "default_ranks"] });
+      const mine = new Set(own);
+      if (d.default_ranks.some((b) => !mine.has(b))) ctx.addIssue({ code: "custom", message: "default_ranks must name boards of the same dashboard", path: ["dashboards", di, "default_ranks"] });
     });
+    if (new Set(m.hidden_board_ids).size !== m.hidden_board_ids.length) ctx.addIssue({ code: "custom", message: "hidden_board_ids must be unique", path: ["hidden_board_ids"] });
+    if (m.hidden_board_ids.some((b) => seen.has(b))) ctx.addIssue({ code: "custom", message: "a configured board may not also be hidden", path: ["hidden_board_ids"] });
     const ws = m.workspaces.map((w) => w.id);
     if (new Set(ws).size !== ws.length) ctx.addIssue({ code: "custom", message: "workspace ids must be unique", path: ["workspaces"] });
   });

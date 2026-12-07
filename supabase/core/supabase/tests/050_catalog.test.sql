@@ -57,8 +57,9 @@ insert into custom_policy_ok values
   ('act.execution_claims', 'AAL2 + act.action_rows_visible: an email action''s claim only to its mailbox owner, other actions through the approvals view (T-247)'),
   ('act.proposed_actions', 'standard expression for the approvals view (owner) OR (proposer_user_id = auth.uid() AND lane member): a proposer sees their own proposals (T-232, approvals spec §4)');
 
--- Tables where authenticated may write directly (grants or write policies). Empty: writes go through service code or
--- reviewed security-definer functions.
+-- Tables where authenticated may write directly (grants or write policies). Almost empty: writes go through service code or reviewed security-definer
+-- functions. The three `work` tables (T-377) are the reviewed exception: an owner writes them through the invoker core.tasks_* functions (or directly), and
+-- they are protected by RLS (AAL2, the projects view and the owner role) and by the schema `work` not being exposed through the API (supabase/config.toml).
 create temp table user_dml_ok (name text primary key, why text not null) on commit drop;
 insert into user_dml_ok values
   ('work.monday_project_ranks', 'the Tasks page tables (T-377): an owner of the lane writes through core.tasks_* (invoker functions); RLS needs AAL2, the projects view and the owner role'),
@@ -101,7 +102,9 @@ insert into security_definer_ok values
   ('core.finance_default_basis', 'the default profit and loss basis (lane_config finance.accounting_method: accrual or cash); one word; null unless the caller holds the finance view at aal2 (T-333)'),
   ('core.finance_exclusion_marks_ready', 'one boolean: has the normalizer counted dropped invoices (counts.exclusion_marks) in the latest run of every current connection; false unless the caller holds the finance view at aal2 (T-336)'),
   ('core.finance_ar_total_readable', 'one boolean: may QuickBooks'' AR total be shown (latest normalize run of every current connection counted no payroll/employee/entity invoice); false unless the caller holds the finance view at aal2 (T-300)'),
-  ('core.tasks_audit', 'audit row of a Tasks portal write: aal2 and the owner role of the lane checked inside, five fixed action names, ids and counts only (T-377)'),
+  ('core.tasks_ranks_audit', 'trigger function of work.monday_project_ranks: one audit row per statement that changed rows (fixed action names, operation, counts, dashboard id); refuses rows of two companies; no API execute (T-377)'),
+  ('core.tasks_priorities_audit', 'trigger function of work.monday_task_priorities: same shape; board id and the fixed priority word; no API execute (T-377)'),
+  ('core.tasks_completed_audit', 'trigger function of work.monday_completed_projects: same shape; board id; no API execute (T-377)'),
   ('core.lane_config_monday_guard', 'trigger on core.lane_config: refuses a settings version whose Monday board or folder belongs to another company, or repeats a board; reads other companies'' current settings, writes nothing; no API execute (T-377)'),
   ('core.allowed_lanes', 'reads memberships for RLS; own uid at aal2 only (T-012)'),
   ('core.has_lane_role', 'role check for actions; own uid at aal2 only (T-012)'),
@@ -203,7 +206,6 @@ insert into security_definer_ok values
 -- App functions authenticated may execute (callable through the API). Each one is reviewed.
 create temp table authenticated_exec_ok (name text primary key, why text not null) on commit drop;
 insert into authenticated_exec_ok values
-  ('core.tasks_audit', 'definer helper of the Tasks writers: aal2 and the owner role of the lane checked inside; five fixed action names (T-377)'),
   ('core.tasks_check', 'invoker: lane format, aal2, the projects view (and the owner role) of the lane for auth.uid() (T-377)'),
   ('core.tasks_ids_ok', 'pure: a list of digit ids within a size limit (T-377)'),
   ('core.tasks_portal_state', 'invoker: ranks, task priorities and completed marks of one lane for a member with the projects view; RLS applies (T-377)'),

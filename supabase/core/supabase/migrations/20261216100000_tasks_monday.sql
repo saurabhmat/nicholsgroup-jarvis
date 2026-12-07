@@ -6,11 +6,13 @@
 --    RLS select: AAL2 and the `projects` view of that company. insert/update/delete: also an owner of that company.
 -- 2. core.tasks_portal_state / tasks_save_ranks / tasks_set_task_priority / tasks_set_completed: SECURITY INVOKER (RLS decides), search_path empty.
 --    They also check the lane, AAL2 and role up front so a refusal is an error (42501) and never a silent zero rows.
---    DEPARTURE FROM THE SPEC TEXT: audit.log is callable only by service_role and definer functions, so an invoker function cannot call it. The three writers
---    call core.tasks_audit (definer), which re-checks AAL2 and the owner role of the lane, accepts only five fixed action names, and writes ids and counts.
+--    AUDIT (review S-H1): no function a signed-in person can call writes an audit row with caller-chosen content. The audit rows are written by AFTER
+--    statement-level triggers (with transition tables) on the three tables: definer trigger functions, no EXECUTE for anyone. One statement that really changed
+--    rows = one audit row (fixed action names; metadata = the operation, a row count and the number of dashboards, built inside the trigger). A statement that
+--    changed no row writes nothing; a statement touching more than one lane is refused. An upsert that both inserts and updates fires both triggers (two rows).
 --    tasks_portal_state (a read made on every snapshot) writes no audit row.
 -- 3. core.lane_config_monday_guard (definer, before insert on core.lane_config): refuses a new settings version whose Monday board id is configured in
---    another company's CURRENT settings, whose dashboard folder_id is the folder_id of another company's dashboard, or that repeats a board id.
+--    another company's CURRENT settings, whose dashboard folder_id is the folder_id of another company's dashboard, or that repeats a board id or names one folder in two dashboards.
 -- Tests: 350_tasks_monday.test.sql.
 
 create schema if not exists work;
@@ -20,7 +22,7 @@ grant usage on schema work to authenticated;
 create table work.monday_project_ranks (
   lane_id text not null references core.lanes (code) on update restrict on delete restrict,
   dashboard_id text not null check (dashboard_id ~ '^[a-z0-9-]{1,40}$'),
-  board_id text not null check (board_id ~ '^[0-9]{1,20}$'),
+  board_id text not null check (board_id ~ '^[1-9][0-9]{0,19}$'),
   rank integer check (rank between 1 and 50),
   updated_by uuid not null references core.users (id) on delete restrict,
   updated_at timestamptz not null default now(),
@@ -30,8 +32,8 @@ comment on table work.monday_project_ranks is 'T-377: rank of a Monday board (pr
 
 create table work.monday_task_priorities (
   lane_id text not null references core.lanes (code) on update restrict on delete restrict,
-  item_id text not null check (item_id ~ '^[0-9]{1,20}$'),
-  board_id text not null check (board_id ~ '^[0-9]{1,20}$'),
+  item_id text not null check (item_id ~ '^[1-9][0-9]{0,19}$'),
+  board_id text not null check (board_id ~ '^[1-9][0-9]{0,19}$'),
   priority text not null check (priority in ('Critical', 'High', 'Medium', 'Low')),
   updated_by uuid not null references core.users (id) on delete restrict,
   updated_at timestamptz not null default now(),
@@ -42,7 +44,7 @@ comment on table work.monday_task_priorities is 'T-377: portal-side priority of 
 
 create table work.monday_completed_projects (
   lane_id text not null references core.lanes (code) on update restrict on delete restrict,
-  board_id text not null check (board_id ~ '^[0-9]{1,20}$'),
+  board_id text not null check (board_id ~ '^[1-9][0-9]{0,19}$'),
   dashboard_id text not null check (dashboard_id ~ '^[a-z0-9-]{1,40}$'),
   completed_by uuid not null references core.users (id) on delete restrict,
   completed_at timestamptz not null default now(),
@@ -79,29 +81,6 @@ begin
 end
 $policies$;
 
--- ---------------------------------------------------------------- audit helper (definer)
-create function core.tasks_audit(p_lane text, p_action text, p_target text, p_metadata jsonb) returns void
-language plpgsql
-volatile
-security definer
-set search_path = ''
-as $$
-declare
-  v_uid uuid := auth.uid();
-begin
-  if v_uid is null or coalesce(auth.jwt() ->> 'aal', '') <> 'aal2' or not core.has_lane_role(v_uid, p_lane, array['owner']) then
-    raise exception 'not allowed' using errcode = '42501';
-  end if;
-  if p_action is null or not (p_action = any (array['tasks.ranks_saved', 'tasks.priority_set', 'tasks.priority_cleared', 'tasks.project_completed', 'tasks.project_reopened']::text[])) then
-    raise exception 'invalid audit action' using errcode = '22023';
-  end if;
-  perform audit.log(p_lane, 'user', v_uid, p_action, p_target, coalesce(p_metadata, '{}'::jsonb));
-end;
-$$;
-revoke all on function core.tasks_audit(text, text, text, jsonb) from public, anon, service_role;
-grant execute on function core.tasks_audit(text, text, text, jsonb) to authenticated;
-comment on function core.tasks_audit(text, text, text, jsonb) is 'T-377: audit row of a Tasks portal write (ids and counts only); owner of the lane at AAL2, five fixed action names.';
-
 -- ---------------------------------------------------------------- shared checks (invoker)
 create function core.tasks_check(p_lane text, p_needs_owner boolean) returns void
 language plpgsql
@@ -135,7 +114,7 @@ set search_path = ''
 as $$
   select p_ids is not null
     and pg_catalog.cardinality(p_ids) <= p_max
-    and not exists (select 1 from pg_catalog.unnest(p_ids) i where i is null or i !~ '^[0-9]{1,20}$');
+    and not exists (select 1 from pg_catalog.unnest(p_ids) i where i is null or i !~ '^[1-9][0-9]{0,19}$');
 $$;
 revoke all on function core.tasks_ids_ok(text[], integer) from public, anon, service_role;
 grant execute on function core.tasks_ids_ok(text[], integer) to authenticated;
@@ -207,15 +186,26 @@ begin
     return 0;
   end if;
 
+  -- One saver at a time per company and dashboard (the same lock as tasks_set_completed).
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('core.tasks:' || p_lane || ':' || p_dashboard));
+
+  -- One statement: every board of the list, plus every other row of this dashboard (those get a null rank, so a shorter save never leaves
+  -- duplicate ranks). A completed board never gets a rank; the others are numbered 1.. in the order given. A board saved here moves to this dashboard.
   insert into work.monday_project_ranks as r (lane_id, dashboard_id, board_id, rank, updated_by, updated_at)
-  select p_lane, p_dashboard, b, pg_catalog.array_position(p_order, b), v_uid, now()
-  from pg_catalog.unnest(p_board_ids) b
+  select p_lane, p_dashboard, b.board_id, k.rk, v_uid, now()
+  from (
+    select x as board_id from pg_catalog.unnest(p_board_ids) x
+    union
+    select e.board_id from work.monday_project_ranks e where e.lane_id = p_lane and e.dashboard_id = p_dashboard
+  ) b
+  left join (
+    select o.board_id, (pg_catalog.row_number() over (order by o.ord))::integer as rk
+    from pg_catalog.unnest(p_order) with ordinality o(board_id, ord)
+    where not exists (select 1 from work.monday_completed_projects c where c.lane_id = p_lane and c.board_id = o.board_id)
+  ) k on k.board_id = b.board_id
   on conflict (lane_id, board_id) do update
     set dashboard_id = excluded.dashboard_id, rank = excluded.rank, updated_by = excluded.updated_by, updated_at = excluded.updated_at;
   get diagnostics v_n = row_count;
-
-  perform core.tasks_audit(p_lane, 'tasks.ranks_saved', 'dashboard:' || p_dashboard,
-    pg_catalog.jsonb_build_object('boards', pg_catalog.cardinality(p_board_ids), 'ranked', pg_catalog.cardinality(p_order)));
   return v_n;
 end;
 $$;
@@ -232,7 +222,7 @@ declare
   v_uid uuid := auth.uid();
 begin
   perform core.tasks_check(p_lane, true);
-  if p_board_id is null or p_board_id !~ '^[0-9]{1,20}$' or p_item_id is null or p_item_id !~ '^[0-9]{1,20}$' then
+  if p_board_id is null or p_board_id !~ '^[1-9][0-9]{0,19}$' or p_item_id is null or p_item_id !~ '^[1-9][0-9]{0,19}$' then
     raise exception 'invalid id' using errcode = '22023';
   end if;
   if p_priority is not null and not (p_priority = any (array['Critical', 'High', 'Medium', 'Low']::text[])) then
@@ -241,13 +231,11 @@ begin
 
   if p_priority is null then
     delete from work.monday_task_priorities t where t.lane_id = p_lane and t.item_id = p_item_id;
-    perform core.tasks_audit(p_lane, 'tasks.priority_cleared', 'item:' || p_item_id, pg_catalog.jsonb_build_object('board_id', p_board_id));
   else
     insert into work.monday_task_priorities as t (lane_id, item_id, board_id, priority, updated_by, updated_at)
     values (p_lane, p_item_id, p_board_id, p_priority, v_uid, now())
     on conflict (lane_id, item_id) do update
       set board_id = excluded.board_id, priority = excluded.priority, updated_by = excluded.updated_by, updated_at = excluded.updated_at;
-    perform core.tasks_audit(p_lane, 'tasks.priority_set', 'item:' || p_item_id, pg_catalog.jsonb_build_object('board_id', p_board_id, 'priority', p_priority));
   end if;
 end;
 $$;
@@ -266,35 +254,117 @@ declare
   v_rank_dashboard text;
 begin
   perform core.tasks_check(p_lane, true);
-  if p_dashboard is null or p_dashboard !~ '^[a-z0-9-]{1,40}$' or p_board_id is null or p_board_id !~ '^[0-9]{1,20}$' or p_completed is null then
+  if p_dashboard is null or p_dashboard !~ '^[a-z0-9-]{1,40}$' or p_board_id is null or p_board_id !~ '^[1-9][0-9]{0,19}$' or p_completed is null then
     raise exception 'invalid argument' using errcode = '22023';
   end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('core.tasks:' || p_lane || ':' || p_dashboard));
 
   if p_completed then
     insert into work.monday_completed_projects as c (lane_id, board_id, dashboard_id, completed_by, completed_at)
     values (p_lane, p_board_id, p_dashboard, v_uid, now())
     on conflict (lane_id, board_id) do nothing;
 
-    -- Completing removes the board from the ranking and closes the gap in the same transaction.
+    -- Completing removes the board from the ranking and closes the gap in the same transaction (the board's own row keeps a null rank).
     select r.rank, r.dashboard_id into v_rank, v_rank_dashboard
     from work.monday_project_ranks r where r.lane_id = p_lane and r.board_id = p_board_id for update;
-    if found then
+    if v_rank is not null then
       update work.monday_project_ranks r set rank = null, updated_by = v_uid, updated_at = now()
       where r.lane_id = p_lane and r.board_id = p_board_id;
-      if v_rank is not null then
-        update work.monday_project_ranks r set rank = r.rank - 1, updated_by = v_uid, updated_at = now()
-        where r.lane_id = p_lane and r.dashboard_id = v_rank_dashboard and r.rank > v_rank;
-      end if;
+      update work.monday_project_ranks r set rank = r.rank - 1, updated_by = v_uid, updated_at = now()
+      where r.lane_id = p_lane and r.dashboard_id = v_rank_dashboard and r.rank > v_rank;
     end if;
-    perform core.tasks_audit(p_lane, 'tasks.project_completed', 'board:' || p_board_id, pg_catalog.jsonb_build_object('dashboard_id', p_dashboard));
   else
     delete from work.monday_completed_projects c where c.lane_id = p_lane and c.board_id = p_board_id;
-    perform core.tasks_audit(p_lane, 'tasks.project_reopened', 'board:' || p_board_id, pg_catalog.jsonb_build_object('dashboard_id', p_dashboard));
   end if;
 end;
 $$;
 revoke all on function core.tasks_set_completed(text, text, text, boolean) from public, anon, service_role;
 grant execute on function core.tasks_set_completed(text, text, text, boolean) to authenticated;
+
+-- ---------------------------------------------------------------- audit triggers (definer, no EXECUTE for anyone)
+-- Statement-level AFTER triggers with transition tables: one audit row per statement that changed rows. A transition-table trigger has one event,
+-- so each table has three triggers (insert, update, delete) over one function. The actor is auth.uid() (a statement without a user, such as the
+-- migration role, is a 'system' actor); the lane comes from the rows; rows of two lanes in one statement are refused.
+create function core.tasks_ranks_audit() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_lanes text[]; v_n integer; v_dashboards integer; v_dash text; v_uid uuid := auth.uid();
+begin
+  if tg_op = 'DELETE' then
+    select pg_catalog.array_agg(distinct lane_id), count(*), count(distinct dashboard_id), min(dashboard_id) into v_lanes, v_n, v_dashboards, v_dash from old_rows;
+  else
+    select pg_catalog.array_agg(distinct lane_id), count(*), count(distinct dashboard_id), min(dashboard_id) into v_lanes, v_n, v_dashboards, v_dash from new_rows;
+  end if;
+  if v_n = 0 then return null; end if;
+  if pg_catalog.cardinality(v_lanes) <> 1 then raise exception 'a statement may change the rows of one company only' using errcode = '42501'; end if;
+  perform audit.log(v_lanes[1], case when v_uid is null then 'system' else 'user' end, v_uid,
+    case when tg_op = 'DELETE' then 'tasks.ranks_removed' else 'tasks.ranks_saved' end,
+    case when v_dashboards = 1 then 'dashboard:' || v_dash else null end,
+    pg_catalog.jsonb_build_object('op', pg_catalog.lower(tg_op), 'rows', v_n, 'dashboards', v_dashboards));
+  return null;
+end;
+$$;
+
+create function core.tasks_priorities_audit() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_lanes text[]; v_n integer; v_boards integer; v_board text; v_prio text; v_uid uuid := auth.uid();
+begin
+  if tg_op = 'DELETE' then
+    select pg_catalog.array_agg(distinct lane_id), count(*), count(distinct board_id), min(board_id), min(priority) into v_lanes, v_n, v_boards, v_board, v_prio from old_rows;
+  else
+    select pg_catalog.array_agg(distinct lane_id), count(*), count(distinct board_id), min(board_id), min(priority) into v_lanes, v_n, v_boards, v_board, v_prio from new_rows;
+  end if;
+  if v_n = 0 then return null; end if;
+  if pg_catalog.cardinality(v_lanes) <> 1 then raise exception 'a statement may change the rows of one company only' using errcode = '42501'; end if;
+  perform audit.log(v_lanes[1], case when v_uid is null then 'system' else 'user' end, v_uid,
+    case when tg_op = 'DELETE' then 'tasks.priority_cleared' else 'tasks.priority_set' end,
+    case when v_boards = 1 then 'board:' || v_board else null end,
+    pg_catalog.jsonb_build_object('op', pg_catalog.lower(tg_op), 'rows', v_n, 'boards', v_boards)
+      || case when tg_op <> 'DELETE' and v_n = 1 then pg_catalog.jsonb_build_object('priority', v_prio) else '{}'::jsonb end);
+  return null;
+end;
+$$;
+
+create function core.tasks_completed_audit() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_lanes text[]; v_n integer; v_boards integer; v_board text; v_uid uuid := auth.uid();
+begin
+  if tg_op = 'DELETE' then
+    select pg_catalog.array_agg(distinct lane_id), count(*), count(distinct board_id), min(board_id) into v_lanes, v_n, v_boards, v_board from old_rows;
+  else
+    select pg_catalog.array_agg(distinct lane_id), count(*), count(distinct board_id), min(board_id) into v_lanes, v_n, v_boards, v_board from new_rows;
+  end if;
+  if v_n = 0 then return null; end if;
+  if pg_catalog.cardinality(v_lanes) <> 1 then raise exception 'a statement may change the rows of one company only' using errcode = '42501'; end if;
+  perform audit.log(v_lanes[1], case when v_uid is null then 'system' else 'user' end, v_uid,
+    case tg_op when 'INSERT' then 'tasks.project_completed' when 'DELETE' then 'tasks.project_reopened' else 'tasks.project_completed_updated' end,
+    case when v_boards = 1 then 'board:' || v_board else null end,
+    pg_catalog.jsonb_build_object('op', pg_catalog.lower(tg_op), 'rows', v_n, 'boards', v_boards));
+  return null;
+end;
+$$;
+revoke all on function core.tasks_ranks_audit(), core.tasks_priorities_audit(), core.tasks_completed_audit() from public, anon, authenticated, service_role;
+
+create trigger monday_project_ranks_audit_i after insert on work.monday_project_ranks referencing new table as new_rows for each statement execute function core.tasks_ranks_audit();
+create trigger monday_project_ranks_audit_u after update on work.monday_project_ranks referencing new table as new_rows for each statement execute function core.tasks_ranks_audit();
+create trigger monday_project_ranks_audit_d after delete on work.monday_project_ranks referencing old table as old_rows for each statement execute function core.tasks_ranks_audit();
+create trigger monday_task_priorities_audit_i after insert on work.monday_task_priorities referencing new table as new_rows for each statement execute function core.tasks_priorities_audit();
+create trigger monday_task_priorities_audit_u after update on work.monday_task_priorities referencing new table as new_rows for each statement execute function core.tasks_priorities_audit();
+create trigger monday_task_priorities_audit_d after delete on work.monday_task_priorities referencing old table as old_rows for each statement execute function core.tasks_priorities_audit();
+create trigger monday_completed_projects_audit_i after insert on work.monday_completed_projects referencing new table as new_rows for each statement execute function core.tasks_completed_audit();
+create trigger monday_completed_projects_audit_u after update on work.monday_completed_projects referencing new table as new_rows for each statement execute function core.tasks_completed_audit();
+create trigger monday_completed_projects_audit_d after delete on work.monday_completed_projects referencing old table as old_rows for each statement execute function core.tasks_completed_audit();
 
 -- ---------------------------------------------------------------- the cross-company guard on lane_config (spec 5.4)
 create function core.lane_config_monday_guard() returns trigger
@@ -318,29 +388,34 @@ begin
   select coalesce(pg_catalog.array_agg(x #>> '{}'), '{}'::text[]) into v_folders
   from pg_catalog.jsonb_path_query(new.config, '$.monday.dashboards[*].folder_id ? (@.type() == "string")') x;
 
+  -- Fixed sentences only: no id of this or of another company is ever put in an error text.
   select b into v_hit from pg_catalog.unnest(v_boards) b group by b having count(*) > 1 limit 1;
   if v_hit is not null then
-    raise exception 'core.lane_config: Monday board % appears twice in the dashboards', v_hit using errcode = '23514';
+    raise exception 'core.lane_config: a Monday board appears twice in the dashboards' using errcode = '23514';
+  end if;
+  select f into v_hit from pg_catalog.unnest(v_folders) f group by f having count(*) > 1 limit 1;
+  if v_hit is not null then
+    raise exception 'core.lane_config: two dashboards name the same Monday folder' using errcode = '23514';
   end if;
 
   select b into v_hit
-  from (select distinct on (c.lane_id) c.lane_id, c.config from core.lane_config c where c.lane_id <> new.lane_id order by c.lane_id, c.version desc) o
+  from core.lane_config_current o
   cross join lateral pg_catalog.jsonb_path_query(o.config, '$.monday.dashboards[*].sections[*].companies[*].boards[*].id') x
   cross join lateral (select x #>> '{}' as b) q
-  where b = any (v_boards)
+  where o.lane_id <> new.lane_id and b = any (v_boards)
   limit 1;
   if v_hit is not null then
-    raise exception 'core.lane_config: Monday board % is configured in another company', v_hit using errcode = '23514';
+    raise exception 'core.lane_config: a Monday board is configured in another company' using errcode = '23514';
   end if;
 
   select f into v_hit
-  from (select distinct on (c.lane_id) c.lane_id, c.config from core.lane_config c where c.lane_id <> new.lane_id order by c.lane_id, c.version desc) o
+  from core.lane_config_current o
   cross join lateral pg_catalog.jsonb_path_query(o.config, '$.monday.dashboards[*].folder_id ? (@.type() == "string")') x
   cross join lateral (select x #>> '{}' as f) q
-  where f = any (v_folders)
+  where o.lane_id <> new.lane_id and f = any (v_folders)
   limit 1;
   if v_hit is not null then
-    raise exception 'core.lane_config: Monday folder % belongs to a dashboard of another company', v_hit using errcode = '23514';
+    raise exception 'core.lane_config: a Monday folder belongs to a dashboard of another company' using errcode = '23514';
   end if;
   return new;
 end;
