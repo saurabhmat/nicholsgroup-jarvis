@@ -2,9 +2,9 @@
 // The cross-board Tasks view (T-379; ported from the source's TasksView): the filter bar, the three stat cards and the projects table with its open-project task tables. READ-ONLY in this task: no
 // archive column and bar, no task-priority select, no rank select or ranking editor, no "Mark completed" (the edit task and the ranking task add them behind the same props; no dead control is drawn).
 // Everything shown from Monday is text; counts and dates come from the view model (lib/tasks-view-model.ts). "Done" is the company's own `done_labels` (carried on each board), never a constant here.
-import type { MondayColumn, MondayItem } from "@nichols/connectors/monday-pure";
+import type { MondayColumn, MondayItem } from "@/lib/tasks-view-model";
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, Building2, Calendar, CalendarClock, ChevronRight, CircleDashed, Flag, Flame, FolderKanban, ListChecks, Maximize2, SlidersHorizontal, X, Archive } from "lucide-react";
-import { Fragment, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { cn } from "@nichols/ui";
 import {
   boardKey,
@@ -215,7 +215,6 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
 
   const open = filtered.filter((r) => !r.done);
   const overdueCount = filtered.filter(isOverdue).length;
-  const projectsRef = useRef<HTMLElement>(null);
   const cardActive = (k: CardKey) => {
     const f = CARD_FILTERS[k];
     return due === f.due && hideDone === f.hideDone && priority === f.priority;
@@ -227,7 +226,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
     setHideDone(f.hideDone);
     setPriority(f.priority);
     setExpanded(new Set(boards.map((b) => boardKey(b.laneId, b.id))));
-    projectsRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    document.getElementById("tasks-projects")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   };
   const card = (k: CardKey, hint: string) => ({ onClick: () => applyCard(k), active: k !== "total" && cardActive(k), sub: k !== "total" && cardActive(k) ? "Filter on · click to reset" : hint });
 
@@ -424,7 +423,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
         ))}
       </div>
 
-      <section ref={projectsRef} className="scroll-mt-24">
+      <section id="tasks-projects" className="scroll-mt-24">
         <div className="mb-3 flex items-baseline justify-between">
           <h2 className="text-sm font-semibold text-slate-900">Projects</h2>
           <div className="flex items-center gap-3">

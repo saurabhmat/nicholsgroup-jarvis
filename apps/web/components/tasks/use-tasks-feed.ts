@@ -43,7 +43,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   const received = useRef<Record<string, number>>({});
   const latest = useRef(results);
   const lastRun = useRef(0);
-  const lastActivity = useRef(Date.now());
+  const lastActivity = useRef(0);
   const pausedRef = useRef(false);
   const behind = useRef(false); // a timer fired while the page was hidden: read when it is visible again
 
@@ -113,6 +113,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
     for (const a of aborts.current) a.abort();
     aborts.current.clear();
     dash.current = asked;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new dashboard (or members) starts the feed again from nothing
     setChosen(asked);
     received.current = {};
     store({});

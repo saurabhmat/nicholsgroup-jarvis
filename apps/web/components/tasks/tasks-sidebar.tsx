@@ -3,7 +3,7 @@
 // counts), the Completed list, and the footer line. No brand tile (the portal has its own shell). Icons come from each dashboard's `icon` setting, not from its id. In the group, a company chip shows
 // on projects only when boards of two or more companies are shown. Names are Monday or settings text, drawn as text. Read-only: the ranking and completing controls come with the ranking task.
 import { Archive, BookOpen, Briefcase, Building2, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronsUpDown, CalendarDays, Compass, FolderKanban, Landmark, LayoutDashboard, Megaphone, Monitor, Users, Wallet, type LucideIcon } from "lucide-react";
-import { useState } from "react";
+import { createElement, useState } from "react";
 import { cn } from "@nichols/ui";
 import { boardKey, companiesOf, formatTime, openCount, rankedKeys, type Member, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
 import { RankBadge } from "./priority-editor";
@@ -14,12 +14,11 @@ const iconFor = (icon: string): LucideIcon => ICONS[icon] ?? LayoutDashboard;
 
 function DashboardSwitcher({ dashboards, current, onSelect }: { dashboards: MergedDashboard[]; current: MergedDashboard | null; onSelect: (id: string) => void }) {
   const [open, setOpen] = useState(false);
-  const CurrentIcon = iconFor(current?.icon ?? "dashboard");
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button className="mb-6 flex w-full items-center gap-2.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2.5 text-left text-sm text-white transition-colors hover:bg-slate-800/70" aria-label="Switch dashboard">
-          <CurrentIcon className="h-4 w-4 flex-shrink-0 text-slate-400" />
+          {createElement(iconFor(current?.icon ?? "dashboard"), { className: "h-4 w-4 flex-shrink-0 text-slate-400" })}
           <span className="truncate font-medium">{current?.name ?? "Dashboards"}</span>
           <ChevronsUpDown className="ml-auto h-3.5 w-3.5 text-slate-500" />
         </button>

@@ -2,7 +2,7 @@
 // The main area of the Tasks page (T-379; ported from the source's ITDashboard): the heading with breadcrumb, the sync line, "Open in Monday", Refresh, the amber notices, then either the cross-board
 // view or one board, and the item drawer. The data comes from the page's feed (use-tasks-feed.ts), already merged by lib/tasks-view-model.ts: one company on a company page, the members on the group
 // page. READ-ONLY in this task: no saving state, no save errors, no completed banner controls. Monday text is drawn as text; "Open in Monday" only on a `<slug>.monday.com` address.
-import type { MondayItem } from "@nichols/connectors/monday-pure";
+import type { MondayItem } from "@/lib/tasks-view-model";
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn } from "@nichols/ui";

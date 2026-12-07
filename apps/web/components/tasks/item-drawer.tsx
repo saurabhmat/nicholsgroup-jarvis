@@ -1,7 +1,7 @@
 "use client";
 // The item drawer (T-379; ported from the source's ItemDrawer, READ-ONLY): the item's columns, its subitems and the comment thread. The comments come through the item's own company route
 // (`/api/lanes/<CODE>/tasks/updates`, plain text: the route reads `text_body` and never Monday's HTML) and are drawn as text. No composer, no group select, no rename: the edit task adds them.
-import type { MondayItem, MondayUpdate } from "@nichols/connectors/monday-pure";
+import type { MondayItem, MondayUpdate } from "@/lib/tasks-view-model";
 import { ExternalLink, MessageSquare } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fetchUpdates, type UpdatesResult } from "@/lib/tasks-client";

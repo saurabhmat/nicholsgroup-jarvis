@@ -5,6 +5,8 @@
 // takes boards from one company's answer and files them under another.
 // Connector code is not imported as a value (the group page reaches no connector, spec 12): the few pure helpers the page needs are written out here and a test compares them with the connector's.
 import type { MondayBoard, MondayCell, MondayColumn, MondayItem, MondayUser } from "@nichols/connectors/monday-pure";
+import type { MondayUpdate } from "@nichols/connectors/monday-pure";
+export type { MondayBoard, MondayCell, MondayColumn, MondayItem, MondayUpdate, MondayUser };
 import type { TasksBudgetView, TasksDashboardView, TasksSnapshot, TasksStale } from "./tasks-types";
 
 // ---------------------------------------------------------------- text, colour and link hygiene (spec 13.3)

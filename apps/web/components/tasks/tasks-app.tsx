@@ -3,6 +3,7 @@
 // the group's companies; on `/<CODE>/projects` it is that one company. The address is kept with `history.replaceState`: `?dashboard=<id>&board=<CODE>.<boardId>` in the group, `?dashboard=<id>&board=<boardId>`
 // on a company page; a company code that is not a member, a dashboard that is not an id and a board that is not digits are ignored (parseAddress). Only ids are kept in the address; nothing from Monday is
 // stored in the browser (rule 6). Below 1024 px the inner column is a "Dashboards" disclosure above the main area; tables scroll sideways.
+import Link from "next/link";
 import { ChevronDown, LayoutDashboard } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { cn } from "@nichols/ui";
@@ -16,9 +17,11 @@ export type TasksAppProps = {
   members: Member[];
   /** The group's name on the group page, else null. */
   groupName: string | null;
+  /** Company page only: the group's name when the person has the group view (the link of the "shown on the group page" line, spec 5.1), else null. */
+  groupLink?: string | null;
 };
 
-export default function TasksApp({ members, groupName }: TasksAppProps) {
+export function TasksApp({ members, groupName, groupLink = null }: TasksAppProps) {
   const grouped = groupName !== null;
   const rootName = groupName ?? members[0]?.name ?? "Tasks";
   const [ready, setReady] = useState(false);
@@ -29,6 +32,7 @@ export default function TasksApp({ members, groupName }: TasksAppProps) {
   // The address is read once, after the page has loaded in the browser (the server renders the same empty page for every address).
   useEffect(() => {
     const a = parseAddress(window.location.search, members, grouped);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the address exists only in the browser, after mount
     setAsked(a.dashboard);
     setSelection(a.board ? boardKey(a.board.laneId, a.board.boardId) : "tasks");
     setReady(true);
@@ -48,6 +52,11 @@ export default function TasksApp({ members, groupName }: TasksAppProps) {
     const path = window.location.pathname + query;
     if (window.location.pathname + window.location.search !== path) window.history.replaceState(null, "", path);
   }, [ready, asked, board, grouped]);
+
+  // Company page of a company whose boards are shown on the group page (`show_on_company_page: false`): one line (spec 5.1). The server page knows this for a person who can read the settings; for anyone
+  // else the company's own route says it in its answer.
+  const first = members[0] ? feed.results[members[0].code] : undefined;
+  if (!grouped && first?.status === "ok" && !first.answer.showOnCompanyPage) return <ShownElsewhere company={rootName} groupName={groupLink} />;
 
   const switchDashboard = (id: string) => {
     setSelection("tasks");
@@ -79,6 +88,25 @@ export default function TasksApp({ members, groupName }: TasksAppProps) {
         {/* Remount per dashboard so one dashboard's filters never apply to another */}
         <TasksMain key={merged.dashboardId ?? "none"} merged={merged} members={members} dashboard={dashboard} rootName={rootName} groupName={groupName} selection={shownSelection} onSelect={select} feed={feed} />
       </main>
+    </div>
+  );
+}
+
+/** The one line of spec 5.1, with the link to the group page when the person has the group. */
+export function ShownElsewhere({ company, groupName }: { company: string; groupName: string | null }) {
+  return (
+    <div className="rounded-xl border border-slate-300 bg-white p-6 text-sm text-slate-700">
+      {groupName !== null ? (
+        <p>
+          The Monday boards of {company} are shown on the{" "}
+          <Link href="/group/projects" className="font-medium text-blue-600 hover:underline">
+            {groupName}
+          </Link>{" "}
+          page.
+        </p>
+      ) : (
+        <p>The Monday boards of {company} are shown on another page.</p>
+      )}
     </div>
   );
 }

@@ -175,8 +175,8 @@ export function groupScope(name: string, pages: readonly NavKey[] = GROUP_PAGES)
 /** The URL path of the combined view. A reserved lower-case segment that can never be a lane code (lane codes are upper case). */
 export const GROUP_BASE = "/group";
 
-/** The pages the group view has, in side menu order (the order of SIDE_MENU). Version 1: Home, Contacts; T-312 adds Calendar, T-315 Teams, T-313 Mail, T-314 Finance; T-346 adds the Messages placeholder. */
-export const GROUP_PAGES: readonly NavKey[] = ["home", "inbox", "messages", "texts", "calendar", "finance", "contacts"];
+/** The pages the group view has, in side menu order (the order of SIDE_MENU). Version 1: Home, Contacts; T-312 adds Calendar, T-315 Teams, T-313 Mail, T-314 Finance; T-379 Tasks (shown when a member has Monday enabled); T-346 adds the Messages placeholder. */
+export const GROUP_PAGES: readonly NavKey[] = ["home", "inbox", "messages", "texts", "calendar", "finance", "projects", "contacts"];
 
 /** T-325: the group pages that need no company module (always in the menu); the others are drawn once the modules of the companies are known. */
 export const GROUP_FIXED_PAGES: readonly NavKey[] = ["home", "texts", "contacts"];
