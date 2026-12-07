@@ -10,7 +10,8 @@
     "./jobs": "./src/jobs/index.ts",
     "./ui": "./src/ui/index.ts",
     "./server": "./src/server/index.ts",
-    "./wire": "./src/server/wire.ts"
+    "./wire": "./src/server/wire.ts",
+    "./monday-intent": "./src/monday-intent.ts"
   },
   "scripts": {
     "typecheck": "tsc -b",

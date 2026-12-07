@@ -366,6 +366,7 @@ export function createMondayWriter(deps: MondayWriterDeps): MondayWriter {
     if (isConnectorError(e)) {
       const own = mondayFailureCodeOf(e);
       if (own !== null) return e;
+      if (e.info.kind === "forbidden") return fail("execution_refused"); // a brand or guard refusal of ours, not Monday's answer to a write
       const code = definiteCode(e);
       if (code !== null && code !== "write_rejected") return fail(code);
       if (e.info.kind === "transient" || e.info.kind === "timeout") return fail("monday_unavailable");
@@ -419,7 +420,7 @@ export function createMondayWriter(deps: MondayWriterDeps): MondayWriter {
         if (itemBoard === null || !/^[1-9][0-9]{0,19}$/.test(itemBoard)) throw fail("target_gone");
 
         if (a.type === "monday.comment.create") {
-          step = { op: "createUpdate", variables: { item: a.itemId, body: mondayCommentBody(a.text, a.footer) }, target: a.itemId };
+          step = { op: "createUpdate", variables: { item: a.itemId, body: mondayCommentBody(a.text, a.footer) }, target: "" };
         } else if (a.type === "monday.subitem.create") {
           step = { op: "createSubitem", variables: { parent: a.parentItemId, name: a.name }, target: "" };
         } else if (a.type === "monday.item.move") {

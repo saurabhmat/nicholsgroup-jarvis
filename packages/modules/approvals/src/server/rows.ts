@@ -38,6 +38,9 @@ const RowSchema = z.object({
   updated_at: z.string(),
 });
 
+/** T-381 (security review S3): a `monday.*` row. Monday edits are the proposer's own one-step action (proposed, approved and carried out inside `runMondayEdit`) and are NOT shown, approved or executed by the generic approvals list. */
+export const isMondayRaw = (raw: unknown): boolean => typeof raw === "object" && raw !== null && typeof (raw as { action_type?: unknown }).action_type === "string" && (raw as { action_type: string }).action_type.startsWith("monday.");
+
 export function toRow(raw: unknown): ActionRow {
   const parsed = RowSchema.safeParse(raw);
   if (!parsed.success) throw new ApprovalsError("unavailable");
@@ -81,13 +84,32 @@ export function firstRow(data: unknown): ActionRow {
   return toRow(item);
 }
 
+/**
+ * The rows of a list. A `monday.*` row is left out (T-381 security review S3, decided: filtered on the server, not shown read-only): the list readers (`listApprovals`, so the owners' approvals page and the
+ * email reply state) must keep answering when one Monday row is among the newest 50, and a Monday row has nothing to approve there. The row is skipped before it is parsed, so nothing of its content is read.
+ */
 export function rowsOf(data: unknown): ActionRow[] {
   if (!Array.isArray(data)) throw new ApprovalsError("unavailable");
-  return data.map(toRow);
+  return data.filter((r) => !isMondayRaw(r)).map(toRow);
+}
+
+const MondayRowSchema = RowSchema.extend({ action_type: z.enum(["monday.item.update", "monday.item.move", "monday.item.archive", "monday.item.create", "monday.subitem.create", "monday.comment.create"]) });
+/** A `monday.*` action row as `runMondayEdit` and the Monday reconciler read it (and nothing else reads one). */
+export type MondayActionRow = Omit<ActionRow, "actionType"> & { actionType: (typeof MondayRowSchema)["shape"]["action_type"]["options"][number] };
+export function toMondayRow(raw: unknown): MondayActionRow {
+  const parsed = MondayRowSchema.safeParse(raw);
+  if (!parsed.success) throw new ApprovalsError("unavailable");
+  const r = parsed.data;
+  const { actionType: _unused, ...rest } = toRow({ ...r, action_type: "email.send" });
+  void _unused;
+  return { ...rest, actionType: r.action_type };
+}
+export function firstMondayRow(data: unknown): MondayActionRow {
+  return toMondayRow(Array.isArray(data) ? data[0] : data);
 }
 
 /** The JCS hash of a stored row's content, as defined in docs/specs/approvals.md §4 (the connector computes it the same way). */
-export function hashOfRow(row: Pick<ActionRow, "laneId" | "actionType" | "connectionId" | "target" | "payload" | "payloadSchemaVersion">): string {
+export function hashOfRow(row: Pick<ActionRow, "laneId" | "connectionId" | "target" | "payload" | "payloadSchemaVersion"> & { actionType: string }): string {
   return computePayloadSha256({
     lane_id: row.laneId,
     action_type: row.actionType,

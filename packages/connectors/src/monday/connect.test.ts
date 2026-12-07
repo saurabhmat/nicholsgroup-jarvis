@@ -152,13 +152,14 @@ describe("token canary (spec 13.2): the pasted value reaches the Authorization h
   });
 });
 
-describe("boundary: reads only, Monday is reached from this folder only", () => {
+describe("boundary: the read side holds no mutation, Monday is reached from this folder only", () => {
   const dir = __dirname;
   const sources = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
-  it("no source file of the connector contains a mutation or a non-query operation", () => {
-    for (const f of sources) {
+  it("no source file of the connector but the write client (T-381) contains a mutation text, and the read table holds only queries", () => {
+    // T-381: the closed table of mutations is `write-client.ts` and nowhere else (write-boundary.test.ts proves who may build that client).
+    for (const f of sources.filter((x) => x !== "write-client.ts")) {
       const text = readFileSync(join(dir, f), "utf8");
-      expect(text, f).not.toMatch(/mutation\b/i);
+      expect(text, f).not.toMatch(/[`"']\s*mutation\s*[({$]/i);
     }
     const queries = readFileSync(join(dir, "queries.ts"), "utf8");
     for (const m of queries.matchAll(/^\s+\w+: `([^`]*)`/gm)) expect(m[1]?.trimStart().startsWith("query"), m[1]).toBe(true);
