@@ -8,7 +8,7 @@ import { createHttpClient, type HttpClient, type HttpClientOptions } from "../ht
 import { MONDAY_API_BASE, MONDAY_API_PATH, MONDAY_MAX_RESPONSE_BYTES, MONDAY_PROVIDER, MONDAY_TIMEOUT_MS } from "./constants";
 import { parseMondayErrors, safeCode, waitSeconds } from "./errors";
 
-export type MondayFetchCapture = { code: string | null; retryIn: number | null; daily: boolean };
+export type MondayFetchCapture = { code: string | null; retryIn: number | null; daily: boolean; /** The `Retry-After` and `RateLimit` headers of the last response of any status (a rate error can sit in a 200 answer). */ retryAfterHeader?: string | null; rateLimitHeader?: string | null };
 
 /** `fetch` wrapped so that a 429's body and headers are folded into a bodyless 429 with `Retry-After`, and the code is recorded in `capture` (one capture per request). */
 export function monday429Fetch(capture: MondayFetchCapture, inner?: typeof fetch): typeof fetch {
@@ -16,6 +16,8 @@ export function monday429Fetch(capture: MondayFetchCapture, inner?: typeof fetch
   const base: typeof fetch = inner ?? ((input, init) => globalThis.fetch(input, { ...init, cache: "no-store" } as RequestInit));
   return async (input, init) => {
     const res = await base(input, init);
+    capture.retryAfterHeader = res.headers.get("retry-after");
+    capture.rateLimitHeader = res.headers.get("ratelimit");
     if (res.status !== 429) return res;
     let body: unknown = null;
     try {

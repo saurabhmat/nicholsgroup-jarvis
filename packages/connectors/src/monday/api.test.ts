@@ -125,6 +125,11 @@ describe("error table (spec 6.5, 7.5): fixed texts, codes and status only, never
     fake.fault({ kind: "complexity_budget_200", retryIn: 100 });
     expect((await fails(me(conn))).info).toMatchObject({ kind: "rate_limited", retry_after_seconds: 100, provider_error_code: "COMPLEXITY_BUDGET_EXHAUSTED" });
   });
+  it("a rate error inside 200 also reads the Retry-After and RateLimit headers (the largest of the three)", async () => {
+    const conn = await h.seed();
+    fake.fault({ kind: "complexity_budget_200", retryIn: 70, retryAfter: 200, rateLimit: "limit=10, remaining=0, t=120" });
+    expect((await fails(me(conn))).info).toMatchObject({ kind: "rate_limited", retry_after_seconds: 200 });
+  });
   it("the daily limit (HTTP 429 or inside 200): rate_limited until the next midnight UTC, with its own fixed text", async () => {
     const conn = await h.seed();
     for (const kind of ["daily_429", "daily_200"] as const) {

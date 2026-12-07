@@ -57,13 +57,17 @@ export type FakeMondayFault =
   | { kind: "rate_429"; retryAfter?: number; retryIn?: number; rateLimit?: string; code?: string; repeat?: number }
   | { kind: "daily_429"; repeat?: number }
   | { kind: "daily_200"; repeat?: number }
-  | { kind: "complexity_budget_200"; retryIn?: number; repeat?: number }
-  | { kind: "too_big_200"; repeat?: number }
+  | { kind: "complexity_budget_200"; retryIn?: number; retryAfter?: number; rateLimit?: string; repeat?: number }
+  /** The next `next_items_page` call answers with an expired cursor (HTTP 200, no data). */
+  | { kind: "cursor_expired"; repeat?: number }
+  /** The next `boards` call answers the first board WITHOUT its `items_page`, next to a non-fatal error (a partial answer). */
+  | { kind: "board_no_page"; repeat?: number }
+  | { kind: "too_big_200"; /** Also refuse a query for ONE board. */ single?: boolean; repeat?: number }
   | { kind: "unauthorized_200"; repeat?: number }
   | { kind: "timeout"; repeat?: number }
   | { kind: "html"; repeat?: number };
 
-export type FakeMondayRequest = { op: string; variables: Record<string, unknown>; authorization: string | null; apiVersion: string | null; query: string };
+export type FakeMondayRequest = { op: string; cache: string; variables: Record<string, unknown>; authorization: string | null; apiVersion: string | null; query: string };
 
 export interface FakeMonday {
   handlers: RequestHandler[];
@@ -78,6 +82,12 @@ export interface FakeMonday {
   forbidden: Set<string>;
   /** Make `users(status: active)` a malformed query (the filtered form is refused) so the plain form is used. */
   refuseUserFilter: boolean;
+  /** Odd but legal data: an item without a group, empty and null texts, a column without settings, a comment with no creator and one by a system user (negative id). */
+  odd: boolean;
+  /** Items of a board when it should have another number than the default (a 50-page test). */
+  itemCounts: Map<string, number>;
+  /** Items (the first N of every board) whose id is not a number, so they fail the strict shape. */
+  badItems: number;
   /** Rename a board in Monday. */
   rename(id: string, name: string): void;
   /** The account the token belongs to (`me`). */
@@ -149,7 +159,20 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
   const faults: FakeMondayFault[] = [];
   const names = new Map<string, string>();
   const users = new Map<string, { id: string; name: string }>([[opts.token ?? FAKE_MONDAY_TOKEN, FAKE_USERS[0]], [FAKE_MONDAY_TOKEN_OTHER_USER, FAKE_USERS[1]]]);
-  const state = { missing: new Set<string>(), forbidden: new Set<string>(), refuseUserFilter: false };
+  const state = { missing: new Set<string>(), forbidden: new Set<string>(), refuseUserFilter: false, odd: false, badItems: 0, itemCounts: new Map<string, number>() };
+  /** Items `start..end` of a board (generated on demand). */
+  const itemsOf = (b: FakeBoard, start: number, end: number): Record<string, unknown>[] => {
+    const total = state.itemCounts.get(b.id) ?? b.items;
+    const out: Record<string, unknown>[] = [];
+    for (let i = start; i < Math.min(end, total); i++) {
+      let item = itemOf(b, i, false);
+      if (state.odd && i === 1) item = { ...item, group: null, column_values: (item.column_values as Record<string, unknown>[]).map((c) => (c.id === "notes" ? { ...c, text: null, value: null } : c.id === "status" ? { ...c, text: "" } : c)) };
+      if (i < state.badItems) item = { ...item, id: "not-a-number" };
+      out.push(item);
+    }
+    return out;
+  };
+  const columnsFor = (b: FakeBoard) => (state.odd ? columnsOf(b).map((c) => (c.id === "notes" ? { id: c.id, title: c.title, type: c.type } : c)) : columnsOf(b));
   const token = opts.token ?? FAKE_MONDAY_TOKEN;
 
   const name = (b: FakeBoard) => names.get(b.id) ?? b.name;
@@ -160,7 +183,7 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
   });
   const ok = (data: unknown, errors?: unknown[]) => HttpResponse.json(errors ? { data, errors, account_id: 5000001 } : { data, account_id: 5000001 });
 
-  function answer(op: string, v: Record<string, unknown>, auth: string | null): Response | Promise<Response> {
+  function answer(op: string, v: Record<string, unknown>, auth: string | null, query: string): Response | Promise<Response> {
     const user = users.get((auth ?? "").trim()) ?? FAKE_USERS[0];
     switch (op) {
       case "me":
@@ -191,12 +214,19 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
       case "boards": {
         const ids = (v.ids as string[] | undefined) ?? [];
         const limit = Number(v.limit ?? 100);
-        const tooBig = faults[0]?.kind === "too_big_200" && ids.length > 1;
+        const head = faults[0];
+        const tooBig = head?.kind === "too_big_200" && (ids.length > 1 || head.single === true);
         if (tooBig) {
           const f = faults[0] as { repeat?: number };
           if ((f.repeat ?? 1) <= 1) faults.shift();
           else f.repeat = (f.repeat ?? 1) - 1;
           return HttpResponse.json({ errors: [err("REQUEST_MAX_COMPLEXITY_EXCEEDED", undefined, auth)], account_id: 5000001 });
+        }
+        const noPage = faults[0]?.kind === "board_no_page";
+        if (noPage) {
+          const f = faults[0] as { repeat?: number };
+          if ((f.repeat ?? 1) <= 1) faults.shift();
+          else f.repeat = (f.repeat ?? 1) - 1;
         }
         const out: unknown[] = [];
         const errors: unknown[] = [];
@@ -207,13 +237,18 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
             errors.push(err("UserUnauthorizedException", 403, auth, { error_data: { board_id: id } }));
             continue;
           }
-          const all = Array.from({ length: b.items }, (_, i) => itemOf(b, i, false));
+          const total = state.itemCounts.get(b.id) ?? b.items;
+          if (noPage && out.length === 0) {
+            out.push({ id: b.id, name: name(b), columns: columnsFor(b), groups: groupsOf(b) });
+            errors.push(err("ColumnValueException", undefined, auth));
+            continue;
+          }
           out.push({
             id: b.id,
             name: name(b),
-            columns: columnsOf(b),
+            columns: columnsFor(b),
             groups: groupsOf(b),
-            items_page: { cursor: all.length > limit ? `cur-${b.id}-${String(limit)}` : null, items: all.slice(0, limit) },
+            items_page: { cursor: total > limit ? `cur-${b.id}-${String(limit)}` : null, items: itemsOf(b, 0, limit) },
           });
         }
         return ok({ complexity: { before: 4_000_000, after: 3_990_000, reset_in_x_seconds: 30 }, boards: out }, errors.length ? errors : undefined);
@@ -224,16 +259,17 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
         if (!m || !b) return HttpResponse.json({ errors: [err("InvalidCursorException", undefined, auth)] });
         const start = Number(m[2]);
         const limit = Number(v.limit ?? 100);
-        const all = Array.from({ length: b.items }, (_, i) => itemOf(b, i, false));
-        const slice = all.slice(start, start + limit);
-        return ok({ complexity: { before: 3_990_000, after: 3_980_000, reset_in_x_seconds: 30 }, next_items_page: { cursor: start + limit < all.length ? `cur-${b.id}-${String(start + limit)}` : null, items: slice } });
+        const total = state.itemCounts.get(b.id) ?? b.items;
+        const slice = itemsOf(b, start, start + limit);
+        return ok({ complexity: { before: 3_990_000, after: 3_980_000, reset_in_x_seconds: 30 }, next_items_page: { cursor: start + limit < total ? `cur-${b.id}-${String(start + limit)}` : null, items: slice } });
       }
       case "subitemColumns": {
         const b = find(((v.ids as string[] | undefined) ?? [])[0] ?? "");
-        return ok({ boards: b ? [{ id: b.id, columns: columnsOf(b) }] : [] });
+        return ok({ boards: b ? [{ id: b.id, columns: columnsFor(b) }] : [] });
       }
       case "itemPlace": {
-        const ids = (v.ids as string[] | undefined) ?? [];
+        // `items(ids)` returns 25 items unless a `limit` is sent (Monday reference, 2026-10).
+        const ids = ((v.ids as string[] | undefined) ?? []).slice(0, query.includes("limit: $limit") ? Math.min(100, Number(v.limit ?? 25)) : 25);
         const items = ids.flatMap((id): Record<string, unknown>[] => {
           for (const b of FAKE_BOARDS) {
             if (b.type !== "board" || state.missing.has(b.id)) continue;
@@ -250,6 +286,7 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
         const updates = [
           { id: "7000001", text_body: "First comment <b>not html</b>", created_at: "2026-12-02T09:00:00Z", creator: { id: "100001", name: "Test User One" } },
           { id: "7000002", text_body: "Second comment", created_at: "2026-12-03T09:00:00Z", creator: { id: "100002", name: "Test User Two" } },
+          ...(state.odd ? [{ id: "7000003", text_body: "By a system user", created_at: "2026-12-04T09:00:00Z", creator: { id: "-4", name: "System" } }, { id: "7000004", text_body: null, created_at: "2026-12-05T09:00:00Z", creator: null }] : []),
         ];
         return ok({ items: [{ id, updates: updates.slice(0, limit) }] });
       }
@@ -278,17 +315,18 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
     const op = opOf(query);
     const authorization = request.headers.get("authorization");
     const apiVersion = request.headers.get("api-version");
-    requests.push({ op, variables: json?.variables ?? {}, authorization, apiVersion, query });
+    requests.push({ op, cache: request.cache, variables: json?.variables ?? {}, authorization, apiVersion, query });
     if (apiVersion !== "2026-10") return HttpResponse.json({ errors: [err("API_VERSION_REQUIRED", 400, authorization)] }, { status: 400 });
     if (!authorization || !users.has(authorization.trim())) return HttpResponse.json({ errors: [err("Unauthorized", 401, authorization)] }, { status: 401 });
     if (query.trimStart().startsWith("mutation")) return HttpResponse.json({ errors: [err("WriteNotAllowedInTests", 400, authorization)] }, { status: 400 });
     // The `User` type of 2026-10 has no `enabled`, `is_guest`, email or photo fields.
     if (/\b(enabled|is_guest|email|photo_[a-z_]+)\b/.test(query) || /\bbody\b/.test(query)) return HttpResponse.json({ errors: [err("undefinedField", 400, authorization)] });
-    if (op === "users" && state.refuseUserFilter && query.includes("status: active")) return HttpResponse.json({ errors: [err("argumentLiteralsIncompatible", 400, authorization)] });
+    // `users(status: ...)` takes a LIST of the upper-case enum (`[ACTIVE]`); any other spelling is a malformed query.
+    if (op === "users" && query.includes("status:") && (state.refuseUserFilter || !/status:\s*\[(ACTIVE|INACTIVE|PENDING)(\s*,\s*(ACTIVE|INACTIVE|PENDING))*\]/.test(query))) return HttpResponse.json({ errors: [err("argumentLiteralsIncompatible", 400, authorization)] });
 
     const f = faults[0];
     // `too_big_200` is consumed by the batch branch of `boards` (a single-board query always passes); every other fault is consumed here.
-    if (f && f.kind !== "too_big_200") {
+    if (f && f.kind !== "too_big_200" && f.kind !== "board_no_page" && !(f.kind === "cursor_expired" && op !== "nextItems")) {
       if ((f.repeat ?? 1) <= 1) faults.shift();
       else f.repeat = (f.repeat ?? 1) - 1;
       switch (f.kind) {
@@ -304,7 +342,9 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
         case "daily_200":
           return HttpResponse.json({ errors: [err("DAILY_LIMIT_EXCEEDED", 429, authorization)] });
         case "complexity_budget_200":
-          return HttpResponse.json({ errors: [err("COMPLEXITY_BUDGET_EXHAUSTED", 429, authorization, { retry_in_seconds: f.retryIn ?? 45 })] });
+          return HttpResponse.json({ errors: [err("COMPLEXITY_BUDGET_EXHAUSTED", 429, authorization, { retry_in_seconds: f.retryIn ?? 45 })] }, { headers: { ...(f.retryAfter !== undefined ? { "retry-after": String(f.retryAfter) } : {}), ...(f.rateLimit ? { ratelimit: f.rateLimit } : {}) } });
+        case "cursor_expired":
+          return HttpResponse.json({ errors: [err("CursorExpiredError", undefined, authorization)] });
         case "unauthorized_200":
           return HttpResponse.json({ errors: [err("Unauthorized", 401, authorization)] });
         case "timeout":
@@ -314,7 +354,7 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
           return new HttpResponse("<html>gateway</html>", { status: 200, headers: { "content-type": "text/html" } });
       }
     }
-    return answer(op, json?.variables ?? {}, authorization);
+    return answer(op, json?.variables ?? {}, authorization, query);
   });
 
   const fake: FakeMonday = {
@@ -328,6 +368,21 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
     },
     get forbidden() {
       return state.forbidden;
+    },
+    get odd() {
+      return state.odd;
+    },
+    set odd(v: boolean) {
+      state.odd = v;
+    },
+    get itemCounts() {
+      return state.itemCounts;
+    },
+    get badItems() {
+      return state.badItems;
+    },
+    set badItems(v: number) {
+      state.badItems = v;
     },
     get refuseUserFilter() {
       return state.refuseUserFilter;
@@ -344,6 +399,9 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
       state.missing.clear();
       state.forbidden.clear();
       state.refuseUserFilter = false;
+      state.odd = false;
+      state.badItems = 0;
+      state.itemCounts.clear();
       users.clear();
       users.set(token, FAKE_USERS[0]);
       users.set(FAKE_MONDAY_TOKEN_OTHER_USER, FAKE_USERS[1]);

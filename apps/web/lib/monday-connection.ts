@@ -6,7 +6,9 @@
 // returned, logged, put in an error or kept in a variable that outlives the call.
 import { AuthError, type Guards } from "@nichols/core/auth";
 import type { LaneId } from "@nichols/core";
+import { isConnectorError } from "@nichols/connectors";
 import type { LaneClient } from "@nichols/core/lane-router";
+import { MONDAY_ALREADY_CONNECTED_MESSAGE, MONDAY_NOT_SET_UP_MESSAGE, MONDAY_OTHER_USER_MESSAGE } from "@nichols/connectors/monday-settings";
 import { loadLaneGate, type LaneGate } from "./lane-modules";
 
 export const MONDAY_ROLES = ["owner", "admin_technical"] as const;
@@ -36,7 +38,8 @@ export type MondaySectionDeps = {
 };
 
 const WHO_TTL_MS = 10 * 60_000;
-const who = new Map<string, { at: number; value: WhoAmI }>();
+const FAILED_WHO_TTL_MS = 60_000;
+const who = new Map<string, { at: number; value: WhoAmI; failed?: true }>();
 export function forgetMondayWho(laneId: string): void {
   for (const k of [...who.keys()]) if (k.startsWith(`${laneId}:`)) who.delete(k);
 }
@@ -96,9 +99,12 @@ export async function mondaySectionFor(laneId: string, deps: MondaySectionDeps):
       who1 = { at: now(), value: await deps.whoAmI(laneId as LaneId, row.id) };
       who.set(key, who1);
     } catch {
-      /* the row says "connected" without the name */
+      /* the row says "connected" without the name; a failed read is not asked again for a minute (the row is drawn on every Settings view) */
+      who.set(key, { at: now() - WHO_TTL_MS + FAILED_WHO_TTL_MS, value: { userName: "", accountSlug: null }, failed: true });
+      who1 = undefined;
     }
   }
+  who1 = who1 && !who1.failed ? who1 : undefined;
   return { state, connectionId: row.id, userName: who1?.value.userName ?? null, accountSlug: who1?.value.accountSlug ?? null, lastCheckAt: who1 ? new Date(who1.at).toISOString() : iso(row.last_sync_at), stepUpFresh };
 }
 
@@ -113,6 +119,8 @@ export const MONDAY_ACTION_TEXT = {
   not_connected: "Monday is not connected for this company",
   other_user: "This token belongs to a different Monday user. Disconnect first",
   not_set_up: "This company has no Monday settings",
+  too_soon: "Checked a moment ago, try again in half a minute",
+  daily_limit: "Monday's daily limit is reached, try again after midnight UTC",
   connected: "Monday is connected",
   replaced: "The Monday token was replaced",
   disconnected: "Disconnected. To end the token itself, regenerate it in Monday (Developers, My access tokens)",
@@ -134,6 +142,10 @@ export type MondayActionDeps = {
   invalidate: (laneId: LaneId) => void;
   /** The request is from this site (Origin and Sec-Fetch-Site). */
   sameOrigin: () => Promise<boolean>;
+  /** Check now: true when this company may check now (at most once per 30 seconds). Optional in tests. */
+  takeCheck?: (laneId: LaneId) => boolean;
+  /** The company is on the daily hold: Check now does not call Monday. Optional in tests. */
+  dailyHeld?: (laneId: LaneId) => boolean;
 };
 
 const LANE = /^[A-Z]{1,8}$/;
@@ -147,17 +159,15 @@ const TEXT_OF_KIND: Record<string, Exclude<MondayActionCode, "connected" | "repl
   provider_error: "unavailable",
   connection_unavailable: "unavailable",
 };
-/** A ConnectorError of the Monday connector as one of our fixed sentences. Its own text is used only to tell the few connect refusals apart; it is never returned. */
+/** A ConnectorError of the Monday connector as one of our fixed sentences: by its kind, and for the kinds the connect check shares between several refusals by the connector's own fixed message constant. The message is never returned. */
 function refusalOf(e: unknown): MondayActionResult {
-  const info = (e as { info?: { kind?: string; message?: string } } | null)?.info;
-  const message = info?.message ?? "";
-  if (message === MONDAY_ACTION_TEXT.already_connected) return refuse("already_connected");
-  if (message === MONDAY_ACTION_TEXT.not_connected) return refuse("not_connected");
-  if (message === "This token belongs to a different Monday user") return refuse("other_user");
-  if (message === MONDAY_ACTION_TEXT.not_set_up) return refuse("not_set_up");
-  if (info?.kind === "invalid_input") return refuse("invalid");
-  if (info?.kind === "not_found") return refuse("not_connected");
-  return refuse(TEXT_OF_KIND[info?.kind ?? ""] ?? "unavailable");
+  if (!isConnectorError(e)) return refuse("unavailable");
+  const { kind, message } = e.info;
+  if (kind === "invalid_input") return refuse(message === MONDAY_ALREADY_CONNECTED_MESSAGE ? "already_connected" : "invalid");
+  if (kind === "not_found") return refuse("not_connected");
+  if (kind === "forbidden" && message === MONDAY_OTHER_USER_MESSAGE) return refuse("other_user");
+  if (kind === "connection_unavailable" && message === MONDAY_NOT_SET_UP_MESSAGE) return refuse("not_set_up");
+  return refuse(TEXT_OF_KIND[kind] ?? "unavailable");
 }
 
 export function createMondayActions(deps: MondayActionDeps) {
@@ -210,6 +220,8 @@ export function createMondayActions(deps: MondayActionDeps) {
       const id = await guard(() => deps.connectionIdOf(ctx.laneId));
       if (id === null) return refuse("not_connected");
       if (typeof id !== "string") return id;
+      if (deps.dailyHeld?.(ctx.laneId)) return refuse("daily_limit");
+      if (deps.takeCheck && !deps.takeCheck(ctx.laneId)) return refuse("too_soon");
       const r = await guard(() => deps.whoAmI(ctx.laneId, id));
       if ("ok" in r) return r;
       forgetMondayWho(ctx.laneId);

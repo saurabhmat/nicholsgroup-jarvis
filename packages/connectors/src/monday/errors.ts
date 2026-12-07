@@ -18,6 +18,8 @@ export type MondayErrorClass =
   | "daily"
   /** One query is too large (`REQUEST_MAX_COMPLEXITY_EXCEEDED`): a smaller query may pass. */
   | "complexity"
+  /** A paging cursor that expired or is not valid (the items read so far are kept). */
+  | "cursor"
   /** A malformed or refused API version: a configuration fault of ours. */
   | "version"
   | "transient"
@@ -44,6 +46,9 @@ const CODE_CLASS: Record<string, MondayErrorClass> = {
   ratelimitexceeded: "rate",
   dailylimitexceeded: "daily",
   requestmaxcomplexityexceeded: "complexity",
+  cursorexpirederror: "cursor",
+  cursorexpiredexception: "cursor",
+  invalidcursorexception: "cursor",
   apiversionrequired: "version",
   invalidversionexception: "version",
   internalservererror: "transient",
@@ -127,3 +132,4 @@ export function secondsToMidnightUtc(nowMs: number): number {
 
 export const isDailyLimit = (code: string | null | undefined): boolean => key(code ?? null) === key(MONDAY_DAILY_LIMIT_CODE);
 export const isComplexityTooBig = (code: string | null | undefined): boolean => key(code ?? null) === "requestmaxcomplexityexceeded";
+export const isCursorError = (code: string | null | undefined): boolean => CODE_CLASS[key(code ?? null)] === "cursor";

@@ -29,6 +29,19 @@ describe("connect", () => {
     expect(h.secrets.get(r.connectionId)).toBe(FAKE_MONDAY_TOKEN);
     expect(h.counters.stores).toBe(1);
   });
+  it("a connection row still pending (an earlier attempt) is completed by Connect: the same account id, the token stored", async () => {
+    const pending = await h.connections.ensureConnection("PKG", "monday", "5000001:100001", MONDAY_TEST_USER);
+    expect(h.rows.get(pending.id)?.status).toBe("pending");
+    const r = await go(FAKE_MONDAY_TOKEN);
+    expect(r.connectionId).toBe(pending.id);
+    expect(h.rows.get(pending.id)?.status).toBe("active");
+    expect(h.secrets.get(pending.id)).toBe(FAKE_MONDAY_TOKEN);
+  });
+  it("the check is counted through the meter", async () => {
+    let n = 0;
+    await h.connect({ laneId: "PKG", token: FAKE_MONDAY_TOKEN, actorUserId: MONDAY_TEST_USER, replace: false, meter: () => void (n += 1) });
+    expect(n).toBe(1);
+  });
   it("a token Monday refuses stores nothing (no row, no secret) and says so in a fixed text", async () => {
     const e = await failure(go("synthetic-monday-token-not-valid-0000"));
     expect(e.info.kind).toBe("reconnect_required");

@@ -10,6 +10,7 @@ export type { LaneBoundConnection };
 export type { MondayReads, BoardsResult, ScanResult, ReadOptions } from "./reader";
 export type { MondaySettingsView } from "./settings";
 export type { MondayCallStore } from "./calls-store";
+export { isDailyLimit } from "./errors";
 export { mondayReads, callStore as mondayCallStore };
 
 /** The company's `monday` settings with the settings version (fails closed when unreadable or malformed). */

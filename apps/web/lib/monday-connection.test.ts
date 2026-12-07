@@ -2,14 +2,15 @@
 // (its own tests, with the canary, are in packages/connectors/src/monday).
 import { describe, expect, it, vi } from "vitest";
 import { AuthError } from "@nichols/core/auth";
+import { ConnectorError, type ConnectorErrorInfo } from "@nichols/connectors";
 import { createMondayActions, forgetMondayWho, MONDAY_ACTION_TEXT, mondaySectionFor, type MondayActionDeps } from "./monday-connection";
 
 const CANARY = "CANARY_MONDAY_TOKEN_" + "x".repeat(24);
 const ME = "00000000-0000-4000-8000-0000000000aa";
 const CONN = "00000000-0000-4000-8000-0000000000c1";
-const info = (kind: string, message = "x") => Object.assign(new Error(message), { info: { kind, message } });
+const info = (kind: ConnectorErrorInfo["kind"], message = "x") => new ConnectorError({ kind, message });
 
-function setup(over: { role?: boolean; stepUp?: boolean; visible?: boolean; origin?: boolean; connect?: MondayActionDeps["connect"]; rows?: unknown[]; settings?: { enabled: boolean } | null; who?: () => Promise<{ userName: string; accountSlug: string | null }> } = {}) {
+function setup(over: { takeCheck?: () => boolean; dailyHeld?: boolean; role?: boolean; stepUp?: boolean; visible?: boolean; origin?: boolean; connect?: MondayActionDeps["connect"]; rows?: unknown[]; settings?: { enabled: boolean } | null; who?: () => Promise<{ userName: string; accountSlug: string | null }> } = {}) {
   const log = { connects: [] as unknown[], invalidated: [] as string[], disconnected: [] as string[], stepUps: 0, who: 0 };
   const client = {
     schema: () => ({
@@ -42,6 +43,8 @@ function setup(over: { role?: boolean; stepUp?: boolean; visible?: boolean; orig
     connectionIdOf: async () => CONN,
     invalidate: (l) => void log.invalidated.push(l),
     sameOrigin: async () => over.origin !== false,
+    ...(over.takeCheck ? { takeCheck: over.takeCheck } : {}),
+    ...(over.dailyHeld ? { dailyHeld: () => true } : {}),
   };
   return { actions: createMondayActions(deps), deps, log, guards, client };
 }
@@ -109,6 +112,26 @@ describe("the Monday actions", () => {
     expect(a.log.disconnected).toEqual([CONN]);
     expect(a.log.invalidated).toEqual(["PKG"]);
   });
+  it("Check now is refused with a fixed sentence when the company checked less than 30 seconds ago, or is on the daily hold; nothing is asked of Monday", async () => {
+    const a = setup({ takeCheck: () => false });
+    expect(await a.actions.check("PKG")).toMatchObject({ ok: false, code: "too_soon", message: MONDAY_ACTION_TEXT.too_soon });
+    const b = setup({ dailyHeld: true, takeCheck: () => true });
+    expect(await b.actions.check("PKG")).toMatchObject({ ok: false, code: "daily_limit" });
+    expect(a.log.who + b.log.who).toBe(0);
+  });
+  it("the connect refusals are told apart by kind and the connector's fixed messages, never by Monday's text", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const cases: [unknown, string][] = [
+      [info("invalid_input", "Monday is already connected for this company"), "already_connected"],
+      [info("invalid_input", "The Monday token does not look right"), "invalid"],
+      [info("forbidden", "This token belongs to a different Monday user"), "other_user"],
+      [info("connection_unavailable", "This company has no Monday settings"), "not_set_up"],
+      [info("not_found"), "not_connected"],
+      [new Error("This token belongs to a different Monday user"), "unavailable"],
+    ];
+    for (const [e, code] of cases) expect(await setup({ connect: async () => Promise.reject(e) }).actions.connect("PKG", CANARY, false)).toMatchObject({ ok: false, code });
+    spy.mockRestore();
+  });
   it("Check now of a token Monday refuses says so in a fixed sentence", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const a = setup({ who: async () => Promise.reject(info("reconnect_required")) });
@@ -151,6 +174,25 @@ describe("the Monday row", () => {
     const v = view({ rows: rowOf("reconnect_required") });
     expect(await v.run()).toMatchObject({ state: "reconnect_required", userName: null });
     expect(v.s.log.who).toBe(0);
+  });
+  it("a failed `me` is not asked again for a minute (S-L2)", async () => {
+    forgetMondayWho("PKG");
+    let t = 1_000_000;
+    const v = view({ rows: rowOf("active"), who: async () => Promise.reject(new Error("x")) }, () => t);
+    await v.run();
+    t += 30_000;
+    await v.run();
+    expect(v.s.log.who).toBe(0);
+    let n = 0;
+    const w = view({ rows: rowOf("active"), who: async () => (n += 1, Promise.reject(new Error("x"))) }, () => t);
+    forgetMondayWho("PKG");
+    await w.run();
+    t += 30_000;
+    await w.run();
+    expect(n).toBe(1);
+    t += 40_000;
+    await w.run();
+    expect(n).toBe(2);
   });
   it("a name that cannot be read still shows the row as connected", async () => {
     forgetMondayWho("PKG");

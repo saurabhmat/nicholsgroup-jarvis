@@ -3,7 +3,7 @@
 // (lane shape, same origin, owner or admin_technical at AAL2, the `projects` module, and for a token a fresh authenticator step-up). Fixed sentences only; the token is never returned or logged.
 import { headers } from "next/headers";
 import { connectMonday, disconnectMonday } from "@nichols/connectors/monday-settings";
-import { findMondayConnection } from "@nichols/connectors/monday-reader";
+import { findMondayConnection, mondayCallStore } from "@nichols/connectors/monday-reader";
 import { guards } from "@/lib/guards";
 import { createMondayActions, type MondayActionResult } from "@/lib/monday-connection";
 import { whoAmI } from "@/lib/monday-who";
@@ -26,14 +26,21 @@ async function sameOrigin(): Promise<boolean> {
 const actions = createMondayActions({
   guards,
   connect: async (input) => {
-    const r = await connectMonday(input);
-    return { userName: r.userName, accountSlug: r.accountSlug };
+    let n = 0; // the check of the token (`me`) is a Monday call and counts against the daily budget
+    try {
+      const r = await connectMonday({ ...input, meter: () => void (n += 1) });
+      return { userName: r.userName, accountSlug: r.accountSlug };
+    } finally {
+      if (n > 0) await mondayCallStore.add(input.laneId, n).catch(() => undefined);
+    }
   },
   disconnect: disconnectMonday,
   whoAmI,
   connectionIdOf: async (laneId) => (await findMondayConnection(laneId))?.id ?? null,
   invalidate: (laneId) => tasksService.invalidate(laneId),
   sameOrigin,
+  takeCheck: (laneId) => tasksService.takeCheck(laneId),
+  dailyHeld: (laneId) => tasksService.dailyHeld(laneId),
 });
 
 export async function connectMondayToken(laneId: string, token: string, replace: boolean): Promise<MondayActionResult> {

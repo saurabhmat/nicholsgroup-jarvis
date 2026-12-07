@@ -52,14 +52,33 @@ export type MondayUser = { id: string; name: string };
 export type MondayUpdate = { id: string; text: string; createdAt: string; creator: { id: string; name: string } | null };
 
 // ---- text and colour hygiene
-/** Control characters (tab and newline included) and the line and paragraph separators are removed from any Monday text; the result is shown as text only. */
-const isControl = (c: number): boolean => c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029;
+/**
+ * Text of Monday (a comment, a long-text cell): `\n` is kept (a paragraph break must not join two words), `\r\n` and `\r` become `\n`, a tab becomes a space, the line and paragraph separators become
+ * `\n`, and every other control character is dropped. The result is shown as text only (rule 9).
+ */
+const isControl = (c: number): boolean => c < 0x20 || (c >= 0x7f && c <= 0x9f);
 export function cleanText(v: unknown, max = 2000): string {
   if (typeof v !== "string") return "";
   let out = "";
-  for (const ch of v.slice(0, max * 2)) if (!isControl(ch.codePointAt(0) ?? 0)) out += ch;
+  let last = "";
+  for (const ch of v.slice(0, max * 2)) {
+    const c = ch.codePointAt(0) ?? 0;
+    let put = ch;
+    if (c === 0x0d) put = "\n";
+    else if (c === 0x2028 || c === 0x2029) put = "\n";
+    else if (c === 0x09) put = " ";
+    else if (c !== 0x0a && isControl(c)) continue;
+    if (last === "\r" && c === 0x0a) {
+      last = "";
+      continue; // the \n of a \r\n: the \r already gave one
+    }
+    last = c === 0x0d ? "\r" : "";
+    out += put;
+  }
   return out.slice(0, max);
 }
+/** A name, title or label: one line (any line break becomes a space). */
+export const cleanLine = (v: unknown, max = 200): string => cleanText(v, max).replace(/\n+/g, " ");
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 /** A colour from Monday is accepted only as `#rrggbb` (spec 6.2, 13.3); anything else becomes the neutral grey. */
@@ -108,7 +127,7 @@ export function statusLabels(settings: unknown): MondayLabel[] {
   for (const [key, label] of Object.entries(labels)) {
     const index = asIndex(key);
     if (index === null || typeof label !== "string" || label === "" || deactivated.has(index)) continue;
-    out.push({ index, label: cleanText(label, 100), color: safeColor(settingsObject(colors[key]).color) });
+    out.push({ index, label: cleanLine(label, 100), color: safeColor(settingsObject(colors[key]).color) });
   }
   const pos = (i: number): number => {
     const p = positions[String(i)];
@@ -159,7 +178,6 @@ export type RawBoard = { id: string; name: string; columns: RawColumn[]; groups:
 export type NormalizeOptions = {
   company: string;
   slug: string | null;
-  doneLabels?: readonly string[];
   archiveLabels: readonly string[];
   skippedGroupTitles: readonly string[];
   noDueDates: boolean;
@@ -171,7 +189,7 @@ export function normalizeColumns(raw: readonly RawColumn[]): MondayColumn[] {
   return raw
     .filter((c) => c.type !== "name")
     .map((c) => {
-      const col: MondayColumn = { id: c.id, title: cleanText(c.title, 200), type: c.type };
+      const col: MondayColumn = { id: c.id, title: cleanLine(c.title, 200), type: c.type };
       if (c.type === "status") col.labels = statusLabels(c.settings);
       if (c.type === "subtasks") {
         const b = subitemsBoardId(c.settings);
@@ -183,7 +201,7 @@ export function normalizeColumns(raw: readonly RawColumn[]): MondayColumn[] {
 
 const toItem = (boardId: string, i: RawItem): MondayItem => ({
   id: i.id,
-  name: cleanText(i.name, 500),
+  name: cleanLine(i.name, 500),
   boardId,
   groupId: i.groupId,
   updatedAt: i.updatedAt,
@@ -203,11 +221,11 @@ export function normalizeBoard(raw: RawBoard, o: NormalizeOptions): MondayBoard 
   const archived = (i: MondayItem): boolean => roles.status !== null && isArchiveLabel(i.values[roles.status]?.text, o.archiveLabels);
   return {
     id: raw.id,
-    name: cleanText(raw.name, 200),
+    name: cleanLine(raw.name, 200),
     company: o.company,
-    project: cleanText(raw.name, 200),
+    project: cleanLine(raw.name, 200),
     url: boardUrl(o.slug, raw.id),
-    nameTitle: cleanText(raw.columns.find((c) => c.type === "name")?.title, 200) || "Name",
+    nameTitle: cleanLine(raw.columns.find((c) => c.type === "name")?.title, 200) || "Name",
     columns,
     groups: raw.groups.filter((g) => !skipped.has(g.id)),
     items: all.filter((i) => !archived(i)),
@@ -219,4 +237,5 @@ export function normalizeBoard(raw: RawBoard, o: NormalizeOptions): MondayBoard 
 }
 
 /** The project's progress for the stat cards is the UI's work (T-379); this is the one fact it needs from the settings. */
+/** Used by T-379 (the page counts open tasks). */
 export const isDoneItem = (item: MondayItem, statusColumn: string | null, doneLabels: readonly string[]): boolean => statusColumn !== null && isDoneLabel(item.values[statusColumn]?.text, doneLabels);

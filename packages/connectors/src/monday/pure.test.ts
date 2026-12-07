@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boardUrl, cleanText, detectRoles, isArchiveLabel, isDoneLabel, isSkippedGroup, normalizeBoard, normalizeColumns, safeColor, statusLabels, subitemsBoardId, type RawBoard } from "./pure";
+import { boardUrl, cleanLine, cleanText, detectRoles, isArchiveLabel, isDoneLabel, isSkippedGroup, normalizeBoard, normalizeColumns, safeColor, statusLabels, subitemsBoardId, type RawBoard } from "./pure";
 
 const col = (id: string, title: string, type: string) => ({ id, title, type });
 
@@ -48,9 +48,15 @@ describe("labels, colours and text hygiene", () => {
     expect(safeColor("#00C875")).toBe("#00c875");
   });
   it("removes control characters and cuts long text", () => {
-    expect(cleanText("a\u0000b\u0020c\n\td\u0085e")).toBe("ab\u0020cde");
+    expect(cleanText("a\u0000b\u0020c\n\td\u0085e")).toBe("ab\u0020c\n de");
     expect(cleanText("x".repeat(50), 10)).toHaveLength(10);
     expect(cleanText(5)).toBe("");
+  });
+  it("keeps paragraph breaks so words are not joined, and turns \\r\\n, \\r and a tab into plain breaks and spaces", () => {
+    expect(cleanText("First paragraph.\r\nSecond paragraph.\rThird")).toBe("First paragraph.\nSecond paragraph.\nThird");
+    expect(cleanText("one\u2028two\u2029three\tfour")).toBe("one\ntwo\nthree four");
+    expect(cleanText("a\n\nb")).toBe("a\n\nb");
+    expect(cleanLine("Name\r\nwith break\nand more")).toBe("Name with break and more");
   });
   it("the board link only for a plain slug and a numeric id", () => {
     expect(boardUrl("example-co", "9000000001")).toBe("https://example-co.monday.com/boards/9000000001");

@@ -101,6 +101,7 @@ export function createMondayApi(deps: MondayApiDeps): MondayApi {
       let body: unknown;
       let status = 200;
       try {
+        if (opts.signal?.aborted) throw fail("timeout", MONDAY_MESSAGES.transient); // the fetch was stopped: nothing is sent and nothing is counted
         opts.meter?.();
         const res = await http.request<unknown>({
           method: "POST",
@@ -136,7 +137,7 @@ export function createMondayApi(deps: MondayApiDeps): MondayApi {
         else if (items.length > 0) {
           const fatal = firstFatal(items);
           const hasData = Object.values(data).some((v) => v !== null && v !== undefined);
-          if (fatal) error = toError(fatal, status, waitSeconds({ retryIn: items.map((i) => i.retryIn) }), opts.scoped === true);
+          if (fatal) error = toError(fatal, status, waitSeconds({ retryIn: items.map((i) => i.retryIn), retryAfterHeader: capture.retryAfterHeader ?? null, rateLimitHeader: capture.rateLimitHeader ?? null }), opts.scoped === true);
           else if (!hasData) error = toError(items[0] as MondayErrorItem, status, 0, opts.scoped === true);
         }
         if (error === null) return { data, errors: items };

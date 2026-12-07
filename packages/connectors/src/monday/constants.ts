@@ -48,6 +48,7 @@ export const MONDAY_MAX_RETRY_SECONDS = 86_400;
 export const MONDAY_DEFAULT_COLOR = "#c4c4c4";
 
 /** Column types the portal may edit later (T-381, spec 9.1). Listed here so the read side marks them; nothing in this task writes. */
+/** The column types the write tasks (T-381, T-382) may edit; read by `toMondayValue` there. */
 export const MONDAY_EDITABLE_TYPES: ReadonlySet<string> = new Set(["text", "long_text", "status", "people", "date", "timeline", "link", "numbers", "checkbox", "email", "phone"]);
 
 // ---- fixed texts. Monday's own error message text is never shown, stored or logged (it can quote content): codes and statuses only.
@@ -60,7 +61,6 @@ export const MONDAY_MESSAGES = {
   not_found: "Monday does not know this board",
   provider_error: "Monday could not complete the request",
   complexity: "Monday refused a request that was too large",
-  not_connected: "Monday is not connected",
 } as const;
 
 /** The code Monday sends when the account's daily allowance is used up. */

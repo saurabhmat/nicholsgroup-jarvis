@@ -74,3 +74,16 @@ describe("secondsToMidnightUtc", () => {
     expect(secondsToMidnightUtc(Date.UTC(2026, 11, 31, 12, 0, 0))).toBe(12 * 3600);
   });
 });
+
+describe("cursor errors (C-M1)", () => {
+  it("an expired or invalid cursor is its own class, and not fatal for a call", async () => {
+    const { parseMondayErrors, firstFatal, isCursorError } = await import("./errors");
+    for (const code of ["CursorExpiredError", "InvalidCursorException"]) {
+      const items = parseMondayErrors({ errors: [{ message: "x", extensions: { code } }] });
+      expect(items[0]?.class).toBe("cursor");
+      expect(firstFatal(items)).toBeNull();
+      expect(isCursorError(code)).toBe(true);
+    }
+    expect(isCursorError("Unauthorized")).toBe(false);
+  });
+});

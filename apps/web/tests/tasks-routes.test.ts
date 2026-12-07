@@ -28,7 +28,7 @@ function setup(opts: Opts = {}) {
     users: async () => [],
     discover: async () => ({ folders: [], boards: [] }),
     boardNames: async (_l: string, _c: unknown, ids: readonly string[]) => ids.map((id) => ({ id, name: id })),
-    boards: async (l: string, _c: unknown, ids: readonly string[]) => (log.reads.push(`${l}:${ids.join(",")}`), { boards: new Map(ids.map((id) => [id, rawBoard(id)])), problems: new Map(), truncated: new Set(), complexity: null }),
+    boards: async (l: string, _c: unknown, ids: readonly string[]) => (log.reads.push(`${l}:${ids.join(",")}`), { boards: new Map(ids.map((id) => [id, rawBoard(id)])), problems: new Map(), truncated: new Set(), dropped: new Map(), complexity: null }),
     subitemColumns: async () => [],
     itemPlaces: async (_l: string, _c: unknown, ids: readonly string[]) => (opts.places?.[ids[0] as string] ? [{ id: ids[0], boardId: opts.places[ids[0] as string], groupId: "g", parentBoardId: null }] : []),
     updates: async () => [{ id: "u1", text: "Plain <b>text</b>", createdAt: "2026-12-07T10:00:00Z", creator: null }],
@@ -184,5 +184,17 @@ describe("the updates route", () => {
     const { routes } = setup({ connected: false });
     const r = await routes.updates(upd("?item=555"), "PKG");
     expect(await bodyOf(r)).toEqual({ state: "not_connected" });
+  });
+});
+
+describe("no framework cache on Monday data (C-M6)", () => {
+  it("the tasks libraries and the two routes carry no use cache, unstable_cache or revalidate", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const lib = join(__dirname, "..", "lib");
+    const files = readdirSync(lib).filter((f) => /^tasks-.*\.ts$/.test(f) && !f.endsWith(".test.ts")).map((f) => join(lib, f));
+    files.push(join(__dirname, "..", "app", "api", "lanes", "[laneId]", "tasks", "snapshot", "route.ts"), join(__dirname, "..", "app", "api", "lanes", "[laneId]", "tasks", "updates", "route.ts"));
+    expect(files.length).toBeGreaterThanOrEqual(4);
+    for (const f of files) expect(readFileSync(f, "utf8"), f).not.toMatch(/use cache|unstable_cache|revalidate/);
   });
 });

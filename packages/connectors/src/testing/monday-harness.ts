@@ -83,7 +83,7 @@ export function createMondayHarness(options: MondayHarnessOptions) {
       return [];
     },
     async findConnection(laneId, provider) {
-      const row = [...rows.values()].reverse().find((r) => r.lane_id === laneId && r.provider === provider && r.status !== "disconnected" && r.status !== "pending");
+      const row = [...rows.values()].reverse().find((r) => r.lane_id === laneId && r.provider === provider && r.status !== "disconnected");
       return row ? mint(row) : null;
     },
   };
@@ -143,7 +143,7 @@ export function createMondayHarness(options: MondayHarnessOptions) {
   void errors;
   const reads = createMondayReads(api);
   const connect = createMondayConnect({ api, connections, vault, settings });
-  const disconnect = createMondayDisconnect({ loader, vault, logger });
+  const disconnect = createMondayDisconnect({ loader, vault });
 
   /** A usable connection stored with `token` (default the fake's). */
   async function seed(laneId = "PKG", token: string = options.token ?? FAKE_MONDAY_TOKEN, externalId = "5000001:100001"): Promise<LaneBoundConnection> {

@@ -4,7 +4,8 @@
 import type { LaneId } from "@nichols/core";
 import { ConnectorError, isConnectorError } from "../contract/errors";
 import type { MondayApi, MondayCallOptions } from "./api";
-import { isComplexityTooBig } from "./errors";
+import { isComplexityTooBig, isCursorError } from "./errors";
+import { ZodError } from "zod";
 import {
   MONDAY_BOARDS_PER_QUERY,
   MONDAY_DISCOVER_BOARDS_PAGE,
@@ -34,13 +35,16 @@ import {
 } from "./shapes";
 
 export type ReadOptions = Pick<MondayCallOptions, "signal" | "meter">;
-export type BoardProblem = "not_found" | "forbidden";
+/** `unreadable`: the board came back without its items twice, or is too large for one query on its own. */
+export type BoardProblem = "not_found" | "forbidden" | "unreadable";
 export type BoardsResult = {
   boards: Map<string, RawBoard>;
   /** Boards asked for that did not come back, and why. */
   problems: Map<string, BoardProblem>;
-  /** Boards whose items were cut at the page cap. */
+  /** Boards whose items were cut at the page cap (or whose paging cursor was refused midway). */
   truncated: Set<string>;
+  /** Items of a board that failed the strict shape and were left out (the number only, never the content). */
+  dropped: Map<string, number>;
   /** The newest complexity reading of the answers (spec 7.3 budget awareness). */
   complexity: ComplexityState | null;
 };
@@ -98,7 +102,7 @@ export function createMondayReads(api: MondayApi): MondayReads {
     return { read: parseBoards(ans.data), errors: ans.errors };
   }
 
-  async function readBatch(laneId: LaneId, conn: unknown, batch: string[], o: ReadOptions | undefined, out: BoardsResult, cursors: Map<string, string | null>): Promise<void> {
+  async function readBatch(laneId: LaneId, conn: unknown, batch: string[], o: ReadOptions | undefined, out: BoardsResult, cursors: Map<string, string | null>, retried = false): Promise<void> {
     let result: Awaited<ReturnType<typeof boardsOnce>>;
     try {
       result = await boardsOnce(laneId, conn, batch, o);
@@ -109,18 +113,26 @@ export function createMondayReads(api: MondayApi): MondayReads {
         for (const id of batch) await readBatch(laneId, conn, [id], o, out, cursors);
         return;
       }
-      if (batch.length === 1 && problem !== null) {
-        out.problems.set(batch[0] as string, problem);
+      if (batch.length === 1 && (problem !== null || tooBig)) {
+        // One board that cannot be read (refused to the token's user, gone, or too large for a query of its own) is a problem of that board, not of the dashboard.
+        out.problems.set(batch[0] as string, problem ?? "unreadable");
         return;
       }
       throw e;
     }
     for (const b of result.read.boards) {
+      if (!b.hasPage && result.errors.length > 0) {
+        // The answer carried errors and this board has no items: not an empty board. Ask for it once more alone; if that fails too it is a problem of that board (never cached as empty).
+        if (retried) out.problems.set(b.board.id, "unreadable");
+        else await readBatch(laneId, conn, [b.board.id], o, out, cursors, true);
+        continue;
+      }
       out.boards.set(b.board.id, b.board);
       cursors.set(b.board.id, b.cursor);
+      if (b.dropped > 0) out.dropped.set(b.board.id, (out.dropped.get(b.board.id) ?? 0) + b.dropped);
     }
     if (result.read.complexity) out.complexity = result.read.complexity;
-    const missing = batch.filter((id) => !out.boards.has(id));
+    const missing = batch.filter((id) => !out.boards.has(id) && !out.problems.has(id));
     if (missing.length === 0) return;
     if (batch.length === 1) {
       // The one board did not come back: refused to the token's user, or gone (Monday leaves out a board that does not exist without an error).
@@ -132,7 +144,7 @@ export function createMondayReads(api: MondayApi): MondayReads {
       return;
     }
     // An error came with a partial answer: ask for the missing boards one by one so each gets its own reason.
-    for (const id of missing) await readBatch(laneId, conn, [id], o, out, cursors);
+    for (const id of missing) await readBatch(laneId, conn, [id], o, out, cursors, retried);
   }
 
   return {
@@ -188,7 +200,7 @@ export function createMondayReads(api: MondayApi): MondayReads {
     },
 
     async boards(laneId, conn, boardIds, o) {
-      const out: BoardsResult = { boards: new Map(), problems: new Map(), truncated: new Set(), complexity: null };
+      const out: BoardsResult = { boards: new Map(), problems: new Map(), truncated: new Set(), dropped: new Map(), complexity: null };
       const cursors = new Map<string, string | null>();
       for (const batch of chunks(ids(boardIds, 500), MONDAY_BOARDS_PER_QUERY)) await readBatch(laneId, conn, batch, o, out, cursors);
       // The remaining pages of each board, one after another.
@@ -200,7 +212,18 @@ export function createMondayReads(api: MondayApi): MondayReads {
             out.truncated.add(id);
             break;
           }
-          const next = parseNextItems((await whole(laneId, conn, "nextItems", { cursor, limit: MONDAY_ITEMS_PAGE }, o)).data);
+          let next: ReturnType<typeof parseNextItems>;
+          try {
+            next = parseNextItems((await whole(laneId, conn, "nextItems", { cursor, limit: MONDAY_ITEMS_PAGE }, o)).data);
+          } catch (e) {
+            // A cursor Monday refuses midway (expired) or an answer of the wrong shape: keep what was read and say the board is cut.
+            if ((isConnectorError(e) && isCursorError(e.info.provider_error_code)) || e instanceof ZodError) {
+              out.truncated.add(id);
+              break;
+            }
+            throw e;
+          }
+          if (next.dropped > 0) out.dropped.set(id, (out.dropped.get(id) ?? 0) + next.dropped);
           board.items.push(...next.items);
           if (next.complexity) out.complexity = next.complexity;
           cursor = next.cursor;
@@ -216,7 +239,7 @@ export function createMondayReads(api: MondayApi): MondayReads {
 
     async itemPlaces(laneId, conn, itemIds, o) {
       const out: ItemPlace[] = [];
-      for (const batch of chunks(ids(itemIds, 500), MONDAY_IDS_PER_QUERY)) out.push(...parseItemPlaces((await whole(laneId, conn, "itemPlace", { ids: batch }, o)).data));
+      for (const batch of chunks(ids(itemIds, 500), MONDAY_IDS_PER_QUERY)) out.push(...parseItemPlaces((await whole(laneId, conn, "itemPlace", { ids: batch, limit: batch.length }, o)).data));
       return out;
     },
 

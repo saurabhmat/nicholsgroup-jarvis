@@ -5,15 +5,13 @@ import { attentionEventId, connAttentionNeeded, sendLaneEvent } from "@nichols/c
 import type { ConnectorErrorInfo } from "../contract/schemas";
 import { createApiErrorSink } from "../error-log/sink";
 import { createReconnectRecorder } from "../quickbooks/reconnect";
-import { apiErrorStore, connectionLoader, connectorJobClient, connectionStore, getToken, reconnectStore, revokeToken, storeToken } from "../vault/index";
+import { apiErrorStore, connectionLoader, mondayCallStore, mondaySettingsReader, connectionStore, getToken, reconnectStore, revokeToken, storeToken } from "../vault/index";
 import { createMondayApi } from "./api";
-import { createMondayCallStore } from "./calls-store";
 import { MONDAY_MESSAGES } from "./constants";
 import { createMondayConnect } from "./connect";
 import { createMondayDisconnect } from "./disconnect";
 import { createMondayGuard } from "./guard";
 import { createMondayReads } from "./reader";
-import { createMondaySettingsReader } from "./settings";
 
 /** The fixed text recorded for an error (never Monday's own). */
 const messageFor = (info: ConnectorErrorInfo): string => {
@@ -30,8 +28,8 @@ const messageFor = (info: ConnectorErrorInfo): string => {
   }
 };
 
-export const settingsReader = createMondaySettingsReader(connectorJobClient);
-export const callStore = createMondayCallStore(connectorJobClient);
+export const settingsReader = mondaySettingsReader;
+export const callStore = mondayCallStore;
 export const guard = createMondayGuard({ connections: { load: (laneId, id) => connectionLoader.loadConnection(laneId, id) }, settings: settingsReader });
 export const errors = createApiErrorSink({ store: apiErrorStore, messageFor });
 

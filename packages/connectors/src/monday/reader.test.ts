@@ -2,7 +2,7 @@
 // the users fallback, and the call count of each operation.
 import { beforeEach, describe, expect, it } from "vitest";
 import { ConnectorError } from "../contract/errors";
-import { createFakeMonday, FAKE_WORKSPACE } from "../testing/msw/monday/handlers";
+import { createFakeMonday, FAKE_MONDAY_TOKEN, FAKE_WORKSPACE } from "../testing/msw/monday/handlers";
 import { useMockServer } from "../testing/msw";
 import { createMondayHarness, type MondayHarness } from "../testing/monday-harness";
 
@@ -26,7 +26,7 @@ describe("monday.me / monday.users", () => {
     const users = await h.reads.users("PKG", conn);
     expect(users).toEqual([{ id: "100001", name: "Test User One" }, { id: "100002", name: "Test User Two" }]);
     expect(fake.requests[0]?.variables).toEqual({ limit: 500, page: 1 });
-    expect(fake.requests[0]?.query).toContain("status: active");
+    expect(fake.requests[0]?.query).toContain("status: [ACTIVE]");
     expect(JSON.stringify(users)).not.toMatch(/email|photo/);
   });
   it("users: a refused filter falls back to the plain form once", async () => {
@@ -34,6 +34,35 @@ describe("monday.me / monday.users", () => {
     fake.refuseUserFilter = true;
     expect(await h.reads.users("PKG", conn)).toHaveLength(2);
     expect(fake.callsOf("users")).toBe(2);
+  });
+});
+
+describe("the Monday reference (V-1, V-2)", () => {
+  it("users: the filtered query is the documented list form; the old spelling is refused by the fake as a malformed query", async () => {
+    const conn = await h.seed();
+    await h.reads.users("PKG", conn);
+    expect(fake.requests[0]?.query).toMatch(/status: \[ACTIVE\]/);
+    const post = async (query: string, variables: Record<string, unknown>) =>
+      (await (await fetch("https://api.monday.com/v2", { method: "POST", headers: { authorization: FAKE_MONDAY_TOKEN, "api-version": "2026-10", "content-type": "application/json" }, body: JSON.stringify({ query, variables }) })).json()) as { data?: unknown; errors?: unknown[] };
+    const old = await post("query ($limit: Int!, $page: Int!) { users(limit: $limit, page: $page, status: active) { id name } }", { limit: 10, page: 1 });
+    expect(old.errors).toHaveLength(1);
+    const list = await post("query ($limit: Int!, $page: Int!) { users(limit: $limit, page: $page, status: [ACTIVE]) { id name } }", { limit: 10, page: 1 });
+    expect(list.errors).toBeUndefined();
+  });
+  it("item places: `limit` is sent (the number of ids), so more than 25 ids come back; without it Monday would give 25", async () => {
+    const conn = await h.seed();
+    const ids: string[] = [];
+    for (const b of ["9000000006"]) for (let i = 0; i < 40; i++) ids.push(`81${b.slice(-2)}${String(i).padStart(4, "0")}`);
+    const places = await h.reads.itemPlaces("PKG", conn, ids);
+    expect(fake.requests[0]?.query).toContain("limit: $limit");
+    expect(fake.requests[0]?.variables).toMatchObject({ limit: 40 });
+    expect(places).toHaveLength(40);
+  });
+  it("the fake gives 25 items when `items(ids)` is sent without a limit (Monday's default)", async () => {
+    await h.seed();
+    const ids = Array.from({ length: 40 }, (_, i) => `8106${String(i).padStart(4, "0")}`);
+    const res = await fetch("https://api.monday.com/v2", { method: "POST", headers: { authorization: FAKE_MONDAY_TOKEN, "api-version": "2026-10", "content-type": "application/json" }, body: JSON.stringify({ query: "query ($ids: [ID!]) { items(ids: $ids) { id board { id } group { id } parent_item { id } } }", variables: { ids } }) });
+    expect(((await res.json()) as { data: { items: unknown[] } }).data.items).toHaveLength(25);
   });
 });
 
@@ -170,5 +199,81 @@ describe("failures pass through with their kind", () => {
     const conn = await h.seed();
     fake.fault({ kind: "daily_200" });
     expect((await failure(h.reads.discover("PKG", conn, [FAKE_WORKSPACE]))).info).toMatchObject({ kind: "rate_limited", provider_error_code: "DAILY_LIMIT_EXCEEDED" });
+  });
+});
+
+describe("incomplete answers (S-M2, C-M1, C-M4)", () => {
+  it("every request is sent with cache: no-store", async () => {
+    const conn = await h.seed();
+    const real = globalThis.fetch;
+    const seen: (string | undefined)[] = [];
+    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => (seen.push((init as { cache?: string } | undefined)?.cache), real(input, init))) as typeof fetch;
+    try {
+      await h.reads.boards("PKG", conn, ["9000000001"]);
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((c) => c === "no-store")).toBe(true);
+  });
+  it("an expired cursor midway marks the board truncated and keeps the items read so far", async () => {
+    const conn = await h.seed();
+    fake.fault({ kind: "http", status: 500, repeat: 0 });
+    fake.reset();
+    fake.fault({ kind: "cursor_expired" });
+    const r = await h.reads.boards("PKG", conn, ["9000000006"]);
+    expect(r.truncated.has("9000000006")).toBe(true);
+    expect(r.boards.get("9000000006")?.items).toHaveLength(100);
+  });
+  it("an item that fails the strict shape is dropped and counted; the rest of the batch is read", async () => {
+    const conn = await h.seed();
+    fake.badItems = 2;
+    const r = await h.reads.boards("PKG", conn, ["9000000001", "9000000006"]);
+    expect(r.boards.get("9000000001")?.items).toHaveLength(2);
+    expect(r.dropped.get("9000000001")).toBe(2);
+    expect(r.boards.get("9000000006")?.items).toHaveLength(228);
+    expect(r.dropped.get("9000000006")).toBe(2);
+  });
+  it("odd but legal data (no group, null text, a column without settings, a null or system creator) is read", async () => {
+    const conn = await h.seed();
+    fake.odd = true;
+    const r = await h.reads.boards("PKG", conn, ["9000000002"]);
+    const board = r.boards.get("9000000002");
+    expect(board?.items).toHaveLength(4);
+    expect(board?.items[1]?.groupId).toBe("");
+    expect(board?.items[1]?.values.notes?.text).toBeNull();
+    expect(board?.columns.find((c) => c.id === "notes")?.settings).toBeNull();
+    const updates = await h.reads.updates("PKG", conn, "810101");
+    expect(updates.map((u) => u.creator?.id ?? null)).toEqual(["100001", "100002", "-4", null]);
+    expect(updates[3]?.text).toBe("");
+  });
+  it("the 50-page cap: the board is cut at 50 pages and marked truncated", async () => {
+    const conn = await h.seed();
+    fake.itemCounts.set("9000000002", 5300);
+    const r = await h.reads.boards("PKG", conn, ["9000000002"]);
+    expect(r.truncated.has("9000000002")).toBe(true);
+    expect(r.boards.get("9000000002")?.items).toHaveLength(5000);
+    expect(fake.callsOf("nextItems")).toBe(49);
+  });
+  it("a board that comes back without items next to an error is asked for again alone and then read", async () => {
+    const conn = await h.seed();
+    fake.fault({ kind: "board_no_page" });
+    const r = await h.reads.boards("PKG", conn, ["9000000001", "9000000002"]);
+    expect([...r.boards.keys()].sort()).toEqual(["9000000001", "9000000002"]);
+    expect(r.boards.get("9000000001")?.items.length).toBeGreaterThan(0);
+    expect(r.problems.size).toBe(0);
+  });
+  it("a board that stays without items is a problem of that board, never an empty board", async () => {
+    const conn = await h.seed();
+    fake.fault({ kind: "board_no_page", repeat: 2 });
+    const r = await h.reads.boards("PKG", conn, ["9000000001"]);
+    expect(r.boards.has("9000000001")).toBe(false);
+    expect(r.problems.get("9000000001")).toBe("unreadable");
+  });
+  it("one board that is too large for a query of its own is a problem of that board, not of the dashboard", async () => {
+    const conn = await h.seed();
+    fake.fault({ kind: "too_big_200", single: true, repeat: 1 });
+    const r = await h.reads.boards("PKG", conn, ["9000000001"]);
+    expect(r.problems.get("9000000001")).toBe("unreadable");
   });
 });

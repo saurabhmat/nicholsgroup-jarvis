@@ -3,7 +3,7 @@
 -- an owner and a viewer with the projects view read their own company's count; a member without the view reads nothing; CROSS-LANE denial (a member of PKG reads no APK row);
 -- AAL1 reads nothing; adding is per company and per UTC day; bad lane and bad counts are refused; the table holds counts only. Synthetic data only. Everything rolls back.
 begin;
-select plan(27);
+select plan(28);
 \ir helpers/lane_rls.psql
 
 update core.lanes set enabled = true where code = 'APK';
@@ -80,6 +80,10 @@ select is(pg_temp.cnt('owner@example.test', 'aal2', $$select count(*) from work.
 select is(pg_temp.cnt('owner@example.test', 'aal2', $$select count(*) from work.monday_call_days where lane_id = 'APK'$$), 0, 'CROSS-LANE: an owner of PKG reads no APK row');
 select is(pg_temp.cnt('owner@example.test', 'aal1', $$select count(*) from work.monday_call_days$$), 0, 'a session at AAL1 reads nothing');
 select is(pg_temp.cnt('viewer@example.test', 'aal2', $$select count(*) from work.monday_call_days$$), 2, 'a person with the view in PKG and APK reads both rows (own companies only)');
+
+-- a non-owner member of PKG whose views do not include `projects` reads no PKG row (S-L5)
+update core.memberships set views = array['finance'] where lane_id = 'PKG' and user_id = pg_temp.uid('viewer@example.test');
+select is(pg_temp.cnt('viewer@example.test', 'aal2', $$select count(*) from work.monday_call_days where lane_id = 'PKG'$$), 0, 'a member of PKG without the projects view reads no PKG count row');
 
 select * from finish();
 rollback;

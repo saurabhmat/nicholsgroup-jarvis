@@ -32,19 +32,21 @@ export type MondayConnectDeps = {
 export type MondayConnected = { connectionId: string; userName: string; accountSlug: string | null };
 
 export function createMondayConnect(deps: MondayConnectDeps) {
-  return async function connect(input: { laneId: LaneId; token: string; actorUserId: string; replace: boolean; signal?: AbortSignal }): Promise<MondayConnected> {
+  return async function connect(input: { laneId: LaneId; token: string; actorUserId: string; replace: boolean; signal?: AbortSignal; meter?: () => void }): Promise<MondayConnected> {
     const { laneId, actorUserId } = input;
     if (typeof actorUserId !== "string" || !UUID.test(actorUserId)) throw new ConnectorError({ kind: "invalid_input", message: "A signed-in user is required" });
     if (typeof input.token !== "string" || !MONDAY_TOKEN_PATTERN.test(input.token)) throw new ConnectorError({ kind: "invalid_input", message: MONDAY_TOKEN_SHAPE_MESSAGE });
     const view = await deps.settings.read(laneId);
     if (view.monday === null) throw new ConnectorError({ kind: "connection_unavailable", message: MONDAY_NOT_SET_UP_MESSAGE });
-    const existing = await deps.connections.findConnection(laneId, MONDAY_PROVIDER);
+    // A row still `pending` (an earlier attempt that did not finish) does not count as a connection: Connect completes it (the same account id is upserted, the token is stored).
+    const found = await deps.connections.findConnection(laneId, MONDAY_PROVIDER);
+    const existing = found && (found as { status?: string }).status !== "pending" ? found : null;
     if (existing && !input.replace) throw new ConnectorError({ kind: "invalid_input", message: MONDAY_ALREADY_CONNECTED_MESSAGE });
     if (!existing && input.replace) throw new ConnectorError({ kind: "not_found", message: MONDAY_NOT_CONNECTED_MESSAGE });
 
     const secret = new SecretValue(input.token);
     // The check: one request with the pasted value. A failure leaves as a fixed error and stores nothing.
-    const answer = await deps.api.checkToken(laneId, secret, input.signal ? { signal: input.signal } : {});
+    const answer = await deps.api.checkToken(laneId, secret, { ...(input.signal ? { signal: input.signal } : {}), ...(input.meter ? { meter: input.meter } : {}) });
     let me: MeAnswer;
     try {
       me = parseMe(answer.data);

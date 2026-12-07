@@ -24,7 +24,6 @@ export type GuardedMondayConnection = {
   readonly [guardedBrand]: true;
 };
 const approved = new WeakSet<object>();
-export const isGuardedMonday = (v: unknown): v is GuardedMondayConnection => typeof v === "object" && v !== null && approved.has(v);
 
 export type MondayGuardDeps = {
   /** The authoritative connection row, read on every call. */
