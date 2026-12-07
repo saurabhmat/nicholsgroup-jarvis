@@ -17,7 +17,14 @@ import {
   rankedKeys,
   safeColor,
   safeHref,
-  splitTaskNumber,
+  taskTitle,
+  addDays,
+  dashboardsOfResults,
+  lineText,
+  own,
+  priorityRank,
+  refreshAllowedAtOf,
+  todayET,
   staleText,
   type CompanyResult,
   type Member,
@@ -25,7 +32,7 @@ import {
 
 const A: Member = { code: "AAA", name: "Company A" };
 const B: Member = { code: "BBB", name: "Company B" };
-const ok = (laneId: string, over: Parameters<typeof snapshot>[1] = {}): CompanyResult => ({ status: "ok", answer: snapshot(laneId, over), receivedAt: NOW });
+const ok = (laneId: string, over: Parameters<typeof snapshot>[1] = {}): CompanyResult => ({ status: "ok", answer: snapshot(laneId, over) });
 
 describe("text, colour and link hygiene (rule 9, spec 13.3)", () => {
   it("colours are #rrggbb or the default, the same as the connector", () => {
@@ -61,15 +68,15 @@ describe("text, colour and link hygiene (rule 9, spec 13.3)", () => {
   });
 
   it("task number prefixes are hidden, as the source", () => {
-    expect(splitTaskNumber("1 · Draft plan")).toEqual({ prefix: "1 · ", title: "Draft plan" });
-    expect(splitTaskNumber("2. Confirm")).toEqual({ prefix: "2. ", title: "Confirm" });
-    expect(splitTaskNumber("2024 plan").title).toBe("2024 plan");
+    expect(taskTitle("1 · Draft plan")).toBe("Draft plan");
+    expect(taskTitle("2. Confirm")).toBe("Confirm");
+    expect(taskTitle("2024 plan")).toBe("2024 plan");
   });
 });
 
 describe("merging the answers of the member companies (spec 12)", () => {
   it("one company: its boards, ranks and lines, every board keeps its laneId", () => {
-    const m = mergeTasks([A], { AAA: ok("AAA") }, null, NOW);
+    const m = mergeTasks([A], { AAA: ok("AAA") }, null);
     expect(m.boards.map((b) => [b.laneId, b.id])).toEqual([["AAA", "9000000001"], ["AAA", "9000000002"]]);
     expect(m.ranks).toEqual({ "AAA.9000000001": 1 });
     expect(m.multi).toBe(false);
@@ -80,7 +87,7 @@ describe("merging the answers of the member companies (spec 12)", () => {
   });
 
   it("two companies: boards of both, company chips on, a rank badge with the code when both have ranks", () => {
-    const m = mergeTasks([A, B], { AAA: ok("AAA"), BBB: ok("BBB") }, null, NOW);
+    const m = mergeTasks([A, B], { AAA: ok("AAA"), BBB: ok("BBB") }, null);
     expect(m.boards.map((b) => b.laneId)).toEqual(["AAA", "AAA", "BBB", "BBB"]);
     expect(m.multi).toBe(true);
     expect(m.ranksMulti).toBe(true);
@@ -106,15 +113,15 @@ describe("merging the answers of the member companies (spec 12)", () => {
 
   it("a company that is skipped leaves no trace; one that failed makes one amber line, the other still shows", () => {
     const results: Record<string, CompanyResult> = { AAA: ok("AAA"), BBB: { status: "skipped", why: "not_connected" } };
-    const a = mergeTasks([A, B], results, null, NOW);
+    const a = mergeTasks([A, B], results, null);
     expect(a.lines).toEqual([]);
     expect(a.multi).toBe(false);
-    const b = mergeTasks([A, B], { AAA: ok("AAA"), BBB: { status: "unavailable", kind: "transient", retryAt: null, dashboards: [DASHBOARD], budget: BUDGET } }, null, NOW);
+    const b = mergeTasks([A, B], { AAA: ok("AAA"), BBB: { status: "unavailable", kind: "transient", retryAt: null, dashboards: [DASHBOARD], budget: BUDGET } }, null);
     expect(b.lines.map((l) => [l.laneId, l.text])).toEqual([["BBB", "Monday did not answer. Try again in a minute."]]);
     expect(b.boards.every((x) => x.laneId === "AAA")).toBe(true);
-    const c = mergeTasks([A, B], { AAA: ok("AAA"), BBB: { status: "reconnect", dashboards: [DASHBOARD] } }, null, NOW);
+    const c = mergeTasks([A, B], { AAA: ok("AAA"), BBB: { status: "reconnect", dashboards: [DASHBOARD] } }, null);
     expect(c.lines[0]?.text).toContain("Monday needs a new token");
-    const d = mergeTasks([A, B], { AAA: ok("AAA"), BBB: { status: "failed", code: "network" } }, null, NOW);
+    const d = mergeTasks([A, B], { AAA: ok("AAA"), BBB: { status: "failed", code: "network" } }, null);
     expect(d.lines).toHaveLength(1);
     expect(d.boards).toHaveLength(2);
   });
@@ -122,25 +129,25 @@ describe("merging the answers of the member companies (spec 12)", () => {
   it("an answer for another dashboard is never mixed in; the asked dashboard wins when some company has it; else the default", () => {
     const two = { ...DASHBOARD, id: "two", name: "Two" };
     const results = { AAA: ok("AAA", { dashboards: [DASHBOARD, two] }), BBB: ok("BBB", { dashboard: "two", dashboards: [DASHBOARD, two] }) };
-    const m = mergeTasks([A, B], results, null, NOW);
+    const m = mergeTasks([A, B], results, null);
     expect(m.dashboardId).toBe("main");
     expect(m.boards.every((b) => b.laneId === "AAA")).toBe(true);
-    expect(mergeTasks([A, B], results, "two", NOW).dashboardId).toBe("two");
-    expect(mergeTasks([A, B], results, "nope", NOW).dashboardId).toBe("main");
+    expect(mergeTasks([A, B], results, "two").dashboardId).toBe("two");
+    expect(mergeTasks([A, B], results, "nope").dashboardId).toBe("main");
   });
 
   it("an answer that names another company than the member is never filed under the member", () => {
     // The fetcher refuses it (tasks-client); merging also keys boards by the MEMBER's code, so a mixed answer cannot move boards between companies.
-    const m = mergeTasks([A], { AAA: ok("AAA") }, null, NOW);
+    const m = mergeTasks([A], { AAA: ok("AAA") }, null);
     expect(m.boards.every((b) => b.laneId === "AAA")).toBe(true);
   });
 
   it("budget and stale lines use the fixed words of spec 7.4 and 7.5", () => {
-    const reduced = mergeTasks([A], { AAA: ok("AAA", { budget: { ...BUDGET, notice: "reduced" } }) }, null, NOW);
+    const reduced = mergeTasks([A], { AAA: ok("AAA", { budget: { ...BUDGET, notice: "reduced" } }) }, null);
     expect(reduced.lines[0]?.text).toBe("Refreshing less often today (Monday's daily allowance)");
-    const used = mergeTasks([A], { AAA: ok("AAA", { budget: { ...BUDGET, notice: "exhausted" } }) }, null, NOW);
+    const used = mergeTasks([A], { AAA: ok("AAA", { budget: { ...BUDGET, notice: "exhausted" } }) }, null);
     expect(used.lines[0]?.text).toBe("Today's Monday allowance for the portal is used. It resets at midnight UTC.");
-    const daily = mergeTasks([A], { AAA: ok("AAA", { budget: { ...BUDGET, notice: "daily_limit" } }) }, null, NOW);
+    const daily = mergeTasks([A], { AAA: ok("AAA", { budget: { ...BUDGET, notice: "daily_limit" } }) }, null);
     expect(daily.lines[0]?.text).toBe("Monday's daily limit for this account is reached. It resets at midnight UTC.");
     const text = staleText({ since: "2026-12-07T15:00:00Z", kind: "rate_limited", retryAt: new Date(NOW + 20_000).toISOString() }, NOW);
     expect(text).toBe("Monday is limiting requests: showing the boards as of 10:00 AM ET. Next try in 20 s.");
@@ -148,7 +155,7 @@ describe("merging the answers of the member companies (spec 12)", () => {
   });
 
   it("Monday's own error text never reaches a line (only the fixed words of the answer)", () => {
-    const m = mergeTasks([A], { AAA: ok("AAA", { errors: ["Hiring Plan: the Monday user of this connection cannot see this board"] }) }, null, NOW);
+    const m = mergeTasks([A], { AAA: ok("AAA", { errors: ["Hiring Plan: the Monday user of this connection cannot see this board"] }) }, null);
     expect(m.lines.map((l) => l.text)).toEqual(["Hiring Plan: the Monday user of this connection cannot see this board"]);
   });
 });
@@ -167,10 +174,61 @@ describe("the address (spec 11.2)", () => {
     expect(parseAddress("?board=9000000001", [A], false)).toEqual({ dashboard: null, board: { laneId: "AAA", boardId: "9000000001" } });
   });
   it("formats and round-trips", () => {
-    const q = formatAddress({ dashboard: "main", board: { laneId: "AAA", boardId: "9000000001" } }, null, true);
+    const q = formatAddress({ dashboard: "main", board: { laneId: "AAA", boardId: "9000000001" } }, true);
     expect(q).toBe("?dashboard=main&board=AAA.9000000001");
     expect(parseAddress(q, [A], true).board?.boardId).toBe("9000000001");
-    expect(formatAddress({ dashboard: null, board: null }, null, true)).toBe("");
-    expect(formatAddress({ dashboard: null, board: { laneId: "AAA", boardId: "9000000001" } }, null, false)).toBe("?board=9000000001");
+    expect(formatAddress({ dashboard: null, board: null }, true)).toBe("");
+    expect(formatAddress({ dashboard: null, board: { laneId: "AAA", boardId: "9000000001" } }, false)).toBe("?board=9000000001");
+  });
+});
+
+describe("review fixes (T-379)", () => {
+  it("C-L1: the merge does not depend on the clock: the same answers give the same boards, and a stale line counts down from the clock only when drawn", () => {
+    const results = { AAA: ok("AAA", { stale: { since: "2026-12-07T15:00:00Z", kind: "rate_limited", retryAt: new Date(NOW + 20_000).toISOString() } }) };
+    const m = mergeTasks([A], results, null);
+    expect(mergeTasks([A], results, null).lines).toEqual(m.lines); // the same text whatever the clock
+    const line = m.lines.find((l) => l.kind === "stale");
+    if (!line) throw new Error("no stale line");
+    expect(lineText(line, [A], false, NOW)).toContain("Next try in 20 s");
+    expect(lineText(line, [A], false, NOW + 15_000)).toContain("Next try in 5 s");
+    expect(lineText(line, [A, B], true, NOW)).toMatch(/^Company A: Monday is limiting requests/);
+  });
+
+  it("C-L2: today is the New York calendar day, whatever zone the browser is in", () => {
+    expect(todayET(Date.parse("2026-12-08T04:30:00Z"))).toBe("2026-12-07"); // 23:30 ET
+    expect(todayET(Date.parse("2026-12-08T05:30:00Z"))).toBe("2026-12-08"); // 00:30 ET
+    expect(todayET(Date.parse("2026-07-01T03:59:00Z"))).toBe("2026-06-30"); // summer time: 23:59 ET
+    expect(addDays("2026-12-30", 3)).toBe("2027-01-02");
+    expect(addDays("2026-03-07", 1)).toBe("2026-03-08");
+    expect(addDays("2026-12-07", 30)).toBe("2027-01-06");
+  });
+
+  it("S-L2: a table lookup never returns an inherited member", () => {
+    expect(own({ a: 1 }, "a")).toBe(1);
+    for (const k of ["constructor", "__proto__", "toString", "hasOwnProperty"]) expect(own({ a: 1 }, k), k).toBeUndefined();
+    expect(priorityRank("Critical")).toBe(0);
+    expect(priorityRank("low")).toBe(3);
+    expect(priorityRank("constructor")).toBe(9);
+    expect(priorityRank("__proto__")).toBe(9);
+  });
+
+  it("C-M4: Refresh waits for the latest time a company named, and only while it is in the future", () => {
+    const at = (ms: number) => new Date(ms).toISOString();
+    const r = { AAA: ok("AAA", { budget: { ...BUDGET, refreshAllowedAt: at(NOW + 60_000) } }), BBB: ok("BBB", { budget: { ...BUDGET, refreshAllowedAt: at(NOW + 120_000) } }) };
+    expect(refreshAllowedAtOf(r, NOW)).toBe(NOW + 120_000);
+    expect(refreshAllowedAtOf(r, NOW + 90_000)).toBe(NOW + 120_000);
+    expect(refreshAllowedAtOf(r, NOW + 130_000)).toBeNull();
+    expect(refreshAllowedAtOf({ AAA: ok("AAA") }, NOW)).toBeNull();
+    expect(refreshAllowedAtOf({}, NOW)).toBeNull();
+  });
+
+  it("C-M5: the dashboards of companies that need a token or are limited are still listed; failed and skipped ones add none", () => {
+    const list = dashboardsOfResults(["AAA", "BBB", "CCC"], { AAA: { status: "reconnect", dashboards: [DASHBOARD] }, BBB: { status: "failed", code: "network" }, CCC: { status: "skipped", why: "not_connected" } });
+    expect(list.map((d) => d.id)).toEqual(["main"]);
+    expect(dashboardsOfResults(["AAA"], { AAA: { status: "failed", code: "network" } })).toEqual([]);
+  });
+
+  it("the formatted address keeps a dashboard that was asked for", () => {
+    expect(formatAddress({ dashboard: "main", board: null }, true)).toBe("?dashboard=main");
   });
 });

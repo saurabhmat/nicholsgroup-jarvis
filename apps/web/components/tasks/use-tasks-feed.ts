@@ -3,13 +3,17 @@
 // `refresh_seconds` (lib/tasks-polling.ts), only while the page is visible, again when the window comes back into focus (at most once per 30 s), and a pause when the person has been away for
 // `idle_pause_minutes` ("Paused. Click anywhere to refresh."): the first touch reads again. Nothing is kept in browser storage (rule 6): the answers live in component state only.
 // Not a poll of Monday: each read is answered from the server's own cache; the server bounds Monday's calls (budget, hold, Refresh limits).
-import { useCallback, useEffect, useRef, useState } from "react";
+// Each company's answer is applied when it arrives (a slow or hung company never holds the others; a read gives up after FETCH_DEADLINE_MS), one read at a time per company (a timer read and a focus
+// read never overlap; a Refresh may, and the read that started last is the one that counts), and a failed read after a good one keeps the good answer and waits before it asks again.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchSnapshot } from "@/lib/tasks-client";
-import { dueAt, FOCUS_MIN_GAP_MS, idleLimitMs, isIdle } from "@/lib/tasks-polling";
-import type { CompanyResult, Member } from "@/lib/tasks-view-model";
+import { dueAt, FAILED_RETRY_MS, FOCUS_MIN_GAP_MS, idleLimitMs, isIdle, SKIPPED_RECHECK_MS } from "@/lib/tasks-polling";
+import { dashboardsOfResults, refreshAllowedAtOf, type CompanyResult, type Member, type MergedDashboard } from "@/lib/tasks-view-model";
+
+type Results = Record<string, CompanyResult | undefined>;
 
 export type Feed = {
-  results: Record<string, CompanyResult | undefined>;
+  results: Results;
   /** The dashboard every company is being read for (the one asked, or the first answering company's default). */
   chosen: string | null;
   loading: boolean;
@@ -20,6 +24,10 @@ export type Feed = {
   refresh: () => void;
   /** The browser clock, moved every 30 s (for "Synced 2 min ago" and countdowns). */
   now: number;
+  /** The dashboards last known for these members (settings data: ids, titles, icons), kept across a dashboard change and across failed reads so the switcher stays usable. */
+  dashboards: MergedDashboard[];
+  /** The latest time (ms) a company has asked Refresh to wait for, or null; the button is off until then. */
+  refreshAllowedAt: number | null;
 };
 
 const ACTIVITY_EVENTS = ["pointermove", "pointerdown", "keydown", "touchstart", "wheel"] as const;
@@ -27,75 +35,120 @@ const ACTIVITY_EVENTS = ["pointermove", "pointerdown", "keydown", "touchstart", 
 const noAutomatic = (r: CompanyResult | undefined): boolean => (r?.status === "ok" && (r.answer.budget.notice === "exhausted" || r.answer.budget.notice === "daily_limit")) || (r?.status === "unavailable" && (r.kind === "daily_limit" || r.kind === "budget"));
 
 export function useTasksFeed(members: readonly Member[], asked: string | null): Feed {
-  const [results, setResults] = useState<Record<string, CompanyResult | undefined>>({});
+  const [results, setResults] = useState<Results>({});
   const [chosen, setChosen] = useState<string | null>(asked);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [paused, setPaused] = useState(false);
   const [justRefreshed, setJustRefreshed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [known, setKnown] = useState<{ key: string; list: MergedDashboard[] }>({ key: "", list: [] });
 
-  const codes = members.map((m) => m.code);
-  const codesKey = codes.join(",");
+  const codesKey = members.map((m) => m.code).join(",");
+  const codes = useMemo(() => (codesKey === "" ? [] : codesKey.split(",")), [codesKey]);
+  const codesRef = useRef<readonly string[]>(codes);
   const dash = useRef<string | null>(asked);
   const epoch = useRef(0);
   const aborts = useRef(new Set<AbortController>());
   const received = useRef<Record<string, number>>({});
+  /** After a failed read that kept the shown answer: the company is not asked again before this time (ms). */
+  const retryAt = useRef<Record<string, number>>({});
+  /** The number of the newest read of each company: only that read's answer is applied. */
+  const seqs = useRef<Record<string, number>>({});
+  /** Reads in flight per company (a read that is not a Refresh waits for the one running). */
+  const inflight = useRef(new Map<string, number>());
   const latest = useRef(results);
   const lastRun = useRef(0);
   const lastActivity = useRef(0);
   const pausedRef = useRef(false);
   const behind = useRef(false); // a timer fired while the page was hidden: read when it is visible again
 
-  const store = useCallback((next: Record<string, CompanyResult | undefined>) => {
+  const store = useCallback((next: Results) => {
     latest.current = next;
     setResults(next);
+    const list = dashboardsOfResults(codesRef.current, next);
+    if (list.length > 0) setKnown({ key: codesRef.current.join(","), list });
   }, []);
 
-  /** Reads `which` companies for the shown dashboard; applies the answers unless the page moved on meanwhile. */
+  /** One answer lands: it is applied at once unless a newer read of that company has started. */
+  const apply = useCallback(
+    (code: string, r: CompanyResult, seq: number, refresh: boolean) => {
+      if (seqs.current[code] !== seq) return;
+      const t = Date.now();
+      // A failed read keeps what the page already shows (the "Synced <time>" line, drawn from the answer's own time, keeps growing); the company is asked again only after a wait.
+      if (r.status === "failed" && latest.current[code]?.status === "ok") {
+        retryAt.current[code] = t + (r.code === "signed_out" ? SKIPPED_RECHECK_MS : FAILED_RETRY_MS);
+        store({ ...latest.current });
+        return;
+      }
+      delete retryAt.current[code];
+      received.current[code] = t;
+      store({ ...latest.current, [code]: r });
+      if (r.status === "ok") {
+        setLoading(false);
+        setJustRefreshed((was) => (refresh ? was || r.answer.justRefreshed : false));
+      }
+    },
+    [store],
+  );
+
+  /** Reads `which` companies for the shown dashboard, each answer applied as it arrives; the page moving on meanwhile drops the rest. */
   const run = useCallback(
     async (which: readonly string[], refresh: boolean): Promise<void> => {
       const my = epoch.current;
+      const flight = inflight.current;
+      const list = refresh ? which : which.filter((c) => (flight.get(c) ?? 0) === 0);
+      if (list.length === 0) {
+        if (refresh) setRefreshing(false);
+        return;
+      }
       const ac = new AbortController();
       aborts.current.add(ac);
       lastRun.current = Date.now();
-      const read = (list: readonly string[], d: string | null, r: boolean) => Promise.all(list.map(async (code) => [code, await fetchSnapshot(code, d, r, ac.signal)] as const));
+      /** Reads one company for dashboard `d` and applies the answer; returns the answer (null when the page moved on). */
+      const settle = async (code: string, d: string | null): Promise<CompanyResult | null> => {
+        const seq = (seqs.current[code] = (seqs.current[code] ?? 0) + 1);
+        flight.set(code, (flight.get(code) ?? 0) + 1);
+        try {
+          const r = await fetchSnapshot(code, d, refresh, ac.signal);
+          if (epoch.current !== my) return null;
+          // Without a dashboard asked for, companies answer with their own default: the first answering company's wins.
+          if (d === null && dash.current === null && r.status === "ok") {
+            dash.current = r.answer.dashboard;
+            setChosen(r.answer.dashboard);
+          }
+          apply(code, r, seq, refresh);
+          return r;
+        } finally {
+          flight.set(code, Math.max(0, (flight.get(code) ?? 1) - 1));
+        }
+      };
       try {
-        let got = await read(which, dash.current, refresh);
+        const asked0 = dash.current;
+        const first = await Promise.all(list.map((c) => settle(c, asked0)));
         if (epoch.current !== my) return;
+        let again = list;
         // The address named a dashboard that no company has (or settings changed while the page was open): the default dashboard is shown, never another one by guess.
-        if (dash.current !== null && got.length > 0 && got.every(([, r]) => r.status === "skipped") && got.some(([, r]) => r.status === "skipped" && r.why === "not_found")) {
+        if (asked0 !== null && first.length > 0 && first.every((r) => r?.status === "skipped") && first.some((r) => r?.status === "skipped" && r.why === "not_found")) {
           dash.current = null;
           setChosen(null);
-          got = await read(which, null, refresh);
+          await Promise.all(list.map((c) => settle(c, null)));
           if (epoch.current !== my) return;
+        } else if (asked0 !== null) {
+          again = [];
         }
-        // Without a dashboard asked for, companies answer with their own default: the first answering company's wins and the others are read again for it (when they have it).
-        if (dash.current === null) {
-          const first = got.find(([, r]) => r.status === "ok");
-          const pick = first && first[1].status === "ok" ? first[1].answer.dashboard : null;
-          if (pick !== null) {
-            dash.current = pick;
-            setChosen(pick);
-            const again = got.filter(([, r]) => r.status === "ok" && r.answer.dashboard !== pick && r.answer.dashboards.some((d) => d.id === pick)).map(([c]) => c);
-            if (again.length > 0) {
-              const second = await read(again, pick, refresh);
-              if (epoch.current !== my) return;
-              got = got.map(([c, r]) => second.find(([c2]) => c2 === c) ?? ([c, r] as const));
-            }
+        // Companies whose own default differs from the one chosen are read again for it (when they have it).
+        const pick = dash.current;
+        if (pick !== null && again.length > 0) {
+          const second = again.filter((c) => {
+            const r = latest.current[c];
+            return r?.status === "ok" && r.answer.dashboard !== pick && r.answer.dashboards.some((d) => d.id === pick);
+          });
+          if (second.length > 0) {
+            await Promise.all(second.map((c) => settle(c, pick)));
+            if (epoch.current !== my) return;
           }
         }
-        const t = Date.now();
-        const next = { ...latest.current };
-        for (const [code, r] of got) {
-          // A failed read keeps what the page already shows (the "Synced <time>" line grows); it does not blank a working page.
-          const had = next[code];
-          if (r.status === "failed" && had?.status === "ok") continue;
-          next[code] = r;
-          received.current[code] = t;
-        }
-        store(next);
-        if (refresh) setJustRefreshed(got.some(([, r]) => r.status === "ok" && r.answer.justRefreshed));
       } finally {
         aborts.current.delete(ac);
         if (epoch.current === my) {
@@ -104,7 +157,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
         }
       }
     },
-    [store],
+    [apply],
   );
 
   // A new dashboard asked for (or other members): start again from nothing.
@@ -112,23 +165,30 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
     epoch.current += 1;
     for (const a of aborts.current) a.abort();
     aborts.current.clear();
+    codesRef.current = codes;
     dash.current = asked;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new dashboard (or members) starts the feed again from nothing
-    setChosen(asked);
     received.current = {};
+    retryAt.current = {};
+    seqs.current = {};
+    inflight.current = new Map();
+    /* eslint-disable react-hooks/set-state-in-effect -- a new dashboard (or members) starts the feed again from nothing */
+    setChosen(asked);
     store({});
     setLoading(true);
+    setRefreshing(false);
+    setJustRefreshed(false);
     setPaused(false);
+    /* eslint-enable react-hooks/set-state-in-effect */
     pausedRef.current = false;
     lastActivity.current = Date.now();
-    void run(codesKey === "" ? [] : codesKey.split(","), false);
+    void run(codes, false);
     const live = aborts.current;
     return () => {
       epoch.current += 1;
       for (const a of live) a.abort();
       live.clear();
     };
-  }, [asked, codesKey, run, store]);
+  }, [asked, codes, run, store]);
 
   // The timer: the earliest time any company is due, only while visible and not paused.
   useEffect(() => {
@@ -136,8 +196,8 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
     const due = codes
       .map((c) => {
         const r = results[c];
-        const at = r && received.current[c] !== undefined ? dueAt(r, received.current[c] as number) : null;
-        return at === null ? null : { code: c, at };
+        const base = r && received.current[c] !== undefined ? dueAt(r, received.current[c] as number) : null;
+        return base === null ? null : { code: c, at: Math.max(base, retryAt.current[c] ?? 0) };
       })
       .filter((x): x is { code: string; at: number } => x !== null);
     if (due.length === 0) return undefined;
@@ -157,9 +217,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       void run(which.length > 0 ? which : codes, false);
     }, Math.max(1000, next - Date.now()));
     return () => clearTimeout(id);
-    // `results` carries the answers that set the schedule; `codes` follows `codesKey`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [results, paused, codesKey, run]);
+  }, [results, paused, codes, run]);
 
   // Visible again and focus: read again, at most once per 30 s; the first touch after a pause reads at once.
   useEffect(() => {
@@ -195,8 +253,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       document.removeEventListener("visibilitychange", onVisible);
       for (const e of ACTIVITY_EVENTS) window.removeEventListener(e, touch);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codesKey, run]);
+  }, [codes, run]);
 
   // The browser clock for relative times.
   useEffect(() => {
@@ -206,9 +263,12 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
 
   const refresh = useCallback(() => {
     setRefreshing(true);
+    setJustRefreshed(false);
     lastActivity.current = Date.now();
-    void run(codesKey === "" ? [] : codesKey.split(","), true);
-  }, [codesKey, run]);
+    void run(codes, true);
+  }, [codes, run]);
 
-  return { results, chosen, loading, refreshing, paused, justRefreshed, refresh, now };
+  const refreshAllowedAt = useMemo(() => refreshAllowedAtOf(results, 0), [results]);
+  const dashboards = known.key === codesKey ? known.list : [];
+  return { results, chosen, loading, refreshing, paused, justRefreshed, refresh, now, dashboards, refreshAllowedAt };
 }

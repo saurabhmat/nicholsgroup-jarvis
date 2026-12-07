@@ -37,8 +37,7 @@ export function readSnapshot(code: string, body: unknown): TasksSnapshot | null 
   };
 }
 
-function readNotShown(code: string, b: Record<string, unknown>, now: number): CompanyResult | null {
-  void code;
+function readNotShown(b: Record<string, unknown>, now: number): CompanyResult | null {
   const dashboards = arr(b.dashboards) as never[];
   if (b.state === "not_connected") return { status: "skipped", why: "not_connected" };
   if (b.state === "reconnect_required") return { status: "reconnect", dashboards };
@@ -64,6 +63,9 @@ function readNotShown(code: string, b: Record<string, unknown>, now: number): Co
   return null;
 }
 
+/** A read that has not answered after this long is given up (the server's own deadline for Monday is 45 s). */
+export const FETCH_DEADLINE_MS = 50_000;
+
 /** Reads one company's snapshot for `dashboard` (null = the company's default). `refresh` is the Refresh button (the server bounds it). Never throws. */
 export async function fetchSnapshot(code: string, dashboard: string | null, refresh: boolean, signal?: AbortSignal, now: () => number = Date.now): Promise<CompanyResult> {
   if (!LANE.test(code)) return { status: "failed", code: "unavailable" };
@@ -71,18 +73,27 @@ export async function fetchSnapshot(code: string, dashboard: string | null, refr
   if (dashboard !== null) q.set("dashboard", dashboard);
   if (refresh) q.set("refresh", "1");
   const qs = q.toString();
+  // The caller's signal and our own deadline, joined by hand (`AbortSignal.any` is not everywhere); a deadline is a failed read with code `network`.
+  const ac = new AbortController();
+  const onAbort = () => ac.abort();
+  if (signal?.aborted) ac.abort();
+  signal?.addEventListener("abort", onAbort);
+  const timer = setTimeout(() => ac.abort(), FETCH_DEADLINE_MS);
   try {
-    const res = await fetch(`/api/lanes/${encodeURIComponent(code)}/tasks/snapshot${qs ? `?${qs}` : ""}`, { credentials: "same-origin", cache: "no-store", ...(signal ? { signal } : {}) });
+    const res = await fetch(`/api/lanes/${encodeURIComponent(code)}/tasks/snapshot${qs ? `?${qs}` : ""}`, { credentials: "same-origin", cache: "no-store", signal: ac.signal });
     if (res.status === 404) return { status: "skipped", why: "not_found" };
     if (res.status === 401 || res.status === 403) return { status: "failed", code: "signed_out" };
     if (res.status === 429) return { status: "failed", code: "rate_limited" };
     if (!res.ok) return { status: "failed", code: "unavailable" };
     const body: unknown = await res.json();
     const snap = readSnapshot(code, body);
-    if (snap) return { status: "ok", answer: snap, receivedAt: now() };
-    return readNotShown(code, rec(body), now()) ?? { status: "failed", code: "unavailable" };
+    if (snap) return { status: "ok", answer: snap };
+    return readNotShown(rec(body), now()) ?? { status: "failed", code: "unavailable" };
   } catch {
     return { status: "failed", code: "network" };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
 }
 

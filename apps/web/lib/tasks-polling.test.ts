@@ -3,7 +3,7 @@ import { BUDGET, DASHBOARD, NOW, snapshot } from "../tests/support/tasks-fixture
 import { dueAt, FAILED_RETRY_MS, idleLimitMs, isIdle, SKIPPED_RECHECK_MS } from "./tasks-polling";
 import type { CompanyResult } from "./tasks-view-model";
 
-const ok = (over = {}, budget = {}): CompanyResult => ({ status: "ok", answer: snapshot("AAA", { ...over, budget: { ...BUDGET, ...budget } }), receivedAt: NOW });
+const ok = (over = {}, budget = {}): CompanyResult => ({ status: "ok", answer: snapshot("AAA", { ...over, budget: { ...BUDGET, ...budget } }) });
 
 describe("when the page reads again (spec 7.3, 7.4, 7.5)", () => {
   it("uses the company's own refresh_seconds, not a fixed 30 seconds", () => {

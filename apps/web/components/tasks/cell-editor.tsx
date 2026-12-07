@@ -2,10 +2,9 @@
 // One cell of a Monday board (T-379; ported from the source's CellEditor, READ-ONLY in this task: every editor renders as its display, no control writes anything; the edit task adds the
 // editors behind the same props, so `onSave` is the seam). Rule 9 (spec 13.3): every string is React text; a link only after the scheme check (http, https, mailto) with
 // rel="noopener noreferrer" and target="_blank"; a colour only as #rrggbb; avatars are initials (no photo is ever requested, P-8).
-import type { MondayCell, MondayColumn, MondayUser } from "@/lib/tasks-view-model";
 import { ExternalLink } from "lucide-react";
 import { cn } from "@nichols/ui";
-import { initials, peopleIds, safeColor, safeHref, statusIndex } from "@/lib/tasks-view-model";
+import { initials, peopleIds, safeColor, safeHref, statusIndex, type MondayCell, type MondayColumn, type MondayUser } from "@/lib/tasks-view-model";
 
 type CellProps = {
   col: MondayColumn;

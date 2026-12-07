@@ -1,11 +1,10 @@
 "use client";
 // The item drawer (T-379; ported from the source's ItemDrawer, READ-ONLY): the item's columns, its subitems and the comment thread. The comments come through the item's own company route
 // (`/api/lanes/<CODE>/tasks/updates`, plain text: the route reads `text_body` and never Monday's HTML) and are drawn as text. No composer, no group select, no rename: the edit task adds them.
-import type { MondayItem, MondayUpdate } from "@/lib/tasks-view-model";
 import { ExternalLink, MessageSquare } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fetchUpdates, type UpdatesResult } from "@/lib/tasks-client";
-import { isSubtasks, mondayItemHref, type TasksBoard } from "@/lib/tasks-view-model";
+import { isSubtasks, mondayItemHref, type MondayItem, type MondayUpdate, type TasksBoard } from "@/lib/tasks-view-model";
 import { SubitemTable } from "./board-view";
 import CellEditor, { InlineText } from "./cell-editor";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./ui/sheet";
@@ -75,6 +74,8 @@ type Load = { key: string; result: UpdatesResult };
 function Updates({ laneId, itemId }: { laneId: string; itemId: string }) {
   const key = `${laneId}.${itemId}`;
   const [loaded, setLoaded] = useState<Load | null>(null);
+  // "Try again" is one more GET of the same route, by the person's click; nothing is retried by itself.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -82,7 +83,7 @@ function Updates({ laneId, itemId }: { laneId: string; itemId: string }) {
       if (!ac.signal.aborted) setLoaded({ key, result });
     });
     return () => ac.abort();
-  }, [laneId, itemId, key]);
+  }, [laneId, itemId, key, attempt]);
 
   // A result of another item (the drawer moved on) is never shown.
   const result = loaded?.key === key ? loaded.result : null;
@@ -94,7 +95,21 @@ function Updates({ laneId, itemId }: { laneId: string; itemId: string }) {
         <MessageSquare className="h-4 w-4" /> Updates
       </h3>
       {result === null && <p className="text-sm text-slate-400">Loading…</p>}
-      {result?.status === "unavailable" && <p className="mb-2 text-sm text-slate-500">The comments could not be loaded. Try again in a minute.</p>}
+      {result?.status === "unavailable" && (
+        <p className="mb-2 text-sm text-slate-500">
+          The comments could not be loaded. Try again in a minute.{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setLoaded(null);
+              setAttempt((n) => n + 1);
+            }}
+            className="font-medium text-blue-600 hover:underline"
+          >
+            Try again
+          </button>
+        </p>
+      )}
       {updates?.length === 0 && <p className="text-sm text-slate-400">No updates yet</p>}
       <div className="space-y-2">
         {updates?.map((u) => (

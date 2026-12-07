@@ -1,0 +1,225 @@
+// @vitest-environment jsdom
+// T-379 review fixes: the feed hook over a fake `fetchSnapshot` and fake timers. A failed read after a good one waits before it asks again (S-H1), one read at a time per company (S-L5),
+// each company's answer lands when it arrives (C-M1), Refresh and "Just refreshed" reset (C-M2, C-M3), the dashboard list survives a switch and failed reads (C-M5), nothing is left behind on unmount.
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BUDGET, DASHBOARD, NOW, snapshot } from "../../tests/support/tasks-fixture";
+import { FAILED_RETRY_MS, SKIPPED_RECHECK_MS } from "@/lib/tasks-polling";
+import type { CompanyResult, Member } from "@/lib/tasks-view-model";
+import { useTasksFeed } from "./use-tasks-feed";
+
+const mocks = vi.hoisted(() => ({ fetchSnapshot: vi.fn() }));
+vi.mock("@/lib/tasks-client", () => ({ fetchSnapshot: mocks.fetchSnapshot }));
+
+const A: Member = { code: "AAA", name: "Company A" };
+const B: Member = { code: "BBB", name: "Company B" };
+const ok = (code: string, over: Parameters<typeof snapshot>[1] = {}): CompanyResult => ({ status: "ok", answer: snapshot(code, { ...over, budget: { ...BUDGET, refreshSeconds: 60, ...(over.budget ?? {}) } }) });
+const failed = (code: "signed_out" | "network" | "unavailable" = "network"): CompanyResult => ({ status: "failed", code });
+const flush = async (ms = 0) => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+};
+const deferred = () => {
+  let resolve: (r: CompanyResult) => void = () => undefined;
+  const promise = new Promise<CompanyResult>((r) => (resolve = r));
+  return { promise, resolve };
+};
+const calls = () => mocks.fetchSnapshot.mock.calls.length;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  vi.setSystemTime(NOW);
+  mocks.fetchSnapshot.mockReset();
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("a failed read after a good one (S-H1)", () => {
+  it("waits FAILED_RETRY_MS before it asks again, and the page keeps the good answer", async () => {
+    mocks.fetchSnapshot.mockResolvedValueOnce(ok("AAA")).mockResolvedValueOnce(failed("network")).mockResolvedValue(failed("network"));
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    expect(calls()).toBe(1);
+    await flush(60_000); // the timer: refresh_seconds -> the second read, which fails
+    expect(calls()).toBe(2);
+    expect(result.current.results.AAA?.status).toBe("ok");
+    await flush(5_000);
+    expect(calls()).toBe(2);
+    await flush(25_000); // +30 s: still nothing (the loop was once per second)
+    expect(calls()).toBe(2);
+    expect(result.current.results.AAA?.status).toBe("ok");
+    await flush(31_000); // +61 s
+    expect(calls()).toBe(3);
+    expect(FAILED_RETRY_MS).toBe(60_000);
+  });
+
+  it("a session that ended is asked again only after SKIPPED_RECHECK_MS", async () => {
+    mocks.fetchSnapshot.mockResolvedValueOnce(ok("AAA")).mockResolvedValue(failed("signed_out"));
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    await flush(60_000);
+    expect(calls()).toBe(2);
+    await flush(SKIPPED_RECHECK_MS - 5_000); // the 10-minute idle limit is not reached yet
+    expect(calls()).toBe(2);
+    expect(result.current.results.AAA?.status).toBe("ok");
+    await flush(10_000);
+    expect(calls()).toBe(3);
+  });
+
+  it("good, failed, good: the normal refresh_seconds interval is back", async () => {
+    mocks.fetchSnapshot.mockResolvedValueOnce(ok("AAA")).mockResolvedValueOnce(failed("unavailable")).mockResolvedValue(ok("AAA"));
+    renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    await flush(60_000);
+    expect(calls()).toBe(2);
+    await flush(61_000); // the retry wait is over: a good answer
+    expect(calls()).toBe(3);
+    await flush(55_000);
+    expect(calls()).toBe(3);
+    await flush(10_000); // refresh_seconds (60 s) after the good answer
+    expect(calls()).toBe(4);
+  });
+});
+
+describe("one read at a time per company (S-L5)", () => {
+  it("a focus read while the timer's read is still running makes no second request", async () => {
+    const slow = deferred();
+    mocks.fetchSnapshot.mockResolvedValueOnce(ok("AAA")).mockReturnValueOnce(slow.promise);
+    renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    await flush(60_000);
+    expect(calls()).toBe(2); // the timer's read is in flight
+    await flush(35_000); // past the 30 s focus gap
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await flush(10);
+    expect(calls()).toBe(2);
+    await act(async () => slow.resolve(ok("AAA")));
+    await flush(10);
+    expect(calls()).toBe(2);
+  });
+
+  it("a Refresh runs beside a read in flight, and its answer wins over the older read", async () => {
+    const slow = deferred();
+    mocks.fetchSnapshot.mockResolvedValueOnce(ok("AAA", { fetchedAt: "2026-12-07T11:00:00.000Z" })).mockReturnValueOnce(slow.promise).mockResolvedValueOnce(ok("AAA", { fetchedAt: "2026-12-07T12:01:00.000Z" }));
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    await flush(60_000);
+    act(() => result.current.refresh());
+    await flush(10);
+    expect(calls()).toBe(3);
+    expect((result.current.results.AAA as Extract<CompanyResult, { status: "ok" }>).answer.fetchedAt).toBe("2026-12-07T12:01:00.000Z");
+    await act(async () => slow.resolve(ok("AAA", { fetchedAt: "2026-12-07T10:00:00.000Z" })));
+    expect((result.current.results.AAA as Extract<CompanyResult, { status: "ok" }>).answer.fetchedAt).toBe("2026-12-07T12:01:00.000Z"); // the older read does not overwrite it
+  });
+});
+
+describe("each company's answer lands when it arrives (C-M1)", () => {
+  it("one company that never answers does not hold the other: its answer is shown and loading ends", async () => {
+    mocks.fetchSnapshot.mockImplementation((code: string) => (code === "AAA" ? Promise.resolve(ok("AAA")) : new Promise(() => undefined)));
+    const { result } = renderHook(() => useTasksFeed([A, B], null));
+    expect(result.current.loading).toBe(true);
+    await flush(10);
+    expect(result.current.results.AAA?.status).toBe("ok");
+    expect(result.current.results.BBB).toBeUndefined();
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("the first answering company's default wins and the others are read again for it", async () => {
+    const two = { ...DASHBOARD, id: "two", name: "Two" };
+    mocks.fetchSnapshot.mockImplementation((code: string, d: string | null) => {
+      if (code === "AAA") return Promise.resolve(ok("AAA", { dashboard: "two", dashboards: [DASHBOARD, two] }));
+      return Promise.resolve(ok("BBB", { dashboard: d ?? "main", dashboards: [DASHBOARD, two] }));
+    });
+    const { result } = renderHook(() => useTasksFeed([A, B], null));
+    await flush(10);
+    expect(result.current.chosen).toBe("two");
+    expect(mocks.fetchSnapshot.mock.calls.filter((c) => c[0] === "BBB").map((c) => c[1])).toEqual([null, "two"]);
+    expect((result.current.results.BBB as Extract<CompanyResult, { status: "ok" }>).answer.dashboard).toBe("two");
+  });
+
+  it("a dashboard no company has: the default is shown (the asked one is dropped)", async () => {
+    mocks.fetchSnapshot.mockImplementation((_c: string, d: string | null) => Promise.resolve(d === "nope" ? ({ status: "skipped", why: "not_found" } as const) : ok("AAA")));
+    const { result } = renderHook(() => useTasksFeed([A], "nope"));
+    await flush(10);
+    expect(result.current.chosen).toBe("main");
+    expect(result.current.results.AAA?.status).toBe("ok");
+    expect(mocks.fetchSnapshot.mock.calls.map((c) => c[1])).toEqual(["nope", null]);
+  });
+});
+
+describe("Refresh and Just refreshed (C-M2, C-M3)", () => {
+  it("switching dashboard while a Refresh is running enables Refresh again once the new dashboard has loaded", async () => {
+    const slow = deferred();
+    mocks.fetchSnapshot.mockResolvedValueOnce(ok("AAA")).mockReturnValueOnce(slow.promise).mockResolvedValue(ok("AAA", { dashboard: "two" }));
+    const { result, rerender } = renderHook(({ asked }: { asked: string | null }) => useTasksFeed([A], asked), { initialProps: { asked: null as string | null } });
+    await flush(10);
+    act(() => result.current.refresh());
+    expect(result.current.refreshing).toBe(true);
+    rerender({ asked: "two" });
+    await flush(10);
+    expect(result.current.refreshing).toBe(false);
+    expect(result.current.loading).toBe(false);
+    await act(async () => slow.resolve(ok("AAA")));
+    expect(result.current.refreshing).toBe(false);
+  });
+
+  it("Just refreshed shows after a Refresh answered from the cache and clears on the next ordinary read", async () => {
+    mocks.fetchSnapshot.mockResolvedValueOnce(ok("AAA")).mockResolvedValueOnce(ok("AAA", { justRefreshed: true })).mockResolvedValue(ok("AAA"));
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    act(() => result.current.refresh());
+    await flush(10);
+    expect(result.current.justRefreshed).toBe(true);
+    await flush(61_000); // the timer's read
+    expect(result.current.justRefreshed).toBe(false);
+  });
+});
+
+describe("the dashboard list (C-M5)", () => {
+  const two = { ...DASHBOARD, id: "two", name: "Two" };
+  it("stays while a new dashboard loads and when every read fails; goes when the members change", async () => {
+    let fail = false;
+    mocks.fetchSnapshot.mockImplementation(() => (fail ? Promise.resolve(failed("network")) : Promise.resolve(ok("AAA", { dashboards: [DASHBOARD, two] }))));
+    const { result, rerender } = renderHook(({ asked, members }: { asked: string | null; members: Member[] }) => useTasksFeed(members, asked), { initialProps: { asked: null as string | null, members: [A] } });
+    await flush(10);
+    expect(result.current.dashboards.map((d) => d.id)).toEqual(["main", "two"]);
+    fail = true;
+    rerender({ asked: "two", members: [A] });
+    expect(result.current.results).toEqual({}); // nothing yet for the new dashboard
+    expect(result.current.dashboards.map((d) => d.id)).toEqual(["main", "two"]); // still listed while it loads
+    await flush(10);
+    expect(result.current.results.AAA?.status).toBe("failed");
+    expect(result.current.dashboards.map((d) => d.id)).toEqual(["main", "two"]); // and when every read failed
+    rerender({ asked: "two", members: [B] });
+    expect(result.current.dashboards).toEqual([]);
+  });
+});
+
+describe("leaves nothing behind", () => {
+  it("unmount: no timers, and every listener added is removed", async () => {
+    mocks.fetchSnapshot.mockResolvedValue(ok("AAA"));
+    const add = vi.spyOn(window, "addEventListener");
+    const addDoc = vi.spyOn(document, "addEventListener");
+    const rm = vi.spyOn(window, "removeEventListener");
+    const rmDoc = vi.spyOn(document, "removeEventListener");
+    const { unmount } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    const names = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((c) => String(c[0])).sort();
+    expect(names(rm)).toEqual(names(add));
+    expect(names(rmDoc)).toEqual(names(addDoc));
+    expect(names(add).length).toBeGreaterThan(5);
+    add.mockRestore();
+    addDoc.mockRestore();
+    rm.mockRestore();
+    rmDoc.mockRestore();
+  });
+});

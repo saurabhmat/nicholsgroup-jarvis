@@ -2,25 +2,27 @@
 // The cross-board Tasks view (T-379; ported from the source's TasksView): the filter bar, the three stat cards and the projects table with its open-project task tables. READ-ONLY in this task: no
 // archive column and bar, no task-priority select, no rank select or ranking editor, no "Mark completed" (the edit task and the ranking task add them behind the same props; no dead control is drawn).
 // Everything shown from Monday is text; counts and dates come from the view model (lib/tasks-view-model.ts). "Done" is the company's own `done_labels` (carried on each board), never a constant here.
-import type { MondayColumn, MondayItem } from "@/lib/tasks-view-model";
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, Building2, Calendar, CalendarClock, ChevronRight, CircleDashed, Flag, Flame, FolderKanban, ListChecks, Maximize2, SlidersHorizontal, X, Archive } from "lucide-react";
 import { Fragment, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { cn } from "@nichols/ui";
 import {
+  addDays,
   boardKey,
   dateOf,
   groupColor,
-  inDays,
   isDoneLabel,
   isHot,
   itemKey,
   labelFor,
-  PRIORITY_RANK,
+  own,
+  priorityRank,
   projectOrder,
   safeColor,
   taskTitle,
-  ymd,
+  todayET,
   type DueFilter,
+  type MondayColumn,
+  type MondayItem,
   type Member,
   type MergedBoardRef,
   type TasksBoard,
@@ -117,26 +119,31 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
       return next;
     });
 
-  const today = ymd(new Date(now));
-  const in30 = inDays(new Date(now), 30);
+  // "Today" is the calendar day of the business (America/New_York), whatever zone the browser is in; due dates are plain `YYYY-MM-DD` strings compared as strings.
+  const today = todayET(now);
+  const in30 = addDays(today, 30);
 
-  const toRow = (board: TasksBoard, item: MondayItem): Row => {
-    const g = board.groups.find((x) => x.id === item.groupId);
-    const status = labelFor(board, board.roles.status, item);
-    return {
-      item,
-      board,
-      group: g?.title ?? "",
-      groupColor: groupColor(g?.color ?? ""),
-      status,
-      priority: board.roles.priority ? labelFor(board, board.roles.priority, item) : (taskPriorities[itemKey(board.laneId, item.id)] ?? null),
-      due: board.roles.due ? dateOf(item.values[board.roles.due]) : null,
-      done: isDoneLabel(status, board.doneLabels),
+  const { rows, archivedRows } = useMemo(() => {
+    const toRow = (board: TasksBoard, item: MondayItem): Row => {
+      const g = board.groups.find((x) => x.id === item.groupId);
+      const status = labelFor(board, board.roles.status, item);
+      return {
+        item,
+        board,
+        group: g?.title ?? "",
+        groupColor: groupColor(g?.color ?? ""),
+        status,
+        priority: board.roles.priority ? labelFor(board, board.roles.priority, item) : (taskPriorities[itemKey(board.laneId, item.id)] ?? null),
+        due: board.roles.due ? dateOf(item.values[board.roles.due]) : null,
+        done: isDoneLabel(status, board.doneLabels),
+      };
     };
-  };
-  const rows: Row[] = useMemo(() => boards.flatMap((board) => board.items.map((item) => toRow(board, item))), [boards, taskPriorities]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Archived tasks only ever show inside their project, behind "Show archived"
-  const archivedRows: Row[] = useMemo(() => boards.flatMap((board) => (board.archivedItems ?? []).map((item) => toRow(board, item))), [boards, taskPriorities]); // eslint-disable-line react-hooks/exhaustive-deps
+    return {
+      rows: boards.flatMap((board) => board.items.map((item) => toRow(board, item))),
+      // Archived tasks only ever show inside their project, behind "Show archived"
+      archivedRows: boards.flatMap((board) => (board.archivedItems ?? []).map((item) => toRow(board, item))),
+    };
+  }, [boards, taskPriorities]);
   // Dashboards without due dates hide every date-based column, filter and card
   const hasDue = boards.some((b) => b.roles.due);
   const projectCols = hasDue ? 6 : 5;
@@ -157,7 +164,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
       case "later":
         return !!r.due && r.due > in30;
       default:
-        return !!r.due && r.due >= today && r.due <= inDays(new Date(now), Number(due));
+        return !!r.due && r.due >= today && r.due <= addDays(today, Number(due));
     }
   };
 
@@ -169,7 +176,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
   };
   const same = (a: string | null, b: string) => a?.toLowerCase() === b.toLowerCase();
   const statusOptions = useMemo(() => uniq(rows.map((r) => r.status)), [rows]);
-  const priorityOptions = useMemo(() => uniq(rows.map((r) => r.priority)).sort((a, b) => (PRIORITY_RANK[a.toLowerCase()] ?? 9) - (PRIORITY_RANK[b.toLowerCase()] ?? 9)), [rows]);
+  const priorityOptions = useMemo(() => uniq(rows.map((r) => r.priority)).sort((a, b) => priorityRank(a) - priorityRank(b)), [rows]);
   // First colour Monday uses for each status / priority label, for the dots in the filters
   const labelColors = useMemo(() => {
     const m = new Map<string, string>();
@@ -201,8 +208,8 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
         cmp = blankLast(a.status, b.status) ?? (a.status as string).localeCompare(b.status as string);
         break;
       case "priority": {
-        const pa = a.priority ? (PRIORITY_RANK[a.priority.toLowerCase()] ?? 9) : null;
-        const pb = b.priority ? (PRIORITY_RANK[b.priority.toLowerCase()] ?? 9) : null;
+        const pa = a.priority ? priorityRank(a.priority) : null;
+        const pb = b.priority ? priorityRank(b.priority) : null;
         cmp = blankLast(pa, pb) ?? (pa as number) - (pb as number);
         break;
       }
@@ -232,7 +239,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
 
   const allStats: StatCardProps[] = [
     { label: "Overdue", value: overdueCount, icon: AlertTriangle, tint: "bg-rose-50 text-rose-600", alert: overdueCount > 0, ...card("overdue", "Past due date · click to filter") },
-    { label: "Due in 7 days", value: open.filter((r) => r.due && r.due >= today && r.due <= inDays(new Date(now), 7)).length, icon: CalendarClock, tint: "bg-amber-50 text-amber-600", ...card("due7", "Open, due soon · click to filter") },
+    { label: "Due in 7 days", value: open.filter((r) => r.due && r.due >= today && r.due <= addDays(today, 7)).length, icon: CalendarClock, tint: "bg-amber-50 text-amber-600", ...card("due7", "Open, due soon · click to filter") },
     { label: "Critical / High", value: open.filter((r) => isHot(r.priority)).length, icon: Flame, tint: "bg-orange-50 text-orange-600", ...card("hot", "Open, high priority · click to filter") },
   ];
   const stats = hasDue ? allStats : allStats.filter((c) => c.label === "Critical / High");
@@ -269,7 +276,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
 
   // The priority of a task on a board without a Priority column: set on the portal (read-only here), shown as a coloured label
   const portalPriority = (r: Row) => {
-    const color = r.priority ? TASK_PRIORITY_COLORS[r.priority] : undefined;
+    const color = r.priority ? own(TASK_PRIORITY_COLORS, r.priority) : undefined;
     return (
       <span className={cn("block min-h-[28px] truncate rounded px-2 py-1 text-xs", r.priority ? "font-semibold text-white" : "text-slate-300")} style={color ? { backgroundColor: color } : undefined}>
         {r.priority ?? "—"}
@@ -279,7 +286,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
 
   // One task row inside a project toggle
   const taskRow = (r: Row) => (
-    <tr key={r.item.id} className="group border-b border-slate-200 hover:bg-slate-50">
+    <tr key={itemKey(r.board.laneId, r.item.id)} className="group border-b border-slate-200 hover:bg-slate-50">
       <td className="px-1 py-1.5 align-top">{r.board.roles.priority ? roleCell(r, r.board.roles.priority) : portalPriority(r)}</td>
       <td className="px-1 py-1.5 align-top">{roleCell(r, r.board.roles.status)}</td>
       <td className="px-2 py-1.5">
@@ -316,7 +323,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
   const archivedRow = (r: Row) => {
     const text = (colId: string | null) => (colId ? r.item.values[colId]?.text : "") || "—";
     return (
-      <tr key={r.item.id} className="border-b border-slate-200 bg-slate-50/80 text-slate-400">
+      <tr key={itemKey(r.board.laneId, r.item.id)} className="border-b border-slate-200 bg-slate-50/80 text-slate-400">
         <td className="px-2.5 py-2 align-top text-xs">{r.board.roles.priority ? text(r.board.roles.priority) : (r.priority ?? "—")}</td>
         <td className="px-1 py-2 align-top">
           <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600">
@@ -485,6 +492,8 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
                         aria-expanded={isOpen}
                         onClick={() => toggleProject(p.key)}
                         onKeyDown={(e) => {
+                          // Enter or Space on a control inside the row (the "Open board" button) acts on that control, not on the row
+                          if (e.target !== e.currentTarget) return;
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
                             toggleProject(p.key);

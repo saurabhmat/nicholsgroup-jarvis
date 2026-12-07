@@ -2,17 +2,16 @@
 // The main area of the Tasks page (T-379; ported from the source's ITDashboard): the heading with breadcrumb, the sync line, "Open in Monday", Refresh, the amber notices, then either the cross-board
 // view or one board, and the item drawer. The data comes from the page's feed (use-tasks-feed.ts), already merged by lib/tasks-view-model.ts: one company on a company page, the members on the group
 // page. READ-ONLY in this task: no saving state, no save errors, no completed banner controls. Monday text is drawn as text; "Open in Monday" only on a `<slug>.monday.com` address.
-import type { MondayItem } from "@/lib/tasks-view-model";
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn } from "@nichols/ui";
-import { boardKey, companiesOf, dashboardTitle, lineText, mondayBoardHref, NOT_CONNECTED_TEXT, PAUSED_TEXT, type Member, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
+import { boardKey, companiesOf, dashboardTitle, formatTime, lineText, mondayBoardHref, NOT_CONNECTED_TEXT, PAUSED_TEXT, type Member, type MondayItem, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
 import BoardView, { type ViewActions } from "./board-view";
 import ItemDrawer from "./item-drawer";
 import { RankBadge } from "./priority-editor";
 import TasksView from "./tasks-view";
 
-export type FeedView = { loading: boolean; refreshing: boolean; paused: boolean; justRefreshed: boolean; refresh: () => void; now: number };
+export type FeedView = { loading: boolean; refreshing: boolean; paused: boolean; justRefreshed: boolean; refresh: () => void; now: number; refreshAllowedAt: number | null };
 
 const timeAgo = (iso: string, now: number): string => {
   const s = Math.round((now - new Date(iso).getTime()) / 1000);
@@ -59,6 +58,9 @@ export default function TasksMain({
   const dashName = dashboard ? dashboardTitle(dashboard) : "Tasks";
   const withName = members.length > 1;
   const boardsHref = board ? mondayBoardHref(board.url) : null;
+  // A company at a limit named the time Refresh may ask again: the button waits for it (the 30-second clock re-enables it).
+  const waitUntil = feed.refreshAllowedAt !== null && feed.refreshAllowedAt > feed.now ? feed.refreshAllowedAt : null;
+  const waitText = waitUntil !== null ? `Next refresh at ${formatTime(new Date(waitUntil).toISOString())}` : null;
   const completedAt = board ? merged.completed[boardKey(board.laneId, board.id)]?.completedAt : undefined;
 
   const lines = merged.lines.length > 0 && (
@@ -66,7 +68,7 @@ export default function TasksMain({
       <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
       <div>
         {merged.lines.map((l) => (
-          <p key={`${l.laneId}${l.text}`}>{lineText(l, members, withName)}</p>
+          <p key={`${l.laneId}${l.text}`}>{lineText(l, members, withName, feed.now)}</p>
         ))}
       </div>
     </div>
@@ -92,7 +94,7 @@ export default function TasksMain({
               <p className="font-semibold">Monday did not answer. Try again in a minute.</p>
               {merged.lines.map((l) => (
                 <p key={`${l.laneId}${l.text}`} className="mt-1 text-sm">
-                  {lineText(l, members, withName)}
+                  {lineText(l, members, withName, feed.now)}
                 </p>
               ))}
               <button onClick={feed.refresh} className="mt-3 text-sm font-medium underline">
@@ -161,7 +163,8 @@ export default function TasksMain({
               Open in Monday <ExternalLink className="h-3.5 w-3.5" />
             </a>
           )}
-          <button onClick={feed.refresh} disabled={feed.loading || feed.refreshing} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50">
+          {waitText !== null && <span className="text-xs text-slate-500">{waitText}</span>}
+          <button onClick={feed.refresh} disabled={feed.loading || feed.refreshing || waitUntil !== null} title={waitText ?? undefined} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50">
             <RefreshCw className={cn("h-4 w-4", (feed.loading || feed.refreshing) && "animate-spin")} />
             Refresh
           </button>

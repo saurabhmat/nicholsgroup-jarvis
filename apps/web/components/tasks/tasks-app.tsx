@@ -5,7 +5,7 @@
 // stored in the browser (rule 6). Below 1024 px the inner column is a "Dashboards" disclosure above the main area; tables scroll sideways.
 import Link from "next/link";
 import { ChevronDown, LayoutDashboard } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@nichols/ui";
 import { boardKey, formatAddress, mergeTasks, parseAddress, type Member } from "@/lib/tasks-view-model";
 import TasksMain from "./tasks-main";
@@ -39,19 +39,34 @@ export function TasksApp({ members, groupName, groupLink = null }: TasksAppProps
   }, [members, grouped]);
 
   const feed = useTasksFeed(ready ? members : [], asked);
-  const merged = useMemo(() => mergeTasks(members, feed.results, feed.chosen ?? asked, feed.now), [members, feed.results, feed.chosen, asked, feed.now]);
+  // The merge depends on the answers only (not on the clock), so the boards keep their identity between the 30-second ticks and the row memos hold.
+  const merged = useMemo(() => mergeTasks(members, feed.results, feed.chosen ?? asked), [members, feed.results, feed.chosen, asked]);
   const dashboard = merged.dashboards.find((d) => d.id === merged.dashboardId) ?? null;
+  // The switcher keeps the last known list while a new dashboard loads and when every read failed (settings data, not Monday text).
+  const dashboardList = merged.dashboards.length > 0 ? merged.dashboards : feed.dashboards;
+  const currentId = merged.dashboardId ?? feed.chosen ?? asked;
+  const switcherCurrent = dashboardList.find((d) => d.id === currentId) ?? null;
   const board = merged.boards.find((b) => boardKey(b.laneId, b.id) === selection);
   const shownSelection = board ? selection : "tasks";
+  const mainRef = useRef<HTMLElement>(null);
 
-  // Keep ?dashboard= and ?board= in the address bar so a view can be bookmarked.
+  // Keep ?dashboard= and ?board= in the address bar so a view can be bookmarked. While the data is still loading the board asked for stays in the address; once it is shown not to exist, it goes.
+  // A dashboard that no company has (the not-found fallback) is replaced by the one actually shown.
   useEffect(() => {
     if (!ready) return;
-    const state = { dashboard: asked, board: board ? { laneId: board.laneId, boardId: board.id } : null };
-    const query = formatAddress(state, null, grouped);
+    const [wantLane, wantId] = selection.split(".");
+    const wanted = !board && feed.loading && selection !== "tasks" && wantLane !== undefined && wantId !== undefined && members.some((m) => m.code === wantLane) ? { laneId: wantLane, boardId: wantId } : null;
+    const shown = board ? { laneId: board.laneId, boardId: board.id } : wanted;
+    const dashboardParam = asked !== null && (feed.loading || merged.dashboardId === asked) ? asked : null;
+    const query = formatAddress({ dashboard: dashboardParam, board: shown }, grouped);
     const path = window.location.pathname + query;
     if (window.location.pathname + window.location.search !== path) window.history.replaceState(null, "", path);
-  }, [ready, asked, board, grouped]);
+  }, [ready, asked, board, grouped, feed.loading, merged.dashboardId, selection, members]);
+
+  // A new page or a new dashboard starts at the top of the main area (lost in the port, found in review).
+  useEffect(() => {
+    mainRef.current?.scrollTo?.({ top: 0 });
+  }, [shownSelection, merged.dashboardId]);
 
   // Company page of a company whose boards are shown on the group page (`show_on_company_page: false`): one line (spec 5.1). The server page knows this for a person who can read the settings; for anyone
   // else the company's own route says it in its answer.
@@ -61,7 +76,7 @@ export function TasksApp({ members, groupName, groupLink = null }: TasksAppProps
   const switchDashboard = (id: string) => {
     setSelection("tasks");
     setNavOpen(false);
-    if (id !== merged.dashboardId) setAsked(id);
+    if (id !== currentId) setAsked(id);
   };
   const select = (key: string) => {
     setSelection(key);
@@ -75,16 +90,16 @@ export function TasksApp({ members, groupName, groupLink = null }: TasksAppProps
         <ChevronDown className={cn("ml-auto h-4 w-4 text-slate-400 transition-transform", navOpen && "rotate-180")} />
       </button>
       <TasksSidebar
-        merged={merged}
+        merged={{ ...merged, dashboards: dashboardList }}
         members={members}
-        dashboard={dashboard}
+        dashboard={switcherCurrent}
         selection={shownSelection}
         onSelect={select}
         onDashboard={switchDashboard}
         connected={merged.boards.length > 0}
         className={cn("max-h-[70dvh] min-h-0 lg:max-h-none", navOpen ? "flex" : "hidden", "lg:flex")}
       />
-      <main className="min-w-0 flex-1 overflow-auto px-4 py-5 lg:px-8 lg:py-7">
+      <main ref={mainRef} className="min-w-0 flex-1 overflow-auto px-4 py-5 lg:px-8 lg:py-7">
         {/* Remount per dashboard so one dashboard's filters never apply to another */}
         <TasksMain key={merged.dashboardId ?? "none"} merged={merged} members={members} dashboard={dashboard} rootName={rootName} groupName={groupName} selection={shownSelection} onSelect={select} feed={feed} />
       </main>

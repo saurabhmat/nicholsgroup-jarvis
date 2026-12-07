@@ -5,12 +5,12 @@
 import { Archive, BookOpen, Briefcase, Building2, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronsUpDown, CalendarDays, Compass, FolderKanban, Landmark, LayoutDashboard, Megaphone, Monitor, Users, Wallet, type LucideIcon } from "lucide-react";
 import { createElement, useState } from "react";
 import { cn } from "@nichols/ui";
-import { boardKey, companiesOf, formatTime, openCount, rankedKeys, type Member, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
+import { boardKey, companiesOf, formatTime, openCount, own, rankedKeys, type Member, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
 import { RankBadge } from "./priority-editor";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 const ICONS: Record<string, LucideIcon> = { monitor: Monitor, calendar: CalendarDays, landmark: Landmark, wallet: Wallet, megaphone: Megaphone, users: Users, briefcase: Briefcase, book: BookOpen, archive: Archive, compass: Compass, dashboard: LayoutDashboard };
-const iconFor = (icon: string): LucideIcon => ICONS[icon] ?? LayoutDashboard;
+const iconFor = (icon: string): LucideIcon => own(ICONS, icon) ?? LayoutDashboard;
 
 function DashboardSwitcher({ dashboards, current, onSelect }: { dashboards: MergedDashboard[]; current: MergedDashboard | null; onSelect: (id: string) => void }) {
   const [open, setOpen] = useState(false);

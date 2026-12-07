@@ -1,11 +1,10 @@
 "use client";
 // One board as Monday shows it: groups with their items and subitems (T-379; ported from the source's BoardView, READ-ONLY: no "+ Add item", no "+ Add subitem", no inline rename; the edit task adds them).
 // Names, titles and cells are Monday text, drawn as text. The group accent comes through `groupColor` (a #rrggbb value or one of the source's colour names, else the default blue).
-import type { MondayColumn, MondayItem } from "@/lib/tasks-view-model";
 import { ChevronDown, ChevronRight, Maximize2, Search } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 import { cn } from "@nichols/ui";
-import { groupColor, isSubtasks, type TasksBoard } from "@/lib/tasks-view-model";
+import { groupColor, isSubtasks, type MondayColumn, type MondayItem, type TasksBoard } from "@/lib/tasks-view-model";
 import CellEditor, { InlineText } from "./cell-editor";
 
 const colWidth = (col: MondayColumn): string =>

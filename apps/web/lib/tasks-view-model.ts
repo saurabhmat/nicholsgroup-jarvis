@@ -4,8 +4,7 @@
 // `<slug>.monday.com` host (`mondayBoardHref`). Nothing here decides access, a route or an action. Rule 1: a board keeps the `laneId` of the company whose route returned it; this module never
 // takes boards from one company's answer and files them under another.
 // Connector code is not imported as a value (the group page reaches no connector, spec 12): the few pure helpers the page needs are written out here and a test compares them with the connector's.
-import type { MondayBoard, MondayCell, MondayColumn, MondayItem, MondayUser } from "@nichols/connectors/monday-pure";
-import type { MondayUpdate } from "@nichols/connectors/monday-pure";
+import type { MondayBoard, MondayCell, MondayColumn, MondayItem, MondayUpdate, MondayUser } from "@nichols/connectors/monday-pure";
 export type { MondayBoard, MondayCell, MondayColumn, MondayItem, MondayUpdate, MondayUser };
 import type { TasksBudgetView, TasksDashboardView, TasksSnapshot, TasksStale } from "./tasks-types";
 
@@ -58,6 +57,9 @@ export function mondayItemHref(boardUrl: unknown, itemId: string): string | null
   const base = mondayBoardHref(boardUrl);
   return base !== null && /^[0-9]{1,20}$/.test(itemId) ? `${base}/pulses/${itemId}` : null;
 }
+
+/** A value of a table only when the table itself holds the key (never an inherited member such as `constructor`): the keys come from settings or Monday text. */
+export const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
 
 /** Up to two initials of a person's name (no photo is ever fetched or shown, P-8). */
 export const initials = (name: string): string =>
@@ -115,14 +117,14 @@ export type MergedDashboard = Omit<TasksDashboardView, "sections"> & { sections:
 
 /** What one company's route said, reduced to what the page needs (the fetcher in lib/tasks-client.ts makes these; this module only merges). */
 export type CompanyResult =
-  | { status: "ok"; answer: TasksSnapshot; receivedAt: number }
+  | { status: "ok"; answer: TasksSnapshot }
   | { status: "skipped"; why: "not_connected" | "not_found" } // not connected, or the company has no Monday / no such dashboard: left out silently (spec 12)
   | { status: "reconnect"; dashboards: TasksDashboardView[] }
   | { status: "unavailable"; kind: "rate_limited" | "daily_limit" | "transient" | "budget"; retryAt: string | null; dashboards: TasksDashboardView[]; budget: TasksBudgetView }
   | { status: "failed"; code: "signed_out" | "rate_limited" | "unavailable" | "network" };
 
 /** One line of the amber banner: which company (null when only one company is shown) and a fixed text. */
-export type NoticeLine = { laneId: string; text: string; kind: "problem" | "budget" | "stale" };
+export type NoticeLine = { laneId: string; text: string; kind: "problem" | "budget" | "stale"; /** A stale line carries its data: the countdown in its text is drawn from the browser clock (`lineText`), so the merge does not depend on the clock. */ stale?: TasksStale };
 
 export type MergedTasks = {
   /** The dashboards of the companies that answered, merged by id (spec 12). */
@@ -238,7 +240,7 @@ export function companiesOf(d: Pick<MergedDashboard, "sections">): { name: strin
  * Merges the answers of the member companies (member order). `asked` is the dashboard the page asked for (null = each company's default). A company that is not `ok` adds no boards: skipped companies
  * leave no trace, the others make one amber line. Nothing here widens access: only what a company's own route returned is shown.
  */
-export function mergeTasks(members: readonly Member[], results: Readonly<Record<string, CompanyResult | undefined>>, asked: string | null, now: number): MergedTasks {
+export function mergeTasks(members: readonly Member[], results: Readonly<Record<string, CompanyResult | undefined>>, asked: string | null): MergedTasks {
   const oks: { member: Member; answer: TasksSnapshot }[] = [];
   const dashLists: { laneId: string; dashboards: readonly TasksDashboardView[] }[] = [];
   const lines: NoticeLine[] = [];
@@ -280,7 +282,7 @@ export function mergeTasks(members: readonly Member[], results: Readonly<Record<
     for (const [id, c] of Object.entries(answer.completed)) completed[boardKey(member.code, id)] = c;
     for (const [id, p] of Object.entries(answer.taskPriorities)) taskPriorities[itemKey(member.code, id)] = p;
     if (answer.errors.length > 0) for (const text of answer.errors) lines.push({ laneId: member.code, text, kind: "problem" });
-    if (answer.stale) lines.push({ laneId: member.code, text: staleText(answer.stale, now), kind: "stale" });
+    if (answer.stale) lines.push({ laneId: member.code, text: staleText(answer.stale, 0), kind: "stale", stale: answer.stale });
     else if (answer.budget.notice === "reduced") lines.push({ laneId: member.code, text: REDUCED_TEXT, kind: "budget" });
     else if (answer.budget.notice === "exhausted") lines.push({ laneId: member.code, text: BUDGET_USED_TEXT, kind: "budget" });
     else if (answer.budget.notice === "daily_limit") lines.push({ laneId: member.code, text: DAILY_LIMIT_TEXT, kind: "budget" });
@@ -312,11 +314,34 @@ function dedupe(lines: NoticeLine[]): NoticeLine[] {
   });
 }
 
+/** The dashboards the answers carry (also those of a company that needs a new token or is limited), merged by id, companies in the order of `codes`. */
+export function dashboardsOfResults(codes: readonly string[], results: Readonly<Record<string, CompanyResult | undefined>>): MergedDashboard[] {
+  const lists: { laneId: string; dashboards: readonly TasksDashboardView[] }[] = [];
+  for (const code of codes) {
+    const r = results[code];
+    if (r?.status === "ok") lists.push({ laneId: code, dashboards: r.answer.dashboards });
+    else if (r?.status === "reconnect" || r?.status === "unavailable") lists.push({ laneId: code, dashboards: r.dashboards });
+  }
+  return mergeDashboards(lists);
+}
+
 /** The text of a notice line: with the company's name in front when more than one company is on the page. */
-export const lineText = (l: NoticeLine, members: readonly Member[], withName: boolean): string => {
+export const lineText = (l: NoticeLine, members: readonly Member[], withName: boolean, now: number): string => {
   const name = members.find((m) => m.code === l.laneId)?.name;
-  return withName && name ? `${name}: ${l.text}` : l.text;
+  const text = l.stale ? staleText(l.stale, now) : l.text;
+  return withName && name ? `${name}: ${text}` : text;
 };
+
+/** The latest time (ms) before which the Refresh button is not allowed, over the companies whose answer names one (spec 7.5: at a limit), or null. Only the answers still in the future count. */
+export function refreshAllowedAtOf(results: Readonly<Record<string, CompanyResult | undefined>>, now: number): number | null {
+  let latest: number | null = null;
+  for (const r of Object.values(results)) {
+    const iso = r?.status === "ok" ? r.answer.budget.refreshAllowedAt : r?.status === "unavailable" ? r.budget.refreshAllowedAt : null;
+    const t = iso ? Date.parse(iso) : Number.NaN;
+    if (!Number.isNaN(t) && t > now && (latest === null || t > latest)) latest = t;
+  }
+  return latest;
+}
 
 // ---------------------------------------------------------------- ordering, counts, filters
 
@@ -344,25 +369,27 @@ export const isDone = (board: TasksBoard, item: MondayItem): boolean => isDoneLa
 /** Tasks on the board that are not done yet. */
 export const openCount = (board: TasksBoard): number => board.items.filter((i) => !isDone(board, i)).length;
 
-/** Local calendar dates (YYYY-MM-DD), so "today" matches the viewer's day (as the source). */
-export const ymd = (d: Date): string => `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-export const inDays = (now: Date, n: number): string => {
-  const d = new Date(now);
-  d.setDate(d.getDate() + n);
-  return ymd(d);
-};
+const ET_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
+/** Today's calendar day in the business time zone (America/New_York, rule 11) as `YYYY-MM-DD`, whatever zone the browser is in. */
+export const todayET = (nowMs: number): string => ET_DAY.format(nowMs);
+/** A `YYYY-MM-DD` day plus `n` days, as plain calendar arithmetic (no local-zone shift). */
+export function addDays(day: string, n: number): string {
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
 
 export type DueFilter = "" | "overdue" | "today" | "7" | "14" | "30" | "later" | "none";
-export const PRIORITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+const PRIORITY_RANKS: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+/** The sort rank of a priority label (Critical first), or 9 for any other label. */
+export const priorityRank = (label: string): number => own(PRIORITY_RANKS, label.toLowerCase()) ?? 9;
 export const isHot = (p: string | null): boolean => /^(critical|high)$/i.test(p ?? "");
 
 /** Task names on some boards start with a number ("1 · Plan…", "2. Confirm…"); the page hides it (the source's rule). */
 const TASK_NUMBER = /^\s*\d+\s*[·.):\-–—]\s*/;
-export function splitTaskNumber(name: string): { prefix: string; title: string } {
+export function taskTitle(name: string): string {
   const m = TASK_NUMBER.exec(name);
-  return m && m[0].length < name.length ? { prefix: m[0], title: name.slice(m[0].length) } : { prefix: "", title: name };
+  return m && m[0].length < name.length ? name.slice(m[0].length) : name;
 }
-export const taskTitle = (name: string): string => splitTaskNumber(name).title;
 
 /** Column helpers shared by the views. */
 export const isSubtasks = (c: MondayColumn): boolean => c.type === "subtasks";
@@ -390,9 +417,9 @@ export function parseAddress(search: string, members: readonly Member[], grouped
 }
 
 /** The query to keep in the address bar (`replaceState`), or "" when it is the default view. */
-export function formatAddress(state: { dashboard: string | null; board: { laneId: string; boardId: string } | null }, defaultDashboard: string | null, grouped: boolean): string {
+export function formatAddress(state: { dashboard: string | null; board: { laneId: string; boardId: string } | null }, grouped: boolean): string {
   const p = new URLSearchParams();
-  if (state.dashboard !== null && state.dashboard !== defaultDashboard) p.set("dashboard", state.dashboard);
+  if (state.dashboard !== null) p.set("dashboard", state.dashboard);
   if (state.board) p.set("board", grouped ? boardKey(state.board.laneId, state.board.boardId) : state.board.boardId);
   const s = p.toString();
   return s === "" ? "" : `?${s}`;
