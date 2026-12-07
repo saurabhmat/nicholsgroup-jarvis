@@ -81,7 +81,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
         store({ ...latest.current });
         return;
       }
-      delete retryAt.current[code];
+      retryAt.current[code] = 0;
       received.current[code] = t;
       store({ ...latest.current, [code]: r });
       if (r.status === "ok") {

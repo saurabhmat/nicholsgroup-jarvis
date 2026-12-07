@@ -2,13 +2,13 @@
 // T-379: the ported Tasks components over a synthetic snapshot: filters, stat cards, expand all, board view, the drawer, links and colours from Monday text, initials avatars, the page's polling, the idle pause and the budget lines.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { BUDGET, NOW, board, boards, item, snapshot, tasksBoard } from "../../tests/support/tasks-fixture";
+import { BUDGET, DASHBOARD, NOW, board, boards, item, snapshot, tasksBoard } from "../../tests/support/tasks-fixture";
 import { TasksApp } from "./tasks-app";
 import BoardView from "./board-view";
 import CellEditor from "./cell-editor";
 import ItemDrawer from "./item-drawer";
 import TasksView from "./tasks-view";
-import type { Member } from "@/lib/tasks-view-model";
+import { formatTime, type Member } from "@/lib/tasks-view-model";
 
 beforeAll(() => {
   class RO {
@@ -306,7 +306,8 @@ describe("the page", () => {
     const during = s.calls.length;
     for (let i = 0; i < 10; i++) await flush(60_000);
     expect(s.calls.length).toBe(during); // paused: no reads
-    expect(during).toBeGreaterThanOrEqual(first);
+    expect(first).toBe(1);
+    expect(during).toBe(first + 4); // reads at 60, 120, 180 and 240 s; at 300 s the 5-minute idle limit pauses instead of reading
     await act(async () => {
       window.dispatchEvent(new Event("pointerdown"));
     });
@@ -362,5 +363,259 @@ describe("the page", () => {
     await flush(10);
     expect(screen.getByText(/The Monday boards of Company A are shown on the/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Test Group" }).getAttribute("href")).toBe("/group/projects");
+  });
+});
+
+
+// ---------------------------------------------------------------- review fixes (T-379)
+const B: Member = { code: "BBB", name: "Company B" };
+const reply = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
+
+describe("S-L1, S-L2, C-M7, C-L2: the cross-board view", () => {
+  it("S-L1: two companies with the same board id and item ids both render, expand independently, and React sees no duplicate key", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const two = [...boards().map((b) => tasksBoard(b, "AAA", "Company A")), ...boards().map((b) => tasksBoard(b, "BBB", "Company B"))];
+    const cos = [{ name: "Alpha Co", boards: two.map((b) => ({ id: b.id, name: b.name, laneId: b.laneId })) }];
+    view({ boards: two, companies: cos, members: [A, B] });
+    const rows = () => screen.getAllByRole("row").filter((r) => r.hasAttribute("aria-expanded"));
+    expect(rows()).toHaveLength(4);
+    const websiteRows = rows().filter((r) => r.textContent?.includes("Website Refresh"));
+    expect(websiteRows).toHaveLength(2);
+    fireEvent.click(websiteRows[0] as HTMLElement);
+    expect(screen.getAllByText("Ship it")).toHaveLength(1);
+    expect(rows().filter((r) => r.getAttribute("aria-expanded") === "true")).toHaveLength(1);
+    fireEvent.click(rows().filter((r) => r.textContent?.includes("Website Refresh"))[1] as HTMLElement);
+    expect(screen.getAllByText("Ship it")).toHaveLength(2);
+    expect(err.mock.calls.some((c) => String(c[0]).includes("same key"))).toBe(false);
+    err.mockRestore();
+  });
+
+  it("S-L2: a priority named like an inherited member (constructor, __proto__) draws as plain text and does not throw", () => {
+    const b = tb().map((x) => ({ ...x, roles: { ...x.roles, priority: null } }));
+    view({ boards: b, taskPriorities: { "AAA.5000000001": "constructor", "AAA.5000000002": "__proto__" } });
+    fireEvent.click(screen.getByText("Expand all"));
+    expect(screen.getByText("constructor")).toBeTruthy();
+    expect(screen.getByText("__proto__")).toBeTruthy();
+  });
+
+  it("C-M7: Enter on the inner Open board button opens the board and does not toggle the row; Enter on the row toggles it", () => {
+    const onOpen = vi.fn();
+    view({ onOpenBoard: onOpen });
+    const row = screen.getAllByRole("row").find((r) => r.textContent?.includes("Website Refresh") && r.hasAttribute("aria-expanded")) as HTMLElement;
+    fireEvent.keyDown(within(row).getByLabelText("Open board Website Refresh"), { key: "Enter" });
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.keyDown(row, { key: "Enter" });
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(within(row).getByLabelText("Open board Website Refresh"));
+    expect(onOpen).toHaveBeenCalledWith("AAA.9000000001");
+  });
+
+  it("C-L2: overdue follows the New York day, not the browser's zone (browser in UTC+14)", () => {
+    const was = process.env.TZ;
+    process.env.TZ = "Pacific/Kiritimati";
+    try {
+      expect(new Date(Date.UTC(2026, 11, 8, 4, 30)).getDate()).toBe(8); // the process really is in another zone: 18:30 on the 8th there
+      const one = tb()[0] as ReturnType<typeof tb>[number];
+      const due = { ...one, items: [item("5000000050", one.id, "Due on the 7th", { status: 0, priority: 0, due: "2026-12-07" })] };
+      const overdue = (at: number) => {
+        const { unmount } = view({ boards: [due], now: at });
+        const n = within(card("Overdue")).getByText(/^\d+$/).textContent;
+        unmount();
+        return n;
+      };
+      expect(overdue(Date.UTC(2026, 11, 8, 4, 30))).toBe("0"); // 23:30 ET on the 7th: due today, not overdue
+      expect(overdue(Date.UTC(2026, 11, 8, 5, 30))).toBe("1"); // 00:30 ET on the 8th
+    } finally {
+      if (was === undefined) delete process.env.TZ;
+      else process.env.TZ = was;
+    }
+  });
+});
+
+describe("the page, review fixes", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(NOW);
+    setVisibility("visible");
+    window.history.replaceState(null, "", "/group/projects");
+  });
+  afterEach(() => setVisibility("visible"));
+
+  it("S-L2: a dashboard icon named constructor or __proto__ draws the fallback icon", async () => {
+    for (const icon of ["constructor", "__proto__"]) {
+      server(() => ({ AAA: { body: snapshot("AAA", { dashboards: [{ ...DASHBOARD, icon }] }) } }));
+      const { unmount } = render(<TasksApp members={[A]} groupName="Test Group" />);
+      await flush(10);
+      expect(screen.getByRole("button", { name: "Switch dashboard" }).querySelector("svg")).not.toBeNull();
+      unmount();
+    }
+  });
+
+  it("C-M1: a company that never answers does not hold the other; at the deadline it gets its own amber line", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string, init: { signal: AbortSignal }) => (String(url).includes("/BBB/") ? new Promise((_r, rej) => init.signal.addEventListener("abort", () => rej(new DOMException("a", "AbortError")))) : reply(snapshot("AAA")))));
+    render(<TasksApp members={[A, B]} groupName="Test Group" />);
+    await flush(10);
+    expect(screen.getAllByText("Website Refresh").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Loading Monday boards…")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+    await flush(50_000);
+    expect(screen.getByRole("status").textContent).toContain("Company B: The boards could not be loaded");
+  });
+
+  it("C-M4: Refresh waits for the time the company named, says so, and comes back by itself", async () => {
+    const allowed = new Date(NOW + 90_000).toISOString();
+    server(() => ({ AAA: { body: snapshot("AAA", { budget: { ...BUDGET, notice: "exhausted", refreshAllowedAt: allowed } }) } }));
+    render(<TasksApp members={[A]} groupName="Test Group" />);
+    await flush(10);
+    const btn = screen.getByRole("button", { name: /^refresh$/i }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe(`Next refresh at ${formatTime(allowed)}`);
+    expect(screen.getByText(`Next refresh at ${formatTime(allowed)}`, { selector: "span" })).toBeTruthy();
+    await flush(120_000);
+    expect((screen.getByRole("button", { name: /^refresh$/i }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(/Next refresh at/)).toBeNull();
+  });
+
+  it("C-M6: a new page or dashboard scrolls the main area to the top", async () => {
+    const scrollTo = vi.fn();
+    Element.prototype.scrollTo = scrollTo as never;
+    server(() => ({ AAA: { body: snapshot("AAA") } }));
+    render(<TasksApp members={[A]} groupName="Test Group" />);
+    await flush(10);
+    const before = scrollTo.mock.calls.length;
+    expect(before).toBeGreaterThan(0);
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0 });
+    fireEvent.click(screen.getByLabelText("Open board Website Refresh"));
+    expect(scrollTo.mock.calls.length).toBeGreaterThan(before);
+    delete (Element.prototype as { scrollTo?: unknown }).scrollTo;
+  });
+
+  it("C-L3: the board asked for stays in the address while loading; a dashboard no company has is replaced by the one shown", async () => {
+    let release: (r: Response) => void = () => undefined;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => (release = r))));
+    window.history.replaceState(null, "", "/group/projects?dashboard=main&board=AAA.9000000001");
+    render(<TasksApp members={[A]} groupName="Test Group" />);
+    await flush(10);
+    expect(window.location.search).toBe("?dashboard=main&board=AAA.9000000001");
+    await act(async () => release(new Response(JSON.stringify(snapshot("AAA")))));
+    await flush(10);
+    expect(window.location.search).toBe("?dashboard=main&board=AAA.9000000001");
+    cleanup();
+    vi.stubGlobal("fetch", vi.fn((url: string) => (String(url).includes("dashboard=nope") ? reply({}, 404) : reply(snapshot("AAA")))));
+    window.history.replaceState(null, "", "/group/projects?dashboard=nope");
+    render(<TasksApp members={[A]} groupName="Test Group" />);
+    await flush(10);
+    expect(window.location.search).toBe("");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Main Dashboard");
+  });
+
+  it("C-M8: the sidebar shows sections with open counts, Priorities, Completed and the footer line; stale answers say so in the page", async () => {
+    server(() => ({ AAA: { body: snapshot("AAA", { completed: { "9000000002": { completedAt: "2026-12-05T10:00:00Z" } }, stale: { since: "2026-12-07T11:00:00Z", kind: "transient", retryAt: null } }) } }));
+    render(<TasksApp members={[A]} groupName="Test Group" />);
+    await flush(10);
+    const nav = screen.getByRole("navigation", { name: "Dashboards" });
+    expect(within(nav).getByText("Active")).toBeTruthy();
+    expect(within(nav).getByText("Priorities")).toBeTruthy();
+    const site = within(nav).getAllByText("Website Refresh").map((e) => e.closest("button") as HTMLElement);
+    expect(site.some((b) => within(b).queryByText("2"))).toBe(true); // 3 tasks, one Done
+    expect(within(nav).getByText("Completed")).toBeTruthy();
+    expect(within(nav).getAllByText("Hiring Plan").length).toBeGreaterThan(0);
+    expect(screen.getByText(`Showing boards as of ${formatTime("2026-12-07T11:59:00.000Z")}`)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain(`Monday did not answer: showing the boards as of ${formatTime("2026-12-07T11:00:00Z")}`);
+  });
+
+  it("C-M8: the switcher lists the dashboards and picking one asks every company for it; an answer that arrives after another switch is ignored", async () => {
+    const two = { ...DASHBOARD, id: "two", name: "Two" };
+    const late: ((r: Response) => void)[] = [];
+    const f = vi.fn((url: string) => {
+      const d = /dashboard=([a-z]+)/.exec(String(url))?.[1] ?? "main";
+      if (d === "two") return new Promise<Response>((r) => late.push(r));
+      return reply(snapshot("AAA", { dashboards: [DASHBOARD, two] }));
+    });
+    vi.stubGlobal("fetch", f);
+    render(<TasksApp members={[A]} groupName="Test Group" />);
+    await flush(10);
+    const pick = async (name: string) => {
+      fireEvent.click(screen.getByRole("button", { name: "Switch dashboard" }));
+      await flush(10);
+      fireEvent.click(within(screen.getByRole("dialog")).getByText(name));
+      await flush(10);
+    };
+    await pick("Two");
+    expect(f.mock.calls.some((c) => String(c[0]).includes("dashboard=two"))).toBe(true);
+    expect(screen.getByRole("button", { name: "Switch dashboard" }).textContent).toContain("Two"); // the list is still there while it loads
+    await pick("Main");
+    await act(async () => late[0]?.(new Response(JSON.stringify(snapshot("AAA", { dashboard: "two", dashboards: [DASHBOARD, two], boards: [board("9000000077", "Late board", [])] })))));
+    await flush(10);
+    expect(screen.queryByText("Late board")).toBeNull();
+    expect(screen.getAllByText("Website Refresh").length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["reconnect_required", { state: "reconnect_required", dashboards: [DASHBOARD] }, "Monday needs a new token"],
+    ["unavailable", { state: "unavailable", kind: "transient", retryAt: null, dashboards: [DASHBOARD], budget: BUDGET }, "Monday did not answer. Try again in a minute."],
+  ])("C-M8: %s with no earlier snapshot shows the Try again card, and Try again asks once more", async (_n, body, text) => {
+    const s = server(() => ({ AAA: { body } }));
+    render(<TasksApp members={[A]} groupName="Test Group" />);
+    await flush(10);
+    expect(screen.getAllByText("Monday did not answer. Try again in a minute.").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(new RegExp(text.replace(/\./g, "\\.")))[0]).toBeTruthy();
+    const before = s.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await flush(10);
+    expect(s.calls.length).toBe(before + 1);
+  });
+
+  it("C-M8 / S-H1: a failed read after a good one keeps the boards and makes no failure line", async () => {
+    let n = 0;
+    const f = vi.fn(() => (n++ === 0 ? reply(snapshot("AAA")) : reply({}, 500)));
+    vi.stubGlobal("fetch", f);
+    render(<TasksApp members={[A]} groupName="Test Group" />);
+    await flush(10);
+    await flush(61_000);
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByText("Website Refresh").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("status")).toBeNull();
+    await flush(30_000);
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it("C-M8: the phone Dashboards disclosure opens and closes the inner column", async () => {
+    server(() => ({ AAA: { body: snapshot("AAA") } }));
+    render(<TasksApp members={[A]} groupName="Test Group" />);
+    await flush(10);
+    const btn = screen.getByRole("button", { name: /^Dashboards$/ });
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+    const aside = screen.getByRole("navigation", { name: "Dashboards" }).closest("aside") as HTMLElement;
+    expect(aside.className).toContain("hidden");
+    fireEvent.click(btn);
+    expect(btn.getAttribute("aria-expanded")).toBe("true");
+    expect(aside.className).not.toMatch(/(^| )hidden( |$)/);
+  });
+});
+
+describe("C-M8: subitems and the drawer", () => {
+  it("the board view expands the subitems of an item", () => {
+    const b0 = tb()[0] as ReturnType<typeof tb>[number];
+    const sub = item("5000000031", b0.id, "Write copy", { status: 0 });
+    const parent = { ...(b0.items[0] as (typeof b0.items)[0]), subitems: [sub] };
+    const withSubs = { ...b0, items: [parent], columns: [...b0.columns, { id: "subtasks", title: "Subitems", type: "subtasks" }], subitemColumns: [{ id: "status", title: "Status", type: "status", labels: b0.columns[0]?.labels }] };
+    render(<BoardView board={withSubs} actions={actions} />);
+    expect(screen.queryByText("Write copy")).toBeNull();
+    fireEvent.click(screen.getByLabelText(`Subitems of ${parent.name}`));
+    expect(screen.getByText("Write copy")).toBeTruthy();
+  });
+
+  it("C-L: comments that fail to load have a Try again button: one more GET, nothing automatic", async () => {
+    let n = 0;
+    const f = vi.fn(() => (n++ === 0 ? reply({}, 500) : reply({ updates: [{ id: "1", text: "Second try worked", createdAt: "2026-12-07T10:00:00Z", creator: null }] })));
+    vi.stubGlobal("fetch", f);
+    const b0 = tb()[0] as ReturnType<typeof tb>[number];
+    render(<ItemDrawer item={b0.items[0] as never} board={b0} parent={null} onClose={() => undefined} />);
+    expect(await screen.findByText(/could not be loaded/)).toBeTruthy();
+    expect(f).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Second try worked")).toBeTruthy();
+    expect(f).toHaveBeenCalledTimes(2);
   });
 });
