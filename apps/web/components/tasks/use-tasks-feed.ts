@@ -83,6 +83,10 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   /** Companies that want a read as soon as the one running ends (a write was saved meanwhile). */
   const rereadAfter = useRef(new Set<string>());
   const mounted = useRef(false);
+  /** The timer that asks for the read after a saved write (cleared on unmount). */
+  const rereadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Each company's writes are sent one after the other: the tail of that company's chain. */
+  const chains = useRef<Record<string, Promise<unknown>>>({});
   const runRef = useRef<(which: readonly string[], refresh: boolean) => Promise<void>>(() => Promise.resolve());
 
   const setPending = useCallback((next: PendingWrite[]) => {
@@ -157,7 +161,13 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
           const left = Math.max(0, (flight.get(code) ?? 1) - 1);
           flight.set(code, left);
           // A write was saved while this read ran: this read may carry the old value, so ask again as soon as it is over.
-          if (left === 0 && rereadAfter.current.delete(code)) setTimeout(() => void runRef.current([code], false), 0);
+          if (left === 0 && rereadAfter.current.delete(code) && mounted.current) {
+            if (rereadTimer.current !== null) clearTimeout(rereadTimer.current);
+            rereadTimer.current = setTimeout(() => {
+              rereadTimer.current = null;
+              if (mounted.current) void runRef.current([code], false);
+            }, 0);
+          }
         }
       };
       try {
@@ -311,6 +321,8 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
     mounted.current = true;
     return () => {
       mounted.current = false;
+      if (rereadTimer.current !== null) clearTimeout(rereadTimer.current);
+      rereadTimer.current = null;
     };
   }, []);
 
@@ -318,6 +330,8 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   const reread = useCallback(
     (code: string) => {
       if (!mounted.current) return;
+      // A failed read is followed by a wait (FAILED_RETRY_MS): the timer reads when it is over, and the pending write stays laid over the answer until then.
+      if ((retryAt.current[code] ?? 0) > Date.now()) return;
       if ((inflight.current.get(code) ?? 0) === 0) void run([code], false);
       else rereadAfter.current.add(code);
     },
@@ -330,7 +344,12 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       setPending([...pending.current, { id, code, write: w, at: new Date().toISOString(), settledSeq: null }]);
       setSaveError(null);
       lastActivity.current = Date.now();
-      void postPortal(code, w).then((r) => {
+      // One company's writes go to the server one after the other (a second one starts when the first has answered, well or not), so the server ends with the last change the person made.
+      // A company's writes never wait for another company's.
+      const sent = (chains.current[code] ?? Promise.resolve()).then(() => postPortal(code, w));
+      chains.current[code] = sent;
+      void sent.then((r) => {
+        if (!mounted.current) return; // the page is gone: no state to change, no read to ask for
         if (r.ok) {
           // From now on, only a read numbered above the newest one started so far may take the write off the page.
           setPending(pending.current.map((p) => (p.id === id ? { ...p, settledSeq: seqs.current[code] ?? 0 } : p)));

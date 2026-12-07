@@ -25,6 +25,7 @@ import type { LaneClient } from "@nichols/core/lane-router";
 import { MAIL_CONNECT_ROLES } from "@nichols/connectors/oauth";
 import { ApprovalsError, TeamsSendRefusal, type SendTeamsInput, type TeamsSendOutcome, type UserCtx } from "@nichols/approvals/server";
 import { isOutcomeUnknown } from "./outcome";
+import { bodyText as readBodyText, sameSite } from "./request-guards";
 import { fetchHostedImage, resolveCallTargets } from "@nichols/connectors/teams-reader";
 import { callUrl, normalizeTime } from "@nichols/connectors/teams-pure";
 import type { TeamsFeature } from "@nichols/core/lane-config";
@@ -93,40 +94,6 @@ const SHARED_LIMITERS = { activity: createWindowLimiter(ACTIVITY_LIMIT_MAX, ACTI
 type Ctx = { client: Db; userId: string; laneId: string };
 type Who = Ctx & { connectionId: string; has: readonly TeamsFeature[]; account: MessagesAccount };
 
-function sameSite(request: Request, method: "GET" | "POST"): boolean {
-  const url = new URL(request.url);
-  const site = request.headers.get("sec-fetch-site");
-  if (site !== null && site !== "same-origin") return false;
-  return method === "GET" ? true : request.headers.get("origin") === url.origin;
-}
-
-/** The request body as text, read with a HARD cap (SL3): a declared length over the cap is refused at once, and the stream is cut as soon as it passes the cap, so a large body is never held in memory. `null` = too large or unreadable; "" = none. */
-async function bodyText(request: Request, max: number = MAX_BODY): Promise<string | null> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared > max) return null;
-  let text = "";
-  try {
-    const reader = request.body?.getReader();
-    if (!reader) return "";
-    const dec = new TextDecoder();
-    let bytes = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > max) {
-        await reader.cancel().catch(() => undefined);
-        return null;
-      }
-      text += dec.decode(value, { stream: true });
-    }
-    text += dec.decode();
-  } catch {
-    return null;
-  }
-  return text.length > max ? null : text;
-}
-
 const asObject = (text: string): Record<string, unknown> | null => {
   if (text.length === 0) return null;
   try {
@@ -139,7 +106,7 @@ const asObject = (text: string): Record<string, unknown> | null => {
 
 /** The JSON body as an object, or null for anything else (none, too large, not JSON, not an object). */
 async function body(request: Request, max: number = MAX_BODY): Promise<Record<string, unknown> | null> {
-  const text = await bodyText(request, max);
+  const text = await readBodyText(request, max);
   return text === null ? null : asObject(text);
 }
 
@@ -356,7 +323,7 @@ export function createTeamsRoutes(deps: TeamsRouteDeps) {
         if (!sameSite(request, "POST")) return json({ error: "forbidden" }, 403);
         const ctx = await begin(laneId, { limit: "activity" });
         if (ctx instanceof Response) return ctx;
-        const text = await bodyText(request);
+        const text = await readBodyText(request, MAX_BODY);
         if (text === null) return json({ error: "bad_request" }, 400);
         let named: string[] | null = null;
         if (text.trim() !== "") {

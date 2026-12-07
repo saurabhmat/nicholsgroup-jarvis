@@ -287,7 +287,7 @@ describe("T-380: writes shown at once (pure)", () => {
     expect(m.can).toEqual({ AAA: { rank: true, priority: true, complete: true }, BBB: { rank: false, priority: false, complete: false } });
   });
   it("the error lines are fixed words, one per kind", () => {
-    expect(portalErrorText("set_ranks", "forbidden")).toBe("Couldn't save project priorities: only an owner of this company can change it");
+    expect(portalErrorText("set_ranks", "not_owner")).toBe("Couldn't save project priorities: only an owner of this company can change it");
     expect(portalErrorText("set_task_priority", "failed")).toBe("Couldn't save the task priority: try again");
     expect(portalErrorText("set_project_completed", "unavailable")).toBe("Couldn't update the project: Monday did not answer, try again in a minute");
   });

@@ -1,9 +1,10 @@
 "use client";
-// One board as Monday shows it: groups with their items and subitems (T-379; ported from the source's BoardView, READ-ONLY: no "+ Add item", no "+ Add subitem", no inline rename; the edit task adds them).
+// One board as Monday shows it: groups with their items and subitems (T-379; ported from the source's BoardView; Monday is read-only here: no "+ Add item", no "+ Add subitem", no inline rename, the edit task adds them. T-380 adds the type of the portal writes that the page offers, `PortalActions`).
 // Names, titles and cells are Monday text, drawn as text. The group accent comes through `groupColor` (a #rrggbb value or one of the source's colour names, else the default blue).
 import { ChevronDown, ChevronRight, Maximize2, Search } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 import { cn } from "@nichols/ui";
+import type { TaskPriorityWord } from "@/lib/tasks-portal-limits";
 import { groupColor, isSubtasks, type MondayColumn, type MondayItem, type TasksBoard } from "@/lib/tasks-view-model";
 import CellEditor, { InlineText } from "./cell-editor";
 
@@ -18,7 +19,7 @@ export type PortalActions = {
   canPrioritise: (laneId: string) => boolean;
   canComplete: (laneId: string) => boolean;
   setRanks: (laneId: string, order: string[]) => void;
-  setTaskPriority: (board: TasksBoard, item: MondayItem, priority: string | null) => void;
+  setTaskPriority: (board: TasksBoard, item: MondayItem, priority: TaskPriorityWord | null) => void;
   setCompleted: (laneId: string, boardId: string, completed: boolean) => void;
 };
 

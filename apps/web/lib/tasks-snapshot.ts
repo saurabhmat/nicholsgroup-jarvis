@@ -45,6 +45,8 @@ export const FETCH_DEADLINE_MS = 45_000;
 export const UPDATES_LANE_LIMIT = 60;
 export const UPDATES_LANE_WINDOW_MS = 60_000;
 
+/** The line a snapshot carries when the check for new boards failed: the board list may then be incomplete (the portal route refuses a ranking save on it, T-380). */
+export const DISCOVERY_ERROR = "Couldn't check Monday for new boards";
 export type PortalState = { ranks: Record<string, number | null> | null; task_priorities: Record<string, string>; completed: Record<string, string> };
 export type SnapshotDeps = {
   reads: MondayReads;
@@ -255,7 +257,7 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
     } catch (e) {
       if (isFatal(e)) throw e;
       // The configured list is used, with a warning (spec 5.2).
-      errors.push("Couldn't check Monday for new boards");
+      errors.push(DISCOVERY_ERROR);
       return hit?.value ?? configuredDashboards(s);
     }
   }
@@ -510,11 +512,15 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
     const itemBoardIds = fetched.boards.filter((b) => b.roles.priority === null).map((b) => b.id);
     const errors = [...fetched.errors];
     let portal: PortalState = { ranks: null, task_priorities: {}, completed: {} };
+    // When the portal tables cannot be read the answer shows the defaults, which are NOT what is saved: nothing may then be changed from this answer (every `can*` and `*Savable` flag is off).
+    let portalOk = true;
     try {
       portal = await req.portal({ dashboardId, boardIds, itemBoardIds });
     } catch {
+      portalOk = false;
       errors.push("Project priorities could not be read");
     }
+    const mayChange = req.isOwner && portalOk;
     const cfgDash = cfg.dashboards.find((d) => d.id === dashboardId);
     const ranksAreDefault = portal.ranks === null;
     const completed: Record<string, { completedAt: string }> = {};
@@ -539,12 +545,12 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
         taskPriorities: Object.fromEntries(Object.entries(portal.task_priorities).filter(([, v]) => typeof v === "string")),
         completed,
         // The portal's own tables (ranks, task priorities, completed marks) are written by an owner of this company (spec 8; the server decides, the page never guesses). Monday is written by T-381/T-382.
-        ranksSavable: req.isOwner,
-        taskPrioritiesSavable: req.isOwner,
-        completedSavable: req.isOwner,
-        canRank: req.isOwner,
+        ranksSavable: mayChange,
+        taskPrioritiesSavable: mayChange,
+        completedSavable: mayChange,
+        canRank: mayChange,
         editing: { allowed: false, reason: req.isOwner ? "not_live" : "not_owner", unlocked: false, unlockedUntil: null },
-        canComplete: req.isOwner,
+        canComplete: mayChange,
         doneLabels: [...cfg.done_labels],
         showOnCompanyPage: cfg.show_on_company_page,
         errors,

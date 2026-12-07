@@ -321,7 +321,7 @@ describe("writes into the portal's own tables (T-380)", () => {
     await flush(10);
     act(() => result.current.write("AAA", w));
     expect(pick(answerOf(result.current.results.AAA) as never)).not.toEqual(before);
-    await act(async () => post.resolve({ ok: false, reason: "forbidden" }));
+    await act(async () => post.resolve({ ok: false, reason: "not_owner" }));
     expect(pick(answerOf(result.current.results.AAA) as never)).toEqual(before);
     expect(result.current.saveError).toMatch(/^Couldn't (save project priorities|save the task priority|update the project): only an owner of this company can change it$/);
     expect(result.current.saving).toBe(false);

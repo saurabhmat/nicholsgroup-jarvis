@@ -457,7 +457,8 @@ export function applyWrite(snap: TasksSnapshot, w: PortalWrite, at: string): Tas
   if (w.dashboard !== snap.dashboard) return snap;
   switch (w.action) {
     case "set_ranks":
-      return { ...snap, ranksAreDefault: false, ranks: Object.fromEntries(w.order.map((id, i) => [id, i + 1])) };
+      // A board that a pending completion has taken off the ranking stays off it.
+      return { ...snap, ranksAreDefault: false, ranks: Object.fromEntries(w.order.filter((id) => !(id in snap.completed)).map((id, i) => [id, i + 1])) };
     case "set_task_priority": {
       const rest = Object.entries(snap.taskPriorities).filter(([id]) => id !== w.itemId);
       if (w.priority) rest.push([w.itemId, w.priority]);
@@ -488,12 +489,19 @@ const WRITE_HEAD: Record<PortalWrite["action"], string> = {
   set_task_priority: "Couldn't save the task priority",
   set_project_completed: "Couldn't update the project",
 };
-const WRITE_WHY: Record<"forbidden" | "not_found" | "unavailable" | "rate_limited" | "failed", string> = {
-  forbidden: "only an owner of this company can change it",
+type WriteReason = "not_owner" | "signed_out" | "mfa_required" | "not_found" | "unavailable" | "not_connected" | "reconnect_required" | "rate_limited" | "failed";
+const WRITE_WHY: Record<WriteReason, string> = {
+  not_owner: "only an owner of this company can change it",
+  signed_out: "your session ended, sign in again",
+  mfa_required: "the second sign-in step is needed, sign in again",
   not_found: "it is no longer on this dashboard",
   unavailable: "Monday did not answer, try again in a minute",
+  not_connected: "Monday is not connected for this company",
+  reconnect_required: "Monday needs a new token, an owner replaces it in Settings",
   rate_limited: "too many changes, wait a moment",
   failed: "try again",
 };
+/** Reasons that are a whole sentence of their own, the same words as the read side where there is one. */
+const STANDALONE = { signed_out: "Your session ended. Sign in again.", mfa_required: "A second sign-in step is needed. Sign in again.", rate_limited: "Too many changes. Wait a moment.", reconnect_required: RECONNECT_TEXT } as const;
 /** The one fixed line shown when a write was refused or did not arrive (never the server's own text). */
-export const portalErrorText = (action: PortalWrite["action"], reason: keyof typeof WRITE_WHY): string => `${WRITE_HEAD[action]}: ${WRITE_WHY[reason]}`;
+export const portalErrorText = (action: PortalWrite["action"], reason: WriteReason): string => (reason in STANDALONE ? (STANDALONE[reason as keyof typeof STANDALONE] as string) : `${WRITE_HEAD[action]}: ${WRITE_WHY[reason]}`);

@@ -10,6 +10,7 @@ import { cn } from "@nichols/ui";
 import { boardKey, companiesOf, dashboardTitle, formatTime, lineText, mondayBoardHref, NOT_CONNECTED_TEXT, PAUSED_TEXT, rankedKeys, type Member, type MondayItem, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
 import BoardView, { type ViewActions } from "./board-view";
 import type { PortalWrite } from "@/lib/tasks-portal-schema";
+import type { TaskPriorityWord } from "@/lib/tasks-portal-limits";
 import ItemDrawer from "./item-drawer";
 import { RankBadge, RankMenu } from "./priority-editor";
 import TasksView from "./tasks-view";
@@ -68,7 +69,9 @@ export default function TasksMain({
   feed: FeedView;
 }) {
   const [opened, setOpened] = useState<{ boardKey: string; itemId: string } | null>(null);
-  const { write, can, dashboardId } = { write: feed.write, can: merged.can, dashboardId: merged.dashboardId };
+  const write = feed.write;
+  const can = merged.can;
+  const dashboardId = merged.dashboardId;
   const ranked = useMemo(() => rankedKeys(merged.ranks, members), [merged.ranks, members]);
   const actions: ViewActions = useMemo(
     () => ({
@@ -82,8 +85,8 @@ export default function TasksMain({
               canPrioritise: (laneId: string) => can[laneId]?.priority === true,
               canComplete: (laneId: string) => can[laneId]?.complete === true,
               setRanks: (laneId: string, order: string[]) => write(laneId, { action: "set_ranks", dashboard: dashboardId, order }),
-              setTaskPriority: (board: TasksBoard, item: MondayItem, priority: string | null) =>
-                write(board.laneId, { action: "set_task_priority", dashboard: dashboardId, boardId: board.id, itemId: item.id, priority: priority as "Critical" | "High" | "Medium" | "Low" | null }),
+              setTaskPriority: (board: TasksBoard, item: MondayItem, priority: TaskPriorityWord | null) =>
+                write(board.laneId, { action: "set_task_priority", dashboard: dashboardId, boardId: board.id, itemId: item.id, priority }),
               setCompleted: (laneId: string, boardId: string, completed: boolean) => write(laneId, { action: "set_project_completed", dashboard: dashboardId, boardId, completed }),
             },
           }

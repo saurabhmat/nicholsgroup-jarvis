@@ -1,9 +1,10 @@
 "use client";
-// The cross-board Tasks view (T-379; ported from the source's TasksView): the filter bar, the three stat cards and the projects table with its open-project task tables. READ-ONLY in this task: no
-// archive column and bar, no task-priority select, no rank select or ranking editor, no "Mark completed" (the edit task and the ranking task add them behind the same props; no dead control is drawn).
+// The cross-board Tasks view (T-379; ported from the source's TasksView): the filter bar, the three stat cards and the projects table with its open-project task tables. Monday itself is read-only
+// here (no archive column and bar: the edit task adds them). The portal's own data can be changed (T-380) by an owner of the board's company: the rank select and the "Set priorities" editor, the
+// task-priority select on boards without a Priority column and "Mark completed" with its dialog; they are drawn only when `actions.portal` says the person may (no dead control is drawn).
 // Everything shown from Monday is text; counts and dates come from the view model (lib/tasks-view-model.ts). "Done" is the company's own `done_labels` (carried on each board), never a constant here.
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, Building2, CheckCircle2, Calendar, CalendarClock, ChevronRight, CircleDashed, Flag, Flame, FolderKanban, ListChecks, Maximize2, SlidersHorizontal, X, Archive } from "lucide-react";
-import { Fragment, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { Fragment, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { cn } from "@nichols/ui";
 import {
   addDays,
@@ -30,6 +31,7 @@ import {
 import type { ViewActions } from "./board-view";
 import CellEditor, { InlineText } from "./cell-editor";
 import FilterSelect from "./filter-select";
+import type { TaskPriorityWord } from "@/lib/tasks-portal-limits";
 import PriorityEditor, { RankBadge, RankSelect } from "./priority-editor";
 
 interface Row {
@@ -80,12 +82,12 @@ type ProjectView = { status: string; dueSort: "" | "asc" | "desc"; showArchived:
 const DEFAULT_VIEW: ProjectView = { status: "", dueSort: "", showArchived: false };
 
 /** Priority for a task on a board without a Priority column: saved on the portal, not in Monday (the source's select). Only drawn for an owner of the board's company. */
-function TaskPrioritySelect({ value, onChange }: { value: string | null; onChange: (p: string | null) => void }) {
+function TaskPrioritySelect({ value, onChange }: { value: string | null; onChange: (p: TaskPriorityWord | null) => void }) {
   const color = value ? own(TASK_PRIORITY_COLORS, value) : undefined;
   return (
     <select
       value={value ?? ""}
-      onChange={(e) => onChange(e.target.value || null)}
+      onChange={(e) => onChange(TASK_PRIORITIES.find((w) => w === e.target.value) ?? null)}
       title="Priority (saved on this dashboard, not in Monday)"
       aria-label="Task priority"
       style={color ? { backgroundColor: color, borderColor: color } : undefined}
@@ -133,6 +135,12 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
   const [projectView, setProjectView] = useState<Record<string, ProjectView>>({});
   // Project waiting for the owner's "mark as completed?" confirmation
   const [confirmComplete, setConfirmComplete] = useState<{ laneId: string; boardId: string; name: string } | null>(null);
+  /** The button that opened the dialog: focus goes back to it when the dialog closes. */
+  const completeTrigger = useRef<HTMLElement | null>(null);
+  const closeComplete = () => {
+    setConfirmComplete(null);
+    completeTrigger.current?.focus();
+  };
   const portal = actions.portal;
   const viewOf = (id: string): ProjectView => projectView[id] ?? DEFAULT_VIEW;
   const setView = (id: string, patch: Partial<ProjectView>) => setProjectView((prev) => ({ ...prev, [id]: { ...(prev[id] ?? DEFAULT_VIEW), ...patch } }));
@@ -568,6 +576,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
+                                completeTrigger.current = e.currentTarget;
                                 setConfirmComplete({ laneId: p.board.laneId, boardId: p.board.id, name: p.board.project });
                               }}
                               className="rounded-md p-1 text-slate-400 hover:bg-emerald-50 hover:text-emerald-600"
@@ -701,9 +710,9 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
       {confirmComplete && portal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => setConfirmComplete(null)}
+          onClick={closeComplete}
           onKeyDown={(e) => {
-            if (e.key === "Escape") setConfirmComplete(null);
+            if (e.key === "Escape") closeComplete();
           }}
         >
           <div role="alertdialog" aria-modal="true" aria-labelledby="complete-title" className="w-full max-w-md rounded-xl border border-slate-300 bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
@@ -721,14 +730,14 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
               </div>
             </div>
             <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
-              <button onClick={() => setConfirmComplete(null)} className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              <button onClick={closeComplete} className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">
                 Cancel
               </button>
               <button
                 autoFocus
                 onClick={() => {
                   portal.setCompleted(confirmComplete.laneId, confirmComplete.boardId, true);
-                  setConfirmComplete(null);
+                  closeComplete();
                 }}
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700"
               >

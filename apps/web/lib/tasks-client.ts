@@ -127,7 +127,19 @@ export async function fetchUpdates(code: string, itemId: string, signal?: AbortS
 }
 
 /** Why a write was not saved (the page shows one fixed line per kind; nothing from the answer is shown). */
-export type PortalResult = { ok: true } | { ok: false; reason: "forbidden" | "not_found" | "unavailable" | "rate_limited" | "failed" };
+export type PortalReason = "not_owner" | "signed_out" | "mfa_required" | "not_found" | "unavailable" | "not_connected" | "reconnect_required" | "rate_limited" | "failed";
+export type PortalResult = { ok: true } | { ok: false; reason: PortalReason };
+
+/** The fixed `error` word of an answer, only when it is one of the route's own words (anything else is read as no word). */
+async function wordOf(res: Response): Promise<string | null> {
+  try {
+    const b: unknown = await res.json();
+    const e = typeof b === "object" && b !== null ? (b as { error?: unknown }).error : null;
+    return typeof e === "string" && ["not_owner", "mfa_required", "not_connected", "reconnect_required", "unavailable"].includes(e) ? e : null;
+  } catch {
+    return null;
+  }
+}
 
 /** A write is given up after this long. */
 export const PORTAL_DEADLINE_MS = 30_000;
@@ -153,10 +165,17 @@ export async function postPortal(code: string, write: PortalWrite, signal?: Abor
       signal: ac.signal,
     });
     if (res.ok) return { ok: true };
-    if (res.status === 401 || res.status === 403) return { ok: false, reason: "forbidden" };
+    if (res.status === 401) return { ok: false, reason: "signed_out" };
+    if (res.status === 403) {
+      const w = await wordOf(res);
+      return { ok: false, reason: w === "not_owner" || w === "mfa_required" ? w : "failed" };
+    }
     if (res.status === 404) return { ok: false, reason: "not_found" };
     if (res.status === 429) return { ok: false, reason: "rate_limited" };
-    if (res.status === 503) return { ok: false, reason: "unavailable" };
+    if (res.status === 503) {
+      const w = await wordOf(res);
+      return { ok: false, reason: w === "not_connected" || w === "reconnect_required" ? w : "unavailable" };
+    }
     return { ok: false, reason: "failed" };
   } catch {
     return { ok: false, reason: "failed" };

@@ -1,7 +1,7 @@
 "use client";
 // The inner column of the Tasks page (T-379; ported from the source's ITSidebar): dashboard switcher, "Dashboard", the ranked projects, the sections with their companies and projects (with open-task
 // counts), the Completed list, and the footer line. No brand tile (the portal has its own shell). Icons come from each dashboard's `icon` setting, not from its id. In the group, a company chip shows
-// on projects only when boards of two or more companies are shown. Names are Monday or settings text, drawn as text. Read-only: the ranking and completing controls come with the ranking task.
+// on projects only when boards of two or more companies are shown. Names are Monday or settings text, drawn as text. Nothing here changes data: the ranking, task-priority and completing controls are in the main area (T-380).
 import { Archive, BookOpen, Briefcase, Building2, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronsUpDown, CalendarDays, Compass, FolderKanban, Landmark, LayoutDashboard, Megaphone, Monitor, Users, Wallet, type LucideIcon } from "lucide-react";
 import { createElement, useState } from "react";
 import { cn } from "@nichols/ui";

@@ -12,8 +12,9 @@ import type { LaneId } from "@nichols/core";
 import type { LaneClient } from "@nichols/core/lane-router";
 import { loadLaneGate, type LaneGate } from "./lane-modules";
 import { createWindowLimiter } from "./teams-activity";
+import { bodyText, ownOrigin, sameSite as sameSiteHeader } from "./request-guards";
 import { MAX_PORTAL_BODY_BYTES, portalBodySchema, type PortalWrite } from "./tasks-portal-schema";
-import type { PortalState, TasksSnapshotService } from "./tasks-snapshot";
+import { DISCOVERY_ERROR, type PortalState, type TasksSnapshotService } from "./tasks-snapshot";
 import type { TasksSnapshot } from "./tasks-types";
 
 const NO_STORE = { "cache-control": "no-store" } as const;
@@ -66,33 +67,6 @@ export function portalReader(client: Db, laneId: string) {
   };
 }
 
-
-/** The body of a POST, read at most `MAX_PORTAL_BODY_BYTES` long (a longer one is never read to its end); null when it is longer. */
-async function readBounded(request: Request): Promise<string | null> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared > MAX_PORTAL_BODY_BYTES) return null;
-  if (!request.body) return "";
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const part = await reader.read();
-    if (part.done) break;
-    size += part.value.byteLength;
-    if (size > MAX_PORTAL_BODY_BYTES) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    chunks.push(part.value);
-  }
-  const all = new Uint8Array(size);
-  let at = 0;
-  for (const c of chunks) {
-    all.set(c, at);
-    at += c.byteLength;
-  }
-  return new TextDecoder("utf-8", { fatal: false }).decode(all);
-}
 
 /** The write as a call of one `core.tasks_*` function, and what it needs from the live dashboard (checked by the route before this is used). */
 function portalCall(write: PortalWrite, laneId: string, liveBoardIds: readonly string[]): { fn: string; args: Record<string, unknown> } {
@@ -165,12 +139,15 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
      */
     portal: (request: Request, laneId: string): Promise<Response> =>
       guarded(async () => {
-        if (!sameSite(request)) return json({ error: "forbidden" }, 403);
+        // Same site as the read routes (`Sec-Fetch-Site` absent or same-origin; a request without the header is accepted: only non-browser callers send none, and a browser always sends it), and when an
+        // `Origin` header is present it must be this request's own origin (the check of the Messages composer, lib/request-guards.ts). A cross-site form cannot send the JSON type below without a preflight.
+        const origin = request.headers.get("origin");
+        if (!sameSiteHeader(request, "GET") || (origin !== null && origin !== ownOrigin(request))) return json({ error: "forbidden" }, 403);
         if (!/^application\/json\s*(;|$)/i.test(request.headers.get("content-type") ?? "")) return json({ error: "unsupported" }, 415);
         const ctx = await begin(request, laneId, portalLimiter);
         if (ctx instanceof Response) return ctx;
         if (!ctx.isOwner) return json({ error: "not_owner" }, 403);
-        const text = await readBounded(request);
+        const text = await bodyText(request, MAX_PORTAL_BODY_BYTES);
         if (text === null) return json({ error: "too_large" }, 413);
         let raw: unknown;
         try {
@@ -186,7 +163,7 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
         // The live list: the company's own snapshot service (cached; a cold cache is read through it, which keeps its daily budget and holds). Never the body's word.
         const out = await deps.service.snapshot({ laneId: ctx.laneId, dashboardId: write.dashboard, refresh: false, isOwner: true, portal: () => Promise.resolve({ ranks: null, task_priorities: {}, completed: {} }) });
         if (out.status !== 200) return json({ error: "not_found" }, 404);
-        if (out.body.state !== "ok") return json({ error: "unavailable" }, 503);
+        if (out.body.state !== "ok") return json({ error: out.body.state === "not_connected" || out.body.state === "reconnect_required" ? out.body.state : "unavailable" }, 503);
         const snap: TasksSnapshot = out.body;
         const live = snap.dashboards.find((d) => d.id === write.dashboard);
         if (!live) return json({ error: "not_found" }, 404);
@@ -201,6 +178,20 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
             if (!board || !board.items.some((i) => i.id === write.itemId)) return json({ error: "not_found" }, 404);
             if (board.roles.priority !== null) return json({ error: "bad_request" }, 400); // a board with a Priority column keeps its priority in Monday
           }
+        }
+
+        // The database nulls the rank of every board of the dashboard that is not in the order sent. A board that Monday did not return in this snapshot (unreadable this minute, or one that a failed discovery left
+        // out) is not in the editor's ranking, so a save would silently wipe its saved rank. The saved ranking is read here with the person's own client (what the snapshot reads too): the save is refused
+        // (503 unavailable, "try again in a minute") when a board that has a saved rank is neither in the order sent nor among the boards this snapshot has, or when this snapshot's own board check failed.
+        // (Completing a project is safe without this: the database closes the gap from the STORED ranks, so an unreadable board is renumbered correctly.) A portal state that cannot be read refuses any ranking.
+        if (write.action === "set_ranks") {
+          const saved = await (ctx.client as unknown as Rpc).schema("core").rpc("tasks_portal_state", { p_lane: ctx.laneId, p_dashboard: write.dashboard, p_board_ids: liveIds, p_item_board_ids: [] });
+          const d = saved.data as { ranks?: unknown } | null;
+          if (saved.error || typeof d !== "object" || d === null) return json({ error: "unavailable" }, 503);
+          const have = new Set(snap.boards.map((b) => b.id));
+          const ranked = d.ranks !== null && typeof d.ranks === "object" ? Object.entries(d.ranks as Record<string, unknown>).filter(([, r]) => typeof r === "number") : [];
+          const wiped = ranked.some(([id]) => !write.order.includes(id) && !have.has(id));
+          if (wiped || snap.errors.includes(DISCOVERY_ERROR)) return json({ error: "unavailable" }, 503);
         }
 
         const call = portalCall(write, ctx.laneId, liveIds);
