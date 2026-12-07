@@ -8,11 +8,16 @@
 // Writes into the portal's own tables (T-380, `write`): the page shows the change at once by laying the pending writes over the answers (overlayWrites), so an answer that lands while a write is in flight
 // never shows the old value. A write that failed is taken off at once (the old value is back) and one fixed line is shown. A write that was saved stays laid over the answers until a read that BEGAN after
 // it ended has landed (the per-company read numbers decide: an older read that was already running may still carry the old value); the feed asks for that read at once.
+// Monday edits (T-382, `edit`) ride the SAME mechanism: one pending entry per change, one request per company at a time (the chain), the change laid over every answer until a read that began after it ended
+// has landed (so an answer that lands mid-save never flashes the old value and the saved value is never lost), one reread when the last save of the company ends. A refusal takes the change off at once
+// and shows one fixed sentence; "not sure it arrived" keeps it until the reread; a lapsed authenticator window puts the company back to "Unlock editing" without touching what is shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchSnapshot, postPortal } from "@/lib/tasks-client";
+import type { MondayEditIntent } from "@nichols/approvals/monday-intent";
+import { fetchSnapshot, postEdit, postPortal } from "@/lib/tasks-client";
+import { editSignature, endOf, type EditOverlay } from "@/lib/tasks-edit";
 import { dueAt, FAILED_RETRY_MS, FOCUS_MIN_GAP_MS, idleLimitMs, isIdle, MAX_TIMER_MS } from "@/lib/tasks-polling";
 import type { PortalWrite } from "@/lib/tasks-portal-schema";
-import { dashboardsOfResults, overlayWrites, portalErrorText, refreshAllowedAtOf, type CompanyResult, type Member, type MergedDashboard, type PendingWrite } from "@/lib/tasks-view-model";
+import { dashboardsOfResults, overlayWrites, portalErrorText, refreshAllowedAtOf, type CompanyResult, type Member, type MergedDashboard, type PendingEdit, type PendingWrite } from "@/lib/tasks-view-model";
 
 type Results = Record<string, CompanyResult | undefined>;
 
@@ -39,7 +44,15 @@ export type Feed = {
   /** The one fixed line of the last refused write, or null. */
   saveError: string | null;
   dismissSaveError: () => void;
+  /**
+   * T-382: Monday edits to one company's own route. Each item is one intent (made with the schema of `@nichols/approvals/monday-intent`, its own request id) and what it shows at once. One request carries all
+   * the items (an archive is sent in chunks of ten by the caller). The same change while it is still in flight is ignored (a double click).
+   */
+  edit: (code: string, items: readonly EditItem[]) => void;
+  /** A Monday edit has not been answered yet ("Saving to Monday…"). */
+  savingMonday: boolean;
 };
+export type EditItem = { intent: MondayEditIntent; overlay: EditOverlay | null };
 
 const ACTIVITY_EVENTS = ["pointermove", "pointerdown", "keydown", "touchstart", "wheel"] as const;
 /** At 100% of the budget or Monday's daily limit nothing is read automatically (not on a timer, not on focus). */
@@ -58,6 +71,8 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   const [rearm, setRearm] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [pendingList, setPendingList] = useState<PendingWrite[]>([]);
+  /** Companies whose Monday step-up lapsed while the page was open (a save answered `step_up_required`): their editors go back to "Unlock editing" until a fresh answer says otherwise. */
+  const [relocked, setRelocked] = useState<ReadonlySet<string>>(new Set());
 
   const codesKey = members.map((m) => m.code).join(",");
   const codes = useMemo(() => (codesKey === "" ? [] : codesKey.split(",")), [codesKey]);
@@ -117,6 +132,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       received.current[code] = t;
       const next = { ...latest.current, [code]: r };
       store(next);
+      if (r.status === "ok") setRelocked((s) => (s.has(code) ? new Set([...s].filter((c) => c !== code)) : s)); // the server's own word on the window is newer than the lapse seen at a save
       // ... and when no company is left answering, the kept dashboard list goes too.
       if (r.status === "failed" && r.code === "signed_out" && !Object.values(next).some((x) => x?.status === "ok")) setKnown({ key: "", list: [] });
       if (r.status === "ok") {
@@ -363,6 +379,44 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
     [setPending, reread],
   );
 
+  const edit = useCallback(
+    (code: string, items: readonly EditItem[]) => {
+      if (items.length === 0) return;
+      const sigs = items.map((i) => editSignature(code, i.intent));
+      // The same change as one still in flight is the double click: one request, one action.
+      if (sigs.some((sg) => pending.current.some((p) => "sig" in p && p.code === code && p.settledSeq === null && p.sig === sg))) return;
+      const first = nextWrite.current;
+      nextWrite.current += items.length;
+      const at = new Date().toISOString();
+      const entries: PendingEdit[] = items.map((it, n) => ({ id: first + n + 1, code, edit: it.overlay, at, settledSeq: null, sig: sigs[n] as string }));
+      setPending([...pending.current, ...entries]);
+      setSaveError(null);
+      lastActivity.current = Date.now();
+      const intents = items.map((i) => i.intent);
+      const sent = (chains.current[code] ?? Promise.resolve()).then(() => postEdit(code, intents));
+      chains.current[code] = sent;
+      void sent.then((r) => {
+        if (!mounted.current) return;
+        const ends = entries.map((_, n) => endOf(r, n));
+        const seq = seqs.current[code] ?? 0;
+        const mine = new Map(entries.map((e, n) => [e.id, ends[n] as ReturnType<typeof endOf>]));
+        setPending(
+          pending.current.flatMap((p) => {
+            const end = mine.get(p.id);
+            if (end === undefined) return [p];
+            return end.keep ? [{ ...p, settledSeq: seq }] : [];
+          }),
+        );
+        const text = ends.find((e) => e.text !== null)?.text ?? null;
+        if (text !== null) setSaveError(text);
+        if (ends.some((e) => e.relock)) setRelocked((s) => new Set([...s, code]));
+        // One reread of the company when its last save has ended (a save still in flight asks for it when it ends).
+        if (!pending.current.some((p) => p.code === code && p.settledSeq === null)) reread(code);
+      });
+    },
+    [setPending, reread],
+  );
+
   const refresh = useCallback(() => {
     setRefreshing(true);
     setJustRefreshed(false);
@@ -373,8 +427,18 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   const refreshAllowedAt = useMemo(() => refreshAllowedAtOf(results, 0), [results]);
   const dashboards = known.key === codesKey ? known.list : [];
   // The answers with the pending writes laid over them (the timer above works on the plain answers).
-  const shown = useMemo(() => overlayWrites(results, pendingList), [results, pendingList]);
+  const overlaid = useMemo(() => overlayWrites(results, pendingList), [results, pendingList]);
+  const shown = useMemo(() => {
+    if (relocked.size === 0) return overlaid;
+    const out: Results = { ...overlaid };
+    for (const code of relocked) {
+      const r = out[code];
+      if (r?.status === "ok") out[code] = { status: "ok", answer: { ...r.answer, editing: { ...r.answer.editing, unlocked: false, unlockedUntil: null } } };
+    }
+    return out;
+  }, [overlaid, relocked]);
   const saving = pendingList.some((p) => p.settledSeq === null);
+  const savingMonday = pendingList.some((p) => "sig" in p && p.settledSeq === null);
   const dismissSaveError = useCallback(() => setSaveError(null), []);
-  return { results: shown, chosen, loading, refreshing, paused, justRefreshed, refresh, now, dashboards, refreshAllowedAt, write, saving, saveError, dismissSaveError };
+  return { results: shown, chosen, loading, refreshing, paused, justRefreshed, refresh, now, dashboards, refreshAllowedAt, write, saving, saveError, dismissSaveError, edit, savingMonday };
 }

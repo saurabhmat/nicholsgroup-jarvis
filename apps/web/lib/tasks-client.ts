@@ -1,14 +1,27 @@
 // The browser's side of the Tasks page (T-379; docs/specs/tasks-monday.md 10, 12): plain functions over `fetch` to each company's OWN routes, `/api/lanes/<CODE>/tasks/snapshot` and `/tasks/updates`
 // (rule 1: every request names its company; the group page never reads one company's boards through another company's route). Same origin, `no-store`. No component and no timer live here.
-// The ONE write of the page is `postPortal` below: a POST to `/api/lanes/<CODE>/tasks/portal` (the portal's own tables, T-380); Monday is never written from here.
+// The writes of the page are exactly two POSTs, each to the person's OWN company route: `postPortal` below (`/api/lanes/<CODE>/tasks/portal`, the portal's own tables, T-380) and `postEdit`
+// (`/api/lanes/<CODE>/tasks/edit`, a Monday edit sent as an INTENT, T-382). Nothing here calls Monday; the browser never sends a Monday value.
 // Nothing from an answer is written to browser storage (rule 6). An answer that does not have the expected shape, or that names another company than the one asked, is never used.
+import { MONDAY_EDIT_STATUSES, isMondayEditReason, type MondayEditIntent, type MondayEditStatus } from "@nichols/approvals/monday-intent";
 import type { PortalWrite } from "./tasks-portal-schema";
-import type { TasksSnapshot, TasksUpdatesAnswer } from "./tasks-types";
+import type { TasksEditing, TasksSnapshot, TasksUpdatesAnswer } from "./tasks-types";
 import type { CompanyResult } from "./tasks-view-model";
 
 const LANE = /^[A-Z]{1,8}$/;
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const rec = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+/** What this person may do to Monday in this company, read defensively: anything that is not exactly an allowed, known shape is "no" (the page draws no editor; the server decides again at every save). */
+export function readEditing(v: unknown): TasksEditing {
+  const e = rec(v);
+  const reasons = ["not_owner", "not_live", "policy", "drafts", "not_connected"];
+  const allowed = e.allowed === true;
+  const reason = typeof e.reason === "string" && reasons.includes(e.reason) ? (e.reason as TasksEditing["reason"]) : null;
+  const until = typeof e.unlockedUntil === "string" && !Number.isNaN(new Date(e.unlockedUntil).getTime()) ? e.unlockedUntil : null;
+  if (!allowed) return { allowed: false, reason: reason ?? "not_live", unlocked: false, unlockedUntil: null };
+  return { allowed: true, reason: null, unlocked: e.unlocked === true && until !== null, unlockedUntil: e.unlocked === true ? until : null };
+}
 
 /** The snapshot answer as the page uses it, or null when it is not one (or belongs to another company than `code`). Missing optional fields get safe defaults. */
 export function readSnapshot(code: string, body: unknown): TasksSnapshot | null {
@@ -21,6 +34,7 @@ export function readSnapshot(code: string, body: unknown): TasksSnapshot | null 
     users: arr(b.users) as TasksSnapshot["users"],
     ranks: rec(b.ranks) as Record<string, number>,
     // What the server says this person may do (an owner of this company); never guessed here.
+    editing: readEditing(b.editing),
     canRank: b.canRank === true,
     canComplete: b.canComplete === true,
     taskPrioritiesSavable: b.taskPrioritiesSavable === true,
@@ -183,4 +197,68 @@ export async function postPortal(code: string, write: PortalWrite, signal?: Abor
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
   }
+}
+
+/** What the edit route said about one action: the fixed status and reason codes (nothing else is read from an answer). */
+export type EditOutcome = { status: MondayEditStatus; reason: string | null };
+/** Why a request got no per-action answer. `unknown`: it may have reached Monday (a lost answer, a time-out, a 5xx after the work began). The others: nothing was proposed. */
+export type EditFailure = "signed_out" | "rate_limited" | "not_found" | "unavailable" | "failed" | "unknown";
+export type EditResult = { ok: true; results: EditOutcome[] } | { ok: false; kind: EditFailure };
+
+/** A request is given up after this long: just over the route's own limit (`EDIT_MAX_DURATION_S`, 120 s). */
+export const EDIT_DEADLINE_MS = 125_000;
+
+/**
+ * The second write of the page (T-382): one POST to this company's own `/tasks/edit` route with one intent, or up to 50 archive intents of one board (the editors send chunks of 10). The code is checked
+ * here (`^[A-Z]{1,8}$`) and the path is built from it and a fixed word, nothing else (rule 1: an edit is sent only to the route of the board's own company). Every intent was made with the schema of
+ * `@nichols/approvals/monday-intent`. When the browser gets no answer at all (the connection broke before one arrived) the SAME request, with the same request ids, is sent once more: the database answers
+ * a repeat of a request id with the existing action, never a second change. A time-out is not repeated. Never throws.
+ */
+export async function postEdit(code: string, intents: readonly MondayEditIntent[], signal?: AbortSignal): Promise<EditResult> {
+  if (!LANE.test(code) || intents.length === 0) return { ok: false, kind: "failed" };
+  const body = JSON.stringify({ intents });
+  const once = async (): Promise<EditResult | "lost"> => {
+    const ac = new AbortController();
+    const onAbort = () => ac.abort();
+    if (signal?.aborted) ac.abort();
+    signal?.addEventListener("abort", onAbort);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ac.abort();
+    }, EDIT_DEADLINE_MS);
+    try {
+      const res = await fetch(`/api/lanes/${encodeURIComponent(code)}/tasks/edit`, {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "content-type": "application/json" },
+        body,
+        signal: ac.signal,
+      });
+      if (res.status === 401 || res.status === 403) return { ok: false, kind: "signed_out" };
+      if (res.status === 404) return { ok: false, kind: "not_found" };
+      if (res.status === 429) return { ok: false, kind: "rate_limited" };
+      if (res.status === 503) return { ok: false, kind: "unavailable" };
+      if (!res.ok) return { ok: false, kind: res.status >= 500 ? "unknown" : "failed" };
+      const b = rec(await res.json());
+      const list = arr(b.results);
+      if (list.length !== intents.length) return { ok: false, kind: "unknown" };
+      const results = list.map((r): EditOutcome => {
+        const x = rec(r);
+        const status = (MONDAY_EDIT_STATUSES as readonly unknown[]).includes(x.status) ? (x.status as MondayEditStatus) : "unknown";
+        return { status, reason: isMondayEditReason(x.reason) ? x.reason : null };
+      });
+      return { ok: true, results };
+    } catch {
+      return timedOut || signal?.aborted ? { ok: false, kind: "unknown" } : "lost";
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
+  };
+  const first = await once();
+  if (first !== "lost") return first;
+  const second = await once();
+  return second === "lost" ? { ok: false, kind: "unknown" } : second;
 }

@@ -7,7 +7,7 @@
 import type { MondayBoard, MondayCell, MondayColumn, MondayItem, MondayUpdate, MondayUser } from "@nichols/connectors/monday-pure";
 export type { MondayBoard, MondayCell, MondayColumn, MondayItem, MondayUpdate, MondayUser };
 import type { PortalWrite } from "./tasks-portal-schema";
-import type { TasksBudgetView, TasksDashboardView, TasksSnapshot, TasksStale } from "./tasks-types";
+import type { TasksBudgetView, TasksDashboardView, TasksEditing, TasksSnapshot, TasksStale } from "./tasks-types";
 
 // ---------------------------------------------------------------- text, colour and link hygiene (spec 13.3)
 
@@ -141,6 +141,8 @@ export type MergedTasks = {
   taskPriorities: Record<string, string>;
   /** What each company's own answer says this person may change (T-380): rank projects, set task priorities, complete projects. Never guessed in the page; absent = no. */
   can: Record<string, { rank: boolean; priority: boolean; complete: boolean }>;
+  /** What each company's own answer says this person may do to Monday there (T-382): never guessed in the page; absent = no. */
+  editing: Record<string, TasksEditing>;
   /** Companies that returned boards, in member order. */
   shown: Member[];
   /** True when boards of two or more companies are shown (company chips and rank badges with a code, spec 12). */
@@ -273,11 +275,13 @@ export function mergeTasks(members: readonly Member[], results: Readonly<Record<
   const taskPriorities: Record<string, string> = {};
   const rankedLanes = new Set<string>();
   const can: MergedTasks["can"] = {};
+  const editing: MergedTasks["editing"] = {};
   const fetched: string[] = [];
   for (const { member, answer } of oks) {
     // A company that answered for another dashboard than the one shown contributes nothing (its route was asked for this one; a stale answer is never mixed in).
     if (dashboardId !== null && answer.dashboard !== dashboardId) continue;
     fetched.push(answer.fetchedAt);
+    editing[member.code] = answer.editing;
     can[member.code] = { rank: answer.canRank === true, priority: answer.taskPrioritiesSavable === true, complete: answer.canComplete === true };
     for (const b of answer.boards) boards.push(asBoard(b, answer, member.name));
     for (const [id, r] of Object.entries(answer.ranks)) {
@@ -301,6 +305,7 @@ export function mergeTasks(members: readonly Member[], results: Readonly<Record<
     completed,
     taskPriorities,
     can,
+    editing,
     shown,
     multi: shown.length >= 2,
     ranksMulti: rankedLanes.size >= 2,
@@ -434,7 +439,7 @@ export function formatAddress(state: { dashboard: string | null; board: { laneId
 // ---------------------------------------------------------------- writes into the portal's own tables, shown at once (T-380)
 
 /** A write the person made that the page shows before the server has answered, and until a read that began after it ended has landed (use-tasks-feed.ts decides when, with the per-company read numbers). */
-export type PendingWrite = {
+export type PendingPortalWrite = {
   id: number;
   /** The company whose route the write goes to (rule 1). */
   code: string;
@@ -444,6 +449,43 @@ export type PendingWrite = {
   /** The number of the newest read of the company when the write ended well; null while it is in flight. Only a read numbered above it may retire the write. */
   settledSeq: number | null;
 };
+/** T-382: a Monday edit in flight, laid over the company's answers in the same way (`edit` is what it shows at once, or null for a new task or a comment, which appear with the reread). */
+export type PendingEdit = { id: number; code: string; edit: EditOverlay | null; at: string; settledSeq: number | null; /** The edit without its request id, so a double click on the same change is one request (`editSignature`). */ sig: string };
+export type PendingWrite = PendingPortalWrite | PendingEdit;
+
+/** A change laid over a company's snapshot until the server's own state has been read. */
+export type EditOverlay =
+  | { kind: "cell"; boardId: string; itemId: string; colId: string; cell: MondayCell }
+  | { kind: "name"; boardId: string; itemId: string; name: string }
+  | { kind: "move"; boardId: string; itemId: string; groupId: string }
+  | { kind: "archive"; boardId: string; itemIds: string[] };
+
+function mapItem(items: MondayItem[], id: string, fn: (i: MondayItem) => MondayItem): MondayItem[] {
+  return items.map((i) => (i.id === id ? fn(i) : i.subitems.length > 0 ? { ...i, subitems: mapItem(i.subitems, id, fn) } : i));
+}
+
+/** One overlay laid over one company's snapshot (pure). The same object comes back when it changes nothing. */
+export function applyOverlay(snap: TasksSnapshot, o: EditOverlay): TasksSnapshot {
+  if (!snap.boards.some((b) => b.id === o.boardId)) return snap;
+  const boards = snap.boards.map((b) => {
+    if (b.id !== o.boardId) return b;
+    switch (o.kind) {
+      case "cell":
+        return { ...b, items: mapItem(b.items, o.itemId, (i) => ({ ...i, values: { ...i.values, [o.colId]: o.cell } })) };
+      case "name":
+        return { ...b, items: mapItem(b.items, o.itemId, (i) => ({ ...i, name: o.name })) };
+      case "move":
+        return { ...b, items: mapItem(b.items, o.itemId, (i) => ({ ...i, groupId: o.groupId })) };
+      case "archive": {
+        const ids = new Set(o.itemIds);
+        const gone = b.items.filter((i) => ids.has(i.id));
+        const have = new Set(b.archivedItems.map((i) => i.id));
+        return { ...b, items: b.items.filter((i) => !ids.has(i.id)), archivedItems: [...b.archivedItems, ...gone.filter((i) => !have.has(i.id))] };
+      }
+    }
+  });
+  return { ...snap, boards };
+}
 
 /** The ranking of a company as a list of board ids, in rank order (the order the editor and the rank menu work on). */
 export function rankedIds(ranks: Readonly<Record<string, number>>): string[] {
@@ -479,7 +521,9 @@ export function overlayWrites<T extends Readonly<Record<string, CompanyResult | 
   const out: Record<string, CompanyResult | undefined> = { ...results };
   for (const p of pending) {
     const r = out[p.code];
-    if (r?.status === "ok") out[p.code] = { status: "ok", answer: applyWrite(r.answer, p.write, p.at) };
+    if (r?.status !== "ok") continue;
+    if ("write" in p) out[p.code] = { status: "ok", answer: applyWrite(r.answer, p.write, p.at) };
+    else if (p.edit !== null) out[p.code] = { status: "ok", answer: applyOverlay(r.answer, p.edit) };
   }
   return out as T;
 }
@@ -505,3 +549,27 @@ const WRITE_WHY: Record<WriteReason, string> = {
 const STANDALONE = { signed_out: "Your session ended. Sign in again.", mfa_required: "A second sign-in step is needed. Sign in again.", rate_limited: "Too many changes. Wait a moment.", reconnect_required: RECONNECT_TEXT } as const;
 /** The one fixed line shown when a write was refused or did not arrive (never the server's own text). */
 export const portalErrorText = (action: PortalWrite["action"], reason: WriteReason): string => (reason in STANDALONE ? (STANDALONE[reason as keyof typeof STANDALONE] as string) : `${WRITE_HEAD[action]}: ${WRITE_WHY[reason]}`);
+
+
+// ---------------------------------------------------------------- Monday edits (T-382)
+
+/** Whether the editors of a company are on: the server said this person may (all gates open) and the authenticator step-up is inside the window. */
+export const canEditMonday = (e: TasksEditing | undefined): boolean => e?.allowed === true && e.unlocked === true;
+
+/** The line under the header for a company whose boards cannot be changed by this person, or null (editing on, or on after "Unlock editing"). Fixed wording (spec 9.5). */
+export function viewOnlyText(e: TasksEditing | undefined, company: string): string | null {
+  if (e === undefined || e.reason === null) return null;
+  return e.reason === "not_owner" ? "View only: only an owner can change Monday boards." : `View only: changes to Monday are switched off for ${company}.`;
+}
+
+/** "Editing unlocked until 3:45 PM ET", or null. */
+export function unlockedUntilText(e: TasksEditing | undefined): string | null {
+  if (!e?.allowed || !e.unlocked || e.unlockedUntil === null) return null;
+  const t = new Date(e.unlockedUntil);
+  if (Number.isNaN(t.getTime())) return null;
+  return `Editing unlocked until ${t.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET`;
+}
+
+export const CHANGED_IN_MONDAY_TEXT = "Changed in Monday since the page loaded. The latest value is shown.";
+export const UNKNOWN_OUTCOME_TEXT = "Not sure it reached Monday: check the board before doing it again.";
+export const NO_ARCHIVE_LABEL_TITLE = "This board's Status has no Archive label. Add it in Monday to archive here.";
