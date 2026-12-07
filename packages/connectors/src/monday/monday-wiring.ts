@@ -1,6 +1,6 @@
 import "server-only";
 // The Monday guard, API client, reads, connect, disconnect and call counter over the real Vault, lane router and error log (T-378). Server-only. Reads only: nothing here builds a write client (the write
-// client and the writer are built in `./writer-entry.ts`, behind the approvals module, T-381). Imported by `./reader-entry.ts`, `./settings-entry.ts` and `./writer-entry.ts` and by nothing else.
+// client and the writer are built elsewhere, behind the approvals module, T-381). Imported by the two reader entries and the approvals-only writer wiring, and by nothing else.
 import { attentionEventId, connAttentionNeeded, sendLaneEvent } from "@nichols/core/inngest";
 import type { ConnectorErrorInfo } from "../contract/schemas";
 import { createApiErrorSink } from "../error-log/sink";

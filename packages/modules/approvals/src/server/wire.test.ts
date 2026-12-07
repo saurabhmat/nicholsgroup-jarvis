@@ -13,7 +13,10 @@ vi.mock("@nichols/connectors/facade", () => ({ prepareEmailWrite: vi.fn(), laneM
 vi.mock("@nichols/connectors/write", () => ({
   GRAPH_MAIL_WRITE_FEATURE: "graph_mail_write", emailWriteGate: {}, googleEmailReconciler: {}, googleEmailWriter: { actionTypes: [] }, microsoftEmailReconciler: {}, microsoftEmailWriter: { actionTypes: [], sentCopyMayLag: true }, loadEmailWriteConnection: vi.fn(), loadQuickbooksWriteConnection: vi.fn(), quickbooksDisconnectVerifier: {}, quickbooksWriter: {},
   loadTeamsWriteConnection: vi.fn(), teamsMessageReconciler: { findWrite: vi.fn(), verifyWrite: vi.fn() }, teamsMessageWriter: { executeWrite: vi.fn() },
+  loadMondayWriteConnection: vi.fn(), mondayReconciler: { findWrite: vi.fn(), verifyWrite: vi.fn(), settleWrite: vi.fn() }, mondayWriter: { executeWrite: vi.fn(), verifyWrite: vi.fn() },
+  MONDAY_WRITE_FAILURES: {}, mondayFailureCodeOf: () => null, mondayLookupWindow: () => ({}),
 }));
+vi.mock("@nichols/connectors/monday-reader", () => ({ findMondayConnection: vi.fn(), mondayCallStore: { add: vi.fn() }, mondayReads: {}, mondayWriteGuard: { board: vi.fn() } }));
 vi.mock("@nichols/core/lane-router", () => ({
   getAudit: () => ({ log: vi.fn() }),
   getLaneJobClient: async () => ({
@@ -132,6 +135,16 @@ describe("T-286: Teams facts", () => {
   });
   it("the generic approvals entry never approves or sends a Teams message (its own entry has its own step-up window)", async () => {
     const row = { id: "00000000-0000-4000-8000-0000000000e1", lane_id: "PKG", action_type: "teams.chat.send", connection_id: TEAMS_CONN, provider: "microsoft_teams", target: { chat_id: "19:abc@thread.v2", client_request_id: "5e11d0c0-0000-4000-8000-000000000001" }, payload: { content_type: "text", text: "x" }, payload_schema_version: 1, payload_sha256: "a".repeat(64), rationale: null, source_refs: [], proposer_kind: "user", proposer_user_id: null, derived_from_retrieved: false, supersedes_id: null, superseded_by_id: null, status: "proposed", expires_at: new Date().toISOString(), approved_by: null, approved_at: null, approved_hash: null, executed_at: null, verified_at: null, result: {}, failure_code: null, payload_purged_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+    const calls: string[] = [];
+    const rpc = async (fn: string) => {
+      calls.push(fn);
+      return { data: fn === "act_get" ? [row] : null, error: null };
+    };
+    await expect(approveAndExecuteAction({ laneId: "PKG" as never, userId: "00000000-0000-4000-8000-0000000000a1", rpc }, { actionId: row.id, hashSeen: "a".repeat(64) })).rejects.toMatchObject({ code: "invalid" });
+    expect(calls).toEqual(["act_get"]);
+  });
+  it("T-381 S2: the generic approvals entry never approves a Monday edit (it would otherwise fall through to the QuickBooks executor); it does not even parse the row", async () => {
+    const row = { id: "00000000-0000-4000-8000-0000000000e2", action_type: "monday.item.update", lane_id: "PKG", status: "proposed", payload: { values: { text_x: "CANARY-monday-wire" } } };
     const calls: string[] = [];
     const rpc = async (fn: string) => {
       calls.push(fn);

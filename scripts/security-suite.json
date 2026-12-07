@@ -37,11 +37,18 @@
       "src/oauth/handlers-env.test.ts",
       "src/vault/canary-sinks.test.ts",
       "src/monday/connect.test.ts",
+      "src/monday/writer.test.ts",
+      "src/monday/write-boundary.test.ts",
+      "src/monday/write-guard.test.ts",
+      "src/monday/actions-purge-store.test.ts",
+      "src/monday/disconnect.test.ts",
       "src/vault/canary.test.ts",
       "src/webhooks/spoofing-catalog.test.ts"
     ],
     "packages/modules/approvals": [
-      "src/server/action-catalog.test.ts"
+      "src/server/action-catalog.test.ts",
+      "src/server/monday.test.ts",
+      "src/monday-intent.test.ts"
     ],
     "packages/ai": [
       "src/injection/real-registry.test.ts",
@@ -59,7 +66,8 @@
     "336_security_function_isolation.test.sql",
     "337_security_secret_sinks.test.sql",
     "338_security_approval_gate_matrix.test.sql",
-    "339_security_rules_6_7.test.sql"
+    "339_security_rules_6_7.test.sql",
+    "352_monday_writes.test.sql"
   ],
   "older_proof_files_note": "The files cited by apps/web/tests/route-inventory.test.ts as proof of each route's guards are part of this command, so the suite runs the proof it points to."
 }

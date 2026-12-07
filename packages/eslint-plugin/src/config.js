@@ -57,6 +57,8 @@ export const AI = ["packages/ai"];
 export const APPROVALS = ["packages/modules/approvals"];
 /** The one route file T-288 adds for "Send = your approval" (spec 10.3: POST /api/lanes/<lane>/messages/send). Listed now so nothing else can name the Teams send entries. */
 export const TEAMS_SEND_ROUTE = "apps/web/app/api/lanes/[laneId]/messages/send/route.ts";
+/** The one route file T-382 adds for a Monday edit (spec 9.3: POST /api/lanes/<lane>/tasks/edit). Listed now so nothing else can name `runMondayEdit`. */
+export const MONDAY_EDIT_ROUTE = "apps/web/app/api/lanes/[laneId]/tasks/edit/route.ts";
 export const LANE_ROUTER = ["packages/core/src/lane-router"];
 export const CORE_ENV = ["packages/core/src/env"];
 export const TOKEN_VAULT = ["packages/connectors/src/vault"];
@@ -206,6 +208,26 @@ export const RESTRICTED_NAMES = {
     allowReexport: CONNECTORS,
     hint: "only the approvals package reconciles Teams messages",
   },
+  // T-381: the Monday write client (an exact table of six mutation texts) is built in ONE file: the approvals-only writer wiring (monday/writer-entry.ts), which only the write subpath re-exports to
+  // the approvals module (the test harness builds one for the connector tests). The writer and its reconciler read side are named by the approvals package and the wiring.
+  createMondayWriteClient: {
+    allow: ["packages/connectors/src/monday/writer-entry.ts", "packages/connectors/src/testing/monday-harness.ts", "packages/connectors/src/monday/write-boundary.test.ts"],
+    allowReexport: [],
+    hint: "only the approvals-only Monday writer wiring (monday/writer-entry.ts) builds the write client",
+  },
+  mondayWriter: {
+    allow: [...APPROVALS, "packages/connectors/src/monday/writer-entry.ts", "packages/connectors/src/monday/write-boundary.test.ts"],
+    allowReexport: CONNECTORS,
+    hint: "only the approvals package writes to Monday",
+  },
+  mondayReconciler: {
+    allow: [...APPROVALS, "packages/connectors/src/monday/writer-entry.ts", "packages/connectors/src/monday/write-boundary.test.ts"],
+    allowReexport: CONNECTORS,
+    hint: "only the approvals package reconciles Monday edits",
+  },
+  // T-381: the one user step of a Monday edit (propose + approve + claim + ONE write + read back). The ONE caller outside the approvals package is the Tasks edit route (T-382).
+  runMondayEdit: { allow: [...APPROVALS, MONDAY_EDIT_ROUTE], allowReexport: [], hint: "only the approvals package and the Tasks edit route (T-382) edit Monday" },
+  executeApprovedMondayAction: { allow: APPROVALS, allowReexport: [], hint: "only the approvals package carries out a Monday edit" },
   // T-286 review L3: the entries that propose and carry out a Teams send are called by the approvals package and, from T-288, by ONE route: the Messages send route. No other route, page, job or tool may name them.
   proposeTeamsAction: { allow: [...APPROVALS, TEAMS_SEND_ROUTE], allowReexport: [], hint: "only the approvals package and the Messages send route (T-288) propose a Teams message" },
   approveAndExecuteTeamsAction: { allow: [...APPROVALS, TEAMS_SEND_ROUTE], allowReexport: [], hint: "only the approvals package and the Messages send route (T-288) carry out a Teams message" },

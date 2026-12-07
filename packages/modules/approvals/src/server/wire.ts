@@ -15,15 +15,14 @@ import { approveAndExecuteQbo, executeApprovedQbo, type QboExecDeps } from "./qb
 import { reconcileStuckActions, type ReconcileDeps, type ReconcileSummary } from "./reconcile";
 import { createBriefingReplyGate } from "./briefing-gate";
 import { createEmailReconciler } from "./reconcile-email";
-import { ApprovalsError } from "./errors";
+import { ApprovalsError, toApprovalsError } from "./errors";
 import { createQboReconciler } from "./reconcile-qbo";
 import { createTeamsReconciler } from "./reconcile-teams";
 import { createMondayActionReconciler } from "./reconcile-monday";
 import { executeApprovedMonday, runMondayEdit as runMondayEditWith, type MondayConn, type MondayEditDeps, type MondayEditInput, type MondayWriteSurface } from "./monday";
-import { isMondayRaw } from "./rows";
+import { firstRow, isMondayRaw } from "./rows";
 import { approveAndExecuteTeams, executeApprovedTeams, type TeamsExecDeps } from "./teams";
 import { sendTeamsMessage as sendTeamsMessageWith, type SendTeamsInput } from "./teams-send";
-import { getRow } from "./email";
 import { isEmailType, isTeamsType } from "./types";
 import type { CapabilityFacts, ApprovalsDeps, ApprovalsPublicDeps, Rpc, UserCtx } from "./types";
 
@@ -155,8 +154,10 @@ const teamsDeps: TeamsExecDeps = Object.freeze({ ...approvalsDeps, loadWriteConn
 export async function approveAndExecuteAction(ctx: UserCtx, input: { actionId: string; hashSeen: string }) {
   // A Monday edit is the proposer's own and is approved only inside `runMondayEdit` (T-381 security review S2): never here, never by the QuickBooks executor this would fall through to.
   const raw = await ctx.rpc("act_get", { p_lane: ctx.laneId, p_id: input.actionId });
-  if (!raw.error && Array.isArray(raw.data) && isMondayRaw(raw.data[0])) throw new ApprovalsError("invalid");
-  const row = await getRow(ctx.rpc, ctx.laneId, input.actionId);
+  if (raw.error) throw toApprovalsError(raw.error);
+  if (!Array.isArray(raw.data) || raw.data.length === 0) throw new ApprovalsError("not_found");
+  if (isMondayRaw(raw.data[0])) throw new ApprovalsError("invalid");
+  const row = firstRow(raw.data);
   // A Teams message is approved only through its own entry (approveAndExecuteTeamsAction: its own step-up window, D-67); the generic approvals route never sends one.
   if (isTeamsType(row.actionType)) throw new ApprovalsError("invalid");
   return isEmailType(row.actionType) ? approveAndExecute(fullDeps, ctx, input) : approveAndExecuteQbo(qboDeps, ctx, input);

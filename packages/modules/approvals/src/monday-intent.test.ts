@@ -1,0 +1,78 @@
+// The Monday edit intent (T-381; spec 9.3, security review S4): the strict schema both the browser and the server import. Synthetic data (rule 10).
+import { describe, expect, it } from "vitest";
+import { mondayFooter, mondayIntentSchema, normalizeMondayName, normalizeMondayText, MONDAY_PRODUCT_NAME } from "./monday-intent";
+
+const REQ = "5e11d0c0-0000-4000-8000-000000000001";
+const base = { boardId: "1001", clientRequestId: REQ };
+const create = (name: string) => ({ kind: "create_item", ...base, groupId: "topics", name });
+const ok = (i: unknown) => mondayIntentSchema.safeParse(i).success;
+
+describe("the six intents", () => {
+  it("accepts each kind with exactly its fields", () => {
+    expect(ok({ kind: "update", ...base, itemId: "2001", values: { text_x: "a" }, before: { text_x: "" } })).toBe(true);
+    expect(ok({ kind: "update", ...base, itemId: "2001", values: {}, name: "New", before: { name: "Old" } })).toBe(true);
+    expect(ok({ kind: "move", ...base, itemId: "2001", groupId: "g2", beforeGroupId: "g1" })).toBe(true);
+    expect(ok({ kind: "archive", ...base, itemId: "2001", columnId: "status", beforeLabelIndex: 0 })).toBe(true);
+    expect(ok(create("Name"))).toBe(true);
+    expect(ok({ kind: "create_subitem", ...base, parentItemId: "2001", name: "Sub" })).toBe(true);
+    expect(ok({ kind: "comment", ...base, itemId: "2001", text: "hi", textSha256: "a".repeat(64) })).toBe(true);
+  });
+  it("is strict: an extra key (a footer, a value, a column type, a query) is refused", () => {
+    expect(ok({ ...create("x"), footer: "y" })).toBe(false);
+    expect(ok({ ...create("x"), query: "mutation {}" })).toBe(false);
+    expect(ok({ kind: "update", ...base, itemId: "2001", values: { text_x: "a" }, before: { text_x: "" }, columnType: "text" })).toBe(false);
+  });
+  it("refuses ids that are not Monday ids or lower-case uuids, an empty update and a `before` that does not match the changes", () => {
+    expect(ok({ ...create("x"), boardId: "0" })).toBe(false);
+    expect(ok({ ...create("x"), boardId: "12a" })).toBe(false);
+    expect(ok({ ...create("x"), clientRequestId: REQ.toUpperCase() })).toBe(false);
+    expect(ok({ kind: "update", ...base, itemId: "2001", values: {}, before: {} })).toBe(false);
+    expect(ok({ kind: "update", ...base, itemId: "2001", values: { text_x: "a" }, before: {} })).toBe(false);
+    expect(ok({ kind: "update", ...base, itemId: "2001", values: { name: "a" }, before: { name: "" } })).toBe(false);
+    expect(ok({ kind: "update", ...base, itemId: "2001", values: { "Bad Id": "a" }, before: { "Bad Id": "" } })).toBe(false);
+  });
+  it("refuses more than 20 cells", () => {
+    const values = Object.fromEntries(Array.from({ length: 21 }, (_, n) => [`c${n}`, "x"]));
+    expect(ok({ kind: "update", ...base, itemId: "2001", values, before: Object.fromEntries(Object.keys(values).map((k) => [k, ""])) })).toBe(false);
+  });
+});
+
+describe("S4: names and comments", () => {
+  const hidden = ["\u202e", "\u202a", "\u2066", "\u2069", "\u200e", "\u200f", "\u061c", "\u2028", "\u2029", "\ufeff", "\u200b"];
+  it("refuse direction controls, line and paragraph separators, a BOM and a zero-width space, in a name and in a comment", () => {
+    for (const c of hidden) {
+      expect(ok(create(`a${c}b`)), JSON.stringify(c)).toBe(false);
+      expect(ok({ kind: "comment", ...base, itemId: "2001", text: `a${c}b`, textSha256: "a".repeat(64) }), JSON.stringify(c)).toBe(false);
+    }
+  });
+  it("keep the joiners that emoji and some scripts need", () => {
+    expect(ok(create("family \u{1F468}\u200d\u{1F469}\u200d\u{1F467}"))).toBe(true);
+    expect(ok(create("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"))).toBe(true);
+  });
+  it("trim a non-breaking space at the ends of a name before the length check and refuse a name that is only spaces", () => {
+    const parsed = mondayIntentSchema.parse(create("\u00a0 Name \u00a0"));
+    expect((parsed as { name: string }).name).toBe("Name");
+    expect(ok(create("\u00a0\u00a0 "))).toBe(false);
+    expect(ok(create(""))).toBe(false);
+    expect(ok(create("x".repeat(256)))).toBe(false);
+    expect(ok(create("x".repeat(255)))).toBe(true);
+  });
+  it("normalise: NFC, CRLF to LF, trimmed; the browser and the server hash the same text", () => {
+    expect(normalizeMondayText("  a\r\nb\rc  ")).toBe("a\nb\nc");
+    expect(normalizeMondayText("e\u0301")).toBe("\u00e9");
+    expect(normalizeMondayName("\u00a0e\u0301 ")).toBe("\u00e9");
+  });
+  it("refuse a control character in a name (a tab is not a name) but allow tabs and line breaks in a comment", () => {
+    expect(ok(create("a\tb"))).toBe(false);
+    expect(ok(create("a\nb"))).toBe(false);
+    expect(ok({ kind: "comment", ...base, itemId: "2001", text: "a\tb\nc", textSha256: "a".repeat(64) })).toBe(true);
+    expect(ok({ kind: "comment", ...base, itemId: "2001", text: "a\u0007b", textSha256: "a".repeat(64) })).toBe(false);
+    expect(ok({ kind: "comment", ...base, itemId: "2001", text: " \n\t ", textSha256: "a".repeat(64) })).toBe(false);
+  });
+});
+
+describe("the footer", () => {
+  it("is 'Posted by <address> via <product>'", () => {
+    expect(mondayFooter("robert@pubk.example.test")).toBe(`Posted by robert@pubk.example.test via ${MONDAY_PRODUCT_NAME}`);
+  });
+});

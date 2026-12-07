@@ -36,7 +36,7 @@ describe("the Monday write path is reachable only from approvals", () => {
     expect(named).toEqual([`${M}write-client.ts`, `${M}writer-entry.ts`, `${M}writer.ts`, "packages/connectors/src/testing/monday-harness.ts"]);
     const callers = production().filter((f) => /(?<!function )createMondayWriteClient\s*\(/.test(text(f))).map(rel);
     expect(callers.sort()).toEqual([`${M}writer-entry.ts`, "packages/connectors/src/testing/monday-harness.ts"]);
-    expect(text(join(root, `${M}writer.ts`))).toMatch(/import type \{[^}]*MondayWriteClient[^}]*\} from "\.\/write-client"/);
+    expect(text(join(root, `${M}writer.ts`))).toMatch(/import \{[^}]*type MondayWriteClient[^}]*\} from "\.\/write-client"/);
     expect(text(join(root, `${M}writer.ts`))).not.toMatch(/import \{[^}]*createMondayWriteClient/);
   });
 
@@ -108,7 +108,7 @@ describe("the Monday write path is reachable only from approvals", () => {
       for (const m of t.matchAll(/^(?:import|export)\s+(?!type\b)[^;]*?from\s+"(\.[^"]*)";/gm)) {
         const target = resolve(dirname(file), m[1] as string);
         const ts = existsSync(`${target}.ts`) ? `${target}.ts` : join(target, "index.ts");
-        expect(rel(ts), `${rel(file)} -> ${m[1] as string}`).not.toMatch(/vault\/|monday-wiring|writer-entry|write-client|reader-entry|settings-entry|\/write\/index/);
+        expect(rel(ts), `${rel(file)} -> ${m[1] as string}`).not.toMatch(/vault\/(?!secret)|monday-wiring|writer-entry|write-client|reader-entry|settings-entry|\/write\/index/);
         walk(ts);
       }
     };

@@ -202,6 +202,7 @@ async function buildAction(deps: MondayEditDeps, input: MondayEditInput, intent:
   // 8 (board): the company's CURRENT settings (hidden, configured here, discovery with the exact folder check, owners-only: the person is an owner, checked above)
   const gate = await deps.writeGuard.board(laneId, conn, intent.boardId, { isOwner: true, ...meter });
   if (gate.verdict === "owners_only") return notSaved("owners_only");
+  if (gate.verdict === "not_enabled") return notSaved("not_connected");
   if (gate.verdict !== "ok" || gate.settings === null) return notSaved("board");
   const settings = gate.settings;
 
