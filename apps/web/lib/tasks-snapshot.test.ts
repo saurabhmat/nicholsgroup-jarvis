@@ -264,6 +264,24 @@ describe("tasks snapshot", () => {
     expect(b.ranksAreDefault).toBe(false);
   });
 
+  it("T-380: what the person may change comes from the server, per company: an owner may rank, prioritise and complete; anyone else may not", async () => {
+    const a = ok(await f.svc.snapshot(req({ isOwner: true })));
+    expect(a).toMatchObject({ canRank: true, canComplete: true, taskPrioritiesSavable: true, ranksSavable: true, completedSavable: true });
+    const b = ok(await f.svc.snapshot(req({ isOwner: false })));
+    expect(b).toMatchObject({ canRank: false, canComplete: false, taskPrioritiesSavable: false, ranksSavable: false, completedSavable: false });
+  });
+
+  it("T-380: a completed project leaves the default ranking and the others move up; the saved ranking and the marks are shown as the database has them", async () => {
+    const done = { portal: async () => ({ ranks: null, task_priorities: { "50000000011": "High" }, completed: { "9000000002": "2026-12-07T10:00:00Z" } }) };
+    const a = ok(await f.svc.snapshot(req(done)));
+    expect(a.ranks).toEqual({ "9000000001": 1 }); // the default order was Two, One; Two is completed
+    expect(a.ranksAreDefault).toBe(true);
+    expect(a.completed).toEqual({ "9000000002": { completedAt: "2026-12-07T10:00:00Z" } });
+    expect(a.taskPriorities).toEqual({ "50000000011": "High" });
+    const b = ok(await f.svc.snapshot(req({ portal: async () => ({ ranks: { "9000000001": 1, "9000000002": null }, task_priorities: {}, completed: {} }) })));
+    expect(b.ranks).toEqual({ "9000000001": 1 }); // a null rank is not a rank
+  });
+
   it("limits the Monday requests in flight to three per company", async () => {
     const ids = Array.from({ length: 30 }, (_, i) => ({ id: String(9100000000 + i), name: `B${i}` }));
     const a = setup({ config: cfg({ dashboards: [{ id: "main", name: "Main", sections: [{ title: "S", companies: [{ name: "A", boards: ids }] }] }] }) });

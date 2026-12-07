@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { boardUrl, safeColor as connectorSafeColor } from "@nichols/connectors/monday-pure";
 import { BUDGET, DASHBOARD, NOW, snapshot } from "../tests/support/tasks-fixture";
+import type { PortalWrite } from "./tasks-portal-schema";
 import {
   boardKey,
   companiesOf,
@@ -26,6 +27,11 @@ import {
   refreshAllowedAtOf,
   todayET,
   staleText,
+  applyWrite,
+  overlayWrites,
+  portalErrorText,
+  rankedIds,
+  type PendingWrite,
   type CompanyResult,
   type Member,
 } from "./tasks-view-model";
@@ -230,5 +236,59 @@ describe("review fixes (T-379)", () => {
 
   it("the formatted address keeps a dashboard that was asked for", () => {
     expect(formatAddress({ dashboard: "main", board: null }, true)).toBe("?dashboard=main");
+  });
+});
+
+describe("T-380: writes shown at once (pure)", () => {
+  const snap = (over: Parameters<typeof snapshot>[1] = {}) => snapshot("AAA", { ranks: { "9000000001": 1, "9000000002": 2 }, ...over });
+  const AT = "2026-12-07T15:00:00.000Z";
+
+  it("rankedIds lists a company's boards in rank order", () => {
+    expect(rankedIds({ b: 2, a: 1, c: 3 })).toEqual(["a", "b", "c"]);
+  });
+  it("set_ranks replaces the ranking and ends the default flag; another dashboard changes nothing", () => {
+    const w: PortalWrite = { action: "set_ranks", dashboard: "main", order: ["9000000002", "9000000001"] };
+    const a = applyWrite(snap(), w, AT);
+    expect(a.ranks).toEqual({ "9000000002": 1, "9000000001": 2 });
+    expect(a.ranksAreDefault).toBe(false);
+    expect(applyWrite(snap(), { ...w, dashboard: "other" }, AT)).toEqual(snap());
+  });
+  it("set_task_priority sets and clears one item", () => {
+    const base = snap({ taskPriorities: { "5000000001": "Low", "5000000002": "High" } });
+    expect(applyWrite(base, { action: "set_task_priority", dashboard: "main", boardId: "9000000001", itemId: "5000000001", priority: "Critical" }, AT).taskPriorities).toEqual({ "5000000002": "High", "5000000001": "Critical" });
+    expect(applyWrite(base, { action: "set_task_priority", dashboard: "main", boardId: "9000000001", itemId: "5000000001", priority: null }, AT).taskPriorities).toEqual({ "5000000002": "High" });
+  });
+  it("completing takes the board off the ranking and the others move up; reopening only removes the mark", () => {
+    const a = applyWrite(snap(), { action: "set_project_completed", dashboard: "main", boardId: "9000000001", completed: true }, AT);
+    expect(a.completed).toEqual({ "9000000001": { completedAt: AT } });
+    expect(a.ranks).toEqual({ "9000000002": 1 });
+    const b = applyWrite(a, { action: "set_project_completed", dashboard: "main", boardId: "9000000001", completed: false }, AT);
+    expect(b.completed).toEqual({});
+    expect(b.ranks).toEqual({ "9000000002": 1 });
+  });
+  it("overlayWrites lays the pending writes over the right company only, oldest first, and returns the same object when none are pending", () => {
+    const results = { AAA: { status: "ok", answer: snap() } as CompanyResult, BBB: { status: "ok", answer: snapshot("BBB", { ranks: { "9000000001": 1 } }) } as CompanyResult };
+    expect(overlayWrites(results, [])).toBe(results);
+    const pending: PendingWrite[] = [
+      { id: 1, code: "AAA", at: AT, settledSeq: null, write: { action: "set_ranks", dashboard: "main", order: ["9000000002"] } },
+      { id: 2, code: "AAA", at: AT, settledSeq: 3, write: { action: "set_project_completed", dashboard: "main", boardId: "9000000002", completed: true } },
+    ];
+    const out = overlayWrites(results, pending);
+    expect(out.AAA?.status === "ok" && out.AAA.answer.ranks).toEqual({});
+    expect(out.AAA?.status === "ok" && out.AAA.answer.completed).toEqual({ "9000000002": { completedAt: AT } });
+    expect(out.BBB).toBe(results.BBB); // rule 1: a write for AAA never touches BBB
+  });
+  it("the merge carries what each company's own answer says the person may change", () => {
+    const m = mergeTasks(
+      [{ code: "AAA", name: "A" }, { code: "BBB", name: "B" }],
+      { AAA: { status: "ok", answer: snapshot("AAA", { canRank: true, canComplete: true, taskPrioritiesSavable: true }) }, BBB: { status: "ok", answer: snapshot("BBB") } },
+      "main",
+    );
+    expect(m.can).toEqual({ AAA: { rank: true, priority: true, complete: true }, BBB: { rank: false, priority: false, complete: false } });
+  });
+  it("the error lines are fixed words, one per kind", () => {
+    expect(portalErrorText("set_ranks", "forbidden")).toBe("Couldn't save project priorities: only an owner of this company can change it");
+    expect(portalErrorText("set_task_priority", "failed")).toBe("Couldn't save the task priority: try again");
+    expect(portalErrorText("set_project_completed", "unavailable")).toBe("Couldn't update the project: Monday did not answer, try again in a minute");
   });
 });

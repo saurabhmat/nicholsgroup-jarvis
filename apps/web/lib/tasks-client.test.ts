@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { snapshot } from "../tests/support/tasks-fixture";
-import { FETCH_DEADLINE_MS, fetchSnapshot, fetchUpdates, readSnapshot } from "./tasks-client";
+import type { PortalWrite } from "./tasks-portal-schema";
+import { FETCH_DEADLINE_MS, fetchSnapshot, fetchUpdates, postPortal, readSnapshot } from "./tasks-client";
 
 const json = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
 afterEach(() => vi.unstubAllGlobals());
@@ -89,5 +90,39 @@ describe("the deadline of a read (C-M1)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("T-380: the one write of the page", () => {
+  const W: PortalWrite = { action: "set_ranks", dashboard: "main", order: ["9000000001"] };
+  it("is a POST of JSON to the named company's own portal route, same origin, no-store", async () => {
+    const f = vi.fn(() => json(200, { ok: true }));
+    vi.stubGlobal("fetch", f);
+    expect(await postPortal("AAA", W)).toEqual({ ok: true });
+    expect(f).toHaveBeenCalledWith("/api/lanes/AAA/tasks/portal", expect.objectContaining({ method: "POST", credentials: "same-origin", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(W) }));
+  });
+  it("refuses a company code that is not a code before any request (no path from other text)", async () => {
+    const f = vi.fn(() => json(200, {}));
+    vi.stubGlobal("fetch", f);
+    for (const bad of ["aaa", "../x", "AAA/../BBB", "AAA?x=1", "", "AAAAAAAAA"]) expect(await postPortal(bad, W)).toEqual({ ok: false, reason: "failed" });
+    expect(f).not.toHaveBeenCalled();
+  });
+  it("maps the answers to fixed reasons and never throws", async () => {
+    for (const [status, reason] of [[401, "forbidden"], [403, "forbidden"], [404, "not_found"], [429, "rate_limited"], [503, "unavailable"], [502, "failed"], [500, "failed"], [413, "failed"]] as const) {
+      vi.stubGlobal("fetch", vi.fn(() => json(status, { error: "x" })));
+      expect(await postPortal("AAA", W)).toEqual({ ok: false, reason });
+    }
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
+    expect(await postPortal("AAA", W)).toEqual({ ok: false, reason: "failed" });
+  });
+  it("what the server says about the person is read as given: no flag in the answer means no right", () => {
+    const bare = { ...snapshot("AAA") } as Record<string, unknown>;
+    delete bare.canRank;
+    delete bare.canComplete;
+    delete bare.taskPrioritiesSavable;
+    const r = readSnapshot("AAA", bare);
+    expect(r).toMatchObject({ canRank: false, canComplete: false, taskPrioritiesSavable: false });
+    expect(readSnapshot("AAA", { ...snapshot("AAA"), canRank: "yes" })?.canRank).toBe(false);
+    expect(readSnapshot("AAA", { ...snapshot("AAA"), canRank: true })?.canRank).toBe(true);
   });
 });
