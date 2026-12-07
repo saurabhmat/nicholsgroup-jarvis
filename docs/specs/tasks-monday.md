@@ -148,14 +148,14 @@ pgTAP covers each refusal and that a company's own re-save passes. The Zod schem
 
 ### 6.1 Layout (copy the shape of `src/teams`)
 
-`constants.ts` (endpoint `https://api.monday.com/v2`, one pinned `API-Version`; the builder checks that the pinned version is still supported on the day of the build), `http.ts` (POST GraphQL through the shared connector HTTP client, `retry: false` for writes, timeouts), `errors.ts` (§6.5), `guard.ts` (lane-bound connection, provider `monday`, status, `lane_config.monday.enabled`), `token.ts` (Vault read through `vault/`), `reader.ts` (§6.2), `discovery.ts`, `shapes.ts` (strict Zod shapes of each answer, projected to an allowlist), `pure.ts` (client-safe: types, `toMondayValue`, `optimisticCell`, role detection, done and archive tests; no network), `writer.ts` and `reconciler.ts` (T-381, reached only from the approvals module through `@nichols/connectors/write`), `connect.ts` (§6.4), `health.ts`, `disconnect.ts`, `index.ts`. MSW handlers in `src/testing/msw/monday/` (§15.1).
+`constants.ts` (endpoint `https://api.monday.com/v2`, one pinned `API-Version`: `2026-10`, the Current version on Dec 7, 2026; the source's `2025-04` is past maintenance; the builder confirms on the day of the build), `http.ts` (POST GraphQL through the shared connector HTTP client, `retry: false` for writes, timeouts), `errors.ts` (§6.5), `guard.ts` (lane-bound connection, provider `monday`, status, `lane_config.monday.enabled`), `token.ts` (Vault read through `vault/`), `reader.ts` (§6.2), `discovery.ts`, `shapes.ts` (strict Zod shapes of each answer, projected to an allowlist), `pure.ts` (client-safe: types, `toMondayValue`, `optimisticCell`, role detection, done and archive tests; no network), `writer.ts` and `reconciler.ts` (T-381, reached only from the approvals module through `@nichols/connectors/write`), `connect.ts` (§6.4), `health.ts`, `disconnect.ts`, `index.ts`. MSW handlers in `src/testing/msw/monday/` (§15.1).
 
 ### 6.2 Reads
 
 | Op | GraphQL (fields only; the builder confirms exact syntax against Monday's docs) | Used by |
 |---|---|---|
 | `monday.me` | `me { id name } account { id slug }` | connect, health, the "Open in Monday" host |
-| `monday.users` | `users(limit, page) { id name enabled is_guest }`, paged; enabled users only; **no email, no photo** (P-8) | people editor, owner names |
+| `monday.users` | `users(limit, page, …) { id name }`, paged with an explicit `limit`; active users only, chosen with the query's own arguments (lead, Dec 7: in API version `2026-10` the `User` fields `enabled`, `is_guest` and every photo field no longer exist; §7.5); **no email, no photo** (P-8) | people editor, owner names |
 | `monday.discover` | `folders(workspace_ids, limit, page) { id name parent { id } }` and `boards(workspace_ids, state: active, limit, page) { id name type board_folder_id }`, paged | §5.2 |
 | `monday.board_names` | `boards(ids) { id name state }` for configured boards outside the scanned workspaces | names, dropped boards |
 | `monday.boards` | `boards(ids: up to 5) { id name columns { id title type settings } groups { id title color } items_page(limit: 100) { cursor items { id name updated_at group { id } column_values { id text value } subitems { id name group { id } column_values { id text value } } } } }` plus `complexity { before after reset_in_x_seconds }` | the snapshot |
@@ -230,6 +230,18 @@ Never: the Next data cache (`fetch` is `no-store`; no `use cache`, no `unstable_
 - With an earlier snapshot (up to 15 minutes old): it is shown, with an amber line "Monday is limiting requests: showing the boards as of <time>. Next try in <n> s." (or "Monday did not answer" for `transient`), and the next poll waits until `retryAt`. Editing stays possible (writes have their own error handling) unless the refusal is `reconnect_required`.
 - Without one: the main area shows a card "Monday did not answer. Try again in a minute." with Try again; the inner column shows the dashboards from the settings.
 - Per-board refusals inside a working answer: the amber partial-load banner of the source, fixed texts.
+
+### 7.5 Monday's daily call limit (lead, Dec 7, 2026, after reading Monday's documentation; built in T-378)
+
+Monday counts calls per account per day, reset at midnight UTC, by plan: 200 (free), 1,000 (Standard, Basic), 10,000 (Pro), 25,000 (Enterprise). The other application uses the same account, so the same allowance. With §7.3 alone one open dashboard of seven boards makes about four calls a minute, which uses a 1,000-call day in about four hours. Saurabh has not yet said which plan the account has (Q-7). So:
+
+- **Settings added to `lane_config.monday`** (T-378 adds them to the schema with tests): `refresh_seconds` (integer 30..900, default 60): the fresh time of a snapshot entry and the page's poll interval (replaces the fixed 30 seconds of §7.2 and §7.3); `idle_pause_minutes` (integer 5..120, default 10): the page stops polling when the person has not moved the pointer, typed or touched it for that long, shows "Paused. Click anywhere to refresh.", and reads again at the first touch; `daily_call_budget` (integer 100..25,000, default 500): the most Monday calls the portal makes for this company in one UTC day.
+- **Counter:** one small table `work.monday_call_days (lane_id, day, calls)` with RLS and pgTAP in the T-378 change (rule 3): counts only, no content. The reader adds the number of Monday requests of each fetch through one function; a refused request counts too. Read with the snapshot.
+- **At 80% of the budget:** `refresh_seconds` is treated as 300 for the rest of the day and the page says "Refreshing less often today (Monday's daily allowance)".
+- **At 100%:** no automatic reads; the last snapshot is shown with its time and the line "Today's Monday allowance for the portal is used. It resets at midnight UTC."; the Refresh button still works, at most once every 5 minutes, up to 110% of the budget; writes are never blocked by the budget (each is one or two calls) but are counted.
+- **`DAILY_LIMIT_EXCEEDED` from Monday itself** (the account's real limit, perhaps used up by the other application): kind `rate_limited` with `retryAt` = the next midnight UTC; fixed line "Monday's daily limit for this account is reached. It resets at midnight UTC."; no retries before then except the Refresh button (once every 15 minutes).
+- The operator settings (T-383) set `daily_call_budget` from the plan once he names it: half of the plan's allowance at most.
+- Error facts for the classifier (codes inside an HTTP 200 body, the three places a wait time can be, two spellings of the concurrency error): `.agent/notes/T-378-vendor-facts.md` (untracked; the builder confirms each against the live documentation).
 
 ## 8. Tables (T-377)
 
@@ -485,7 +497,7 @@ The real token connects; the real boards load with the real names; the counts ma
 - **Q-4 (Saurabh):** the authenticator window for Monday edits: default in the settings SQL = the holder's Teams window (PKG: 8 hours by D-67); the schema default stays 300 seconds.
 - **Q-5 (Saurabh):** the comment footer: default "Posted by <sign-in address> via Nichols Executive Portal". Alternative: the person's name instead of the address.
 - **Q-6 (Saurabh):** discovered boards in folders no dashboard names: default not shown and not mentioned. Alternative: a line for owners "N Monday boards are in folders the settings do not name".
-- **Q-7 (Saurabh):** the Monday account's plan (for the daily call limit): default the cache of §7 without a daily counter; if the plan's limit is low, a daily budget per company is added.
+- **Q-7 (Saurabh):** the Monday account's plan (for the daily call limit). Changed by the lead on Dec 7 after reading Monday's limits: a daily budget per company is built from the start (§7.5), default 500 calls a day until he names the plan.
 - **Q-8 (Robert, through Saurabh):** owners-only dashboards: default none set in the first settings (every dashboard visible to everyone with Tasks in the holder; today only owners are members). The handoff's human resources dashboards and the command center are the candidates.
 - **Q-9 (Saurabh):** the old application's rankings and completed marks: default not copied (both applications keep their own).
 
