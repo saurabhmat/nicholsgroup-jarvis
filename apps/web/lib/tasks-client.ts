@@ -1,0 +1,110 @@
+// The browser's side of the Tasks page (T-379; docs/specs/tasks-monday.md 10, 12): plain functions over `fetch` to each company's OWN routes, `/api/lanes/<CODE>/tasks/snapshot` and `/tasks/updates`
+// (rule 1: every request names its company; the group page never reads one company's boards through another company's route). Same origin, `no-store`. No component and no timer live here.
+// Nothing from an answer is written to browser storage (rule 6). An answer that does not have the expected shape, or that names another company than the one asked, is never used.
+import type { TasksSnapshot, TasksUpdatesAnswer } from "./tasks-types";
+import type { CompanyResult } from "./tasks-view-model";
+
+const LANE = /^[A-Z]{1,8}$/;
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const rec = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+/** The snapshot answer as the page uses it, or null when it is not one (or belongs to another company than `code`). Missing optional fields get safe defaults. */
+export function readSnapshot(code: string, body: unknown): TasksSnapshot | null {
+  const b = rec(body);
+  if (b.state !== "ok" || b.laneId !== code || typeof b.dashboard !== "string" || !Array.isArray(b.boards) || !Array.isArray(b.dashboards)) return null;
+  const budget = rec(b.budget);
+  const num = (v: unknown, d: number): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
+  return {
+    ...(b as unknown as TasksSnapshot),
+    users: arr(b.users) as TasksSnapshot["users"],
+    ranks: rec(b.ranks) as Record<string, number>,
+    taskPriorities: rec(b.taskPriorities) as Record<string, string>,
+    completed: rec(b.completed) as TasksSnapshot["completed"],
+    errors: arr(b.errors).filter((e): e is string => typeof e === "string"),
+    doneLabels: arr(b.doneLabels).filter((e): e is string => typeof e === "string"),
+    showOnCompanyPage: b.showOnCompanyPage !== false,
+    stale: b.stale && typeof b.stale === "object" ? (b.stale as TasksSnapshot["stale"]) : null,
+    justRefreshed: b.justRefreshed === true,
+    budget: {
+      budget: num(budget.budget, 0),
+      used: typeof budget.used === "number" ? budget.used : null,
+      refreshSeconds: Math.max(30, num(budget.refreshSeconds, 60)),
+      idlePauseMinutes: Math.max(1, num(budget.idlePauseMinutes, 10)),
+      notice: budget.notice === "reduced" || budget.notice === "exhausted" || budget.notice === "daily_limit" ? budget.notice : null,
+      resetsAt: typeof budget.resetsAt === "string" ? budget.resetsAt : new Date(Date.now() + 3_600_000).toISOString(),
+      refreshAllowedAt: typeof budget.refreshAllowedAt === "string" ? budget.refreshAllowedAt : null,
+    },
+  };
+}
+
+function readNotShown(code: string, b: Record<string, unknown>, now: number): CompanyResult | null {
+  void code;
+  const dashboards = arr(b.dashboards) as never[];
+  if (b.state === "not_connected") return { status: "skipped", why: "not_connected" };
+  if (b.state === "reconnect_required") return { status: "reconnect", dashboards };
+  if (b.state === "unavailable") {
+    const kind = b.kind === "rate_limited" || b.kind === "daily_limit" || b.kind === "budget" ? b.kind : "transient";
+    const budget = rec(b.budget);
+    return {
+      status: "unavailable",
+      kind,
+      retryAt: typeof b.retryAt === "string" ? b.retryAt : null,
+      dashboards,
+      budget: {
+        budget: typeof budget.budget === "number" ? budget.budget : 0,
+        used: typeof budget.used === "number" ? budget.used : null,
+        refreshSeconds: typeof budget.refreshSeconds === "number" ? Math.max(30, budget.refreshSeconds) : 60,
+        idlePauseMinutes: typeof budget.idlePauseMinutes === "number" ? Math.max(1, budget.idlePauseMinutes) : 10,
+        notice: budget.notice === "reduced" || budget.notice === "exhausted" || budget.notice === "daily_limit" ? budget.notice : null,
+        resetsAt: typeof budget.resetsAt === "string" ? budget.resetsAt : new Date(now + 3_600_000).toISOString(),
+        refreshAllowedAt: typeof budget.refreshAllowedAt === "string" ? budget.refreshAllowedAt : null,
+      },
+    };
+  }
+  return null;
+}
+
+/** Reads one company's snapshot for `dashboard` (null = the company's default). `refresh` is the Refresh button (the server bounds it). Never throws. */
+export async function fetchSnapshot(code: string, dashboard: string | null, refresh: boolean, signal?: AbortSignal, now: () => number = Date.now): Promise<CompanyResult> {
+  if (!LANE.test(code)) return { status: "failed", code: "unavailable" };
+  const q = new URLSearchParams();
+  if (dashboard !== null) q.set("dashboard", dashboard);
+  if (refresh) q.set("refresh", "1");
+  const qs = q.toString();
+  try {
+    const res = await fetch(`/api/lanes/${encodeURIComponent(code)}/tasks/snapshot${qs ? `?${qs}` : ""}`, { credentials: "same-origin", cache: "no-store", ...(signal ? { signal } : {}) });
+    if (res.status === 404) return { status: "skipped", why: "not_found" };
+    if (res.status === 401 || res.status === 403) return { status: "failed", code: "signed_out" };
+    if (res.status === 429) return { status: "failed", code: "rate_limited" };
+    if (!res.ok) return { status: "failed", code: "unavailable" };
+    const body: unknown = await res.json();
+    const snap = readSnapshot(code, body);
+    if (snap) return { status: "ok", answer: snap, receivedAt: now() };
+    return readNotShown(code, rec(body), now()) ?? { status: "failed", code: "unavailable" };
+  } catch {
+    return { status: "failed", code: "network" };
+  }
+}
+
+export type UpdatesResult = { status: "ok"; updates: TasksUpdatesAnswer["updates"] } | { status: "none" } | { status: "unavailable" };
+
+/** The newest comments of one item, from the item's own company (plain text; the route reads `text_body` only). Never throws. */
+export async function fetchUpdates(code: string, itemId: string, signal?: AbortSignal): Promise<UpdatesResult> {
+  if (!LANE.test(code) || !/^[1-9][0-9]{0,19}$/.test(itemId)) return { status: "unavailable" };
+  try {
+    const res = await fetch(`/api/lanes/${encodeURIComponent(code)}/tasks/updates?item=${encodeURIComponent(itemId)}`, { credentials: "same-origin", cache: "no-store", ...(signal ? { signal } : {}) });
+    if (res.status === 404) return { status: "none" };
+    if (!res.ok) return { status: "unavailable" };
+    const b = rec(await res.json());
+    if (!Array.isArray(b.updates)) return { status: "unavailable" };
+    const updates = b.updates.flatMap((u) => {
+      const x = rec(u);
+      if (typeof x.id !== "string" || typeof x.text !== "string") return [];
+      const c = rec(x.creator);
+      return [{ id: x.id, text: x.text, createdAt: typeof x.createdAt === "string" ? x.createdAt : "", creator: typeof c.name === "string" && typeof c.id === "string" ? { id: c.id, name: c.name } : null }];
+    });
+    return { status: "ok", updates };
+  } catch {
+    return { status: "unavailable" };
+  }
+}

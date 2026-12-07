@@ -27,6 +27,9 @@ const ALLOWED = {
     "recharts", // T-301: the weekly invoices-and-payments bar chart (client component only; in the CLAUDE.md stack); pinned exactly (3.11.1), no install scripts in its tree (security review, Nov 27, 2026)
     "sanitize-html", // T-361: cleans a mail's HTML on the server (allow-list of tags, attributes and addresses) before it is drawn in a sandboxed frame; pinned exactly (2.18.2, released Nov 11, 2026), no install scripts in its tree; no DOM, no network
     "@types/sanitize-html", // T-361: its types (dev only), pinned exactly (2.16.2)
+    "lucide-react", // T-379: the icons of the Tasks page (client components only; the same icon set as the ported dashboard); pinned exactly (1.78.0, released Nov 23, 2026, older than the minimum release age), no install scripts in its tree
+    "@radix-ui/react-popover", // T-379: the filter menus and cell menus of the Tasks page; pinned exactly (1.3.1, released Oct 12, 2026), no install scripts in its tree (lockfile has no requiresBuild; the one `prepare` script, in aria-hidden, is not run for a registry package)
+    "@radix-ui/react-dialog", // T-379: the item drawer of the Tasks page (a side sheet); pinned exactly (1.3.1, released Oct 12, 2026), same tree as the popover
     "@playwright/test", // T-018 end-to-end tests
     "@testing-library/dom", // T-216: component tests (same versions as packages/ui)
     "@testing-library/react", // T-216

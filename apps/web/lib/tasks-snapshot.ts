@@ -543,6 +543,8 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
         completedSavable: false,
         editing: { allowed: false, reason: req.isOwner ? "not_live" : "not_owner", unlocked: false, unlockedUntil: null },
         canComplete: req.isOwner,
+        doneLabels: [...cfg.done_labels],
+        showOnCompanyPage: cfg.show_on_company_page,
         errors,
         fetchedAt: iso(fetched.at),
         stale,
