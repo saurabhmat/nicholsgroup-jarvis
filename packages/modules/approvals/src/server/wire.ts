@@ -4,7 +4,8 @@ import "server-only";
 // every call below passes the lane and the database re-checks it (act.* functions are lane-scoped definer functions).
 import type { LaneBoundConnection } from "@nichols/connectors";
 import { prepareEmailWrite, laneMailboxes, mailboxAllowed, providerGate } from "@nichols/connectors/facade";
-import { GRAPH_MAIL_WRITE_FEATURE, emailWriteGate, googleEmailReconciler, googleEmailWriter, loadEmailWriteConnection, loadTeamsWriteConnection, microsoftEmailReconciler, microsoftEmailWriter, loadQuickbooksWriteConnection, quickbooksDisconnectVerifier, quickbooksWriter, teamsMessageReconciler, teamsMessageWriter } from "@nichols/connectors/write";
+import { GRAPH_MAIL_WRITE_FEATURE, emailWriteGate, googleEmailReconciler, googleEmailWriter, loadEmailWriteConnection, loadTeamsWriteConnection, microsoftEmailReconciler, microsoftEmailWriter, loadQuickbooksWriteConnection, quickbooksDisconnectVerifier, quickbooksWriter, teamsMessageReconciler, teamsMessageWriter, loadMondayWriteConnection, mondayReconciler, mondayWriter, type MondayApprovedAction } from "@nichols/connectors/write";
+import { findMondayConnection, mondayCallStore, mondayReads, mondayWriteGuard } from "@nichols/connectors/monday-reader";
 import type { LaneId } from "@nichols/core";
 import { getAudit, getLaneJobClient } from "@nichols/core/lane-router";
 import { createEmailWriteDispatch, type EmailWriteEntry } from "./email-dispatch";
@@ -17,6 +18,9 @@ import { createEmailReconciler } from "./reconcile-email";
 import { ApprovalsError } from "./errors";
 import { createQboReconciler } from "./reconcile-qbo";
 import { createTeamsReconciler } from "./reconcile-teams";
+import { createMondayActionReconciler } from "./reconcile-monday";
+import { executeApprovedMonday, runMondayEdit as runMondayEditWith, type MondayConn, type MondayEditDeps, type MondayEditInput, type MondayWriteSurface } from "./monday";
+import { isMondayRaw } from "./rows";
 import { approveAndExecuteTeams, executeApprovedTeams, type TeamsExecDeps } from "./teams";
 import { sendTeamsMessage as sendTeamsMessageWith, type SendTeamsInput } from "./teams-send";
 import { getRow } from "./email";
@@ -149,6 +153,9 @@ const teamsDeps: TeamsExecDeps = Object.freeze({ ...approvalsDeps, loadWriteConn
  * QuickBooks writer. The type is read from the action row (RLS: the caller must be able to see it), never from the request.
  */
 export async function approveAndExecuteAction(ctx: UserCtx, input: { actionId: string; hashSeen: string }) {
+  // A Monday edit is the proposer's own and is approved only inside `runMondayEdit` (T-381 security review S2): never here, never by the QuickBooks executor this would fall through to.
+  const raw = await ctx.rpc("act_get", { p_lane: ctx.laneId, p_id: input.actionId });
+  if (!raw.error && Array.isArray(raw.data) && isMondayRaw(raw.data[0])) throw new ApprovalsError("invalid");
   const row = await getRow(ctx.rpc, ctx.laneId, input.actionId);
   // A Teams message is approved only through its own entry (approveAndExecuteTeamsAction: its own step-up window, D-67); the generic approvals route never sends one.
   if (isTeamsType(row.actionType)) throw new ApprovalsError("invalid");
@@ -196,6 +203,34 @@ export function executeApprovedTeamsAction(laneId: Parameters<typeof executeAppr
   return executeApprovedTeams(teamsDeps, laneId, actionId);
 }
 
+/**
+ * The Monday edit executor's deps (T-381): the approvals-only writer and the Monday connection loader, private to this file. Reached only through `runMondayEdit` below, which the Tasks edit route (T-382)
+ * is the one caller of (lint). The writer's read side is shared with the reconciler through `mondayReconciler` (find, verify and settle only).
+ */
+const mondayWriteSurface: MondayWriteSurface = Object.freeze({
+  executeWrite: (laneId: LaneId, conn: MondayConn, action: MondayApprovedAction) => mondayWriter.executeWrite(laneId, conn, action),
+  verifyWrite: (laneId: LaneId, conn: MondayConn, action: MondayApprovedAction, externalId: string, window?: { since?: string | undefined }) => mondayWriter.verifyWrite(laneId, conn, action, externalId, window),
+});
+const mondayDeps: MondayEditDeps = Object.freeze({
+  ...approvalsDeps,
+  findConnection: findMondayConnection,
+  reads: mondayReads,
+  writeGuard: mondayWriteGuard,
+  loadWriteConnection: loadMondayWriteConnection,
+  writer: mondayWriteSurface,
+  meter: (laneId) => void mondayCallStore.add(laneId, 1).catch(() => undefined),
+});
+
+/** The one user step of a Monday edit (T-381): propose + approve the exact change + claim + ONE write + read back. The Tasks edit route (T-382) calls this after its own checks (same site, AAL2, the Monday step-up window, the module). */
+export function runMondayEdit(input: MondayEditInput) {
+  return runMondayEditWith(mondayDeps, input);
+}
+
+/** Carries out a Monday edit already approved in the database (a resume); the approver is read from the row. Not called by anything yet. */
+export function executeApprovedMondayAction(laneId: Parameters<typeof executeApprovedMonday>[1], actionId: string) {
+  return executeApprovedMonday(mondayDeps, laneId, actionId);
+}
+
 /** Carries out a QuickBooks disconnect already approved in the database (a resume); the approver is read from the row. */
 export function executeApprovedDisconnect(laneId: Parameters<typeof executeApprovedQbo>[1], actionId: string) {
   return executeApprovedQbo(qboDeps, laneId, actionId);
@@ -221,6 +256,8 @@ const reconcileDeps: ReconcileDeps = Object.freeze({
     createQboReconciler({ verifier: quickbooksDisconnectVerifier as QboExecDeps["verifier"], loadWriteConnection: loadQuickbooksWriteConnection as QboExecDeps["loadWriteConnection"] }),
     // T-287: Teams messages are looked up and read back (find + verify only: this read side has no executeWrite).
     createTeamsReconciler({ reconciler: Object.freeze({ findWrite: teamsMessageReconciler.findWrite, verifyWrite: teamsMessageReconciler.verifyWrite }), loadWriteConnection: loadTeamsWriteConnection }),
+    // T-381: Monday edits are looked up and read back (find, verify and settle only: this read side has no executeWrite).
+    createMondayActionReconciler({ reconciler: Object.freeze({ findWrite: mondayReconciler.findWrite, verifyWrite: mondayReconciler.verifyWrite, settleWrite: mondayReconciler.settleWrite }), loadWriteConnection: loadMondayWriteConnection }),
   ]),
 });
 export function reconcileStuckLane(laneId: LaneId): Promise<ReconcileSummary> {

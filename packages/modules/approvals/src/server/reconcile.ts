@@ -18,7 +18,7 @@
 // Type-dispatched: a handler per action type (email now; monday.com plugs in later by adding a handler).
 import type { LaneId } from "@nichols/core";
 import type { Audit } from "@nichols/core/audit";
-import { hashOfRow, toRow } from "./rows";
+import { hashOfRow, isMondayRaw, toMondayRow, toRow } from "./rows";
 import { toApprovalsError } from "./errors";
 import type { ActionRow, Rpc } from "./types";
 
@@ -72,7 +72,8 @@ export async function reconcileStuckActions(deps: ReconcileDeps, laneId: LaneId)
     let actionId = "unknown";
     let actionType = "unknown";
     try {
-      const row = toRow(item.action);
+      // A `monday.*` row is read by its own parser (the generic row parser does not know the type); the handler casts nothing else.
+      const row = isMondayRaw(item.action) ? (toMondayRow(item.action) as unknown as ActionRow) : toRow(item.action);
       actionId = row.id;
       actionType = row.actionType;
       // The list is for this lane only; anything else is refused here too (cross-lane defence in depth).

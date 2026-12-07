@@ -35,3 +35,6 @@ export type { ActionRow, ActionStatus, ActionType, QboActionType, TeamsActionTyp
 // action.reconcile_stuck (T-192); the wired sweep is `reconcileStuckLane` in `@nichols/approvals/wire`.
 export { RECONCILE_BATCH, reconcileStuckActions } from "./reconcile";
 export type { ActionReconciler, ReconcileDecision, ReconcileDeps, ReconcileInput, ReconcileSummary } from "./reconcile";
+// T-381: Monday edits. The one user step `runMondayEdit` is in `@nichols/approvals/wire` (the writer stays private to that file); these are the fixed reasons and their texts for the page.
+export { MONDAY_EDIT_REASONS, mondayEditFailureText, mondayReasonOf } from "./monday";
+export type { MondayEditInput, MondayEditReason, MondayEditResult } from "./monday";
