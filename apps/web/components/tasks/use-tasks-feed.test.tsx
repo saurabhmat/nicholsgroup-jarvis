@@ -290,7 +290,7 @@ describe("writes into the portal's own tables (T-380)", () => {
     const promise = new Promise<PortalResult>((r) => (resolve = r));
     return { promise, resolve };
   };
-  const RANKS: PortalWrite = { action: "set_ranks", dashboard: "main", order: [TWO, ONE] };
+  const RANKS: PortalWrite = { action: "set_ranks", dashboard: "main", order: [TWO, ONE], known: [TWO, ONE] };
   const PRIO: PortalWrite = { action: "set_task_priority", dashboard: "main", boardId: ONE, itemId: ITEM, priority: "High" };
   const COMPLETE: PortalWrite = { action: "set_project_completed", dashboard: "main", boardId: ONE, completed: true };
   const cases: [string, PortalWrite, (a: NonNullable<ReturnType<typeof answerOf>>) => unknown, unknown, unknown][] = [
@@ -428,8 +428,8 @@ describe("writes into the portal's own tables (T-380)", () => {
     mocks.postPortal.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     const { result } = renderHook(() => useTasksFeed([A], null));
     await flush(10);
-    const w1: PortalWrite = { action: "set_ranks", dashboard: "main", order: [TWO, ONE] };
-    const w2: PortalWrite = { action: "set_ranks", dashboard: "main", order: [ONE] };
+    const w1: PortalWrite = { action: "set_ranks", dashboard: "main", order: [TWO, ONE], known: [TWO, ONE] };
+    const w2: PortalWrite = { action: "set_ranks", dashboard: "main", order: [ONE], known: [ONE] };
     act(() => result.current.write("AAA", w1));
     act(() => result.current.write("AAA", w2));
     await flush(0);

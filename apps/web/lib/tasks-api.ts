@@ -158,7 +158,7 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
         const parsed = portalBodySchema.safeParse(raw);
         if (!parsed.success) return json({ error: "bad_request" }, 400);
         const write = parsed.data;
-        if (write.action === "set_ranks" && new Set(write.order).size !== write.order.length) return json({ error: "bad_request" }, 400);
+        if (write.action === "set_ranks" && (new Set(write.order).size !== write.order.length || new Set(write.known).size !== write.known.length)) return json({ error: "bad_request" }, 400);
 
         // The live list: the company's own snapshot service (cached; a cold cache is read through it, which keeps its daily budget and holds). Never the body's word.
         const out = await deps.service.snapshot({ laneId: ctx.laneId, dashboardId: write.dashboard, refresh: false, isOwner: true, portal: () => Promise.resolve({ ranks: null, task_priorities: {}, completed: {} }) });
@@ -188,7 +188,7 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
           const saved = await (ctx.client as unknown as Rpc).schema("core").rpc("tasks_portal_state", { p_lane: ctx.laneId, p_dashboard: write.dashboard, p_board_ids: liveIds, p_item_board_ids: [] });
           const d = saved.data as { ranks?: unknown } | null;
           if (saved.error || typeof d !== "object" || d === null) return json({ error: "unavailable" }, 503);
-          const have = new Set(snap.boards.map((b) => b.id));
+          const have = new Set(write.known); // the boards the page held when the order was made (not this route's newer snapshot): only those are the owner's to leave out
           const ranked = d.ranks !== null && typeof d.ranks === "object" ? Object.entries(d.ranks as Record<string, unknown>).filter(([, r]) => typeof r === "number") : [];
           const wiped = ranked.some(([id]) => !write.order.includes(id) && !have.has(id));
           if (wiped || snap.errors.includes(DISCOVERY_ERROR)) return json({ error: "unavailable" }, 503);

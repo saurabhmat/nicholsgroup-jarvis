@@ -2,11 +2,11 @@
 // projects). A plain module on purpose: no server imports, so the route (lib/tasks-api.ts) and the browser's request builder (lib/tasks-client.ts, types only) share one definition.
 // Ids are Monday ids (`^[1-9][0-9]{0,19}$`, no leading zero), a dashboard id is the settings' own (`^[a-z0-9-]{1,40}$`). Nothing here is Monday text.
 import { z } from "zod";
-import { MAX_RANKED, TASK_PRIORITY_WORDS } from "./tasks-portal-limits";
+import { MAX_KNOWN, MAX_RANKED, TASK_PRIORITY_WORDS } from "./tasks-portal-limits";
 
 export const PORTAL_ID = /^[1-9][0-9]{0,19}$/;
 export const PORTAL_DASHBOARD = /^[a-z0-9-]{1,40}$/;
-export { MAX_RANKED, TASK_PRIORITY_WORDS, type TaskPriorityWord } from "./tasks-portal-limits";
+export { MAX_KNOWN, MAX_RANKED, TASK_PRIORITY_WORDS, type TaskPriorityWord } from "./tasks-portal-limits";
 /** A request body larger than this is refused unread (50 ids make about 1.2 KB). */
 export const MAX_PORTAL_BODY_BYTES = 4096;
 
@@ -15,7 +15,7 @@ const dashboard = z.string().regex(PORTAL_DASHBOARD);
 
 /** One of the three writes. `strictObject`: a key that is not listed is a refusal, never ignored. */
 export const portalBodySchema = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.literal("set_ranks"), dashboard, order: z.array(id).max(MAX_RANKED) }),
+  z.strictObject({ action: z.literal("set_ranks"), dashboard, order: z.array(id).max(MAX_RANKED), known: z.array(id).max(MAX_KNOWN) }),
   z.strictObject({ action: z.literal("set_task_priority"), dashboard, boardId: id, itemId: id, priority: z.enum(TASK_PRIORITY_WORDS).nullable() }),
   z.strictObject({ action: z.literal("set_project_completed"), dashboard, boardId: id, completed: z.boolean() }),
 ]);

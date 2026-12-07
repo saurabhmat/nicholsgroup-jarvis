@@ -5,11 +5,12 @@
 // the board's company (T-380): each change is shown at once, goes to that company's own route, and is put back with one fixed line if it is refused; a person who may not change a company's boards gets no
 // control for them (the server's answer says so, per company). Monday text is drawn as text; "Open in Monday" only on a `<slug>.monday.com` address.
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, ExternalLink, Loader2, RefreshCw, RotateCcw, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { cn } from "@nichols/ui";
 import { boardKey, companiesOf, dashboardTitle, formatTime, lineText, mondayBoardHref, NOT_CONNECTED_TEXT, PAUSED_TEXT, rankedKeys, type Member, type MondayItem, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
 import BoardView, { type ViewActions } from "./board-view";
 import type { PortalWrite } from "@/lib/tasks-portal-schema";
+import { MAX_KNOWN } from "@/lib/tasks-portal-limits";
 import type { TaskPriorityWord } from "@/lib/tasks-portal-limits";
 import ItemDrawer from "./item-drawer";
 import { RankBadge, RankMenu } from "./priority-editor";
@@ -72,6 +73,8 @@ export default function TasksMain({
   const write = feed.write;
   const can = merged.can;
   const dashboardId = merged.dashboardId;
+  // The boards of a company that this page held (the same answer the order is made from): the route refuses a save that would leave out a board with a saved rank that the page did not hold.
+  const knownOf = useCallback((laneId: string) => [...new Set(merged.boards.filter((b) => b.laneId === laneId).map((b) => b.id))].slice(0, MAX_KNOWN), [merged.boards]);
   const ranked = useMemo(() => rankedKeys(merged.ranks, members), [merged.ranks, members]);
   const actions: ViewActions = useMemo(
     () => ({
@@ -84,7 +87,8 @@ export default function TasksMain({
               canRank: (laneId: string) => can[laneId]?.rank === true,
               canPrioritise: (laneId: string) => can[laneId]?.priority === true,
               canComplete: (laneId: string) => can[laneId]?.complete === true,
-              setRanks: (laneId: string, order: string[]) => write(laneId, { action: "set_ranks", dashboard: dashboardId, order }),
+              setRanks: (laneId: string, order: string[]) =>
+                write(laneId, { action: "set_ranks", dashboard: dashboardId, order, known: knownOf(laneId) }),
               setTaskPriority: (board: TasksBoard, item: MondayItem, priority: TaskPriorityWord | null) =>
                 write(board.laneId, { action: "set_task_priority", dashboard: dashboardId, boardId: board.id, itemId: item.id, priority }),
               setCompleted: (laneId: string, boardId: string, completed: boolean) => write(laneId, { action: "set_project_completed", dashboard: dashboardId, boardId, completed }),
@@ -92,7 +96,7 @@ export default function TasksMain({
           }
         : {}),
     }),
-    [write, can, dashboardId, ranked],
+    [write, can, dashboardId, ranked, knownOf],
   );
   const board = merged.boards.find((b) => boardKey(b.laneId, b.id) === selection);
   const found = opened ? findItem(merged.boards, opened) : null;

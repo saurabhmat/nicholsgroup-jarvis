@@ -94,7 +94,7 @@ describe("the deadline of a read (C-M1)", () => {
 });
 
 describe("T-380: the one write of the page", () => {
-  const W: PortalWrite = { action: "set_ranks", dashboard: "main", order: ["9000000001"] };
+  const W: PortalWrite = { action: "set_ranks", dashboard: "main", order: ["9000000001"], known: ["9000000001"] };
   it("is a POST of JSON to the named company's own portal route, same origin, no-store", async () => {
     const f = vi.fn(() => json(200, { ok: true }));
     vi.stubGlobal("fetch", f);

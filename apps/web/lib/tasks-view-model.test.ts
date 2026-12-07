@@ -247,7 +247,7 @@ describe("T-380: writes shown at once (pure)", () => {
     expect(rankedIds({ b: 2, a: 1, c: 3 })).toEqual(["a", "b", "c"]);
   });
   it("set_ranks replaces the ranking and ends the default flag; another dashboard changes nothing", () => {
-    const w: PortalWrite = { action: "set_ranks", dashboard: "main", order: ["9000000002", "9000000001"] };
+    const w: PortalWrite = { action: "set_ranks", dashboard: "main", order: ["9000000002", "9000000001"], known: ["9000000002", "9000000001"] };
     const a = applyWrite(snap(), w, AT);
     expect(a.ranks).toEqual({ "9000000002": 1, "9000000001": 2 });
     expect(a.ranksAreDefault).toBe(false);
@@ -255,7 +255,7 @@ describe("T-380: writes shown at once (pure)", () => {
   });
   it("C-L7: a ranking sent while a completion is pending leaves the completed board off", () => {
     const base = snap({ completed: { "9000000001": { completedAt: AT } } });
-    expect(applyWrite(base, { action: "set_ranks", dashboard: "main", order: ["9000000001", "9000000002"] }, AT).ranks).toEqual({ "9000000002": 1 });
+    expect(applyWrite(base, { action: "set_ranks", dashboard: "main", order: ["9000000001", "9000000002"], known: ["9000000001", "9000000002"] }, AT).ranks).toEqual({ "9000000002": 1 });
   });
   it("set_task_priority sets and clears one item", () => {
     const base = snap({ taskPriorities: { "5000000001": "Low", "5000000002": "High" } });
@@ -274,7 +274,7 @@ describe("T-380: writes shown at once (pure)", () => {
     const results = { AAA: { status: "ok", answer: snap() } as CompanyResult, BBB: { status: "ok", answer: snapshot("BBB", { ranks: { "9000000001": 1 } }) } as CompanyResult };
     expect(overlayWrites(results, [])).toBe(results);
     const pending: PendingWrite[] = [
-      { id: 1, code: "AAA", at: AT, settledSeq: null, write: { action: "set_ranks", dashboard: "main", order: ["9000000002"] } },
+      { id: 1, code: "AAA", at: AT, settledSeq: null, write: { action: "set_ranks", dashboard: "main", order: ["9000000002"], known: ["9000000002"] } },
       { id: 2, code: "AAA", at: AT, settledSeq: 3, write: { action: "set_project_completed", dashboard: "main", boardId: "9000000002", completed: true } },
     ];
     const out = overlayWrites(results, pending);
