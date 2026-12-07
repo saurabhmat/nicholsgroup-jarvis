@@ -40,6 +40,7 @@
       "src/monday/writer.test.ts",
       "src/monday/write-boundary.test.ts",
       "src/monday/write-guard.test.ts",
+      "src/monday/values.test.ts",
       "src/monday/actions-purge-store.test.ts",
       "src/monday/disconnect.test.ts",
       "src/vault/canary.test.ts",
@@ -48,6 +49,7 @@
     "packages/modules/approvals": [
       "src/server/action-catalog.test.ts",
       "src/server/monday.test.ts",
+      "src/server/monday-real-writer.test.ts",
       "src/monday-intent.test.ts"
     ],
     "packages/ai": [

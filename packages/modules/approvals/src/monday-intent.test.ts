@@ -77,3 +77,28 @@ describe("the footer", () => {
     expect(mondayFooter("robert@pubk.example.test")).toBe(`Posted by robert@pubk.example.test via ${MONDAY_PRODUCT_NAME}`);
   });
 });
+
+describe("review fixes (A5, B3, B4, B5)", () => {
+  const upd = (v: unknown) => ({ kind: "update", ...base, itemId: "2001", values: { c: v }, before: { c: "" } });
+  it("A5: hidden characters are refused in every string a cell carries (text, link url and text, e-mail-like text, phone)", () => {
+    const bad = "a‮b";
+    expect(ok(upd(bad))).toBe(false);
+    expect(ok(upd({ url: `https://example.test/${bad}`, text: "x" }))).toBe(false);
+    expect(ok(upd({ url: "https://example.test/", text: bad }))).toBe(false);
+    expect(ok(upd({ phone: bad, country: "US" }))).toBe(false);
+    expect(ok(upd({ from: bad, to: "2026-12-01" }))).toBe(false);
+    expect(ok(upd("plain"))).toBe(true);
+  });
+  it("B3: people ids are at most 15 digits (15 pass, 16 and 17 are refused)", () => {
+    expect(ok(upd(["123456789012345"]))).toBe(true);
+    expect(ok(upd(["1234567890123456"]))).toBe(false);
+    expect(ok(upd(["12345678901234567"]))).toBe(false);
+  });
+  it("B4: null, an empty string and an empty list are accepted as clears; a one-ended timeline and a link without url too", () => {
+    for (const v of [null, "", [], { from: "2026-12-01", to: "" }, { url: "", text: "" }]) expect(ok(upd(v)), JSON.stringify(v)).toBe(true);
+  });
+  it("B5: text in a cell is NFC with \\n line breaks, not trimmed", () => {
+    const p = mondayIntentSchema.parse(upd("e\u0301\r\nx ")) as unknown as { values: { c: string } };
+    expect(p.values.c).toBe("\u00e9\nx ");
+  });
+});

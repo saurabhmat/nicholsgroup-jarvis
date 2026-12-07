@@ -53,7 +53,7 @@ export interface MondayWriteClient {
   mutate(laneId: LaneId, conn: unknown, op: MondayMutation, variables: Record<string, unknown>, opts?: MondayWriteOptions): Promise<MondayAnswer>;
 }
 
-export type MondayWriteClientDeps = MondayApiDeps<MondayMutation>;
+export type MondayWriteClientDeps = MondayApiDeps;
 
 export function createMondayWriteClient(deps: MondayWriteClientDeps): MondayWriteClient {
   const api = createMondayApiFor<MondayMutation>(deps, MONDAY_MUTATIONS);

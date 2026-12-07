@@ -14,6 +14,7 @@ import { createMondayConnect } from "../monday/connect";
 import { createMondayDisconnect } from "../monday/disconnect";
 import { createMondayGuard } from "../monday/guard";
 import { createMondayReads } from "../monday/reader";
+import { createMondayWriteGuard } from "../monday/write-guard";
 import { createMondayReconciler } from "../monday/reconciler";
 import { createMondayWriter, type MondayApprovedAction } from "../monday/writer";
 import { createMondayWriteClient } from "../monday/write-client";
@@ -175,6 +176,7 @@ export function createMondayHarness(options: MondayHarnessOptions) {
   const readDeps = { guard, reads, meter: (laneId: string) => void meters.push(laneId), claimed: claimedStore, logger, ...(options.now ? { now: options.now } : {}) };
   const writer = createMondayWriter({ ...readDeps, write, claims: { claimOpen: async (_l, id) => (options.claimOpen ? options.claimOpen(id) : true) }, sleep: async () => undefined, lookupPauseMs: 0 });
   const reconciler = createMondayReconciler(readDeps);
+  const writeGuard = createMondayWriteGuard({ guard, reads });
   const connect = createMondayConnect({ api, connections, vault, settings });
   const disconnect = createMondayDisconnect({ loader, vault });
 
@@ -192,6 +194,7 @@ export function createMondayHarness(options: MondayHarnessOptions) {
     write,
     writer,
     reconciler,
+    writeGuard,
     meters,
     /** Records an id as another action's own (the lookups never take it as this one). */
     claimIds: (actionId: string, ids: string[]) => void claimed.set(actionId, new Set(ids)),

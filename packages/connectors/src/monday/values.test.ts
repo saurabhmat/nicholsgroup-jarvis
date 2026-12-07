@@ -1,3 +1,4 @@
+// T-170 (security suite): Monday writes (T-381), rule 5 and rule 6 proof.
 // The value converter and the read-back comparison of the Monday write side (T-381; spec 9.1, 9.2). Synthetic data (rule 10).
 import { describe, expect, it } from "vitest";
 import { PEOPLE_ID, cellMatches, cellText, isEditableType, isIsoDate, sameText, toMondayValue, valueFitsType } from "./values";

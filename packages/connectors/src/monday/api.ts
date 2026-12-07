@@ -38,7 +38,7 @@ export interface MondayApi<Op extends string = MondayOperation> {
   checkToken(laneId: LaneId, token: SecretValue, opts?: Pick<MondayCallOptions, "signal" | "meter">): Promise<MondayAnswer>;
 }
 
-export type MondayApiDeps<Op extends string = MondayOperation> = {
+export type MondayApiDeps = {
   guard: MondayGuard;
   vault: Pick<TokenVault, "getToken">;
   logger?: ConnectorLogger;
@@ -55,7 +55,7 @@ const fail = (kind: ConnectorError["info"]["kind"], message: string, extra: { ht
   new ConnectorError({ kind, message, endpoint: MONDAY_API_PATH, http_status: extra.http_status ?? null, provider_error_code: extra.code ?? null, retry_after_seconds: extra.retry ?? null });
 
 /** The READ client: the closed table of query texts (`./queries.ts`). It cannot be given another table. */
-export function createMondayApi(deps: MondayApiDeps<MondayOperation>): MondayApi<MondayOperation> {
+export function createMondayApi(deps: MondayApiDeps): MondayApi<MondayOperation> {
   return createMondayApiFor(deps, MONDAY_QUERIES);
 }
 
@@ -64,7 +64,7 @@ export function createMondayApi(deps: MondayApiDeps<MondayOperation>): MondayApi
  * there is exactly one way to build a client that can write. A name outside the table is refused before the guard and any token read. The texts are fixed constants: nothing from data ever becomes
  * query text, only variables.
  */
-export function createMondayApiFor<Op extends string>(deps: MondayApiDeps<Op>, tableOf: Readonly<Record<Op, string>>): MondayApi<Op> {
+export function createMondayApiFor<Op extends string>(deps: MondayApiDeps, tableOf: Readonly<Record<Op, string>>): MondayApi<Op> {
   const table = tableOf as Readonly<Record<string, string>>;
   const now = deps.now ?? Date.now;
 
