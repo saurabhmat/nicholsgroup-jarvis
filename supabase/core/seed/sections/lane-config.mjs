@@ -40,6 +40,34 @@ export const PKG_CONFIG = Object.freeze({
   priority_senders: ["owner@example.test"],
   metrics: { start_month: "2025-01" },
   approvals: { approvals_live: false, approver_roles: ["owner"], allowed_mailboxes: ["ops@example.test"] },
+  // T-377: synthetic Monday boards (one dashboard, two boards). Ids and names are invented (the seed guard allows no capitalised names and no 9+ digit runs, so ids are 7 digits); the real ones live only in production settings.
+  monday: {
+    enabled: true,
+    show_on_company_page: true,
+    workspaces: [{ id: "9100001", discover: false }],
+    dashboards: [
+      {
+        id: "main",
+        name: "main synthetic",
+        icon: "dashboard",
+        folder_id: null,
+        sections: [
+          {
+            title: "synthetic active",
+            companies: [
+              {
+                name: "synthetic company",
+                boards: [
+                  { id: "9000001", name: "synthetic board one" },
+                  { id: "9000002", name: "synthetic board two" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
 });
 
 /** @type {import("./index.mjs").SeedSection} */

@@ -58,7 +58,21 @@ export const MODULES = [
 ] as const;
 
 /** `email.draft` is an alias of `email.save_draft` (D-34), kept until callers move. */
-export const ACTION_TYPES = ["email.save_draft", "email.draft", "email.send", "calendar.event", "monday.item", "notion.page"] as const;
+export const ACTION_TYPES = [
+  "email.save_draft",
+  "email.draft",
+  "email.send",
+  "calendar.event",
+  "monday.item",
+  // T-377 (docs/specs/tasks-monday.md 9.1): the six Monday write actions. `monday.item` stays for the older expiry key.
+  "monday.item.update",
+  "monday.item.move",
+  "monday.item.archive",
+  "monday.item.create",
+  "monday.subitem.create",
+  "monday.comment.create",
+  "notion.page",
+] as const;
 
 /** Which source records belong to one entity (D-17, D-18). */
 const entityMappingSchema = z.strictObject({
@@ -234,6 +248,79 @@ export const teamsSchema = z.strictObject({
 export type TeamsConfig = z.infer<typeof teamsSchema>;
 /** Only the `teams` key of a config, for the reader that must not depend on unrelated settings (other root keys are ignored). */
 export const teamsViewSchema = z.object({ teams: teamsSchema.optional() });
+
+/**
+ * Monday.com boards of a lane (T-377, docs/specs/tasks-monday.md 5). Absent = the company has no Monday boards. Ids are digit strings
+ * (Monday ids), dashboard ids are slugs. No company name or board id lives in code: boards are named here, per company.
+ * The database trigger `core.lane_config_monday_guard` repeats the duplicate checks and adds the cross-company ones (spec 5.4).
+ */
+export const MONDAY_DASHBOARD_ICONS = ["monitor", "calendar", "landmark", "wallet", "megaphone", "users", "briefcase", "book", "archive", "compass", "dashboard"] as const;
+// A Monday id: digits without a leading zero (Monday reads "012" and "12" as one id, so both spellings must never be two claims).
+const mondayId = z.string().regex(/^[1-9][0-9]{0,19}$/);
+const mondayText = (min: number, max: number) => z.string().min(min).max(max).regex(/^[^\u0000-\u001f\u007f]+$/);
+const mondayBoard = z.strictObject({ id: mondayId, name: mondayText(1, 120) });
+const mondayCompany = z.strictObject({ name: mondayText(1, 80), boards: z.array(mondayBoard).min(1).max(50) });
+const mondaySection = z.strictObject({ title: mondayText(1, 80), companies: z.array(mondayCompany).min(1).max(30) });
+export const mondayDashboardSchema = z.strictObject({
+  id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+  name: mondayText(1, 80),
+  icon: z.enum(MONDAY_DASHBOARD_ICONS).default("dashboard"),
+  folder_id: mondayId.nullable().default(null),
+  new_boards_section: mondayText(1, 80).default("New Boards"),
+  no_due_dates: z.boolean().default(false),
+  all_columns: z.boolean().default(false),
+  owners_only: z.boolean().default(false),
+  default_ranks: z.array(mondayId).max(50).default([]),
+  sections: z.array(mondaySection).min(1).max(10),
+});
+/** Every board id a dashboard configures (all sections and company labels), in order. */
+export function mondayDashboardBoardIds(d: { sections: { companies: { boards: { id: string }[] }[] }[] }): string[] {
+  return d.sections.flatMap((s) => s.companies.flatMap((c) => c.boards.map((b) => b.id)));
+}
+/** The most boards one dashboard may hold (the portal functions take at most this many ids). */
+export const MONDAY_MAX_BOARDS_PER_DASHBOARD = 500;
+export const mondaySchema = z
+  .strictObject({
+    enabled: z.boolean().default(false),
+    show_on_company_page: z.boolean().default(true),
+    workspaces: z.array(z.strictObject({ id: mondayId, discover: z.boolean() })).max(10).default([]),
+    discovery: z.boolean().default(false),
+    dashboards: z.array(mondayDashboardSchema).max(30).default([]),
+    default_dashboard: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(),
+    hidden_board_ids: z.array(mondayId).max(200).default([]),
+    skipped_group_titles: z.array(mondayText(1, 100)).max(20).default(["Project Summary"]),
+    done_labels: z.array(mondayText(1, 50)).max(10).default(["Done", "Complete", "Completed"]),
+    archive_labels: z.array(mondayText(1, 50)).max(5).default(["Archive", "Archived"]),
+  })
+  .superRefine((m, ctx) => {
+    if (m.enabled && m.dashboards.length < 1) ctx.addIssue({ code: "custom", message: "an enabled company needs at least one dashboard", path: ["dashboards"] });
+    const ids = m.dashboards.map((d) => d.id);
+    if (new Set(ids).size !== ids.length) ctx.addIssue({ code: "custom", message: "dashboard ids must be unique", path: ["dashboards"] });
+    if (m.default_dashboard !== undefined && !ids.includes(m.default_dashboard))
+      ctx.addIssue({ code: "custom", message: "default_dashboard must name a dashboard of the list", path: ["default_dashboard"] });
+    const seen = new Set<string>();
+    const folders = new Set<string>();
+    m.dashboards.forEach((d, di) => {
+      const own = mondayDashboardBoardIds(d);
+      if (own.length > MONDAY_MAX_BOARDS_PER_DASHBOARD) ctx.addIssue({ code: "custom", message: `a dashboard holds at most ${String(MONDAY_MAX_BOARDS_PER_DASHBOARD)} boards`, path: ["dashboards", di] });
+      for (const b of own) {
+        if (seen.has(b)) ctx.addIssue({ code: "custom", message: "a board id appears twice in the dashboards", path: ["dashboards", di] });
+        seen.add(b);
+      }
+      if (d.folder_id !== null) {
+        if (folders.has(d.folder_id)) ctx.addIssue({ code: "custom", message: "two dashboards may not share a folder_id", path: ["dashboards", di, "folder_id"] });
+        folders.add(d.folder_id);
+      }
+      if (new Set(d.default_ranks).size !== d.default_ranks.length) ctx.addIssue({ code: "custom", message: "default_ranks must be unique", path: ["dashboards", di, "default_ranks"] });
+      const mine = new Set(own);
+      if (d.default_ranks.some((b) => !mine.has(b))) ctx.addIssue({ code: "custom", message: "default_ranks must name boards of the same dashboard", path: ["dashboards", di, "default_ranks"] });
+    });
+    if (new Set(m.hidden_board_ids).size !== m.hidden_board_ids.length) ctx.addIssue({ code: "custom", message: "hidden_board_ids must be unique", path: ["hidden_board_ids"] });
+    if (m.hidden_board_ids.some((b) => seen.has(b))) ctx.addIssue({ code: "custom", message: "a configured board may not also be hidden", path: ["hidden_board_ids"] });
+    const ws = m.workspaces.map((w) => w.id);
+    if (new Set(ws).size !== ws.length) ctx.addIssue({ code: "custom", message: "workspace ids must be unique", path: ["workspaces"] });
+  });
+export type MondayConfig = z.infer<typeof mondaySchema>;
 
 /** The cross-field rules of the provider settings; used by the whole config and by the reader's narrow view (one definition). */
 export function refineMailProviders(c: { mail?: { providers: (typeof MAIL_PROVIDERS)[number][] }; mail_transport?: string; microsoft?: unknown }, ctx: z.RefinementCtx): void {
@@ -486,6 +573,8 @@ export const laneConfigSchema = z.strictObject({
       step_up_max_age_s: z.int().min(30).max(900).default(300),
       // T-286, D-67 (open): the authenticator window for `teams.*` sends only (email keeps step_up_max_age_s). 300 = the same as email until the owner decides; the database clamps to 300..43,200.
       teams_step_up_max_age_s: z.int().min(300).max(43200).default(300),
+      // T-377 (spec tasks-monday 5.3, P-3): the authenticator window for `monday.*` actions only. The database clamps to 300..43,200.
+      monday_step_up_max_age_s: z.int().min(300).max(43200).default(300),
       // `email.draft` is an alias of `email.save_draft`: a legacy-only key is copied over, and two different values are
       // refused, so approvals (which use email.save_draft) always see one expiry (T-211 review M1/L3).
       expire_after_hours: z
@@ -509,6 +598,8 @@ export const laneConfigSchema = z.strictObject({
     })
     .prefault({}),
   news: newsSchema,
+  // T-377: absent = no Monday boards for the company.
+  monday: mondaySchema.optional(),
   assistant: z
     .strictObject({
       messages_per_hour: z.int().min(1).max(1000).default(30),

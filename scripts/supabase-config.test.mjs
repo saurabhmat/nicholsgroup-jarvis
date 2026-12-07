@@ -18,6 +18,12 @@ test("the API exposes exactly public, graphql_public, core and audit (never vaul
   assert.deepEqual(JSON.parse(valueIn("api", "schemas")), ["public", "graphql_public", "core", "audit"]);
 });
 
+test("the API does not expose the schema `work` (T-377: the Tasks tables are reached only through the core.tasks_* functions)", () => {
+  const schemas = JSON.parse(valueIn("api", "schemas"));
+  assert.ok(!schemas.includes("work"), "work must stay out of api.schemas");
+  assert.ok(!JSON.parse(valueIn("api", "extra_search_path") ?? "[]").includes("work"));
+});
+
 test("access tokens are short-lived (architecture §9: short sessions)", () => {
   const expiry = Number(valueIn("auth", "jwt_expiry"));
   assert.ok(expiry > 0 && expiry <= 900, `jwt_expiry is ${String(expiry)}`);

@@ -98,7 +98,7 @@ A new optional strict section of `laneConfigSchema` (`packages/core/src/lane-con
 | `workspaces` | array of `{ id: digits(1..20), discover: boolean }`, max 10 | `[]` | Monday workspaces this company's boards live in. Discovery (5.2) scans only those with `discover: true`. |
 | `discovery` | boolean | `false` | Master switch for discovery (5.2). |
 | `dashboards` | array, 1..30 when `enabled` | `[]` | See 5.1.1. Order = the switcher's order. |
-| `default_dashboard` | dashboard id | first dashboard | Must name a dashboard of the list (refine). |
+| `default_dashboard` | dashboard id | absent = the first dashboard (the reader picks it; nothing is stored) | Must name a dashboard of the list (refine). |
 | `hidden_board_ids` | array of digits, max 200 | `[]` | Boards never shown, never written, even when discovered. |
 | `skipped_group_titles` | array of text 1..100, max 20 | `["Project Summary"]` | Monday groups left out with their items (case-insensitive exact title, as the source). |
 | `done_labels` | array of text 1..50, max 10 | `["Done", "Complete", "Completed"]` | Status labels that count as done (case-insensitive). |
@@ -134,6 +134,8 @@ A new optional strict section of `laneConfigSchema` (`packages/core/src/lane-con
 - `approvals.monday_step_up_max_age_s`: integer 300..43,200, default 300. The authenticator window for `monday.*` actions (P-3). `act.approve` clamps it the same way (§9.2).
 - `approvals.expire_after_hours`: accepts the new `monday.*` keys; `ACTION_TYPES` gains them. Default expiry of `monday.*` in SQL: 1 hour (approved at once, as Teams).
 - `approvals.monday_column_allowlist` (exists, unused today): when not empty it narrows editable columns to these column ids; empty = no extra narrowing (it never widens the type list of §9.1).
+- AI employees (brain module): the six `monday.*` action types can never be given to an AI employee (an explicit exclusion list with a test; §2.4). The older single key `monday.item` is left as it was in T-377 (stored employee settings may hold it; nothing executes it); T-381 decides what becomes of it.
+- Refines added after the reviews: two dashboards of one company may not share a `folder_id`; `default_ranks` are unique and name boards of their own dashboard; `hidden_board_ids` are unique and a configured board may not also be hidden.
 - `enabled_modules`: a company limited to its listed modules must list `projects` for its Tasks page and its group membership of Tasks (`moduleVisible`).
 
 ### 5.4 Checks across companies (database, T-377)
@@ -148,14 +150,14 @@ pgTAP covers each refusal and that a company's own re-save passes. The Zod schem
 
 ### 6.1 Layout (copy the shape of `src/teams`)
 
-`constants.ts` (endpoint `https://api.monday.com/v2`, one pinned `API-Version`; the builder checks that the pinned version is still supported on the day of the build), `http.ts` (POST GraphQL through the shared connector HTTP client, `retry: false` for writes, timeouts), `errors.ts` (§6.5), `guard.ts` (lane-bound connection, provider `monday`, status, `lane_config.monday.enabled`), `token.ts` (Vault read through `vault/`), `reader.ts` (§6.2), `discovery.ts`, `shapes.ts` (strict Zod shapes of each answer, projected to an allowlist), `pure.ts` (client-safe: types, `toMondayValue`, `optimisticCell`, role detection, done and archive tests; no network), `writer.ts` and `reconciler.ts` (T-381, reached only from the approvals module through `@nichols/connectors/write`), `connect.ts` (§6.4), `health.ts`, `disconnect.ts`, `index.ts`. MSW handlers in `src/testing/msw/monday/` (§15.1).
+`constants.ts` (endpoint `https://api.monday.com/v2`, one pinned `API-Version`: `2026-10`, the Current version on Dec 7, 2026; the source's `2025-04` is past maintenance; the builder confirms on the day of the build), `http.ts` (POST GraphQL through the shared connector HTTP client, `retry: false` for writes, timeouts), `errors.ts` (§6.5), `guard.ts` (lane-bound connection, provider `monday`, status, `lane_config.monday.enabled`), `token.ts` (Vault read through `vault/`), `reader.ts` (§6.2), `discovery.ts`, `shapes.ts` (strict Zod shapes of each answer, projected to an allowlist), `pure.ts` (client-safe: types, `toMondayValue`, `optimisticCell`, role detection, done and archive tests; no network), `writer.ts` and `reconciler.ts` (T-381, reached only from the approvals module through `@nichols/connectors/write`), `connect.ts` (§6.4), `health.ts`, `disconnect.ts`, `index.ts`. MSW handlers in `src/testing/msw/monday/` (§15.1).
 
 ### 6.2 Reads
 
 | Op | GraphQL (fields only; the builder confirms exact syntax against Monday's docs) | Used by |
 |---|---|---|
 | `monday.me` | `me { id name } account { id slug }` | connect, health, the "Open in Monday" host |
-| `monday.users` | `users(limit, page) { id name enabled is_guest }`, paged; enabled users only; **no email, no photo** (P-8) | people editor, owner names |
+| `monday.users` | `users(limit, page, …) { id name }`, paged with an explicit `limit`; active users only, chosen with the query's own arguments (lead, Dec 7: in API version `2026-10` the `User` fields `enabled`, `is_guest` and every photo field no longer exist; §7.5); **no email, no photo** (P-8) | people editor, owner names |
 | `monday.discover` | `folders(workspace_ids, limit, page) { id name parent { id } }` and `boards(workspace_ids, state: active, limit, page) { id name type board_folder_id }`, paged | §5.2 |
 | `monday.board_names` | `boards(ids) { id name state }` for configured boards outside the scanned workspaces | names, dropped boards |
 | `monday.boards` | `boards(ids: up to 5) { id name columns { id title type settings } groups { id title color } items_page(limit: 100) { cursor items { id name updated_at group { id } column_values { id text value } subitems { id name group { id } column_values { id text value } } } } }` plus `complexity { before after reset_in_x_seconds }` | the snapshot |
@@ -231,6 +233,18 @@ Never: the Next data cache (`fetch` is `no-store`; no `use cache`, no `unstable_
 - Without one: the main area shows a card "Monday did not answer. Try again in a minute." with Try again; the inner column shows the dashboards from the settings.
 - Per-board refusals inside a working answer: the amber partial-load banner of the source, fixed texts.
 
+### 7.5 Monday's daily call limit (lead, Dec 7, 2026, after reading Monday's documentation; built in T-378)
+
+Monday counts calls per account per day, reset at midnight UTC, by plan: 200 (free), 1,000 (Standard, Basic), 10,000 (Pro), 25,000 (Enterprise). The other application uses the same account, so the same allowance. With §7.3 alone one open dashboard of seven boards makes about four calls a minute, which uses a 1,000-call day in about four hours. Saurabh has not yet said which plan the account has (Q-7). So:
+
+- **Settings added to `lane_config.monday`** (T-378 adds them to the schema with tests): `refresh_seconds` (integer 30..900, default 60): the fresh time of a snapshot entry and the page's poll interval (replaces the fixed 30 seconds of §7.2 and §7.3); `idle_pause_minutes` (integer 5..120, default 10): the page stops polling when the person has not moved the pointer, typed or touched it for that long, shows "Paused. Click anywhere to refresh.", and reads again at the first touch; `daily_call_budget` (integer 100..25,000, default 500): the most Monday calls the portal makes for this company in one UTC day.
+- **Counter:** one small table `work.monday_call_days (lane_id, day, calls)` with RLS and pgTAP in the T-378 change (rule 3): counts only, no content. The reader adds the number of Monday requests of each fetch through one function; a refused request counts too. Read with the snapshot.
+- **At 80% of the budget:** `refresh_seconds` is treated as 300 for the rest of the day and the page says "Refreshing less often today (Monday's daily allowance)".
+- **At 100%:** no automatic reads; the last snapshot is shown with its time and the line "Today's Monday allowance for the portal is used. It resets at midnight UTC."; the Refresh button still works, at most once every 5 minutes, up to 110% of the budget; writes are never blocked by the budget (each is one or two calls) but are counted.
+- **`DAILY_LIMIT_EXCEEDED` from Monday itself** (the account's real limit, perhaps used up by the other application): kind `rate_limited` with `retryAt` = the next midnight UTC; fixed line "Monday's daily limit for this account is reached. It resets at midnight UTC."; no retries before then except the Refresh button (once every 15 minutes).
+- The operator settings (T-383) set `daily_call_budget` from the plan once he names it: half of the plan's allowance at most.
+- Error facts for the classifier (codes inside an HTTP 200 body, the three places a wait time can be, two spellings of the concurrency error): `.agent/notes/T-378-vendor-facts.md` (untracked; the builder confirms each against the live documentation).
+
 ## 8. Tables (T-377)
 
 New schema `work` (not exposed to the API; reached through `core.tasks_*` functions, as `act.*` is through `core.*`). Each table: `lane_id text not null references core.lanes(code)`, RLS on, no grants to `anon`, pgTAP.
@@ -245,7 +259,7 @@ No text of Monday in them: ids, a fixed priority word, ranks, people (portal use
 
 **RLS.** Select: `(select auth.jwt() ->> 'aal') = 'aal2' and lane_id = any (core.allowed_lanes((select auth.uid()), 'projects'))`. Insert, update, delete: the same and `core.has_lane_role((select auth.uid()), lane_id, array['owner'])`. No policy for `anon`.
 
-**Functions** (security invoker, so RLS decides; `set search_path = ''`; each writes one audit row with ids and counts only):
+**Functions** (security invoker, so RLS decides; `set search_path = ''`). **Audit (changed after the reviews of T-377, Dec 7):** `audit.log` cannot be called by an invoker function, and no function that a signed-in person can call may write audit rows on request. So the audit rows are written by AFTER triggers on the three tables (definer trigger functions with no EXECUTE grant): one row per statement that really changed rows, with fixed action names, ids and counts only. `tasks_portal_state` is a read on every poll and writes none. **Ids:** a board, item, folder or workspace id is `^[1-9][0-9]{0,19}$` in the settings schema, the table checks and the functions (no leading zero: Monday reads `012` and `12` as one id). **Bounds:** a dashboard holds at most 500 boards in the settings (the functions refuse more than 500 ids). A ranking save sets the rank of every other row of that dashboard to null and gives a completed board no rank; it takes a transaction lock per company and dashboard. The seed's synthetic ids are shorter than real ones (the seed guard forbids long digit runs).
 - `core.tasks_portal_state(p_lane, p_dashboard, p_board_ids text[], p_item_board_ids text[])` → ranks of the dashboard (or `null` when none saved, then the app uses `default_ranks`), task priorities of the boards without a Priority column, completed marks of the boards.
 - `core.tasks_save_ranks(p_lane, p_dashboard, p_board_ids text[], p_order text[])` → one row per board of the dashboard (ranked or `null`), as the source; refuses an id in `p_order` not in `p_board_ids`, more than 50, duplicates.
 - `core.tasks_set_task_priority(p_lane, p_board_id, p_item_id, p_priority)` (`null` clears: delete with a `where`, safeupdate-proof).
@@ -485,7 +499,7 @@ The real token connects; the real boards load with the real names; the counts ma
 - **Q-4 (Saurabh):** the authenticator window for Monday edits: default in the settings SQL = the holder's Teams window (PKG: 8 hours by D-67); the schema default stays 300 seconds.
 - **Q-5 (Saurabh):** the comment footer: default "Posted by <sign-in address> via Nichols Executive Portal". Alternative: the person's name instead of the address.
 - **Q-6 (Saurabh):** discovered boards in folders no dashboard names: default not shown and not mentioned. Alternative: a line for owners "N Monday boards are in folders the settings do not name".
-- **Q-7 (Saurabh):** the Monday account's plan (for the daily call limit): default the cache of §7 without a daily counter; if the plan's limit is low, a daily budget per company is added.
+- **Q-7 (Saurabh):** the Monday account's plan (for the daily call limit). Changed by the lead on Dec 7 after reading Monday's limits: a daily budget per company is built from the start (§7.5), default 500 calls a day until he names the plan.
 - **Q-8 (Robert, through Saurabh):** owners-only dashboards: default none set in the first settings (every dashboard visible to everyone with Tasks in the holder; today only owners are members). The handoff's human resources dashboards and the command center are the candidates.
 - **Q-9 (Saurabh):** the old application's rankings and completed marks: default not copied (both applications keep their own).
 
