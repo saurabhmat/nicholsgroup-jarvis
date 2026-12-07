@@ -10,6 +10,7 @@ import { isConnectorError } from "@nichols/connectors";
 import type { LaneClient } from "@nichols/core/lane-router";
 import { MONDAY_ALREADY_CONNECTED_MESSAGE, MONDAY_NOT_SET_UP_MESSAGE, MONDAY_OTHER_USER_MESSAGE } from "@nichols/connectors/monday-settings";
 import { loadLaneGate, type LaneGate } from "./lane-modules";
+import { MONDAY_ACTION_TEXT, type MondayActionCode } from "./monday-action-text";
 
 export const MONDAY_ROLES = ["owner", "admin_technical"] as const;
 export type MondayRowState = "not_connected" | "connected" | "reconnect_required" | "degraded";
@@ -109,24 +110,8 @@ export async function mondaySectionFor(laneId: string, deps: MondaySectionDeps):
 }
 
 // ---------------------------------------------------------------- the actions
-export const MONDAY_ACTION_TEXT = {
-  forbidden: "You cannot manage this connection",
-  step_up_required: "Confirm with your authenticator code first",
-  invalid: "The Monday token does not look right",
-  rejected: "Monday refused this token",
-  unavailable: "Monday did not answer, try again",
-  already_connected: "Monday is already connected for this company",
-  not_connected: "Monday is not connected for this company",
-  other_user: "This token belongs to a different Monday user. Disconnect first",
-  not_set_up: "This company has no Monday settings",
-  too_soon: "Checked a moment ago, try again in half a minute",
-  daily_limit: "Monday's daily limit is reached, try again after midnight UTC",
-  connected: "Monday is connected",
-  replaced: "The Monday token was replaced",
-  disconnected: "Disconnected. To end the token itself, regenerate it in Monday (Developers, My access tokens)",
-  checked: "Monday accepted the token",
-} as const;
-export type MondayActionCode = keyof typeof MONDAY_ACTION_TEXT;
+// The fixed sentences live in a file without server imports (`monday-action-text.ts`): the buttons are a client component and must not pull this module into the browser bundle.
+export { MONDAY_ACTION_TEXT, type MondayActionCode };
 export type MondayActionResult = { ok: true; code: "connected" | "replaced" | "disconnected" | "checked"; message: string; userName?: string; accountSlug?: string | null } | { ok: false; code: Exclude<MondayActionCode, "connected" | "replaced" | "disconnected" | "checked">; message: string };
 const refuse = (code: Exclude<MondayActionCode, "connected" | "replaced" | "disconnected" | "checked">): MondayActionResult => ({ ok: false, code, message: MONDAY_ACTION_TEXT[code] });
 const done = (code: "connected" | "replaced" | "disconnected" | "checked", extra: { userName?: string; accountSlug?: string | null } = {}): MondayActionResult => ({ ok: true, code, message: MONDAY_ACTION_TEXT[code], ...extra });
