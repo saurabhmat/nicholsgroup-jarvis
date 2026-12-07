@@ -34,9 +34,11 @@ export type TasksStale = { since: string; kind: "rate_limited" | "daily_limit" |
 
 export type TasksEditing = {
   allowed: boolean;
-  /** Why not (spec 6.3). This task has no write path, so an owner sees `not_live` and everyone else `not_owner`; the write task replaces it with the real gates. */
+  /** Why not (spec 6.3, 9.5), the first gate that is off in the database's order: `not_owner`, `not_live`, `policy`, `drafts`, `not_connected` (T-382: computed per person on the server, lib/tasks-editing.ts). */
   reason: "not_owner" | "not_live" | "policy" | "drafts" | "not_connected" | null;
+  /** The authenticator step-up is inside the company's Monday window (only when `allowed`). */
   unlocked: boolean;
+  /** When the window ends (ISO), or null. */
   unlockedUntil: string | null;
 };
 

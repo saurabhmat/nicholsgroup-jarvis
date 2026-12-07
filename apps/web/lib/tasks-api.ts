@@ -7,15 +7,19 @@
 //   dashboards: owners; else 404), an item on a visible board (404) -> the snapshot service. `{ state: "not_connected" }` is a normal answer (200).
 // The company comes from the URL and is checked against the signed-in person's membership; no answer names a board or a person that the settings do not list for this company.
 // `cache-control: no-store` on every answer. Monday's own error text never reaches an answer, a log line or an audit row (only a fixed word or the class of an error).
-import { AuthError, authErrorResponse, type Guards } from "@nichols/core/auth";
+import { MONDAY_EDIT_STATUSES, isMondayEditReason, type MondayEditResult } from "@nichols/approvals/monday-intent";
+import type { MondayEditingFacts, MondayEditInput } from "@nichols/approvals/server";
+import { AuthError, authErrorResponse, type Guards, type VerifiedSession } from "@nichols/core/auth";
 import type { LaneId } from "@nichols/core";
 import type { LaneClient } from "@nichols/core/lane-router";
 import { loadLaneGate, type LaneGate } from "./lane-modules";
 import { createWindowLimiter } from "./teams-activity";
 import { bodyText, ownOrigin, sameSite as sameSiteHeader } from "./request-guards";
+import { editingOf, EDITING_UNREADABLE, editingOff } from "./tasks-editing";
+import { editBodySchema, MAX_EDIT_BODY_BYTES } from "./tasks-edit-schema";
 import { MAX_PORTAL_BODY_BYTES, portalBodySchema, type PortalWrite } from "./tasks-portal-schema";
 import { DISCOVERY_ERROR, type PortalState, type TasksSnapshotService } from "./tasks-snapshot";
-import type { TasksSnapshot } from "./tasks-types";
+import type { TasksEditing, TasksSnapshot } from "./tasks-types";
 
 const NO_STORE = { "cache-control": "no-store" } as const;
 const json = (body: unknown, status: number, extra: Record<string, string> = {}) => Response.json(body, { status, headers: { ...NO_STORE, ...extra } });
@@ -24,6 +28,15 @@ const DASHBOARD = /^[a-z0-9-]{1,40}$/;
 const ITEM = /^[1-9][0-9]{0,19}$/;
 export const TASKS_LIMIT_MAX = 20;
 export const TASKS_LIMIT_WINDOW_MS = 60_000;
+/**
+ * T-382: the Monday edits of one person in one company, per minute (its own bucket, so a polling page never uses up a person's edits and an edit never uses up the page's reads). A person tabbing through
+ * cells makes a few edits a minute; 120 leaves room for a quick pass down a column and still bounds a runaway tab: each request is a handful of Monday calls and every one is counted against the
+ * company's daily budget (spec 7.5). An archive of ten tasks is ONE request here (the editors send chunks of ten).
+ */
+export const EDIT_LIMIT_MAX = 120;
+/** The function's time limit for the edit route (see the route file) and how much of it an archive request may use before it stops starting new actions (the rest answer "not saved", nothing proposed). */
+export const EDIT_MAX_DURATION_S = 120;
+export const EDIT_BUDGET_MS = 90_000;
 
 type Db = Pick<LaneClient, "schema">;
 type Rpc = { schema(n: string): { rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: unknown }> } };
@@ -33,11 +46,36 @@ export type TasksRouteDeps = {
   gate?: (client: Db, laneId: string) => Promise<LaneGate>;
   /** Test hook: the per-person limiter of the read routes (default: this process's own, in memory). */
   limiter?: { take(key: string): number };
+  /**
+   * T-382: the company's Monday editing facts (`mondayEditingFacts` of `@nichols/approvals/wire`), for the snapshot's `editing`. Absent: editing is off. Read per request, never cached with the snapshot.
+   */
+  facts?: (laneId: LaneId) => Promise<MondayEditingFacts>;
+  /** T-382: the ONE user step of a Monday edit (`runMondayEdit`; only the edit route file passes it, lint and a scan test). Absent: the route answers 503. */
+  runEdit?: (input: MondayEditInput) => Promise<MondayEditResult>;
+  /** Test hook: the per-person limiter of the Monday edits (own counter). */
+  editLimiter?: { take(key: string): number };
+  /** Test hook: the server clock (ms). */
+  now?: () => number;
   /** Test hook: the per-person limiter of the portal writes (own counter, same numbers, so a polling page never uses up a person's writes). */
   portalLimiter?: { take(key: string): number };
 };
 const SHARED_LIMITER = createWindowLimiter(TASKS_LIMIT_MAX, TASKS_LIMIT_WINDOW_MS);
 const PORTAL_LIMITER = createWindowLimiter(TASKS_LIMIT_MAX, TASKS_LIMIT_WINDOW_MS);
+const EDIT_LIMITER = createWindowLimiter(EDIT_LIMIT_MAX, TASKS_LIMIT_WINDOW_MS);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The user's own (RLS) `core` rpc of a lane client, as the approvals module takes it. */
+function coreRpcOf(client: Db): MondayEditInput["rpc"] {
+  const core = (client as unknown as { schema(s: "core"): { rpc: unknown } }).schema("core");
+  return (core.rpc as MondayEditInput["rpc"]).bind(core);
+}
+/** One action's result as the route passes it on: only the fixed codes (a status of the list, a UUID or null, a reason of the list), never anything else the approvals step returned. */
+function cleanResult(r: unknown): { status: MondayEditResult["status"]; actionId: string | null; reason: string | null } {
+  const x = typeof r === "object" && r !== null ? (r as Record<string, unknown>) : {};
+  const status = (MONDAY_EDIT_STATUSES as readonly unknown[]).includes(x.status) ? (x.status as MondayEditResult["status"]) : "unknown";
+  const actionId = typeof x.actionId === "string" && UUID.test(x.actionId) ? x.actionId : null;
+  const reason = x.reason === null || x.reason === undefined ? null : isMondayEditReason(x.reason) ? x.reason : "refused";
+  return { status, actionId, reason: status === "saved" ? null : (reason ?? (status === "unknown" ? "outcome_unknown" : "refused")) };
+}
 
 function sameSite(request: Request): boolean {
   const site = request.headers.get("sec-fetch-site");
@@ -84,8 +122,10 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
   const gate = deps.gate ?? loadLaneGate;
   const limiter = deps.limiter ?? SHARED_LIMITER;
   const portalLimiter = deps.portalLimiter ?? PORTAL_LIMITER;
+  const editLimiter = deps.editLimiter ?? EDIT_LIMITER;
+  const clock = deps.now ?? Date.now;
 
-  async function begin(request: Request, laneId: string, limit: { take(key: string): number } = limiter): Promise<{ client: Db; userId: string; laneId: LaneId; isOwner: boolean } | Response> {
+  async function begin(request: Request, laneId: string, limit: { take(key: string): number } = limiter): Promise<{ client: Db; userId: string; session: VerifiedSession; laneId: LaneId; isOwner: boolean } | Response> {
     if (!sameSite(request)) return json({ error: "forbidden" }, 403);
     if (!LANE.test(laneId)) return json({ error: "not_found" }, 404);
     const g = await deps.guards();
@@ -103,7 +143,20 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
     const views = await rpc.rpc("allowed_lanes", { p_uid: ctx.session.userId, p_view: "projects" });
     if (views.error || !Array.isArray(views.data) || !views.data.includes(laneId)) return json({ error: "not_found" }, 404);
     const owner = await rpc.rpc("has_lane_role", { p_uid: ctx.session.userId, p_lane: laneId, p_roles: ["owner"] });
-    return { client: ctx.client, userId: ctx.session.userId, laneId: laneId as LaneId, isOwner: !owner.error && owner.data === true };
+    return { client: ctx.client, userId: ctx.session.userId, session: ctx.session, laneId: laneId as LaneId, isOwner: !owner.error && owner.data === true };
+  }
+
+  /**
+   * What this person may do to Monday here (T-382; spec 6.3, 9.5): never read for a person who is not an owner (the first gate), never guessed when the facts cannot be read (editing is then "switched off").
+   * Only decides what the page draws; the database decides again at every save.
+   */
+  async function editingFor(ctx: { laneId: LaneId; isOwner: boolean; session: VerifiedSession }): Promise<TasksEditing> {
+    if (!ctx.isOwner || !deps.facts) return editingOff(ctx.isOwner);
+    try {
+      return editingOf(await deps.facts(ctx.laneId), true, ctx.session.mfaVerifiedAt, clock());
+    } catch {
+      return EDITING_UNREADABLE;
+    }
   }
 
   const guarded = async (run: () => Promise<Response>): Promise<Response> => {
@@ -127,7 +180,7 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
         const dashboard = q.get("dashboard");
         const refresh = q.get("refresh");
         if ((dashboard !== null && !DASHBOARD.test(dashboard)) || (refresh !== null && refresh !== "1")) return json({ error: "bad_request" }, 400);
-        const out = await deps.service.snapshot({ laneId: ctx.laneId, dashboardId: dashboard, refresh: refresh === "1", isOwner: ctx.isOwner, portal: portalReader(ctx.client, ctx.laneId) });
+        const out = await deps.service.snapshot({ laneId: ctx.laneId, dashboardId: dashboard, refresh: refresh === "1", isOwner: ctx.isOwner, editing: await editingFor(ctx), portal: portalReader(ctx.client, ctx.laneId) });
         return out.status === 200 ? json(out.body, 200) : json({ error: "not_found" }, 404);
       }),
     /**
@@ -202,6 +255,54 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
           return json({ error: "not_saved" }, 502);
         }
         return json({ ok: true }, 200);
+      }),
+    /**
+     * POST /api/lanes/<lane>/tasks/edit (T-382): a Monday edit, "the person's click is the approval". Order, each refusal a fixed JSON answer: same site + JSON content type + `Origin` equal to this request's own
+     * origin when present (403 / 415) -> lane id shape (404) -> session at AAL2 and membership (401 / 403 / 404) -> 120 edits a minute per person and company, a bucket of its own (429) -> module `projects` visible
+     * and the `projects` view (404) -> the body (413 / 400): ONE intent, or up to 50 archive intents of one board -> `runEdit` (`runMondayEdit`) once per action, one after the other, with the company from the URL
+     * and the person's `userId`, `email` and `rpc` from THIS session (never the body: a key the schema does not list is a refusal). Every gate of spec 9.5 (owner, live, policy, drafts, connection, the step-up
+     * window, the board guard, the column) is enforced by `runMondayEdit`, the database and the writer, not here. This route makes no Monday call and writes nothing itself. Each answer carries only the fixed status
+     * and reason codes and the action's id. Nothing from the body (names, values, comment text) reaches a log or an error.
+     */
+    edit: (request: Request, laneId: string): Promise<Response> =>
+      guarded(async () => {
+        const origin = request.headers.get("origin");
+        if (!sameSiteHeader(request, "GET") || (origin !== null && origin !== ownOrigin(request))) return json({ error: "forbidden" }, 403);
+        if (!/^application\/json\s*(;|$)/i.test(request.headers.get("content-type") ?? "")) return json({ error: "unsupported" }, 415);
+        const run = deps.runEdit;
+        if (!run) return json({ error: "unavailable" }, 503);
+        const ctx = await begin(request, laneId, editLimiter);
+        if (ctx instanceof Response) return ctx;
+        const text = await bodyText(request, MAX_EDIT_BODY_BYTES);
+        if (text === null) return json({ error: "too_large" }, 413);
+        let raw: unknown;
+        try {
+          raw = JSON.parse(text);
+        } catch {
+          return json({ error: "bad_request" }, 400);
+        }
+        const parsed = editBodySchema.safeParse(raw);
+        if (!parsed.success) return json({ error: "bad_request" }, 400);
+        const email = ctx.session.email;
+        if (typeof email !== "string" || email === "") return json({ error: "unavailable" }, 503);
+        const rpc = coreRpcOf(ctx.client);
+        const started = clock();
+        const results: ReturnType<typeof cleanResult>[] = [];
+        for (const intent of parsed.data.intents) {
+          // An archive of many tasks stops starting new actions near the function's limit: the rest were never proposed, so "not saved" is true for them.
+          if (results.length > 0 && clock() - started > EDIT_BUDGET_MS) {
+            results.push({ status: "not_saved", actionId: null, reason: "unavailable" });
+            continue;
+          }
+          try {
+            results.push(cleanResult(await run({ laneId: ctx.laneId, userId: ctx.userId, email, rpc, intent })));
+          } catch (e) {
+            // The step may have reached Monday before it threw: an UNKNOWN outcome (the person checks the board), never a retry. The class only, never a message (it could carry a name or a comment).
+            console.error("[api/tasks] edit ended unknown:", e instanceof Error ? e.name : typeof e);
+            results.push({ status: "unknown", actionId: null, reason: "outcome_unknown" });
+          }
+        }
+        return json({ results }, 200);
       }),
     updates: (request: Request, laneId: string): Promise<Response> =>
       guarded(async () => {

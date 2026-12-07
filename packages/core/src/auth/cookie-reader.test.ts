@@ -2,7 +2,7 @@
 // token, never from the cookie's user object; invalid tokens are "no session"; an auth outage is an error.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-type Claims = { sub?: unknown; aal?: unknown; amr?: unknown };
+type Claims = { sub?: unknown; aal?: unknown; amr?: unknown; email?: unknown };
 const state: {
   session: { access_token: string; user: { id: string } } | null;
   claims: { data: { claims: Claims } | null; error: { name: string } | null };
@@ -47,6 +47,15 @@ describe("cookieSessionReader", () => {
     for (const aal of ["aal1", undefined, "AAL2", "aal3"]) {
       state.claims = { data: { claims: { sub: TOKEN_SUB, aal } }, error: null };
       expect((await read())?.aal).toBe("aal1");
+    }
+  });
+
+  it("T-382: the sign-in address is read from the verified claims only, and only a plain string", async () => {
+    state.claims = { data: { claims: { sub: TOKEN_SUB, aal: "aal2", email: "person@example.test" } }, error: null };
+    expect((await read())?.email).toBe("person@example.test");
+    for (const email of [undefined, "", 42, "a".repeat(255)]) {
+      state.claims = { data: { claims: { sub: TOKEN_SUB, aal: "aal2", email } }, error: null };
+      expect((await read())?.email).toBeUndefined();
     }
   });
 

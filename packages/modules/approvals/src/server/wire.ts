@@ -10,7 +10,7 @@ import type { LaneId } from "@nichols/core";
 import { getAudit, getLaneJobClient } from "@nichols/core/lane-router";
 import { createEmailWriteDispatch, type EmailWriteEntry } from "./email-dispatch";
 import { approveAndExecute, executeApproved, proposeEmailAction, type ProposeEmailInput } from "./email";
-import { isQboDisconnectable, teamsStepUpFromConfig } from "./capability";
+import { isQboDisconnectable, mondayStepUpFromConfig, teamsStepUpFromConfig, type MondayEditingFacts } from "./capability";
 import { approveAndExecuteQbo, executeApprovedQbo, type QboExecDeps } from "./qbo";
 import { reconcileStuckActions, type ReconcileDeps, type ReconcileSummary } from "./reconcile";
 import { createBriefingReplyGate } from "./briefing-gate";
@@ -197,6 +197,31 @@ export async function teamsStepUpWindow(laneId: LaneId): Promise<number> {
   } catch {
     return 300;
   }
+}
+
+/**
+ * The facts behind the Tasks page's "can this person edit Monday here" (T-382; spec 6.3, 9.5): the company's `approvals_live`, policy write list, outbound drafts, `monday.enabled` with a usable Monday
+ * connection, and the Monday step-up window. Read for the LANE with the service-role client scoped by the lane id (as `teamsStepUpWindow`); never a request value. It proposes nothing and calls no
+ * Monday API. Throws when the rows cannot be read (the caller fails closed).
+ */
+export async function mondayEditingFacts(laneId: LaneId): Promise<MondayEditingFacts> {
+  const client = await getLaneJobClient(laneId);
+  const core = client.schema("core");
+  const [policy, config, conns] = await Promise.all([
+    core.from("lane_policies").select("write_actions_allowed, store_outbound_drafts").eq("lane_id", laneId).maybeSingle(),
+    core.from("lane_config_current").select("config").eq("lane_id", laneId).maybeSingle(),
+    core.from("connections").select("id").eq("lane_id", laneId).eq("provider", "monday").in("status", ["active", "degraded"]).limit(1),
+  ]);
+  if (policy.error || config.error || conns.error) throw new Error("monday editing facts unavailable");
+  const cfg = (config.data?.config ?? {}) as { approvals?: Record<string, unknown>; monday?: { enabled?: unknown } };
+  const approvals = cfg.approvals ?? {};
+  return {
+    approvalsLive: approvals.approvals_live === true,
+    writeActionsAllowed: ((policy.data?.write_actions_allowed as string[] | undefined) ?? []).filter((x) => typeof x === "string"),
+    storeOutboundDrafts: (policy.data as { store_outbound_drafts?: unknown } | null)?.store_outbound_drafts === true,
+    connected: cfg.monday?.enabled === true && (conns.data?.length ?? 0) > 0,
+    stepUpMaxAgeS: mondayStepUpFromConfig(approvals.monday_step_up_max_age_s),
+  };
 }
 
 /** Carries out a Teams message already approved in the database (a resume); the approver is read from the row. */

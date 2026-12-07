@@ -20,7 +20,7 @@ import { isDailyLimit } from "@nichols/connectors/monday-reader";
 import { isConnectorError } from "@nichols/connectors";
 import { configuredBoardIds, configuredDashboards, dashboardBoardIds, labelOf, resolveDashboards, scannedWorkspaces, type ResolvedDashboard } from "@nichols/connectors/monday-discovery";
 import type { LaneId } from "@nichols/core";
-import type { TasksBudgetView, TasksDashboardView, TasksNotShown, TasksSnapshot, TasksStale, TasksUpdatesAnswer } from "./tasks-types";
+import type { TasksBudgetView, TasksDashboardView, TasksEditing, TasksNotShown, TasksSnapshot, TasksStale, TasksUpdatesAnswer } from "./tasks-types";
 
 const MIN = 60_000;
 export const USERS_TTL_MS = 10 * MIN;
@@ -62,6 +62,11 @@ export type SnapshotRequest = {
   refresh: boolean;
   /** The person is an owner of this company (owners-only dashboards, `canComplete`). */
   isOwner: boolean;
+  /**
+   * What THIS person may do to Monday in this company (T-382; computed by the route per person, never cached with the snapshot: `lib/tasks-editing.ts`). Left out, editing is off (`not_live` for an
+   * owner, `not_owner` for anyone else), which is what every caller that only needs the boards passes implicitly.
+   */
+  editing?: TasksEditing;
   /** The portal tables, read through the person's own client (RLS). A failure is shown as a fixed line and the defaults are used. */
   portal(args: { dashboardId: string; boardIds: string[]; itemBoardIds: string[] }): Promise<PortalState>;
 };
@@ -549,7 +554,7 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
         taskPrioritiesSavable: mayChange,
         completedSavable: mayChange,
         canRank: mayChange,
-        editing: { allowed: false, reason: req.isOwner ? "not_live" : "not_owner", unlocked: false, unlockedUntil: null },
+        editing: req.editing ?? { allowed: false, reason: req.isOwner ? "not_live" : "not_owner", unlocked: false, unlockedUntil: null },
         canComplete: mayChange,
         doneLabels: [...cfg.done_labels],
         showOnCompanyPage: cfg.show_on_company_page,
