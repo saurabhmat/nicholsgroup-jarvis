@@ -279,12 +279,12 @@ Provider `monday`; lane policy class `monday` (already in the `write_actions_all
 |---|---|---|---|
 | `monday.item.update` | `{ board_id, item_id, client_request_id }` | `{ values: { <column id>: <Monday value> } (0..20), name?: text, before: { <column id>: <value shown>, name?: text } }`, at least one change | `set_values` (cell edit, rename) |
 | `monday.item.move` | `{ board_id, item_id, client_request_id }` | `{ group_id, before_group_id }` | `move_group` |
-| `monday.item.archive` | `{ board_id, item_id, client_request_id }` | `{ column_id, label_index, before_label_index }` | `archive_items` (one action per task, P-2) |
+| `monday.item.archive` | `{ board_id, item_id, client_request_id }` | `{ column_id, label_index, before_label_index }` (`before_label_index` is `null` when the Status was empty) | `archive_items` (one action per task, P-2) |
 | `monday.item.create` | `{ board_id, group_id, client_request_id }` | `{ name }` | `create_item` |
 | `monday.subitem.create` | `{ board_id, parent_item_id, client_request_id }` | `{ name }` | `create_subitem` |
 | `monday.comment.create` | `{ board_id, item_id, client_request_id }` | `{ text, footer }` | `create_update` |
 
-Editable column types: `text, long_text, status, people, date, timeline, link, numbers, checkbox, email, phone` (the source's list); anything else is refused by the route and the writer. Values are built by `toMondayValue` (ported). The Archive label is never in the status picker (as the source).
+Editable column types: `text, long_text, status, people, date, timeline, link, numbers, checkbox, email, phone` (the source's list); anything else is refused by the route and the writer. Values are built by `toMondayValue` (ported). A value is cleared with the source's forms: `""` for `text` and `numbers`, `{}` for every other editable type (an unchecked checkbox is `{}`; a timeline with one end or a link without a url is a clear); these come from the source application and are confirmed on a real board at the hand check (H-124). People ids are at most 15 digits. The Archive label is never in the status picker (as the source).
 
 The names in the approvals spec §8 (`monday.item.set_status`) are replaced: a status change is a `monday.item.update`. T-118's marker column is not used (P-6).
 
@@ -293,11 +293,11 @@ The names in the approvals spec §8 (`monday.item.set_status`) are replaced: a s
 Following migration `20261202100000_approvals_teams.sql`:
 - `act.is_monday_type`; `act.is_allowed_type` adds the six types; `act.type_allowed` maps them to class `monday`; `proposed_actions_provider_check` adds `monday`.
 - `act.monday_connection_ok(lane, connection)`: provider `monday`, status `active` or `degraded`, the lane's `monday.enabled` true. Used by `act.connection_ok`.
-- `act.monday_shape_ok(type, target, payload)`: exact key sets per type; ids digits 1..20; group ids `^[A-Za-z0-9_-]{1,100}$`; column ids `^[a-z0-9_]{1,100}$`; names 1..255 characters, NFC, no control characters, trimmed; comment text 1..10,000 characters, NFC, no control characters except newline and tab; footer 1..300 characters; values object of at most 20 keys and 16 KB.
+- `act.monday_shape_ok(type, target, payload)`: exact key sets per type; ids digits 1..20; group ids `^[A-Za-z0-9_-]{1,100}$`; column ids `^[a-z0-9_]{1,100}$`; names 1..255 characters, NFC, no control characters, trimmed; comment text 1..10,000 characters, NFC, no control characters except newline and tab; footer 1..300 characters; values object of at most 20 keys and 16 KB; a comment text of blanks only is refused.
 - `act.monday_board_ok(lane, board_id)`: not in the lane's `hidden_board_ids`; configured in this lane, or this lane has `discovery` on with a dashboard `folder_id` (the writer makes the exact folder check, §9.5); not configured in another lane.
-- `act.insert_proposal`: a `monday.*` proposal is a person's own (`proposer_kind = 'user'`, owner role), needs `store_outbound_drafts` (P-7), the shape, the board check, `approvals_live`, the type allowed and the connection, at propose time (so nothing is stored for a change that could not be approved). One action per `(connection_id, client_request_id)` (unique index for `monday.*`); the same id with the same hash returns the existing action, with another hash is refused (`client_request_id_reused`).
+- `act.insert_proposal`: a `monday.*` proposal is a person's own (`proposer_kind = 'user'`, owner role), needs `store_outbound_drafts` (P-7), the shape, the board check, `approvals_live`, the type allowed and the connection, at propose time (so nothing is stored for a change that could not be approved). One action per `(connection_id, client_request_id)` (unique index for `monday.*`); the same id with the same hash, type and target sent by the same person returns the existing action; another hash, type or target, or another person, is refused (`client_request_id_reused`). The refusals come in one order at propose, approve and claim: `not_owner`, (`not_supported` for a supersede, `shape`: propose only), `not_live`, `policy`, `drafts`, `not_connected`, `board`; the table of texts and errcodes is in the header of the migration.
 - `act.proposed_actions_guard`: at every terminal state a `monday.*` payload keeps only ids and `before_*` ids; `values`, `name`, `before` texts, `text`, `footer` are removed in the same statement.
-- `act.approve`: for `monday.*` the step-up window is `approvals.monday_step_up_max_age_s`, clamped 300..43,200, default 300.
+- `act.approve`: for `monday.*` the step-up window is `approvals.monday_step_up_max_age_s`, clamped 300..43,200, default 300. A Monday edit is the proposer's own action: only the proposer can approve it (anyone else gets `not_found`), and the claim refuses an action whose approver is not its proposer. Any owner may still reject (close) an open one.
 - `act.claim_execution`: re-checks as for other types; additionally the content must not be purged.
 - `act.expiry_hours`: 1 hour for `monday.*` unless the lane sets one.
 - `core.act_pending_count` leaves `monday.*` out (approved at once, no waiting card).
@@ -306,17 +306,22 @@ Following migration `20261202100000_approvals_teams.sql`:
 
 ### 9.3 One user step (`packages/modules/approvals/src/server/monday.ts`)
 
-`runMondayEdit(deps, { laneId, userId, intent })` (the only entry; the route in §10.2 is the one file outside the package that names it, lint-restricted as `sendTeamsMessage`):
+`runMondayEdit(deps, { laneId, userId, email, rpc, intent })` (`rpc` is the signed-in person's own client and `email` their sign-in address, both from the route's `requireLane` session, never from the body: propose, approve and reject run as that person, and the comment footer carries the address) (the only entry; the route in §10.2 is the one file outside the package that names it, lint-restricted as `sendTeamsMessage`):
 1. The live write guard (§9.5) through the connector's read side, and the column type check against the board's live columns.
 2. Build the exact target and payload from the intent (the browser never sends a Monday value directly; it sends the editor's output and the server converts it). For a comment the browser also sends `textSha256` of the text it showed; the server's normalised text must hash the same (as Teams).
 3. `propose` → `approve` with the hash just computed → `claim` → writer `execute` → `verify` → `verified` or `failed`. The audit holds ids, type, hash and codes, never content.
 4. Returns `{ status: "saved" | "not_saved" | "changed_in_monday" | "unknown", actionId, reason }` per action.
+5. When anything fails after a successful propose and before the claim (the approve is refused: step-up needed, a gate; or an error), the proposal is closed in the same call as the same person, so failed attempts never count toward the person's 20 open Monday proposals. An action whose claim is refused after the approve cannot be closed (only a `proposed` row can be rejected) and is left to expire within the hour.
+6. Before propose and again in the writer at execute, for every type: the item (or the parent) is on `target.board_id` (Monday's comment, move and subitem calls take only the item id), read with the item-place query of §6.2; refused with nothing sent otherwise.
+7. A repeat of a request id whose edit is already saved returns that action's result (a column already holding the intended value is not drift).
+8. The reasons and one fixed sentence for each live in the plain module `packages/modules/approvals/src/monday-intent.ts` (no server imports), with the intent schema and the result type; the page shows only those sentences. Names, comment text and every string value refuse direction-control and separator characters (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069, U+2028, U+2029, U+FEFF, U+200B).
+9. A `monday.*` action never appears in the approvals list and cannot be approved or executed from the approvals page.
 
 The comment footer: "Posted by <the person's portal sign-in address> via Nichols Executive Portal" (product name in one constant, the name the app registrations use; Q-5). The writer turns the approved plain text into Monday's update body deterministically (escape `& < > "`, newline to `<br>`, footer as its own paragraph), so the approved bytes are the posted bytes.
 
 ### 9.4 Execute, verify, unknown outcome (writer and reconciler)
 
-| Type | Execute (once, `retry: false`) | Verify (read back) | After a timeout, network error or 5xx |
+| Type | Execute (once, `retry: false`) | Verify (read back) | After a timeout, network error, 5xx, or a 2xx answer whose body cannot be read |
 |---|---|---|---|
 | update | re-read the item; any touched column or the name differs from `before` → `failed` / `target_changed`, nothing written; else `change_multiple_column_values` (name included) | each written column's value and the name equal the payload | read back: equal → `verified` (`already_applied`); still equal to `before` → stays `executing` for the sweep; anything else → `failed` / `verification_mismatch` |
 | move | re-read; group ≠ `before_group_id` and ≠ target → `target_changed`; `move_item_to_group` | group equals | read back as for update |
