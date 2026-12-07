@@ -7,7 +7,7 @@
 -- (default, a lane value, both clamps; Teams and email unchanged); the 1-hour expiry; the waiting count without monday.*; the disconnect purge; grants against the Teams twins; the audit rows
 -- hold ids, type, hash and codes and never content. Synthetic data only: the seeded lanes PKG and APK stand for two companies, ids like 9000000001, example.test addresses.
 begin;
-select plan(217);
+select plan(234);
 \ir helpers/lane_rls.psql
 
 create function pg_temp.claims_amr(p_email text, p_aal text, p_at bigint) returns text language sql as $$
@@ -683,6 +683,52 @@ select throws_ok($$select core.act_approve('PKG', '00000000-0000-4000-8000-00000
 select throws_ok($$select core.act_claim_execution('PKG', '00000000-0000-4000-8000-0000000000ee')$$, '42501', null, 'anon cannot claim');
 reset role;
 select is((select not has_function_privilege('authenticated', 'act.propose(text, text, uuid, jsonb, jsonb, integer, text, text, jsonb, text, uuid, boolean)', 'execute') and not has_function_privilege('authenticated', 'act.claim_execution(text, uuid)', 'execute') and not has_function_privilege('authenticated', 'act.insert_proposal(text, text, uuid, jsonb, jsonb, integer, text, text, jsonb, text, uuid, boolean, uuid)', 'execute') and has_function_privilege('service_role', 'act.claim_execution(text, uuid)', 'execute') and has_function_privilege('authenticated', 'act.approve(text, uuid, text)', 'execute')), true, 'grants of the replaced functions are as before: only the person approves, only the service proposes and claims');
+
+-- ---------------------------------------------------------------- security review fixes: a Monday edit is the proposer's own at every step
+update core.memberships set role = 'owner', views = '{}' where lane_id = 'PKG' and user_id = pg_temp.uid('viewer@example.test'); -- a second owner of the same lane (restored below)
+select pg_temp.void(pg_temp.mk('pr1', 'monday.item.move', 1000));
+select is(pg_temp.ta('pr1', 'viewer@example.test'), 'P0002 act: not_found', 'M1: a second owner of the lane cannot approve another owner''s Monday edit (the refusal of an unknown id, nothing revealed)');
+select is(pg_temp.st('pr1'), 'proposed', 'M1: ...and the action stays proposed');
+select is(pg_temp.ta('pr1', 'viewer@example.test', 'aal2', 0, repeat('1', 64)), 'P0002 act: not_found', 'M1: ...even with a wrong hash it answers not_found (no row detail)');
+select is(pg_temp.ta('pr1'), 'ok', 'M1: the proposer approves the same row (positive control)');
+-- the claim: approve makes the state unreachable through the functions, so the row is put into it by the superuser (guard set aside for one statement)
+alter table act.proposed_actions disable trigger proposed_actions_guard;
+update act.proposed_actions set approved_by = pg_temp.uid('viewer@example.test') where id = (select id from ids where k = 'pr1');
+alter table act.proposed_actions enable trigger proposed_actions_guard;
+select is((select pg_temp.tc('pr1')), 'P0002 act: not_found', 'M1: the claim refuses an action approved by someone other than its proposer (not_found)');
+alter table act.proposed_actions disable trigger proposed_actions_guard;
+update act.proposed_actions set approved_by = proposer_user_id where id = (select id from ids where k = 'pr1');
+alter table act.proposed_actions enable trigger proposed_actions_guard;
+select is((select pg_temp.tc('pr1')), 'ok', 'M1: ...and claims once approver and proposer are the same person (positive control)');
+select pg_temp.done('pr1');
+-- reject is not changed: another owner may close an open Monday edit (it only purges it)
+select pg_temp.void(pg_temp.mk('pr2', 'monday.item.move', 1001));
+select pg_temp.claims_amr('viewer@example.test', 'aal2', pg_temp.now_s());
+set local role authenticated;
+select lives_ok(format($$select core.act_reject('PKG', %L, 'stuck edit')$$, (select id from ids where k = 'pr2')), 'reject is unchanged: another owner can close a stuck Monday edit');
+reset role;
+select is(pg_temp.st('pr2'), 'rejected', '...and it is rejected with its content purged');
+-- the request id belongs to its proposer
+select pg_temp.void(pg_temp.mk('rq1', 'monday.item.move', 1002));
+select is((select pg_temp.tp('rq2', 'monday.item.move', pg_temp.tgt('monday.item.move', 1002), pg_temp.pl('monday.item.move'), 'viewer@example.test', 'user', '00000000-0000-4000-8000-000000038101', 'PKG', pg_temp.hash('rq1'))), '23505 act: client_request_id_reused', 'LOW3: another owner sending the same request id with the same hash gets client_request_id_reused (not the first action, not a raw unique violation)');
+select is((select count(*)::int from act.proposed_actions where target ->> 'client_request_id' = pg_temp.rid(1002) and connection_id = '00000000-0000-4000-8000-000000038101'), 1, 'LOW3: ...and no second row exists');
+select is((select pg_temp.tp('rq3', 'monday.item.move', pg_temp.tgt('monday.item.move', 1002), pg_temp.pl('monday.item.move'), 'owner@example.test', 'user', '00000000-0000-4000-8000-000000038101', 'PKG', pg_temp.hash('rq1'))), 'ok', 'LOW3: the proposer repeating it is accepted...');
+select is((select id from ids where k = 'rq3'), (select id from ids where k = 'rq1'), '...and gets the same action id');
+update core.memberships set role = 'viewer', views = '{finance}' where lane_id = 'PKG' and user_id = pg_temp.uid('viewer@example.test');
+select pg_temp.tidy();
+-- hidden_board_ids: a number hides the board too
+select pg_temp.cfg('PKG', 'monday', '{"hidden_board_ids": [9000000001]}');
+select is(act.monday_board_ok('PKG', '9000000001'), false, 'LOW1: a NUMBER in hidden_board_ids hides the board');
+select pg_temp.cfg('PKG', 'monday', '{"hidden_board_ids": ["9000000001"]}');
+select is(act.monday_board_ok('PKG', '9000000001'), false, 'LOW1: a string in hidden_board_ids hides the board');
+select is(act.monday_board_ok('PKG', '9000000002'), true, 'LOW1: ...another board stays allowed (positive control)');
+-- discovery only as the JSON boolean true
+select pg_temp.mcfg('PKG', array['9000000001', '9000000002', '9000000003'], true, '{}', false, '7000000001');
+select pg_temp.cfg('PKG', 'monday', '{"discovery": "true"}');
+select is(act.monday_board_ok('PKG', '9000000999'), false, 'LOW2: discovery as the string "true" with a folder does not accept an unconfigured board');
+select pg_temp.mcfg('PKG', array['9000000001', '9000000002', '9000000003'], true, '{}', true, '7000000001');
+select is(act.monday_board_ok('PKG', '9000000999'), true, 'LOW2: the JSON boolean true does (positive control)');
+select pg_temp.mcfg('PKG', array['9000000001', '9000000002', '9000000003']);
 
 -- ---------------------------------------------------------------- the audit rows hold ids, type, hash and codes, never content
 select is((select count(*)::int from act.status_history h where h.action_id in (select id from act.proposed_actions where action_type like 'monday.%') and h::text like '%CANARY%'), 0, 'no status history row of a Monday action holds content');

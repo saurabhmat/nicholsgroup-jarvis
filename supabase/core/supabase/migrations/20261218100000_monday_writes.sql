@@ -96,10 +96,11 @@ as $$
     select 1 from core.lane_config_current lc
     where lc.lane_id = p_lane
       and pg_catalog.jsonb_typeof(lc.config -> 'monday') = 'object'
-      and not (case when pg_catalog.jsonb_typeof(lc.config -> 'monday' -> 'hidden_board_ids') = 'array' then (lc.config -> 'monday' -> 'hidden_board_ids') ? p_board else false end)
+      and not (case when pg_catalog.jsonb_typeof(lc.config -> 'monday' -> 'hidden_board_ids') = 'array'
+                     then exists (select 1 from pg_catalog.jsonb_array_elements(lc.config -> 'monday' -> 'hidden_board_ids') h where h #>> '{}' = p_board) else false end)
       and (
         exists (select 1 from pg_catalog.jsonb_path_query(lc.config, '$.monday.dashboards[*].sections[*].companies[*].boards[*].id') x where x #>> '{}' = p_board)
-        or (lc.config -> 'monday' ->> 'discovery' = 'true'
+        or (lc.config -> 'monday' -> 'discovery' = 'true'::jsonb
             and pg_catalog.jsonb_path_exists(lc.config, '$.monday.dashboards[*].folder_id ? (@.type() == "string")'))
       )
   ) and not exists (
@@ -499,11 +500,17 @@ begin
   -- T-381: one action per (connection, client request id): the same id with the same content is the same action, with other content it is refused.
   if act.is_monday_type(p_type) then
     select a.id, a.payload_sha256 into v_dup, v_dup_hash from act.proposed_actions a
-    where a.connection_id = p_connection and a.action_type like 'monday.%' and a.target ->> 'client_request_id' = p_target ->> 'client_request_id';
+    where a.connection_id = p_connection and a.action_type like 'monday.%' and a.target ->> 'client_request_id' = p_target ->> 'client_request_id'
+      and a.proposer_user_id = p_proposer_user;
     if v_dup is not null then
       if v_dup_hash = p_hash then
         return v_dup;
       end if;
+      raise exception 'act: client_request_id_reused' using errcode = '23505';
+    end if;
+    -- another person's action holds this request id on the connection: never its id, never a raw unique violation
+    if exists (select 1 from act.proposed_actions a
+               where a.connection_id = p_connection and a.action_type like 'monday.%' and a.target ->> 'client_request_id' = p_target ->> 'client_request_id') then
       raise exception 'act: client_request_id_reused' using errcode = '23505';
     end if;
   end if;
@@ -628,6 +635,12 @@ begin
   if not found then
     raise exception 'act: not_found' using errcode = 'P0002';
   end if;
+  -- T-381 begin
+  if act.is_monday_type(v_row.action_type) and v_row.proposer_user_id is distinct from v_uid then
+    -- a Monday edit is approved only by the person who made it: anyone else gets the answer of an unknown id
+    raise exception 'act: not_found' using errcode = 'P0002';
+  end if;
+  -- T-381 end
   if v_row.status = 'approved' then
     raise exception 'act: already_approved' using errcode = 'P0001';
   end if;
@@ -725,6 +738,9 @@ begin
   -- T-381 begin
   if act.is_monday_type(v_row.action_type) then
     -- The gates of spec 9.5 again, each with its own text; a monday.* action whose content was purged is never executed.
+    if v_row.approved_by is distinct from v_row.proposer_user_id then
+      raise exception 'act: not_found' using errcode = 'P0002';
+    end if;
     if coalesce(act.lane_setting(p_lane, 'approvals_live'), 'false') <> 'true' then
       raise exception 'act: not_live' using errcode = 'P0001';
     end if;
