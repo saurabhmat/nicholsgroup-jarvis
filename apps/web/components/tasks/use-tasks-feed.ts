@@ -7,7 +7,7 @@
 // read never overlap; a Refresh may, and the read that started last is the one that counts), and a failed read after a good one keeps the good answer and waits before it asks again.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchSnapshot } from "@/lib/tasks-client";
-import { dueAt, FAILED_RETRY_MS, FOCUS_MIN_GAP_MS, idleLimitMs, isIdle, SKIPPED_RECHECK_MS } from "@/lib/tasks-polling";
+import { dueAt, FAILED_RETRY_MS, FOCUS_MIN_GAP_MS, idleLimitMs, isIdle, MAX_TIMER_MS } from "@/lib/tasks-polling";
 import { dashboardsOfResults, refreshAllowedAtOf, type CompanyResult, type Member, type MergedDashboard } from "@/lib/tasks-view-model";
 
 type Results = Record<string, CompanyResult | undefined>;
@@ -43,6 +43,8 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   const [justRefreshed, setJustRefreshed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [known, setKnown] = useState<{ key: string; list: MergedDashboard[] }>({ key: "", list: [] });
+  /** Moved when the timer fired with nothing due, so that it is set again. */
+  const [rearm, setRearm] = useState(0);
 
   const codesKey = members.map((m) => m.code).join(",");
   const codes = useMemo(() => (codesKey === "" ? [] : codesKey.split(",")), [codesKey]);
@@ -76,14 +78,18 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       if (seqs.current[code] !== seq) return;
       const t = Date.now();
       // A failed read keeps what the page already shows (the "Synced <time>" line, drawn from the answer's own time, keeps growing); the company is asked again only after a wait.
-      if (r.status === "failed" && latest.current[code]?.status === "ok") {
-        retryAt.current[code] = t + (r.code === "signed_out" ? SKIPPED_RECHECK_MS : FAILED_RETRY_MS);
+      // Not when the server said 401/403: the person may no longer open that company, so its boards leave the page (a reload would not show them either).
+      if (r.status === "failed" && r.code !== "signed_out" && latest.current[code]?.status === "ok") {
+        retryAt.current[code] = t + FAILED_RETRY_MS;
         store({ ...latest.current });
         return;
       }
       retryAt.current[code] = 0;
       received.current[code] = t;
-      store({ ...latest.current, [code]: r });
+      const next = { ...latest.current, [code]: r };
+      store(next);
+      // ... and when no company is left answering, the kept dashboard list goes too.
+      if (r.status === "failed" && r.code === "signed_out" && !Object.values(next).some((x) => x?.status === "ok")) setKnown({ key: "", list: [] });
       if (r.status === "ok") {
         setLoading(false);
         setJustRefreshed((was) => (refresh ? was || r.answer.justRefreshed : false));
@@ -106,11 +112,11 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       aborts.current.add(ac);
       lastRun.current = Date.now();
       /** Reads one company for dashboard `d` and applies the answer; returns the answer (null when the page moved on). */
-      const settle = async (code: string, d: string | null): Promise<CompanyResult | null> => {
+      const settle = async (code: string, d: string | null, ask: boolean): Promise<CompanyResult | null> => {
         const seq = (seqs.current[code] = (seqs.current[code] ?? 0) + 1);
         flight.set(code, (flight.get(code) ?? 0) + 1);
         try {
-          const r = await fetchSnapshot(code, d, refresh, ac.signal);
+          const r = await fetchSnapshot(code, d, ask, ac.signal);
           if (epoch.current !== my) return null;
           // Without a dashboard asked for, companies answer with their own default: the first answering company's wins.
           if (d === null && dash.current === null && r.status === "ok") {
@@ -125,14 +131,15 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       };
       try {
         const asked0 = dash.current;
-        const first = await Promise.all(list.map((c) => settle(c, asked0)));
+        // Only this first read carries the Refresh flag: the follow-up reads below are ordinary ones (one press = one Refresh per company).
+        const first = await Promise.all(list.map((c) => settle(c, asked0, refresh)));
         if (epoch.current !== my) return;
         let again = list;
         // The address named a dashboard that no company has (or settings changed while the page was open): the default dashboard is shown, never another one by guess.
         if (asked0 !== null && first.length > 0 && first.every((r) => r?.status === "skipped") && first.some((r) => r?.status === "skipped" && r.why === "not_found")) {
           dash.current = null;
           setChosen(null);
-          await Promise.all(list.map((c) => settle(c, null)));
+          await Promise.all(list.map((c) => settle(c, null, false)));
           if (epoch.current !== my) return;
         } else if (asked0 !== null) {
           again = [];
@@ -145,7 +152,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
             return r?.status === "ok" && r.answer.dashboard !== pick && r.answer.dashboards.some((d) => d.id === pick);
           });
           if (second.length > 0) {
-            await Promise.all(second.map((c) => settle(c, pick)));
+            await Promise.all(second.map((c) => settle(c, pick, false)));
             if (epoch.current !== my) return;
           }
         }
@@ -214,10 +221,13 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       }
       const t = Date.now();
       const which = due.filter((d) => d.at <= t).map((d) => d.code);
-      void run(which.length > 0 ? which : codes, false);
-    }, Math.max(1000, next - Date.now()));
+      // Nothing is due (the wait was longer than one timer may be, or the clock moved): set the timer again, never read everything instead.
+      if (which.length === 0) setRearm((n) => n + 1);
+      else void run(which, false);
+      // A delay above 2^31-1 ms would fire at once in a browser: never longer than MAX_TIMER_MS.
+    }, Math.min(MAX_TIMER_MS, Math.max(1000, next - Date.now())));
     return () => clearTimeout(id);
-  }, [results, paused, codes, run]);
+  }, [results, paused, codes, run, rearm]);
 
   // Visible again and focus: read again, at most once per 30 s; the first touch after a pause reads at once.
   useEffect(() => {
@@ -242,7 +252,8 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       if (pausedRef.current) {
         pausedRef.current = false;
         setPaused(false);
-        void run(codes, false);
+        const which = codes.filter((c) => !noAutomatic(latest.current[c]));
+        if (which.length > 0) void run(which, false);
       }
     };
     window.addEventListener("focus", again);

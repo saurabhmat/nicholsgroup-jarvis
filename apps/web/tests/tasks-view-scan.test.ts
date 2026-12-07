@@ -12,20 +12,56 @@ const view = files(dir);
 const pages = [join(WEB, "app/group/projects/page.tsx"), join(WEB, "components/group-tasks-page.tsx"), ...view.filter((f) => f.endsWith("company-tasks-page.tsx"))];
 const text = (f: string) => readFileSync(f, "utf8");
 const libFiles = ["lib/tasks-client.ts", "lib/tasks-view-model.ts", "lib/tasks-polling.ts"].map((f) => join(WEB, f));
-const SAFE_SOURCE = /\b(safeHref|mondayBoardHref|mondayItemHref|laneHref)\(/;
+const SAFE_CALL = /^(safeHref|mondayBoardHref|mondayItemHref|laneHref)\([^()]*\)$/;
+/** A portal path written out: starts with one slash (never `//host`), no interpolation. */
+const PORTAL_PATH = /^\/(?!\/)[^"'`${}]*$/;
 
-/** Every `href=` in a source whose value does not come from a link check (safeHref, mondayBoardHref, mondayItemHref), a portal path literal or `laneHref(`. */
+/** The text between a `{` at `open` and its matching `}` (braces counted; good enough for JSX attribute values), or null when it never closes. */
+function braced(src: string, open: number): string | null {
+  let depth = 0;
+  for (let i = open; i < src.length; i += 1) {
+    if (src[i] === "{") depth += 1;
+    else if (src[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return src.slice(open + 1, i);
+    }
+  }
+  return null;
+}
+
+/**
+ * Every link in a source whose address is not, as a WHOLE, one of: a call to a link check (`safeHref(…)`, `mondayBoardHref(…)`, `mondayItemHref(…)`, `laneHref(…)`), a constant declared as exactly such a call
+ * (optionally `cond ? call : null`), or a portal path literal. Anything mixed (`safeHref(a) ?? item.url`), concatenated, protocol-relative (`//host`), unreadable, or spread onto `<a>` / `<Link>` is reported.
+ */
 export function unsafeHrefs(src: string): string[] {
   const bad: string[] = [];
-  for (const m of src.matchAll(/\bhref=(\{([^{}]*)\}|"([^"]*)")/g)) {
-    const literal = m[3];
-    const expr = (m[2] ?? "").trim();
-    if (literal !== undefined) {
-      if (!literal.startsWith("/")) bad.push(m[0]);
-    } else if (/^["'`]\//.test(expr) || SAFE_SOURCE.test(expr)) continue;
-    else if (/^[A-Za-z_$][\w$]*$/.test(expr) && new RegExp(`\\bconst\\s+${expr.replace(/\$/g, "\\$")}\\s*=[^;]*\\b(safeHref|mondayBoardHref|mondayItemHref)\\(`).test(src)) continue;
-    else bad.push(m[0]);
+  const declaredSafe = (name: string): boolean => {
+    const decl = new RegExp(`\\bconst\\s+${name.replace(/\$/g, "\\$")}\\s*=\\s*([^;]*);`).exec(src);
+    if (!decl) return false;
+    const value = (decl[1] ?? "").trim();
+    const ternary = /^[\w$.!\s]+\?\s*(.+?)\s*:\s*null$/.exec(value);
+    return SAFE_CALL.test(ternary ? (ternary[1] ?? "") : value);
+  };
+  // The JSX attribute form `href=…` (formatted code has no space there; `const href = …` is a declaration, read by `declaredSafe`).
+  for (const m of src.matchAll(/\bhref=/g)) {
+    const at = (m.index ?? 0) + m[0].length;
+    const shown = src.slice(m.index ?? 0, at + 60).split("\n")[0] ?? "";
+    if (src[at] === '"' || src[at] === "'") {
+      const end = src.indexOf(src[at] as string, at + 1);
+      if (end === -1 || !PORTAL_PATH.test(src.slice(at + 1, end))) bad.push(shown);
+      continue;
+    }
+    const expr = src[at] === "{" ? braced(src, at)?.trim() : undefined;
+    if (expr === undefined) {
+      bad.push(shown);
+      continue;
+    }
+    const quoted = /^(["'])(.*)\1$/.exec(expr);
+    if (quoted ? PORTAL_PATH.test(quoted[2] ?? "") : SAFE_CALL.test(expr) || (/^[A-Za-z_$][\w$]*$/.test(expr) && declaredSafe(expr))) continue;
+    bad.push(shown);
   }
+  // A spread could carry an `href` the check above cannot see.
+  for (const m of src.matchAll(/<(a|Link)\b[^>]*\{\.\.\./g)) bad.push(m[0].slice(0, 60));
   return bad;
 }
 
@@ -78,6 +114,18 @@ describe("the Tasks view", () => {
     expect(unsafeHrefs("const h = safeHref(u); <a href={h}>x</a>")).toEqual([]);
     expect(unsafeHrefs("<a href={mondayBoardHref(b.url)}>x</a>")).toEqual([]);
     expect(unsafeHrefs('<Link href="/group/projects">x</Link>')).toEqual([]);
+    expect(unsafeHrefs("const h = b ? mondayBoardHref(b.url) : null; <a href={h}>x</a>")).toEqual([]);
+    // Mixed, concatenated, nested, protocol-relative and spread forms are all reported.
+    expect(unsafeHrefs("<a href={safeHref(a) ?? item.url}>x</a>")).toHaveLength(1);
+    expect(unsafeHrefs("const h = safeHref(u) ?? item.url; <a href={h}>x</a>")).toHaveLength(1);
+    expect(unsafeHrefs('<a href={"https://" + x}>x</a>')).toHaveLength(1);
+    expect(unsafeHrefs("<a href={item.url ?? `${x}`}>x</a>")).toHaveLength(1);
+    expect(unsafeHrefs("<a href={f({ a })}>x</a>")).toHaveLength(1);
+    expect(unsafeHrefs('<a href="//evil.test">x</a>')).toHaveLength(1);
+    expect(unsafeHrefs('<a href={"/" + text}>x</a>')).toHaveLength(1);
+    expect(unsafeHrefs('<a href={"//evil.test"}>x</a>')).toHaveLength(1);
+    expect(unsafeHrefs("<a {...linkProps}>x</a>")).toHaveLength(1);
+    expect(unsafeHrefs("<Link {...rest} />")).toHaveLength(1);
   });
   it("the view reads only the snapshot and updates routes with GET", () => {
     for (const f of view) expect(text(f)).not.toMatch(/method:\s*["'](POST|PUT|PATCH|DELETE)["']/);

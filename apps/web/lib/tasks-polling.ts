@@ -9,14 +9,24 @@ export const FOCUS_MIN_GAP_MS = 30_000;
 export const SKIPPED_RECHECK_MS = 300_000;
 /** The wait after a failed read. */
 export const FAILED_RETRY_MS = 60_000;
+/** No automatic wait is longer than this after an answer (the server's reset is the next midnight UTC and its holds are at most a day; a longer wait means the browser clock is wrong). */
+export const MAX_WAIT_MS = 90_000_000;
+/** The longest delay one browser timer is given (a delay above 2^31-1 ms fires at once). */
+export const MAX_TIMER_MS = 2_000_000_000;
 /** Before the first answer says otherwise. */
 export const DEFAULT_IDLE_MINUTES = 10;
 
 /** When the timer should read this company again (ms since the epoch), or null for "not automatically". `received` is the browser clock when the answer arrived. */
 export function dueAt(r: CompanyResult, received: number): number | null {
+  const at = rawDueAt(r, received);
+  return at === null ? null : Math.min(at, received + MAX_WAIT_MS);
+}
+
+function rawDueAt(r: CompanyResult, received: number): number | null {
+  // Never sooner than SKIPPED_RECHECK_MS after the answer: a browser clock that is ahead of the reset time must not turn "wait for the reset" into a read every second.
   const day = (iso: string): number | null => {
     const t = Date.parse(iso);
-    return Number.isNaN(t) ? null : t + 1000;
+    return Number.isNaN(t) ? null : Math.max(t + 1000, received + SKIPPED_RECHECK_MS);
   };
   switch (r.status) {
     case "skipped":

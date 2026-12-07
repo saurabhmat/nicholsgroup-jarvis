@@ -65,7 +65,9 @@ describe("a failed read after a good one (S-H1)", () => {
     expect(calls()).toBe(2);
     await flush(SKIPPED_RECHECK_MS - 5_000); // the 10-minute idle limit is not reached yet
     expect(calls()).toBe(2);
-    expect(result.current.results.AAA?.status).toBe("ok");
+    // 401/403: the person may no longer open the company, so its boards and the kept dashboard list leave the page.
+    expect(result.current.results.AAA).toEqual({ status: "failed", code: "signed_out" });
+    expect(result.current.dashboards).toEqual([]);
     await flush(10_000);
     expect(calls()).toBe(3);
   });
@@ -221,5 +223,53 @@ describe("leaves nothing behind", () => {
     addDoc.mockRestore();
     rm.mockRestore();
     rmDoc.mockRestore();
+  });
+});
+
+describe("the second security pass", () => {
+  const atLimit = (resetsAt: string): CompanyResult => ok("AAA", { budget: { ...BUDGET, notice: "exhausted", resetsAt } });
+
+  it("a reset time far beyond what one timer may wait (a browser clock that is weeks behind): no read at all, never a read of everything", async () => {
+    mocks.fetchSnapshot.mockResolvedValue(atLimit(new Date(NOW + 30 * 86_400_000).toISOString()));
+    renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    expect(calls()).toBe(1);
+    await flush(60_000);
+    await flush(240_000); // five minutes in all, below the idle limit
+    expect(calls()).toBe(1);
+  });
+
+  it("one Refresh press is one Refresh read per company: the follow-up read for the default dashboard is an ordinary one", async () => {
+    let gone = false;
+    mocks.fetchSnapshot.mockImplementation((_c: string, d: string | null) => Promise.resolve(gone && d === "main" ? ({ status: "skipped", why: "not_found" } as const) : ok("AAA")));
+    const { result } = renderHook(() => useTasksFeed([A], "main"));
+    await flush(10);
+    gone = true; // the dashboard was removed from the settings while the page was open
+    mocks.fetchSnapshot.mockClear();
+    act(() => result.current.refresh());
+    await flush(10);
+    expect(mocks.fetchSnapshot.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+      ["main", true],
+      [null, false],
+    ]);
+    expect(result.current.refreshing).toBe(false);
+  });
+
+  it("the first touch after a pause does not read a company that is at 100% of its budget", async () => {
+    mocks.fetchSnapshot.mockResolvedValue(atLimit(new Date(NOW + 3_600_000).toISOString()));
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    expect(calls()).toBe(1);
+    await flush(11 * 60_000); // away for longer than idle_pause_minutes
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(result.current.paused).toBe(true);
+    act(() => {
+      window.dispatchEvent(new Event("pointerdown"));
+    });
+    await flush(10);
+    expect(result.current.paused).toBe(false);
+    expect(calls()).toBe(1);
   });
 });

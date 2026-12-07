@@ -97,7 +97,7 @@ export default function TasksMain({
                   {lineText(l, members, withName, feed.now)}
                 </p>
               ))}
-              <button onClick={feed.refresh} className="mt-3 text-sm font-medium underline">
+              <button onClick={feed.refresh} disabled={feed.loading || feed.refreshing || waitUntil !== null} title={waitText ?? undefined} className="mt-3 text-sm font-medium underline disabled:cursor-not-allowed disabled:opacity-50">
                 Try again
               </button>
             </div>

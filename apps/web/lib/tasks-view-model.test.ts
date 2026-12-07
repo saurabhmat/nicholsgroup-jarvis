@@ -108,7 +108,7 @@ describe("merging the answers of the member companies (spec 12)", () => {
     expect(merged[0]?.sections[0]?.companies[1]?.boards).toEqual([{ id: "9000000011", name: "Beta board", laneId: "BBB" }]);
     expect(companiesOf(merged[0] as never).map((c) => c.name)).toEqual(["Alpha Co", "Beta Co"]);
     expect(dashboardTitle({ name: "Finance" })).toBe("Finance Dashboard");
-    expect(dashboardTitle({ name: "IT Dashboard" })).toBe("IT Dashboard");
+    expect(dashboardTitle({ name: "Alpha Dashboard" })).toBe("Alpha Dashboard");
   });
 
   it("a company that is skipped leaves no trace; one that failed makes one amber line, the other still shows", () => {

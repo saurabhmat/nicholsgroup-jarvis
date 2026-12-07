@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUDGET, DASHBOARD, NOW, snapshot } from "../tests/support/tasks-fixture";
-import { dueAt, FAILED_RETRY_MS, idleLimitMs, isIdle, SKIPPED_RECHECK_MS } from "./tasks-polling";
+import { dueAt, FAILED_RETRY_MS, idleLimitMs, isIdle, MAX_TIMER_MS, MAX_WAIT_MS, SKIPPED_RECHECK_MS } from "./tasks-polling";
 import type { CompanyResult } from "./tasks-view-model";
 
 const ok = (over = {}, budget = {}): CompanyResult => ({ status: "ok", answer: snapshot("AAA", { ...over, budget: { ...BUDGET, ...budget } }) });
@@ -20,6 +20,20 @@ describe("when the page reads again (spec 7.3, 7.4, 7.5)", () => {
     expect(dueAt(ok({}, { notice: "exhausted" }), NOW)).toBe(reset);
     expect(dueAt(ok({}, { notice: "daily_limit" }), NOW)).toBe(reset);
     expect(dueAt({ status: "unavailable", kind: "budget", retryAt: null, dashboards: [DASHBOARD], budget: BUDGET }, NOW)).toBe(reset);
+  });
+  it("a browser clock ahead of the reset time still waits (never a read every second at the limit)", () => {
+    const late = Date.parse(BUDGET.resetsAt) + 86_400_000; // the browser believes it is a day later
+    expect(dueAt(ok({}, { notice: "exhausted" }), late)).toBe(late + SKIPPED_RECHECK_MS);
+    expect(dueAt(ok({}, { notice: "daily_limit" }), late)).toBe(late + SKIPPED_RECHECK_MS);
+    expect(dueAt({ status: "unavailable", kind: "daily_limit", retryAt: null, dashboards: [DASHBOARD], budget: BUDGET }, late)).toBe(late + SKIPPED_RECHECK_MS);
+  });
+  it("no wait is longer than MAX_WAIT_MS after the answer (a browser clock that is weeks behind)", () => {
+    const far = new Date(NOW + 30 * 86_400_000).toISOString();
+    expect(dueAt(ok({}, { notice: "exhausted", resetsAt: far }), NOW)).toBe(NOW + MAX_WAIT_MS);
+    expect(dueAt(ok({ stale: { since: "2026-12-07T11:00:00Z", kind: "rate_limited", retryAt: far } }, { refreshSeconds: 60 }), NOW)).toBe(NOW + MAX_WAIT_MS);
+    expect(dueAt({ status: "unavailable", kind: "rate_limited", retryAt: far, dashboards: [DASHBOARD], budget: BUDGET }, NOW)).toBe(NOW + MAX_WAIT_MS);
+    expect(MAX_WAIT_MS).toBeLessThan(MAX_TIMER_MS);
+    expect(MAX_TIMER_MS).toBeLessThan(2 ** 31 - 1);
   });
   it("skipped, failed and reconnect companies are asked rarely", () => {
     expect(dueAt({ status: "skipped", why: "not_connected" }, NOW)).toBe(NOW + SKIPPED_RECHECK_MS);
