@@ -517,11 +517,12 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
     }
     const cfgDash = cfg.dashboards.find((d) => d.id === dashboardId);
     const ranksAreDefault = portal.ranks === null;
-    const ranks: Record<string, number> = {};
-    if (portal.ranks === null) (cfgDash?.default_ranks ?? []).filter((id) => boardIds.includes(id)).forEach((id, i) => void (ranks[id] = i + 1));
-    else for (const [id, r] of Object.entries(portal.ranks)) if (typeof r === "number" && boardIds.includes(id)) ranks[id] = r;
     const completed: Record<string, { completedAt: string }> = {};
     for (const [id, at] of Object.entries(portal.completed)) if (boardIds.includes(id)) completed[id] = { completedAt: String(at) };
+    // Ranks of a project that is completed are never shown (the database closes the gap in a saved ranking; the settings' default order is closed here, so "#1, #3" never appears).
+    const ranks: Record<string, number> = {};
+    if (portal.ranks === null) (cfgDash?.default_ranks ?? []).filter((id) => boardIds.includes(id) && !(id in completed)).forEach((id, i) => void (ranks[id] = i + 1));
+    else for (const [id, r] of Object.entries(portal.ranks)) if (typeof r === "number" && boardIds.includes(id) && !(id in completed)) ranks[id] = r;
     const knownUsers = users.get(`${prefix(laneId, conn.id)}users`)?.value.users ?? [];
     const tNow = now();
     return {
@@ -537,10 +538,11 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
         ranksAreDefault,
         taskPriorities: Object.fromEntries(Object.entries(portal.task_priorities).filter(([, v]) => typeof v === "string")),
         completed,
-        // Reads only in this task: the portal tables are written by the next task (T-380) and Monday by T-381/T-382.
-        ranksSavable: false,
-        taskPrioritiesSavable: false,
-        completedSavable: false,
+        // The portal's own tables (ranks, task priorities, completed marks) are written by an owner of this company (spec 8; the server decides, the page never guesses). Monday is written by T-381/T-382.
+        ranksSavable: req.isOwner,
+        taskPrioritiesSavable: req.isOwner,
+        completedSavable: req.isOwner,
+        canRank: req.isOwner,
         editing: { allowed: false, reason: req.isOwner ? "not_live" : "not_owner", unlocked: false, unlockedUntil: null },
         canComplete: req.isOwner,
         doneLabels: [...cfg.done_labels],

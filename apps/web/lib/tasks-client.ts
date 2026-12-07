@@ -1,6 +1,8 @@
 // The browser's side of the Tasks page (T-379; docs/specs/tasks-monday.md 10, 12): plain functions over `fetch` to each company's OWN routes, `/api/lanes/<CODE>/tasks/snapshot` and `/tasks/updates`
 // (rule 1: every request names its company; the group page never reads one company's boards through another company's route). Same origin, `no-store`. No component and no timer live here.
+// The ONE write of the page is `postPortal` below: a POST to `/api/lanes/<CODE>/tasks/portal` (the portal's own tables, T-380); Monday is never written from here.
 // Nothing from an answer is written to browser storage (rule 6). An answer that does not have the expected shape, or that names another company than the one asked, is never used.
+import type { PortalWrite } from "./tasks-portal-schema";
 import type { TasksSnapshot, TasksUpdatesAnswer } from "./tasks-types";
 import type { CompanyResult } from "./tasks-view-model";
 
@@ -18,6 +20,10 @@ export function readSnapshot(code: string, body: unknown): TasksSnapshot | null 
     ...(b as unknown as TasksSnapshot),
     users: arr(b.users) as TasksSnapshot["users"],
     ranks: rec(b.ranks) as Record<string, number>,
+    // What the server says this person may do (an owner of this company); never guessed here.
+    canRank: b.canRank === true,
+    canComplete: b.canComplete === true,
+    taskPrioritiesSavable: b.taskPrioritiesSavable === true,
     taskPriorities: rec(b.taskPriorities) as Record<string, string>,
     completed: rec(b.completed) as TasksSnapshot["completed"],
     errors: arr(b.errors).filter((e): e is string => typeof e === "string"),
@@ -117,5 +123,45 @@ export async function fetchUpdates(code: string, itemId: string, signal?: AbortS
     return { status: "ok", updates };
   } catch {
     return { status: "unavailable" };
+  }
+}
+
+/** Why a write was not saved (the page shows one fixed line per kind; nothing from the answer is shown). */
+export type PortalResult = { ok: true } | { ok: false; reason: "forbidden" | "not_found" | "unavailable" | "rate_limited" | "failed" };
+
+/** A write is given up after this long. */
+export const PORTAL_DEADLINE_MS = 30_000;
+
+/**
+ * The only request of the Tasks page that is not a GET (T-380): one POST to this company's own `/tasks/portal` route (rule 1: a board is written only through its own company's route). The code is checked
+ * here (`^[A-Z]{1,8}$`) and the path is built from it and a fixed word, nothing else. Never throws.
+ */
+export async function postPortal(code: string, write: PortalWrite, signal?: AbortSignal): Promise<PortalResult> {
+  if (!LANE.test(code)) return { ok: false, reason: "failed" };
+  const ac = new AbortController();
+  const onAbort = () => ac.abort();
+  if (signal?.aborted) ac.abort();
+  signal?.addEventListener("abort", onAbort);
+  const timer = setTimeout(() => ac.abort(), PORTAL_DEADLINE_MS);
+  try {
+    const res = await fetch(`/api/lanes/${encodeURIComponent(code)}/tasks/portal`, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(write),
+      signal: ac.signal,
+    });
+    if (res.ok) return { ok: true };
+    if (res.status === 401 || res.status === 403) return { ok: false, reason: "forbidden" };
+    if (res.status === 404) return { ok: false, reason: "not_found" };
+    if (res.status === 429) return { ok: false, reason: "rate_limited" };
+    if (res.status === 503) return { ok: false, reason: "unavailable" };
+    return { ok: false, reason: "failed" };
+  } catch {
+    return { ok: false, reason: "failed" };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
 }

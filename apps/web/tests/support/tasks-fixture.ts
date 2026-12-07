@@ -99,6 +99,7 @@ export function snapshot(laneId = "PKG", over: Partial<TasksSnapshot> = {}): Tas
     completedSavable: false,
     editing: { allowed: false, reason: "not_live", unlocked: false, unlockedUntil: null },
     canComplete: false,
+    canRank: false,
     doneLabels: ["Done", "Complete", "Completed"],
     showOnCompanyPage: true,
     errors: [],

@@ -12,7 +12,9 @@ import type { LaneId } from "@nichols/core";
 import type { LaneClient } from "@nichols/core/lane-router";
 import { loadLaneGate, type LaneGate } from "./lane-modules";
 import { createWindowLimiter } from "./teams-activity";
+import { MAX_PORTAL_BODY_BYTES, portalBodySchema, type PortalWrite } from "./tasks-portal-schema";
 import type { PortalState, TasksSnapshotService } from "./tasks-snapshot";
+import type { TasksSnapshot } from "./tasks-types";
 
 const NO_STORE = { "cache-control": "no-store" } as const;
 const json = (body: unknown, status: number, extra: Record<string, string> = {}) => Response.json(body, { status, headers: { ...NO_STORE, ...extra } });
@@ -28,10 +30,13 @@ export type TasksRouteDeps = {
   guards: () => Promise<Pick<Guards, "requireLane">>;
   service: Pick<TasksSnapshotService, "snapshot" | "updates">;
   gate?: (client: Db, laneId: string) => Promise<LaneGate>;
-  /** Test hook: the per-person limiter (default: this process's own, in memory). */
+  /** Test hook: the per-person limiter of the read routes (default: this process's own, in memory). */
   limiter?: { take(key: string): number };
+  /** Test hook: the per-person limiter of the portal writes (own counter, same numbers, so a polling page never uses up a person's writes). */
+  portalLimiter?: { take(key: string): number };
 };
 const SHARED_LIMITER = createWindowLimiter(TASKS_LIMIT_MAX, TASKS_LIMIT_WINDOW_MS);
+const PORTAL_LIMITER = createWindowLimiter(TASKS_LIMIT_MAX, TASKS_LIMIT_WINDOW_MS);
 
 function sameSite(request: Request): boolean {
   const site = request.headers.get("sec-fetch-site");
@@ -61,11 +66,52 @@ export function portalReader(client: Db, laneId: string) {
   };
 }
 
+
+/** The body of a POST, read at most `MAX_PORTAL_BODY_BYTES` long (a longer one is never read to its end); null when it is longer. */
+async function readBounded(request: Request): Promise<string | null> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > MAX_PORTAL_BODY_BYTES) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const part = await reader.read();
+    if (part.done) break;
+    size += part.value.byteLength;
+    if (size > MAX_PORTAL_BODY_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(part.value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(all);
+}
+
+/** The write as a call of one `core.tasks_*` function, and what it needs from the live dashboard (checked by the route before this is used). */
+function portalCall(write: PortalWrite, laneId: string, liveBoardIds: readonly string[]): { fn: string; args: Record<string, unknown> } {
+  switch (write.action) {
+    case "set_ranks":
+      return { fn: "tasks_save_ranks", args: { p_lane: laneId, p_dashboard: write.dashboard, p_board_ids: [...liveBoardIds], p_order: write.order } };
+    case "set_task_priority":
+      return { fn: "tasks_set_task_priority", args: { p_lane: laneId, p_board_id: write.boardId, p_item_id: write.itemId, p_priority: write.priority } };
+    case "set_project_completed":
+      return { fn: "tasks_set_completed", args: { p_lane: laneId, p_dashboard: write.dashboard, p_board_id: write.boardId, p_completed: write.completed } };
+  }
+}
+
 export function createTasksRoutes(deps: TasksRouteDeps) {
   const gate = deps.gate ?? loadLaneGate;
   const limiter = deps.limiter ?? SHARED_LIMITER;
+  const portalLimiter = deps.portalLimiter ?? PORTAL_LIMITER;
 
-  async function begin(request: Request, laneId: string): Promise<{ client: Db; userId: string; laneId: LaneId; isOwner: boolean } | Response> {
+  async function begin(request: Request, laneId: string, limit: { take(key: string): number } = limiter): Promise<{ client: Db; userId: string; laneId: LaneId; isOwner: boolean } | Response> {
     if (!sameSite(request)) return json({ error: "forbidden" }, 403);
     if (!LANE.test(laneId)) return json({ error: "not_found" }, 404);
     const g = await deps.guards();
@@ -76,7 +122,7 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
       if (e instanceof AuthError && e.reason === "forbidden") return json({ error: "not_found" }, 404);
       throw e;
     }
-    const wait = limiter.take(`${laneId}:${ctx.session.userId}`);
+    const wait = limit.take(`${laneId}:${ctx.session.userId}`);
     if (wait > 0) return json({ error: "rate_limited", seconds: wait }, 429, { "retry-after": String(wait) });
     if (!(await gate(ctx.client, laneId)).visible("projects")) return json({ error: "not_found" }, 404);
     const rpc = (ctx.client as unknown as Rpc).schema("core");
@@ -109,6 +155,61 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
         if ((dashboard !== null && !DASHBOARD.test(dashboard)) || (refresh !== null && refresh !== "1")) return json({ error: "bad_request" }, 400);
         const out = await deps.service.snapshot({ laneId: ctx.laneId, dashboardId: dashboard, refresh: refresh === "1", isOwner: ctx.isOwner, portal: portalReader(ctx.client, ctx.laneId) });
         return out.status === 200 ? json(out.body, 200) : json({ error: "not_found" }, 404);
+      }),
+    /**
+     * POST /api/lanes/<lane>/tasks/portal (T-380): the three writes into the portal's OWN tables. Order: same site (403) -> JSON content type (415) -> the guards of the read routes (session at AAL2, membership,
+     * rate limit of its own, `projects` module and view; 401 / 403 / 404 / 429) -> owner of THIS company (403, decided here from the database, never from the body) -> the body (413 / 400) -> the company's
+     * snapshot service answers the live dashboard (not_enabled or an owners-only dashboard that is not there: 404; Monday not answering: 503) -> every id of the body is on that dashboard in the LIVE list
+     * (and for a task priority: the item is on that board in the current snapshot and the board has no Priority column) -> one `core.tasks_*` call with the PERSON's own client (RLS and the function repeat
+     * the owner, lane and AAL2 checks). No Monday call is made here beyond what the snapshot service does for its own cache. The portal state is not cached, so the next snapshot read already shows the write.
+     */
+    portal: (request: Request, laneId: string): Promise<Response> =>
+      guarded(async () => {
+        if (!sameSite(request)) return json({ error: "forbidden" }, 403);
+        if (!/^application\/json\s*(;|$)/i.test(request.headers.get("content-type") ?? "")) return json({ error: "unsupported" }, 415);
+        const ctx = await begin(request, laneId, portalLimiter);
+        if (ctx instanceof Response) return ctx;
+        if (!ctx.isOwner) return json({ error: "not_owner" }, 403);
+        const text = await readBounded(request);
+        if (text === null) return json({ error: "too_large" }, 413);
+        let raw: unknown;
+        try {
+          raw = JSON.parse(text);
+        } catch {
+          return json({ error: "bad_request" }, 400);
+        }
+        const parsed = portalBodySchema.safeParse(raw);
+        if (!parsed.success) return json({ error: "bad_request" }, 400);
+        const write = parsed.data;
+        if (write.action === "set_ranks" && new Set(write.order).size !== write.order.length) return json({ error: "bad_request" }, 400);
+
+        // The live list: the company's own snapshot service (cached; a cold cache is read through it, which keeps its daily budget and holds). Never the body's word.
+        const out = await deps.service.snapshot({ laneId: ctx.laneId, dashboardId: write.dashboard, refresh: false, isOwner: true, portal: () => Promise.resolve({ ranks: null, task_priorities: {}, completed: {} }) });
+        if (out.status !== 200) return json({ error: "not_found" }, 404);
+        if (out.body.state !== "ok") return json({ error: "unavailable" }, 503);
+        const snap: TasksSnapshot = out.body;
+        const live = snap.dashboards.find((d) => d.id === write.dashboard);
+        if (!live) return json({ error: "not_found" }, 404);
+        const liveIds = live.sections.flatMap((s) => s.companies.flatMap((c) => c.boards.map((b) => b.id)));
+        const onDashboard = new Set(liveIds);
+        if (write.action === "set_ranks") {
+          if (!write.order.every((b) => onDashboard.has(b))) return json({ error: "not_found" }, 404);
+        } else {
+          if (!onDashboard.has(write.boardId)) return json({ error: "not_found" }, 404);
+          if (write.action === "set_task_priority") {
+            const board = snap.boards.find((b) => b.id === write.boardId);
+            if (!board || !board.items.some((i) => i.id === write.itemId)) return json({ error: "not_found" }, 404);
+            if (board.roles.priority !== null) return json({ error: "bad_request" }, 400); // a board with a Priority column keeps its priority in Monday
+          }
+        }
+
+        const call = portalCall(write, ctx.laneId, liveIds);
+        const res = await (ctx.client as unknown as Rpc).schema("core").rpc(call.fn, call.args);
+        if (res.error) {
+          console.error("[api/tasks] portal write refused:", write.action); // the action word only (no id, no message)
+          return json({ error: "not_saved" }, 502);
+        }
+        return json({ ok: true }, 200);
       }),
     updates: (request: Request, laneId: string): Promise<Response> =>
       guarded(async () => {

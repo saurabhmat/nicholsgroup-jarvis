@@ -5,10 +5,14 @@
 // Not a poll of Monday: each read is answered from the server's own cache; the server bounds Monday's calls (budget, hold, Refresh limits).
 // Each company's answer is applied when it arrives (a slow or hung company never holds the others; a read gives up after FETCH_DEADLINE_MS), one read at a time per company (a timer read and a focus
 // read never overlap; a Refresh may, and the read that started last is the one that counts), and a failed read after a good one keeps the good answer and waits before it asks again.
+// Writes into the portal's own tables (T-380, `write`): the page shows the change at once by laying the pending writes over the answers (overlayWrites), so an answer that lands while a write is in flight
+// never shows the old value. A write that failed is taken off at once (the old value is back) and one fixed line is shown. A write that was saved stays laid over the answers until a read that BEGAN after
+// it ended has landed (the per-company read numbers decide: an older read that was already running may still carry the old value); the feed asks for that read at once.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchSnapshot } from "@/lib/tasks-client";
+import { fetchSnapshot, postPortal } from "@/lib/tasks-client";
 import { dueAt, FAILED_RETRY_MS, FOCUS_MIN_GAP_MS, idleLimitMs, isIdle, MAX_TIMER_MS } from "@/lib/tasks-polling";
-import { dashboardsOfResults, refreshAllowedAtOf, type CompanyResult, type Member, type MergedDashboard } from "@/lib/tasks-view-model";
+import type { PortalWrite } from "@/lib/tasks-portal-schema";
+import { dashboardsOfResults, overlayWrites, portalErrorText, refreshAllowedAtOf, type CompanyResult, type Member, type MergedDashboard, type PendingWrite } from "@/lib/tasks-view-model";
 
 type Results = Record<string, CompanyResult | undefined>;
 
@@ -28,6 +32,13 @@ export type Feed = {
   dashboards: MergedDashboard[];
   /** The latest time (ms) a company has asked Refresh to wait for, or null; the button is off until then. */
   refreshAllowedAt: number | null;
+  /** Writes into the portal's own tables: one POST to that company's own route, shown at once, put back on a refusal. */
+  write: (code: string, write: PortalWrite) => void;
+  /** At least one write has not been answered yet. */
+  saving: boolean;
+  /** The one fixed line of the last refused write, or null. */
+  saveError: string | null;
+  dismissSaveError: () => void;
 };
 
 const ACTIVITY_EVENTS = ["pointermove", "pointerdown", "keydown", "touchstart", "wheel"] as const;
@@ -45,6 +56,8 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   const [known, setKnown] = useState<{ key: string; list: MergedDashboard[] }>({ key: "", list: [] });
   /** Moved when the timer fired with nothing due, so that it is set again. */
   const [rearm, setRearm] = useState(0);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [pendingVersion, setPendingVersion] = useState(0);
 
   const codesKey = members.map((m) => m.code).join(",");
   const codes = useMemo(() => (codesKey === "" ? [] : codesKey.split(",")), [codesKey]);
@@ -64,6 +77,18 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   const lastActivity = useRef(0);
   const pausedRef = useRef(false);
   const behind = useRef(false); // a timer fired while the page was hidden: read when it is visible again
+  /** Writes shown but not yet confirmed by a later read (see the header). Changed only through `setPending`. */
+  const pending = useRef<PendingWrite[]>([]);
+  const nextWrite = useRef(0);
+  /** Companies that want a read as soon as the one running ends (a write was saved meanwhile). */
+  const rereadAfter = useRef(new Set<string>());
+  const mounted = useRef(false);
+  const runRef = useRef<(which: readonly string[], refresh: boolean) => Promise<void>>(() => Promise.resolve());
+
+  const setPending = useCallback((next: PendingWrite[]) => {
+    pending.current = next;
+    setPendingVersion((v) => v + 1);
+  }, []);
 
   const store = useCallback((next: Results) => {
     latest.current = next;
@@ -93,9 +118,12 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       if (r.status === "ok") {
         setLoading(false);
         setJustRefreshed((was) => (refresh ? was || r.answer.justRefreshed : false));
+        // A read that began after a saved write ended carries that write: the page needs the laid-over copy no more.
+        const keep = pending.current.filter((p) => !(p.code === code && p.settledSeq !== null && seq > p.settledSeq));
+        if (keep.length !== pending.current.length) setPending(keep);
       }
     },
-    [store],
+    [store, setPending],
   );
 
   /** Reads `which` companies for the shown dashboard, each answer applied as it arrives; the page moving on meanwhile drops the rest. */
@@ -126,7 +154,10 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
           apply(code, r, seq, refresh);
           return r;
         } finally {
-          flight.set(code, Math.max(0, (flight.get(code) ?? 1) - 1));
+          const left = Math.max(0, (flight.get(code) ?? 1) - 1);
+          flight.set(code, left);
+          // A write was saved while this read ran: this read may carry the old value, so ask again as soon as it is over.
+          if (left === 0 && rereadAfter.current.delete(code)) setTimeout(() => void runRef.current([code], false), 0);
         }
       };
       try {
@@ -178,6 +209,9 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
     retryAt.current = {};
     seqs.current = {};
     inflight.current = new Map();
+    rereadAfter.current = new Set();
+    // The read numbers start again: a write that was saved before this point is retired by any answer from now on (every read from now on began after it ended).
+    if (pending.current.some((p) => p.settledSeq !== null)) setPending(pending.current.map((p) => (p.settledSeq === null ? p : { ...p, settledSeq: 0 })));
     /* eslint-disable react-hooks/set-state-in-effect -- a new dashboard (or members) starts the feed again from nothing */
     setChosen(asked);
     store({});
@@ -195,7 +229,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       for (const a of live) a.abort();
       live.clear();
     };
-  }, [asked, codes, run, store]);
+  }, [asked, codes, run, store, setPending]);
 
   // The timer: the earliest time any company is due, only while visible and not paused.
   useEffect(() => {
@@ -272,6 +306,46 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
     return () => clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    runRef.current = run;
+  }, [run]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  /** Asks for one company's snapshot as soon as no read of it is running (a saved or refused write: the page should show the server's own state). */
+  const reread = useCallback(
+    (code: string) => {
+      if (!mounted.current) return;
+      if ((inflight.current.get(code) ?? 0) === 0) void run([code], false);
+      else rereadAfter.current.add(code);
+    },
+    [run],
+  );
+
+  const write = useCallback(
+    (code: string, w: PortalWrite) => {
+      const id = (nextWrite.current += 1);
+      setPending([...pending.current, { id, code, write: w, at: new Date().toISOString(), settledSeq: null }]);
+      setSaveError(null);
+      lastActivity.current = Date.now();
+      void postPortal(code, w).then((r) => {
+        if (r.ok) {
+          // From now on, only a read numbered above the newest one started so far may take the write off the page.
+          setPending(pending.current.map((p) => (p.id === id ? { ...p, settledSeq: seqs.current[code] ?? 0 } : p)));
+        } else {
+          setPending(pending.current.filter((p) => p.id !== id)); // back to what the server has
+          if (mounted.current) setSaveError(portalErrorText(w.action, r.reason));
+        }
+        reread(code);
+      });
+    },
+    [setPending, reread],
+  );
+
   const refresh = useCallback(() => {
     setRefreshing(true);
     setJustRefreshed(false);
@@ -281,5 +355,10 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
 
   const refreshAllowedAt = useMemo(() => refreshAllowedAtOf(results, 0), [results]);
   const dashboards = known.key === codesKey ? known.list : [];
-  return { results, chosen, loading, refreshing, paused, justRefreshed, refresh, now, dashboards, refreshAllowedAt };
+  // The answers with the pending writes laid over them (the timer above works on the plain answers).
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `pendingVersion` stands for the contents of the `pending` ref
+  const shown = useMemo(() => overlayWrites(results, pending.current), [results, pendingVersion]);
+  const saving = pending.current.some((p) => p.settledSeq === null);
+  const dismissSaveError = useCallback(() => setSaveError(null), []);
+  return { results: shown, chosen, loading, refreshing, paused, justRefreshed, refresh, now, dashboards, refreshAllowedAt, write, saving, saveError, dismissSaveError };
 }

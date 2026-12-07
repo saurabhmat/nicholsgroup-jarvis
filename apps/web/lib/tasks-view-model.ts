@@ -6,6 +6,7 @@
 // Connector code is not imported as a value (the group page reaches no connector, spec 12): the few pure helpers the page needs are written out here and a test compares them with the connector's.
 import type { MondayBoard, MondayCell, MondayColumn, MondayItem, MondayUpdate, MondayUser } from "@nichols/connectors/monday-pure";
 export type { MondayBoard, MondayCell, MondayColumn, MondayItem, MondayUpdate, MondayUser };
+import type { PortalWrite } from "./tasks-portal-schema";
 import type { TasksBudgetView, TasksDashboardView, TasksSnapshot, TasksStale } from "./tasks-types";
 
 // ---------------------------------------------------------------- text, colour and link hygiene (spec 13.3)
@@ -424,3 +425,72 @@ export function formatAddress(state: { dashboard: string | null; board: { laneId
   const s = p.toString();
   return s === "" ? "" : `?${s}`;
 }
+
+// ---------------------------------------------------------------- writes into the portal's own tables, shown at once (T-380)
+
+/** A write the person made that the page shows before the server has answered, and until a read that began after it ended has landed (use-tasks-feed.ts decides when, with the per-company read numbers). */
+export type PendingWrite = {
+  id: number;
+  /** The company whose route the write goes to (rule 1). */
+  code: string;
+  write: PortalWrite;
+  /** The time shown as "completed on ..." while the write is pending (ISO, the browser's clock). */
+  at: string;
+  /** The number of the newest read of the company when the write ended well; null while it is in flight. Only a read numbered above it may retire the write. */
+  settledSeq: number | null;
+};
+
+/** The ranking of a company as a list of board ids, in rank order (the order the editor and the rank menu work on). */
+export function rankedIds(ranks: Readonly<Record<string, number>>): string[] {
+  return Object.keys(ranks)
+    .filter((k) => ranks[k])
+    .sort((a, b) => (ranks[a] as number) - (ranks[b] as number));
+}
+
+/** One write laid over one company's snapshot (pure). A write for another dashboard changes nothing. Completing takes the project off the ranking and the others move up (as the database does). */
+export function applyWrite(snap: TasksSnapshot, w: PortalWrite, at: string): TasksSnapshot {
+  if (w.dashboard !== snap.dashboard) return snap;
+  switch (w.action) {
+    case "set_ranks":
+      return { ...snap, ranksAreDefault: false, ranks: Object.fromEntries(w.order.map((id, i) => [id, i + 1])) };
+    case "set_task_priority": {
+      const taskPriorities = { ...snap.taskPriorities };
+      if (w.priority) taskPriorities[w.itemId] = w.priority;
+      else delete taskPriorities[w.itemId];
+      return { ...snap, taskPriorities };
+    }
+    case "set_project_completed": {
+      const completed = { ...snap.completed };
+      if (w.completed) completed[w.boardId] = { completedAt: at };
+      else delete completed[w.boardId];
+      const order = rankedIds(snap.ranks).filter((id) => !(w.completed && id === w.boardId));
+      return { ...snap, completed, ranks: Object.fromEntries(order.map((id, i) => [id, i + 1])) };
+    }
+  }
+}
+
+/** The answers with every pending write laid over them, oldest first. The same object comes back when nothing is pending. */
+export function overlayWrites<T extends Readonly<Record<string, CompanyResult | undefined>>>(results: T, pending: readonly PendingWrite[]): T {
+  if (pending.length === 0) return results;
+  const out: Record<string, CompanyResult | undefined> = { ...results };
+  for (const p of pending) {
+    const r = out[p.code];
+    if (r?.status === "ok") out[p.code] = { status: "ok", answer: applyWrite(r.answer, p.write, p.at) };
+  }
+  return out as T;
+}
+
+const WRITE_HEAD: Record<PortalWrite["action"], string> = {
+  set_ranks: "Couldn't save project priorities",
+  set_task_priority: "Couldn't save the task priority",
+  set_project_completed: "Couldn't update the project",
+};
+const WRITE_WHY: Record<"forbidden" | "not_found" | "unavailable" | "rate_limited" | "failed", string> = {
+  forbidden: "only an owner of this company can change it",
+  not_found: "it is no longer on this dashboard",
+  unavailable: "Monday did not answer, try again in a minute",
+  rate_limited: "too many changes, wait a moment",
+  failed: "try again",
+};
+/** The one fixed line shown when a write was refused or did not arrive (never the server's own text). */
+export const portalErrorText = (action: PortalWrite["action"], reason: keyof typeof WRITE_WHY): string => `${WRITE_HEAD[action]}: ${WRITE_WHY[reason]}`;
