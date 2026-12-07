@@ -1,20 +1,45 @@
--- T-381 (docs/specs/tasks-monday.md 9.1, 9.2, 9.4, 9.5, 13.4): Monday writes through approvals, database part. Six action types (monday.item.update, .move, .archive, .create, monday.subitem.create,
--- monday.comment.create), provider `monday`, lane policy class `monday` (already in the lane_policies vocabulary; this migration gives NO company the class and changes no setting).
--- The model is 20261202100000_approvals_teams.sql. Every function below that replaces an older one starts from the NEWEST definition (listed per function):
---   act.is_allowed_type, act.type_allowed, act.expiry_hours, act.connection_ok, act.proposed_actions_guard, act.approve, act.claim_execution, core.act_pending_count: 20261202100000_approvals_teams.sql
---   act.insert_proposal: 20261213100000_forward_pending_check.sql (which restated the 20261202100000 text plus the forward block)
--- Where a change is an ADDITION to a function it sits between the comment lines `-- T-381 begin` and `-- T-381 end`; removing those lines gives the previous source byte for byte
--- (pgTAP 352 proves it with the md5 of the previous source for act.connection_ok, act.approve, act.claim_execution and act.insert_proposal). act.proposed_actions_guard also CHANGES two
--- existing statements (the purge of the payload) and act.is_allowed_type, act.type_allowed, act.expiry_hours, core.act_pending_count are small functions restated whole; the differences are listed in the report.
---   * Gates, each refused when off at propose, approve AND claim (defence in depth), each with its own text: not_owner (propose; at approve the owner role of the lookup), not_live, policy (the lane policy
---     class `monday`), drafts (lane_policies.store_outbound_drafts, P-7), not_connected (act.monday_connection_ok), shape, board (act.monday_board_ok).
---   * Content: the new text of a cell, a name or a comment lives in the payload only while the action is open; every terminal state (verified, failed, rejected, expired, invalidated) keeps only ids and the
---     `before_*` ids (act.monday_payload_kept) in the same statement (rule 6).
---   * One action per (connection, client_request_id): the same id with the same hash returns the existing action, with another hash raises client_request_id_reused.
---   * Step-up window for monday.*: approvals.monday_step_up_max_age_s, 300..43,200, default 300. Expiry 1 hour. Not counted in core.act_pending_count (approved at once, no waiting card).
+-- T-381 (docs/specs/tasks-monday.md 9.1, 9.2, 9.4, 9.5, 13.4): Monday writes through approvals, database part.
+-- Six action types (monday.item.update, monday.item.move, monday.item.archive, monday.item.create, monday.subitem.create, monday.comment.create), provider `monday`, lane policy class `monday`
+-- (already in the lane_policies vocabulary; this migration gives NO company the class and changes no setting, no policy and not approvals_live). Model: 20261202100000_approvals_teams.sql.
+--
+-- Newest definition each replaced function started from:
+--   act.is_allowed_type, act.type_allowed, act.expiry_hours, act.connection_ok, act.proposed_actions_guard, act.approve, act.claim_execution, core.act_pending_count,
+--   the provider check: 20261202100000_approvals_teams.sql;  act.insert_proposal: 20261213100000_forward_pending_check.sql.
+--
+-- What is proven unchanged (pgTAP 352 and part-55-T-381-check.sql): act.connection_ok, act.approve, act.claim_execution and act.insert_proposal carry ALL their additions between lines
+-- `-- T-381 begin` and `-- T-381 end`; with those lines removed their source has exactly the md5 of the previous definition. The proof covers these four functions only.
+-- act.proposed_actions_guard is restated whole and is NOT covered by that proof. Its change is one added block (the Monday purge at every terminal state, using act.monday_payload_kept) and
+-- one changed condition (the payload purge-shape check accepts act.monday_payload_kept(old.payload) for monday.* and `old.payload - v_content_key` for everything else).
+-- act.is_allowed_type, act.type_allowed, act.expiry_hours and core.act_pending_count are restated whole with one added condition each (the Monday types / monday.%).
+--
+-- Gate order (spec 9.5), the same at every entry point; the first that fails is the one raised:
+--   propose: connection lookup (23503), not_owner, not_supported (superseding), shape, not_live, policy, drafts, not_connected, board
+--   approve: aal2 / owner role / step-up (window approvals.monday_step_up_max_age_s, 300..43,200, default 300), lookup (not_found, also for a row of another proposer), status, expiry, hash_mismatch,
+--            not_live, policy, drafts, not_connected, board
+--   claim:   not_found, not_approved, hash_mismatch, expired, then for monday.*: not_found (approver is not the proposer), hash_mismatch (content purged), not_live, policy, drafts, not_connected, board
+--            (the purged-content refusal sits right after the proposer rule, so after the hash check, before every gate)
+-- Refusal texts (raised as `act: <text>`) and errcodes:
+--   not_owner            42501  not the proposer's own `user` edit, or no owner role in the lane (propose; null proposer kind included)
+--   not_supported        22023  a Monday action cannot be superseded (a new save is a new action)
+--   shape                22023  target or payload not exactly the shape of its type (act.monday_shape_ok)
+--   not_live             P0001  approvals_live is not the JSON boolean true
+--   policy               P0001  the lane policy does not list the class monday
+--   drafts               P0001  lane_policies.store_outbound_drafts is false
+--   not_connected        P0001  the connection is not an active or degraded monday connection of the lane with monday.enabled true
+--   board                P0001  the board is hidden, not configured (discovery off), or configured in another lane
+--   not_found            P0002  approve or claim: no such action for the caller (another proposer's action looks the same as an unknown id; claim: approved_by is not the proposer)
+--   hash_mismatch        P0001  the hash seen differs, or the content was purged
+--   client_request_id_reused 23505  the same request id on the connection with other content, type or target, or sent by another person
+--   the connection lookup of act.insert_proposal refuses a connection of another lane or a disconnected one with 23503, a connection of another provider with 23503.
+-- Other approve and claim refusals (already_approved, not_pending, expired, not_approved, approver_revoked, step_up_required) are unchanged.
+--
+--   * Content: the new text of a cell, a name or a comment lives in the payload only while the action is open; every terminal state (verified, failed, rejected, expired, invalidated) keeps only ids and
+--     the `before_*` ids (act.monday_payload_kept) in the same statement (rule 6).
+--   * One action per (connection, client_request_id): the same id sent by the same person with the same hash, type and target returns the existing action; anything else is client_request_id_reused.
+--   * Not counted in core.act_pending_count (approved at once, no waiting card). Expiry 1 hour unless the lane sets one.
 --   * Disconnect: core.monday_actions_purge_connection, as core.teams_actions_purge_connection (security definer, execute for service_role only, lane-checked).
--- No new table. Tests: 352_monday_writes.test.sql; 334_security_approval_types and 338_security_approval_gate_matrix are updated on purpose; 348_forward_pending.test.sql reads the md5 of the previous source of
--- act.insert_proposal and now ignores the T-381 blocks (its note asked for exactly that).
+-- No new table. Tests: 352_monday_writes.test.sql; 334_security_approval_types and 338_security_approval_gate_matrix are updated on purpose; 348_forward_pending reads the md5 of the previous source of
+-- act.insert_proposal and now ignores the T-381 blocks; 050 and 330 have one changed line each.
 
 -- ---------------------------------------------------------------- provider
 alter table act.proposed_actions drop constraint if exists proposed_actions_provider_check;
@@ -444,16 +469,16 @@ begin
     if v_provider <> 'monday' then
       raise exception 'act: the connection does not belong to this lane and provider' using errcode = '23503';
     end if;
-    if p_proposer_kind <> 'user' or p_proposer_user is null or p_supersedes is not null
+    if p_proposer_kind is distinct from 'user' or p_proposer_user is null
        or not exists (select 1 from core.memberships m join core.lanes l on l.code = m.lane_id
                       where m.user_id = p_proposer_user and m.lane_id = p_lane and l.enabled and m.role = any (act.write_roles(p_type))) then
       raise exception 'act: not_owner' using errcode = '42501';
     end if;
+    if p_supersedes is not null then
+      raise exception 'act: not_supported' using errcode = '22023';
+    end if;
     if not act.monday_shape_ok(p_type, p_target, p_payload) then
       raise exception 'act: shape' using errcode = '22023';
-    end if;
-    if not act.monday_board_ok(p_lane, p_target ->> 'board_id') then
-      raise exception 'act: board' using errcode = 'P0001';
     end if;
     -- The same gates as approve and claim, so nothing is stored for a change that could never be approved.
     if coalesce(act.lane_setting(p_lane, 'approvals_live'), 'false') <> 'true' then
@@ -467,6 +492,9 @@ begin
     end if;
     if v_status not in ('active', 'degraded') or not act.monday_connection_ok(p_lane, p_connection) then
       raise exception 'act: not_connected' using errcode = 'P0001';
+    end if;
+    if not act.monday_board_ok(p_lane, p_target ->> 'board_id') then
+      raise exception 'act: board' using errcode = 'P0001';
     end if;
   -- T-381 end
   elsif v_provider not in ('google', 'microsoft') then
@@ -503,7 +531,7 @@ begin
     where a.connection_id = p_connection and a.action_type like 'monday.%' and a.target ->> 'client_request_id' = p_target ->> 'client_request_id'
       and a.proposer_user_id = p_proposer_user;
     if v_dup is not null then
-      if v_dup_hash = p_hash then
+      if v_dup_hash = p_hash and exists (select 1 from act.proposed_actions a where a.id = v_dup and a.action_type = p_type and a.target = p_target) then
         return v_dup;
       end if;
       raise exception 'act: client_request_id_reused' using errcode = '23505';
@@ -665,11 +693,11 @@ begin
     if not exists (select 1 from core.lane_policies lp where lp.lane_id = p_lane and lp.store_outbound_drafts) then
       raise exception 'act: drafts' using errcode = 'P0001';
     end if;
-    if not act.monday_board_ok(p_lane, v_row.target ->> 'board_id') then
-      raise exception 'act: board' using errcode = 'P0001';
-    end if;
     if not act.connection_ok(p_lane, v_row) then
       raise exception 'act: not_connected' using errcode = 'P0001';
+    end if;
+    if not act.monday_board_ok(p_lane, v_row.target ->> 'board_id') then
+      raise exception 'act: board' using errcode = 'P0001';
     end if;
   end if;
   -- T-381 end
@@ -741,6 +769,9 @@ begin
     if v_row.approved_by is distinct from v_row.proposer_user_id then
       raise exception 'act: not_found' using errcode = 'P0002';
     end if;
+    if v_row.payload_purged_at is not null then
+      raise exception 'act: hash_mismatch' using errcode = 'P0001';
+    end if;
     if coalesce(act.lane_setting(p_lane, 'approvals_live'), 'false') <> 'true' then
       raise exception 'act: not_live' using errcode = 'P0001';
     end if;
@@ -750,14 +781,11 @@ begin
     if not exists (select 1 from core.lane_policies lp where lp.lane_id = p_lane and lp.store_outbound_drafts) then
       raise exception 'act: drafts' using errcode = 'P0001';
     end if;
-    if not act.monday_board_ok(p_lane, v_row.target ->> 'board_id') then
-      raise exception 'act: board' using errcode = 'P0001';
-    end if;
-    if v_row.payload_purged_at is not null then
-      raise exception 'act: hash_mismatch' using errcode = 'P0001';
-    end if;
     if not act.connection_ok(p_lane, v_row) then
       raise exception 'act: not_connected' using errcode = 'P0001';
+    end if;
+    if not act.monday_board_ok(p_lane, v_row.target ->> 'board_id') then
+      raise exception 'act: board' using errcode = 'P0001';
     end if;
   end if;
   -- T-381 end

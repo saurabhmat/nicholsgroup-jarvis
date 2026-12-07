@@ -7,7 +7,7 @@
 -- (default, a lane value, both clamps; Teams and email unchanged); the 1-hour expiry; the waiting count without monday.*; the disconnect purge; grants against the Teams twins; the audit rows
 -- hold ids, type, hash and codes and never content. Synthetic data only: the seeded lanes PKG and APK stand for two companies, ids like 9000000001, example.test addresses.
 begin;
-select plan(234);
+select plan(249);
 \ir helpers/lane_rls.psql
 
 create function pg_temp.claims_amr(p_email text, p_aal text, p_at bigint) returns text language sql as $$
@@ -382,7 +382,7 @@ select is((select pg_temp.tp('n21', 'monday.item.update', pg_temp.tgt('monday.it
 select is((select pg_temp.tp('n22', 'monday.comment.create', pg_temp.tgt('monday.comment.create', 30), jsonb_build_object('text', 'a' || E'\r', 'footer', 'f'))), '22023 act: shape', 'shape: a carriage return in a comment is refused');
 select is((select count(*)::int from act.proposed_actions where lane_id = 'PKG' and action_type like 'monday.%'), 7, 'nothing was stored for any refusal above (six proposals and n6 only)');
 select is((select pg_temp.tp('sup', 'monday.item.update', pg_temp.tgt('monday.item.update', 32), pg_temp.pl('monday.item.update'))), 'ok', 'a proposal to edit...');
-select throws_ok(format($$select act.supersede('PKG', %L, %L, %L, 1, %L, null, '[]', %L, false)$$, (select id from ids where k = 'sup'), pg_temp.tgt('monday.item.update', 33), pg_temp.pl('monday.item.update'), pg_temp.hash('sup2'), pg_temp.uid('owner@example.test')), '42501', 'act: not_owner', '...cannot be superseded: a Monday edit is never edited, a new save is a new action');
+select throws_ok(format($$select act.supersede('PKG', %L, %L, %L, 1, %L, null, '[]', %L, false)$$, (select id from ids where k = 'sup'), pg_temp.tgt('monday.item.update', 33), pg_temp.pl('monday.item.update'), pg_temp.hash('sup2'), pg_temp.uid('owner@example.test')), '22023', 'act: not_supported', '...cannot be superseded: a Monday edit is never edited, a new save is a new action (its own text, not not_owner)');
 select pg_temp.tidy();
 
 -- the gates, at propose: each off in turn refused with its own text, then on again (positive control)
@@ -729,6 +729,52 @@ select is(act.monday_board_ok('PKG', '9000000999'), false, 'LOW2: discovery as t
 select pg_temp.mcfg('PKG', array['9000000001', '9000000002', '9000000003'], true, '{}', true, '7000000001');
 select is(act.monday_board_ok('PKG', '9000000999'), true, 'LOW2: the JSON boolean true does (positive control)');
 select pg_temp.mcfg('PKG', array['9000000001', '9000000002', '9000000003']);
+
+-- ---------------------------------------------------------------- code review fixes
+-- one gate order (not_owner, shape, not_live, policy, drafts, not_connected, board): with two gates off the EARLIER one is raised, at propose, approve and claim
+create function pg_temp.two(p_g1 text, p_g2 text, p_n integer) returns text language plpgsql as $$
+declare r1 text; r2 text; r3 text; k text := 'two_' || p_g1 || '_' || p_g2;
+begin
+  perform pg_temp.mk(k || 'a', 'monday.item.update', p_n);       -- proposed while everything is on
+  perform pg_temp.mk(k || 'b', 'monday.item.update', p_n + 1);
+  perform pg_temp.ta(k || 'b');                                    -- approved while everything is on
+  perform pg_temp.gate(p_g1, false);
+  perform pg_temp.gate(p_g2, false);
+  r1 := pg_temp.mk(k || 'c', 'monday.item.update', p_n + 2);
+  r2 := pg_temp.ta(k || 'a');
+  r3 := pg_temp.tc(k || 'b');
+  perform pg_temp.gate(p_g1, true);
+  perform pg_temp.gate(p_g2, true);
+  perform pg_temp.tidy();
+  return r1 || '|' || r2 || '|' || r3;
+end $$;
+select is(pg_temp.two('board', 'not_live', 1100), 'P0001 act: not_live|P0001 act: not_live|P0001 act: not_live', 'gate order: a hidden board together with approvals_live off raises not_live at propose, approve and claim');
+select is(pg_temp.two('board', 'status', 1110), 'P0001 act: not_connected|P0001 act: not_connected|P0001 act: not_connected', 'gate order: a hidden board together with a connection in reconnect_required raises not_connected at propose, approve and claim');
+select is(pg_temp.two('board', 'policy', 1120), 'P0001 act: policy|P0001 act: policy|P0001 act: policy', 'gate order: a hidden board together with the class monday removed raises policy at all three');
+select is(pg_temp.two('drafts', 'status', 1130), 'P0001 act: drafts|P0001 act: drafts|P0001 act: drafts', 'gate order: drafts off together with a connection in reconnect_required raises drafts at all three');
+select is((select pg_temp.mk('lastok', 'monday.item.update', 1140)), 'ok', 'gate order: with every gate restored a proposal is accepted again (positive control)');
+-- a null proposer kind is the fixed refusal, not a raw not-null violation
+select is((select pg_temp.tp('nk', 'monday.item.move', pg_temp.tgt('monday.item.move', 1150), pg_temp.pl('monday.item.move'), 'owner@example.test', null)), '42501 act: not_owner', 'a null proposer kind gets act: not_owner (not a raw 23502)');
+-- the same request id answers the same action only for the same hash, type AND target
+select pg_temp.void(pg_temp.mk('ty1', 'monday.item.move', 1160));
+select is((select pg_temp.tp('ty2', 'monday.item.update', pg_temp.tgt('monday.item.update', 1160), pg_temp.pl('monday.item.update'), 'owner@example.test', 'user', '00000000-0000-4000-8000-000000038101', 'PKG', pg_temp.hash('ty1'))), '23505 act: client_request_id_reused', 'request id: the same hash value with another type is client_request_id_reused');
+select is((select pg_temp.tp('ty3', 'monday.item.move', pg_temp.tgt('monday.item.move', 1160, '9000000002'), pg_temp.pl('monday.item.move'), 'owner@example.test', 'user', '00000000-0000-4000-8000-000000038101', 'PKG', pg_temp.hash('ty1'))), '23505 act: client_request_id_reused', 'request id: the same hash value with another target (board) is client_request_id_reused');
+select is((select pg_temp.tp('ty4', 'monday.item.move', pg_temp.tgt('monday.item.move', 1160), pg_temp.pl('monday.item.move'), 'owner@example.test', 'user', '00000000-0000-4000-8000-000000038101', 'PKG', pg_temp.hash('ty1'))), 'ok', 'request id: the same hash, type and target returns the existing action (positive control)');
+-- the 16 KB limit counts bytes: 8,000 two-byte characters pass, 9,000 do not
+select is(act.monday_shape_ok('monday.item.update', pg_temp.tgt('monday.item.update', 1), jsonb_build_object('values', jsonb_build_object('text_1', repeat(chr(233), 9000)), 'before', jsonb_build_object('text_1', 'y'))), false, 'values of 9,000 two-byte characters (about 18 KB, fewer than 16,384 characters) are refused');
+select is(act.monday_shape_ok('monday.item.update', pg_temp.tgt('monday.item.update', 1), jsonb_build_object('values', jsonb_build_object('text_1', repeat(chr(233), 8000)), 'before', jsonb_build_object('text_1', 'y'))), true, '...and 8,000 two-byte characters (about 16 KB) pass (positive control)');
+select is(act.monday_shape_ok('monday.item.update', pg_temp.tgt('monday.item.update', 1), jsonb_build_object('values', jsonb_build_object('text_1', 'x'), 'before', jsonb_build_object('text_1', repeat(chr(233), 9000)))), false, 'before of 9,000 two-byte characters is refused too');
+-- the step-up window setting as a JSON NUMBER (the form production settings use)
+select pg_temp.cfg('PKG', 'approvals', '{"monday_step_up_max_age_s": 3600}');
+select pg_temp.void(pg_temp.mk('jn1', 'monday.item.move', 1170));
+select pg_temp.void(pg_temp.mk('jn2', 'monday.item.move', 1171));
+select is(pg_temp.ta('jn1', 'owner@example.test', 'aal2', 3500), 'ok', 'window as a JSON number 3600: a code 3,500 seconds old passes');
+select is(pg_temp.ta('jn2', 'owner@example.test', 'aal2', 3700), '42501 act: step_up_required', '...3,700 seconds old does not');
+select pg_temp.cfg('PKG', 'approvals', '{"monday_step_up_max_age_s": 100000}');
+select pg_temp.void(pg_temp.mk('jn3', 'monday.item.move', 1172));
+select is(pg_temp.ta('jn3', 'owner@example.test', 'aal2', 43300), '42501 act: step_up_required', 'window as a JSON number above the cap is capped at 43,200');
+select pg_temp.cfg('PKG', 'approvals', '{"monday_step_up_max_age_s": 300}');
+select pg_temp.tidy();
 
 -- ---------------------------------------------------------------- the audit rows hold ids, type, hash and codes, never content
 select is((select count(*)::int from act.status_history h where h.action_id in (select id from act.proposed_actions where action_type like 'monday.%') and h::text like '%CANARY%'), 0, 'no status history row of a Monday action holds content');
