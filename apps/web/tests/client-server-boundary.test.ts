@@ -54,7 +54,7 @@ function workspacePackages(): Map<string, { dir: string; exports: Record<string,
 const PACKAGES = workspacePackages();
 
 function asFile(base: string): string | null {
-  for (const c of [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts"), join(base, "index.tsx")]) {
+  for (const c of [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, `${base}.mjs`, join(base, "index.ts"), join(base, "index.tsx")]) {
     if (existsSync(c) && statSync(c).isFile()) return c;
   }
   return null;
@@ -72,17 +72,54 @@ function exportTarget(v: unknown): string | null {
   return null;
 }
 
-/** The source file a specifier names, or null for an external package (not followed). */
-function resolveImport(from: string, spec: string): string | null {
-  if (spec.startsWith("@/")) return asFile(join(WEB, spec.slice(2)));
-  if (spec.startsWith(".")) return asFile(resolve(dirname(from), spec));
+/** The `exports` target of a subpath, resolving `*` patterns (`./components/*` -> `./src/components/*.tsx`). */
+function exportFor(exports: Record<string, unknown>, sub: string): string | null {
+  if (Object.hasOwn(exports, sub)) return exportTarget(exports[sub]);
+  for (const [key, value] of Object.entries(exports)) {
+    const star = key.indexOf("*");
+    if (star === -1) continue;
+    const head = key.slice(0, star);
+    const tail = key.slice(star + 1);
+    if (sub.startsWith(head) && sub.endsWith(tail) && sub.length >= key.length - 1) {
+      const target = exportTarget(value);
+      return target === null ? null : target.replace("*", sub.slice(head.length, sub.length - tail.length));
+    }
+  }
+  return null;
+}
+
+/**
+ * The source file a specifier names. null for an external package (not followed). `undefined` when it is OURS (`@/…`, relative, or a workspace package) and cannot be resolved: the caller
+ * records it, and a test asserts there are none (an import the check cannot follow is an import it cannot vouch for).
+ */
+function resolveImport(from: string, spec: string): string | null | undefined {
+  if (spec.startsWith("@/")) return asFile(join(WEB, spec.slice(2))) ?? undefined;
+  if (spec.startsWith(".")) return asFile(resolve(dirname(from), spec)) ?? undefined;
   const parts = spec.split("/");
   const name = spec.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? "");
   const pkg = PACKAGES.get(name);
   if (!pkg) return null;
   const sub = `.${spec.slice(name.length)}`;
-  const target = exportTarget(pkg.exports[sub === "." ? "." : sub]);
-  return target === null ? null : asFile(join(pkg.dir, target));
+  const target = exportFor(pkg.exports, sub);
+  return target === null ? undefined : (asFile(join(pkg.dir, target)) ?? undefined);
+}
+
+function collectImports(sf: ts.SourceFile): string[] {
+  const imports: string[] = [];
+  const visit = (n: ts.Node): void => {
+    if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier)) {
+      // Only `import type …` is erased. With verbatimModuleSyntax `import { type A } from "x"` stays as `import "x"`, so it is a value import.
+      if (!(n.importClause?.isTypeOnly === true)) imports.push(n.moduleSpecifier.text);
+    } else if (ts.isExportDeclaration(n) && n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier)) {
+      if (!n.isTypeOnly) imports.push(n.moduleSpecifier.text);
+    } else if (ts.isCallExpression(n) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(n.expression) && n.expression.text === "require"))) {
+      const a0 = n.arguments[0];
+      if (a0 && (ts.isStringLiteral(a0) || ts.isNoSubstitutionTemplateLiteral(a0))) imports.push(a0.text);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return imports;
 }
 
 type Parsed = { directive: "use client" | "use server" | null; imports: string[] };
@@ -95,18 +132,7 @@ function parse(file: string): Parsed {
   const m = DIRECTIVE_HEAD.exec(text);
   const directive = m ? (`use ${m[2]}` as "use client" | "use server") : null;
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  const imports: string[] = [];
-  for (const st of sf.statements) {
-    if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
-      const c = st.importClause;
-      // `import type …`, or named imports that are all `type`: erased at build time. A bare `import "x"` (no clause) is a value import.
-      const typeOnly = c !== undefined && (c.isTypeOnly || (c.name === undefined && c.namedBindings !== undefined && ts.isNamedImports(c.namedBindings) && c.namedBindings.elements.length > 0 && c.namedBindings.elements.every((e) => e.isTypeOnly)));
-      if (!typeOnly) imports.push(st.moduleSpecifier.text);
-    } else if (ts.isExportDeclaration(st) && st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier)) {
-      const typeOnly = st.isTypeOnly || (st.exportClause !== undefined && ts.isNamedExports(st.exportClause) && st.exportClause.elements.length > 0 && st.exportClause.elements.every((e) => e.isTypeOnly));
-      if (!typeOnly) imports.push(st.moduleSpecifier.text);
-    }
-  }
+  const imports = collectImports(sf);
   const out = { directive, imports };
   parsedCache.set(file, out);
   return out;
@@ -115,6 +141,7 @@ function parse(file: string): Parsed {
 const rel = (f: string): string => relative(ROOT, f);
 
 /** The first chain from a client file to a server-only import, or null. */
+const UNRESOLVED = new Set<string>();
 function serverReach(entry: string): string[] | null {
   const seen = new Set<string>([entry]);
   const queue: { file: string; chain: string[] }[] = [{ file: entry, chain: [rel(entry)] }];
@@ -124,7 +151,8 @@ function serverReach(entry: string): string[] | null {
     for (const spec of imports) {
       if (SERVER_ONLY.has(spec)) return [...chain, spec];
       const next = resolveImport(file, spec);
-      if (next === null || seen.has(next)) continue;
+      if (next === undefined) UNRESOLVED.add(`${rel(file)} -> ${spec}`);
+      if (next === null || next === undefined || seen.has(next)) continue;
       seen.add(next);
       if (parse(next).directive === "use server") continue; // a server action: only a reference crosses
       queue.push({ file: next, chain: [...chain, rel(next)] });
@@ -133,7 +161,7 @@ function serverReach(entry: string): string[] | null {
   return null;
 }
 
-describe("client components never reach server-only code", () => {
+describe("client components never reach server-only code", { timeout: 60_000 }, () => {
   const clients = sourceFiles(WEB).filter((f) => parse(f).directive === "use client");
 
   it("finds the client components and the workspace packages", () => {
@@ -145,6 +173,18 @@ describe("client components never reach server-only code", () => {
   it("no \"use client\" file imports a value from a module that leads to server-only or next/headers", () => {
     const bad = clients.map((f) => serverReach(f)).filter((c): c is string[] => c !== null).map((c) => c.join(" -> "));
     expect(bad).toEqual([]);
+  });
+
+  it("every import of ours (@/, relative, workspace package) could be resolved and followed", () => {
+    for (const f of clients) serverReach(f);
+    expect([...UNRESOLVED]).toEqual([]);
+  });
+
+  it("follows import() and require() with a literal, resolves exports patterns, and counts { type A } as a value import", () => {
+    expect(resolveImport(join(WEB, "x.ts"), "@nichols/ui/components/button")).not.toBeUndefined();
+    expect(resolveImport(join(WEB, "x.ts"), "@/lib/does-not-exist")).toBeUndefined();
+    const code = 'import { type A } from "x"; import type { B } from "y"; export type { C } from "z"; const m = import("lazy"); const r = require("req"); import("a" + b);';
+    expect(collectImports(ts.createSourceFile("p.ts", code, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS))).toEqual(["x", "lazy", "req"]);
   });
 
   it("the check itself sees the chain that broke the deploy (the server module of the Monday row does reach server code)", () => {
