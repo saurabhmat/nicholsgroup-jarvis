@@ -2513,6 +2513,29 @@ Review: T-374 and T-375 put code that writes to an outside system within reach o
 - Basis of profit and loss: the default for a company is accrual; PKG was switched to cash (D-88). Default proposed for Nichols Law: leave accrual until the firm's bookkeeper says which basis the firm reports in; the page's toggle shows both.
 - Payroll: the standard exclusion by account subtype applies (D-25). Whether the firm has payroll-only or partner-draw accounts that must also be excluded is asked together with the cash accounts.
 
+### D-120 Tasks page from the Monday boards dashboard (asked of Saurabh Dec 7, 2026)
+- **His words, Dec 7, 2026 (verbatim):** "see, the next feature which we are going to build is for the tasks which we have in PK Group, as well as in the others, as well as on the top under Nichols Group. I'm going to give you some instructions for that particular section. We are going to update that under Pubkey Group and Nichols Group. Again, Nichols Group will roll over all the things from Pubkey Group as well. Those are Monday boards which we are going to integrate and show in a kind of a view on the page. I already have that built separately, and I'll share some instructions for it. Please review that and let me know if you have any questions around that."
+- **What he gave:** a handoff document of the dashboard he built in another repository (on this machine next to this one: `subscription-management-dashboard`, file `docs/NICHOLS_GROUP_DASHBOARD_HANDOFF.md`, not committed there). It holds real Monday board and workspace ids: none of them go into committed files here (rule 10); they belong in company settings, written by operator SQL. About 3,600 lines of code: a live view over Monday boards grouped into dashboards, a projects table with tasks, a board view, a task drawer with comments, inline edits written back to Monday, project ranking, task priority and "completed" kept in three Supabase tables.
+- **Status: reviewed, nothing built.** Not approved as a task yet; the answers below decide the tasks. Related older tasks, all still `proposed`: T-069 (tasks index), T-070 (monday.com connector), T-118 (monday.com executor), T-150 (projects rollup), H-009 (monday.com token). The Tasks page of a company exists as an empty page (module `projects`); the group view has no Tasks entry today (`docs/specs/group-view.md` P-10 keeps Tasks per company; this request changes that).
+- **What fits as it is:** same framework and styling stack; `monday` is already a provider name of the connector contract; the dashboard deletes nothing in Monday (archive = a status label).
+- **What cannot be copied as it is, and why:**
+  1. The page and its API are public there (anyone with the link can view and edit the boards). Here: sign-in with the authenticator code and membership of the company (rules 1, 9).
+  2. Its three tables have no company column and are used with the service-role key. Here: rebuilt with `lane_id`, RLS and tests, read through the lane router (rules 1, 3).
+  3. Board ids, workspace ids, the dashboard list, hidden boards and the default ranking are written in its code. Here: company settings (rule 2).
+  4. The Monday token is an environment variable. Here: the Vault, used only inside a monday connector (rule 4).
+  5. Edits, new tasks, archive and comments are written straight to Monday. Here: only through approvals (rule 5), and only in a company where sending is switched on (`approvals_live`; on for PKG since D-71; agents never change it) and whose policy allows the Monday action.
+  6. The group view is a way of looking at the companies a person can open, not a company. Every board therefore has to belong to exactly one company; several dashboards (management committee, finance and operations, marketing, human resources, firm administration, procedures, old Notion items, the command center) belong to no company of the portal today.
+  7. Its look is its own (dark sidebar, its own font); the portal has its menu and its own design.
+- **Questions put to him (defaults are the lead's proposals, not his words):**
+  - (1) Viewing first, editing second? Default: two steps: first the full live view, then edits where the person's own click is the approval of exactly that change (as with Send in Mail and Teams).
+  - (2) Which company holds the boards that belong to no company? Default: a new company "Nichols Group" for them; PKG holds the annual review boards and the Pub K Group and Ask Pub K boards of the IT dashboard; Nichols Capital holds its own board.
+  - (3) Who sees the human resources boards and the command center? Default: owners only; the other boards: everyone who has Tasks in that company. "Mark completed": owners.
+  - (4) Which Monday user does the token belong to (H-009)? Everything changed from the portal shows in Monday under that user. Default: a Monday user made for the portal that can see both workspaces; connected in Settings, never pasted into a chat.
+  - (5) Look: default: same layout and behaviour, the portal's fonts and colours, its sidebar as an inner column of the Tasks page; phone layout later.
+  - (6) The old page: default: copy rankings and completed marks across once, then close the old page (it is open to anyone with the link today).
+  - (7) Nichols Law stays out (separate data; its board is already hidden there). Default: yes.
+- **Defaults taken without asking:** live from Monday, nothing about tasks stored (so the assistant and the briefing do not know tasks yet; an index is a later task); a new board in a known folder joins that folder's company, a new top-level folder is not shown until it is given to a company; the comment footer names the portal; Tasks is added to the group menu.
+
 ## Open decisions of Phase B15 (asked Dec 2, 2026)
 
 ### D-102 Home without QuickBooks figures: how much goes
