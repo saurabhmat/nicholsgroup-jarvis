@@ -486,7 +486,7 @@ The real token connects; the real boards load with the real names; the counts ma
 | Token revoked in Monday | `reconnect_required`; owners see "Replace token" in Settings. |
 | The holder company disabled or the person removed | The route refuses; the group page skips it. |
 | Settings changed while the page is open | The next poll gets the new version's dashboards; a vanished dashboard falls back to `default_dashboard`. |
-| A dashboard id in the address that the person may not see | Ignored; default dashboard. |
+| A dashboard id in the address that the person may not see | The page ignores it and shows the default dashboard; the snapshot route itself answers 404 for such an id (§10), never another dashboard (ruled by the lead after the code review of T-378). |
 | Comment with only spaces, or over 10,000 characters | Refused in the browser and on the server. |
 | Monday answers with HTML in a text field | Shown as text. |
 | Group with one company that has boards | Looks exactly like the source; no company chips. |
