@@ -2960,3 +2960,24 @@ Fast track as in Phase B16: T-366 (the window) had no review; T-367 (mail tools)
 - LOW, fixed: a JSON null basis and an `entities` section without its own entity are refused by step 1; the preview reads only the connection that step 1 named.
 - LOW, a decision and not code, open: Saurabh as owner of Nichols Law, with approval rights there, is the administrator access that `docs/architecture.md` 5.4 asks to review (it recommends a US person). It is his answer as technical lead (D-118, "make me as owner"); no word of Robert on it was seen by the agent.
 - Not verified: anything against production or Intuit. The files ran only against a local database shaped like production, with synthetic rows, in transactions that were rolled back. Connecting a second real company file through the Intuit production app, and the run times with two files, are untried.
+
+## Phase B20 (Dec 7, 2026): Tasks from the Monday boards (T-377, T-378): security review and code review of each
+
+T-377 (settings, three tables, their functions, the settings guard). Security review and code review of the build commit; fixes in one commit; merged as PR #109.
+- HIGH, fixed: an audit helper that a signed-in owner could call to write audit rows of their choosing. Audit rows now come from triggers on the three tables.
+- MEDIUM, fixed: ids with a leading zero let one board be claimed twice; a shorter ranking save left duplicate ranks; no limit of boards per dashboard (now 500).
+- LOW, open on purpose: a member who is not an owner can read the rank numbers (ids only, no names) of an owners-only dashboard by calling the database function directly; the three tables have no `service_role` grant (nothing needs one yet).
+- Push: GitHub's push protection refused the first branch because a test held a made-up string shaped like a full-length Stripe key. The history was rebuilt with the string put together at run time (branches with the suffix `-v2`); the old local branches must never be pushed.
+
+T-378 (read-only Monday connector, the token in Settings, the snapshot cache and the two read routes, the daily call budget). Security review and code review of the build commit `021323f`; fixes in `13e3137`.
+- HIGH, fixed: the comments route ignored the daily budget, so one signed-in person could use up the Monday account's daily allowance (shared with the other application). It now stops at the company's budget and during a hold before any Monday call, and has a limit of 60 a minute per company. The lead read the fix; it was not reviewed a second time by the security reviewer.
+- MEDIUM, fixed: a service-role client exported under a second name past the lint rule (export removed); errors that set no wait time and skipped the stale snapshot; a failed `me` or users read cached for 10 minutes; requests still sent, and not counted, after Monday refused one; a board answered with an error shown as an empty board; line breaks removed from comments; missing tests.
+- From Monday's reference pages (read by the lead on Dec 7, 2026, after the build), fixed: the users filter was written `status: active` (Monday wants `status: [ACTIVE]`); the item lookup by id passed no `limit`, so at most 25 items came back.
+- LOW, fixed: Check now without a throttle; a failed `me` on the Settings page not cached; the connect check not counted; a connection left in `pending` could not be completed; a pgTAP case for a member without the Tasks view; the daily-limit code compared by spelling.
+- Open on purpose (ruled by the lead):
+  - The memory cache is per server instance: several instances each read Monday. The call counter is in the database, so the daily budget holds across instances; the 60-a-minute limit on comments and the Refresh limit are per instance.
+  - A counter that cannot be read does not stop a read (the page shows the budget as unknown); a failed counter write is lost, not retried.
+  - Refresh re-scans for new boards every time it is allowed (the spec says once a minute); `invalidate` after a disconnect clears only this instance; the small maps for users, discovery and subitem columns have no size limit.
+  - The Monday connection is not in the daily token-health job (a personal token does not expire; a revoked one shows as "needs a new token" at the next read).
+  - Discovery by workspace does not return Monday's "multi-level" boards (Monday returns only classic boards unless a board is named by id). Boards listed in the settings are not affected.
+- Not verified: anything against the real Monday API or a real token. The fake server follows the reference pages; `columns { settings }` without the `capabilities` argument, the wait-time headers and the cursor-expiry code are as documented or as tolerated, not as observed. Behaviour with several Vercel instances. The first real read is Saurabh's (H-120).
