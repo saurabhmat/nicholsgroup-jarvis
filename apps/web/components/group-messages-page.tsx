@@ -33,10 +33,13 @@ export async function GroupMessages({ results, query = {} }: { results: readonly
       lanes.push({ laneId: r.laneId, laneName: r.laneName, rows: v.rows });
       for (const n of v.notes) add(r, n.kind === "reconnect" ? `${n.label}: your Teams sign-in expired.` : n.kind === "busy" ? `${n.label}: Teams is busy. Try again in a minute.` : `${n.label}: its chats could not be read just now.`, n.kind === "reconnect" ? "Reconnect in Teams" : "Open its Teams");
       if (v.more) add(r, "There are more chats than are shown here.", "Open its Teams");
+      // T-386: a connected company whose account returned no chat still gets a line (it has no chip and no row, so it would otherwise look left out).
+      if (v.rows.length === 0 && v.notes.length === 0) add(r, "No chats in this company's Teams account yet.", "Open its Teams");
     } else if (v.kind === "not_connected") add(r, "Teams is not connected.", "Sign in to Teams");
     else if (v.kind === "reconnect") add(r, "Your Teams sign-in expired.", "Reconnect in Teams");
     else if (v.kind === "paused") add(r, "Teams is paused for this company.", "Open its Teams");
     else if (v.kind === "no_chats") add(r, "Chats are not available for your Teams account.", "Open its Teams");
+    else if (v.kind === "not_set_up") add(r, "Teams is not set up for this company yet.", "Open its Teams");
     else add(r, "Teams could not be reached. Reload in a minute.", "Open its Teams");
   }
   const merged = mergeChats(lanes);

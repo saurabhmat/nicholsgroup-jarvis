@@ -670,7 +670,7 @@ describe("readMessagesWith: the company's own chat-list read once per member wit
     expect(v?.kind === "chats" && Object.keys(v.rows[0] ?? {}).sort()).toEqual(["account", "accountName", "at", "conn", "external", "key", "ord", "preview", "time", "title"]);
   });
 
-  it("states: not connected, reconnect, paused, no chats, unavailable; no access and not enabled give no line", async () => {
+  it("states: not connected, reconnect, paused, no chats, unavailable, not set up (T-386); no access gives no line", async () => {
     const kinds = async (section: () => unknown, lists?: () => unknown) => {
       const { deps } = messagesDeps({ section, ...(lists ? { lists } : {}) });
       const [r] = await settled(readMessagesWith({ members: group.members.slice(0, 1) }, deps));
@@ -682,7 +682,7 @@ describe("readMessagesWith: the company's own chat-list read once per member wit
     expect(await kinds(() => teamsView({ laneFeatures: [] }))).toBe("no_chats");
     expect(await kinds(() => teamsView({ unavailable: true }))).toBe("unavailable");
     expect(await kinds(() => null)).toBe("no_access");
-    expect(await kinds(() => teamsView({ paused: true }, []))).toBe("no_access"); // paused with no row: "not enabled": nothing drawn
+    expect(await kinds(() => teamsView({ paused: true }, []))).toBe("not_set_up"); // paused with no row: "not enabled": one line (T-386)
     expect(await kinds(() => teamsView(), () => ({ kind: "reconnect" }))).toBe("reconnect");
     expect(await kinds(() => teamsView(), () => ({ kind: "busy", seconds: 5 }))).toBe("unavailable");
   });

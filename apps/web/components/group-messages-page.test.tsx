@@ -66,7 +66,7 @@ describe("group Messages (test 26)", () => {
   });
 
   it("the list itself has no unread dot, no form, no button, no script: links only", async () => {
-    const { container } = await draw([ok("AA", "Alpha Co", chats([chat("a1", T(10))])), ok("BB", "Beta Co", chats([]))]);
+    const { container } = await draw([ok("AA", "Alpha Co", chats([chat("a1", T(10))])), ok("BB", "Beta Co", chats([chat("b1", T(9), { conn: CB })]))]);
     expect(container.querySelector('[data-testid="unread-dot"]')).toBeNull();
     expect(container.querySelectorAll("form, button, textarea, input, script")).toHaveLength(0);
     expect(container.textContent).not.toMatch(/unread/i);
@@ -91,6 +91,8 @@ describe("group Messages (test 26)", () => {
       [{ kind: "reconnect" }, "Alpha Co: Your Teams sign-in expired. Reconnect in Teams"],
       [{ kind: "paused" }, "Alpha Co: Teams is paused for this company. Open its Teams"],
       [{ kind: "no_chats" }, "Alpha Co: Chats are not available for your Teams account. Open its Teams"],
+      [{ kind: "not_set_up" }, "Alpha Co: Teams is not set up for this company yet. Open its Teams"],
+      [chats([]), "Alpha Co: No chats in this company's Teams account yet. Open its Teams"],
       [{ kind: "unavailable" }, "Alpha Co: Teams could not be reached. Reload in a minute. Open its Teams"],
     ] as const) {
       await draw([ok("AA", "Alpha Co", value), ok("BB", "Beta Co", chats([chat("b1", T(9), { conn: CB })]))]);
@@ -114,6 +116,7 @@ describe("group Messages (test 26)", () => {
       "Alpha Co: alpha.example.test: your Teams sign-in expired. Reconnect in Teams",
       "Alpha Co: other.example.test: Teams is busy. Try again in a minute. Open its Teams",
       "Alpha Co: There are more chats than are shown here. Open its Teams",
+      "Beta Co: No chats in this company's Teams account yet. Open its Teams", // T-386: a connected company without chats is named, not left out
     ]);
   });
 
@@ -127,7 +130,7 @@ describe("group Messages (test 26)", () => {
     expect(screen.queryByText(/Alpha Co|Beta Co/)).toBeNull();
     cleanup();
     await draw([ok("AA", "Alpha Co", chats([])), ok("BB", "Beta Co", chats([]))]);
-    expect(screen.getByText("No chats yet")).toBeTruthy();
+    expect(screen.getAllByTestId("group-lane-notice").map(text)).toEqual(["Alpha Co: No chats in this company's Teams account yet. Open its Teams", "Beta Co: No chats in this company's Teams account yet. Open its Teams"]);
   });
 
   it("a row of a company is never drawn under another company's chip, and two companies with the same name get the code", async () => {
@@ -277,6 +280,6 @@ describe("group Messages: the open chat in the pane (T-375)", () => {
     await draw([ok("AA", "Alpha Co", { kind: "not_connected" }), ok("BB", "Beta Co", chats([]))], { conn: CB, chat: "b1" });
     expect(screen.queryByTestId("frame")).toBeNull();
     expect(pane.props).toEqual([]);
-    expect(screen.getAllByTestId("group-lane-notice")).toHaveLength(1);
+    expect(screen.getAllByTestId("group-lane-notice")).toHaveLength(2); // not connected, and (T-386) connected without chats
   });
 });
