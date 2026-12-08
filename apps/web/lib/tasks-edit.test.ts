@@ -1,4 +1,4 @@
-// T-382: the intents the editors send (what the person typed plus what they SAW as `before`), the value checks that stop an obviously refused value from being sent, the fixed endings of a save, the double-click
+// T-170 (security suite). T-382: the intents the editors send (what the person typed plus what they SAW as `before`), the value checks that stop an obviously refused value from being sent, the fixed endings of a save, the double-click
 // signature, the overlay shown at once, and the address "Unlock editing" comes back to. Synthetic data only.
 import { describe, expect, it } from "vitest";
 import { mondayIntentSchema } from "@nichols/approvals/monday-intent";

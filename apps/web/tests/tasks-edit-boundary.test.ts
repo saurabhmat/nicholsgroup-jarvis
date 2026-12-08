@@ -1,4 +1,4 @@
-// T-382: the Tasks edit route file is the ONLY file outside the approvals package that names `runMondayEdit` (the one user step of a Monday edit). The lint rule says the same (packages/eslint-plugin, with its own
+// T-170 (security suite). T-382: the Tasks edit route file is the ONLY file outside the approvals package that names `runMondayEdit` (the one user step of a Monday edit). The lint rule says the same (packages/eslint-plugin, with its own
 // test); this scan reads the real tree, so a file the lint config does not reach (a script, a config file) is caught too. Comments and test files are not code that runs and are skipped.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";

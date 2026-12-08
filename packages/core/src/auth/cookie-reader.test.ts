@@ -1,4 +1,4 @@
-// cookieSessionReader (T-017 review M1): identity and AAL come from the verified claims of the session's own access
+// T-170 (security suite). cookieSessionReader (T-017 review M1): identity and AAL come from the verified claims of the session's own access
 // token, never from the cookie's user object; invalid tokens are "no session"; an auth outage is an error.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

@@ -1,4 +1,4 @@
-// T-382 (C1, S5, S6): the snapshot route's guarded `after=<instant>` (an answer fetched no earlier than the person's last save), the per-company drop of cached answers, `mondayUser` only for a person who may edit,
+// T-170 (security suite). T-382 (C1, S5, S6): the snapshot route's guarded `after=<instant>` (an answer fetched no earlier than the person's last save), the per-company drop of cached answers, `mondayUser` only for a person who may edit,
 // and the editing facts (never read for a non-owner; a read that throws is the "unavailable" state). The real snapshot service and cache, the Monday reads faked. Synthetic data only.
 import { describe, expect, it } from "vitest";
 import { mondaySchema, type MondayConfig } from "@nichols/core/lane-config";

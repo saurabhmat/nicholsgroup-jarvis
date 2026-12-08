@@ -1,4 +1,4 @@
-// T-382: the facts behind "can this person edit Monday here" (spec 6.3, 9.5): the gate order of the database, and the lane-level read of the facts (the company's own rows, nothing proposed).
+// T-170 (security suite). T-382: the facts behind "can this person edit Monday here" (spec 6.3, 9.5): the gate order of the database, and the lane-level read of the facts (the company's own rows, nothing proposed).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MONDAY_EDITING_GATES, mondayEditingGate, mondayStepUpFromConfig, type MondayEditingFacts } from "./capability";
 

@@ -1,4 +1,4 @@
-// editingOf (T-382): the per-person flags the Tasks page draws editors from. Gates in the database's order, then the step-up window; a future time never counts. Synthetic facts only.
+// T-170 (security suite). editingOf (T-382): the per-person flags the Tasks page draws editors from. Gates in the database's order, then the step-up window; a future time never counts. Synthetic facts only.
 import { describe, expect, it } from "vitest";
 import type { MondayEditingFacts } from "@nichols/approvals/server";
 import { editingOf, editingOff, EDITING_UNREADABLE } from "./tasks-editing";
