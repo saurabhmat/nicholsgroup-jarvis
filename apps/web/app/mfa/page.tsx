@@ -1,10 +1,11 @@
 // Two-factor step (T-019, D-6): enrol an authenticator app once (QR code or secret), then enter its 6-digit code at
 // every sign-in. Functional layout on the provisional tokens; restyled with the signed-off designs (D-20).
+import { CodeForm } from "@/components/code-form";
 import { SignOutForm } from "@/components/sign-out-form";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { Alert, AlertDescription, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } from "@nichols/ui";
+import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@nichols/ui";
 import { AuthError, safeNextPath } from "@nichols/core/auth";
 import { guards, mfa } from "@/lib/guards";
 import { landingPath } from "@/lib/landing";
@@ -62,31 +63,14 @@ async function MfaStep({ searchParams }: PageProps<"/mfa">) {
           {enrolling ? (
             <EnrollForm next={next} />
           ) : (
-            <form action={verifyTotp} className="flex flex-col gap-4">
-              {error && (
-                <Alert variant="alert">
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
-              )}
-              <input type="hidden" name="factorId" value={status.verifiedFactorId ?? ""} />
-              <input type="hidden" name="next" value={next} />
-              {reauth && <input type="hidden" name="reauth" value="1" />}
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="code">Authenticator code</Label>
-                <Input
-                  id="code"
-                  name="code"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  required
-                  autoFocus
-                  aria-invalid={error ? true : undefined}
-                />
-              </div>
-              <Button type="submit">Verify</Button>
-            </form>
+            <CodeForm
+              action={verifyTotp}
+              label="Authenticator code"
+              submitLabel="Verify"
+              pendingLabel="Verifying…"
+              error={error}
+              hidden={{ factorId: status.verifiedFactorId ?? "", next, ...(reauth ? { reauth: "1" } : {}) }}
+            />
           )}
           <SignOutForm action={signOut}>
             <Button type="submit" variant="ghost" className="w-full">

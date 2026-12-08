@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { safeNextPath } from "@nichols/core/auth";
 import { mfa } from "@/lib/guards";
 import { landingPath } from "@/lib/landing";
+import { cleanCode } from "@/lib/sign-in-code";
 
 export type EnrollmentState = { factorId: string; qrDataUri: string; secret: string } | { error: "unavailable" } | null;
 export type VerifyState = { error: "code" | "locked" | "refused" | "unavailable" } | null;
@@ -21,7 +22,7 @@ export async function beginEnrollment(): Promise<EnrollmentState> {
 export async function verifyEnrollment(_prev: VerifyState, formData: FormData): Promise<VerifyState> {
   let result;
   try {
-    result = await (await mfa()).verifyTotp(String(formData.get("factorId") ?? ""), String(formData.get("code") ?? ""), {
+    result = await (await mfa()).verifyTotp(String(formData.get("factorId") ?? ""), cleanCode(formData.get("code")), {
       enrolling: true,
     });
   } catch {
@@ -39,7 +40,7 @@ export async function verifyTotp(formData: FormData) {
     `/mfa?error=${error}${reauth ? "&reauth=1" : ""}${next !== "/" ? `&next=${encodeURIComponent(next)}` : ""}`;
   let result;
   try {
-    result = await (await mfa()).verifyTotp(String(formData.get("factorId") ?? ""), String(formData.get("code") ?? ""));
+    result = await (await mfa()).verifyTotp(String(formData.get("factorId") ?? ""), cleanCode(formData.get("code")));
   } catch {
     redirect(back("unavailable"));
   }

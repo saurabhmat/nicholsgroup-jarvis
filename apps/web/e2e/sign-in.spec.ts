@@ -1,7 +1,7 @@
 // Sign-in (T-018): code flow (primary), email link (secondary), redirects, no account discovery, sign-out.
 // These tests stop at the two-factor step (T-019), so they never enrol a factor and can use any persona.
 import { expect, test } from "@playwright/test";
-import { signInWithEmailCode } from "./helpers";
+import { enterCode, signInWithEmailCode } from "./helpers";
 import { clearMailbox, countMessagesTo, latestSignInEmail } from "./mailpit";
 
 const OWNER = "owner@example.test";
@@ -36,8 +36,7 @@ test("a wrong code is refused", async ({ page }) => {
   await page.getByLabel("Email").fill(OWNER);
   await page.getByRole("button", { name: "Email me a code" }).click();
   await latestSignInEmail(OWNER);
-  await page.getByLabel("Code").fill("000000");
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await enterCode(page, "Code", "000000");
   await expect(page.getByText("That code is wrong or has expired.")).toBeVisible();
 });
 

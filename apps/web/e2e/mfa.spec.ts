@@ -1,6 +1,6 @@
 // Two-factor authentication (T-019): enrol once, challenge at every sign-in, AAL2 required for data, return path.
 import { expect, test } from "@playwright/test";
-import { completeMfa, enrollTotp, expectLaneHome, nextTotpWindow, signInWithEmailCode, signOutViaUi } from "./helpers";
+import { completeMfa, enrollTotp, enterCode, expectLaneHome, nextTotpWindow, signInWithEmailCode, signOutViaUi } from "./helpers";
 import { clearMailbox } from "./mailpit";
 import { personas } from "./personas";
 import { totp } from "./totp";
@@ -18,8 +18,7 @@ test("enrol, reach the app, then sign in again with the authenticator code", asy
   await expect(page.getByTestId("totp-secret")).toHaveCount(0);
   await page.getByRole("button", { name: "Set up authenticator" }).click();
   const firstSecret = await page.getByTestId("totp-secret").inputValue();
-  await page.getByLabel("Authenticator code").fill("000000");
-  await page.getByRole("button", { name: "Verify" }).click();
+  await enterCode(page, "Authenticator code", "000000");
   await expect(page.getByText("That code is wrong.")).toBeVisible();
   expect(await page.getByTestId("totp-secret").inputValue()).toBe(firstSecret);
 
@@ -38,8 +37,7 @@ test("enrol, reach the app, then sign in again with the authenticator code", asy
   await expect(page.getByRole("heading", { name: "Enter your authenticator code" })).toBeVisible();
   await expect(page.getByTestId("totp-secret")).toHaveCount(0);
   await nextTotpWindow(page); // the enrolment code cannot be replayed
-  await page.getByLabel("Authenticator code").fill(totp(secret));
-  await page.getByRole("button", { name: "Verify" }).click();
+  await enterCode(page, "Authenticator code", totp(secret));
   await expectLaneHome(page); // "/?from=test" is the entry point and sends the user to their first company
 });
 

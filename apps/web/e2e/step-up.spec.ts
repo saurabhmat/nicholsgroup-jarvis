@@ -1,6 +1,6 @@
 // Step-up (T-020): a fresh authenticator code is required for sensitive actions; /mfa?reauth=1 provides it.
 import { expect, test } from "@playwright/test";
-import { completeMfa, expectLaneHome, nextTotpWindow, signInWithEmailCode } from "./helpers";
+import { completeMfa, enterCode, expectLaneHome, nextTotpWindow, signInWithEmailCode } from "./helpers";
 import { clearMailbox } from "./mailpit";
 import { personas } from "./personas";
 import { totp } from "./totp";
@@ -23,8 +23,7 @@ test("a fresh code passes step-up, an old one does not, and re-entering a code r
   await page.goto("/mfa?reauth=1");
   await expect(page.getByRole("heading", { name: "Confirm it's you" })).toBeVisible();
   await nextTotpWindow(page);
-  await page.getByLabel("Authenticator code").fill(totp(secret));
-  await page.getByRole("button", { name: "Verify" }).click();
+  await enterCode(page, "Authenticator code", totp(secret));
   await expectLaneHome(page);
   expect((await page.request.get("/api/session/step-up?maxAge=30")).status()).toBe(200);
 });
