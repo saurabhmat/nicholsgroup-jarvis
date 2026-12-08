@@ -39,6 +39,13 @@ const flush = async (ms = 0) => {
     await vi.advanceTimersByTimeAsync(ms);
   });
 };
+/** The text hash of a comment is computed by the platform's crypto (real time, not the fake clock): wait until `n` requests have gone out, then let the page settle. */
+const sent = async (s: { edits: unknown[] }, n: number) => {
+  await act(async () => {
+    await vi.waitFor(() => expect(s.edits.length).toBe(n), { timeout: 10_000 });
+  });
+  await flush(30);
+};
 const saved = (n = 1) => ({ results: Array.from({ length: n }, (_, i) => ({ status: "saved", actionId: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`, reason: null })), at: new Date().toISOString() });
 type Edit = { url: string; body: { intents: Record<string, unknown>[] } };
 /** The instant of an answer another server instance cached long ago. */
@@ -633,15 +640,15 @@ describe("a comment draft keeps its request id", () => {
     const box = screen.getByLabelText("Write an update") as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "Same words" } });
     fireEvent.click(screen.getByLabelText("Post update"));
-    await flush(30);
+    await sent(s, 1);
     expect((screen.getByLabelText("Write an update") as HTMLTextAreaElement).value).toBe("Same words");
     fireEvent.click(screen.getByLabelText("Post update"));
-    await flush(30);
+    await sent(s, 2);
     expect(s.edits).toHaveLength(2);
     expect(s.edits[1]?.body.intents[0]?.clientRequestId).toBe(s.edits[0]?.body.intents[0]?.clientRequestId);
     fireEvent.change(screen.getByLabelText("Write an update"), { target: { value: "Other words" } });
     fireEvent.click(screen.getByLabelText("Post update"));
-    await flush(30);
+    await sent(s, 3);
     expect(s.edits).toHaveLength(3);
     expect(s.edits[2]?.body.intents[0]?.clientRequestId).not.toBe(s.edits[0]?.body.intents[0]?.clientRequestId);
   });

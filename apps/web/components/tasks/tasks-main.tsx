@@ -7,7 +7,7 @@
 // the board's company (T-380): each change is shown at once, goes to that company's own route, and is put back with one fixed line if it is refused; a person who may not change a company's boards gets no
 // control for them (the server's answer says so, per company). Monday text is drawn as text; "Open in Monday" only on a `<slug>.monday.com` address.
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, ExternalLink, Loader2, LockKeyhole, RefreshCw, RotateCcw, X } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { cn } from "@nichols/ui";
 import { mondayReasonText, normalizeMondayText } from "@nichols/approvals/monday-intent";
 import { archiveIntent, cellEditItem, commentIntent, commentProblem, createItemIntent, createSubitemIntent, inputAcceptable, moveEditItem, newRequestId, overlayOf, renameEditItem, sendTextHash, unlockHref, type EditItem } from "@/lib/tasks-edit";
@@ -115,7 +115,7 @@ export default function TasksMain({
   // ---- the Monday editors (T-382): the server's word per company, then one intent per change to that company's own route
   const feedEdit = feed.edit;
   /** The request id of each comment draft (S3): kept while the text is unchanged and the comment is not known to be saved. */
-  const commentIds = useRef(new Map<string, { text: string; id: string }>());
+  const [commentIds] = useState(() => new Map<string, { text: string; id: string }>());
   const notice = feed.notice;
   const editing = merged.editing;
   const editActions: EditActions | undefined = useMemo(() => {
@@ -188,21 +188,21 @@ export default function TasksMain({
         // The request id stays with the draft: Post again after "not sure" with the SAME text sends the same id (the database answers the existing action, never a second comment); a changed text is a new edit.
         const canon = normalizeMondayText(text);
         const slot = `${board.laneId}|${board.id}|${item.id}`;
-        const kept = commentIds.current.get(slot);
+        const kept = commentIds.get(slot);
         const id = kept !== undefined && kept.text === canon ? kept.id : newRequestId();
         const hash = await sendTextHash(canon);
         if (id === null || hash === null) return say(mondayReasonText("unavailable")), "failed";
-        commentIds.current.set(slot, { text: canon, id });
+        commentIds.set(slot, { text: canon, id });
         const intent = commentIntent({ board, item }, text, hash, id);
         if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("invalid")}`), "failed";
         const ends = await feedEdit(board.laneId, [{ intent, overlay: null }]);
         // Only a comment that reached Monday clears the box; when the outcome is not known the text stays and the page says to check the board.
         const done = ends[0] !== undefined && ends[0].keep && ends[0].text === null;
-        if (done) commentIds.current.delete(slot);
+        if (done) commentIds.delete(slot);
         return done ? "saved" : "failed";
       },
     };
-  }, [feedEdit, notice, editing, merged.mondayUsers]);
+  }, [feedEdit, notice, editing, merged.mondayUsers, commentIds]);
   const viewActions: ViewActions = useMemo(() => (editActions ? { ...actions, edit: editActions } : actions), [actions, editActions]);
   const board = merged.boards.find((b) => boardKey(b.laneId, b.id) === selection);
   const found = opened ? findItem(merged.boards, opened) : null;

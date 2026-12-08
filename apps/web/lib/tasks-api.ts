@@ -271,7 +271,7 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
     /**
      * POST /api/lanes/<lane>/tasks/edit (T-382): a Monday edit, "the person's click is the approval". Order, each refusal a fixed JSON answer: same site + JSON content type + `Origin` equal to this request's own
      * origin when present (403 / 415) -> lane id shape (404) -> session at AAL2 and membership (401 / 403 / 404) -> 120 edits a minute per person and company, a bucket of its own (429) -> module `projects` visible
-     * and the `projects` view (404) -> the body (413 / 400): ONE intent, or up to 50 archive intents of one board -> `runEdit` (`runMondayEdit`) once per action, one after the other, with the company from the URL
+     * and the `projects` view (404) -> the body (413 / 400): ONE intent, or up to 10 archive intents of one board -> `runEdit` (`runMondayEdit`) once per action, one after the other, with the company from the URL
      * and the person's `userId`, `email` and `rpc` from THIS session (never the body: a key the schema does not list is a refusal). Every gate of spec 9.5 (owner, live, policy, drafts, connection, the step-up
      * window, the board guard, the column) is enforced by `runMondayEdit`, the database and the writer, not here. This route makes no Monday call and writes nothing itself. Each answer carries only the fixed status
      * and reason codes and the action's id. Nothing from the body (names, values, comment text) reaches a log or an error.

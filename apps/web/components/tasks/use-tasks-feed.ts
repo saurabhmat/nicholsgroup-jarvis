@@ -12,7 +12,6 @@
 // has landed (so an answer that lands mid-save never flashes the old value and the saved value is never lost), one reread when the last save of the company ends. A refusal takes the change off at once
 // and shows one fixed sentence; "not sure it arrived" keeps it until the reread; a lapsed authenticator window puts the company back to "Unlock editing" without touching what is shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MondayEditIntent } from "@nichols/approvals/monday-intent";
 import { fetchSnapshot, postEdit, postPortal } from "@/lib/tasks-client";
 import { editSignature, endOf, type EditEnd, type EditItem } from "@/lib/tasks-edit";
 import { dueAt, FAILED_RETRY_MS, FOCUS_MIN_GAP_MS, idleLimitMs, isIdle, MAX_TIMER_MS } from "@/lib/tasks-polling";
@@ -59,7 +58,7 @@ export type Feed = {
 };
 export type { EditItem };
 /** An edit that a fresh answer has not yet confirmed is laid over answers for at most this long (then the plain "last known values" line). */
-export const OVERLAY_MAX_MS = 10 * 60_000;
+const OVERLAY_MAX_MS = 10 * 60_000;
 /** Another read when an answer was not fresh enough to retire a saved edit. */
 const EDIT_REREAD_MS = 3000;
 
@@ -543,7 +542,6 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
     const codesGone = new Set(old.map((p) => p.code));
     for (const p of old) wantedFns.current.delete(p.id);
     setPending(pending.current.filter((p) => !gone.has(p.id) && !("sig" in p && p.wanting && codesGone.has(p.code))));
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the notice follows the drop made just above
     setLastKnown((s0) => new Set([...s0, ...codesGone]));
   }, [now, setPending]);
   const saving = pendingList.some((p) => p.settledSeq === null);
