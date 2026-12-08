@@ -306,13 +306,13 @@ export type GroupChatRow = Pick<ChatRowView, "key" | "conn" | "account" | "accou
 /** One company's Messages answer. Only `chats` has rows; every other kind is a line that leads to that company's own Messages page. */
 export type MessagesRead =
   | { kind: "chats"; rows: GroupChatRow[]; /** Accounts that did not answer, by label. */ notes: { label: string; kind: "reconnect" | "busy" | "unreachable" }[]; /** The company's own page has more chats than this first page. */ more: boolean }
-  | { kind: "not_connected" | "reconnect" | "paused" | "no_chats" | "unavailable" };
+  | { kind: "not_connected" | "reconnect" | "paused" | "no_chats" | "unavailable" | "not_set_up" };
 
 /**
  * Per company: the company's own Messages connect state, then, for a connected person with a usable account that reads chats, the SAME chat-list read the company's Messages layout makes
  * (`loadChatLists`, first page, one source per usable account, with that company's client and the person's own id). Live Microsoft Graph reads behind that loader (rule 4); nothing is written or stored
  * (the loader reads the person's own read markers and marks nothing), no subscription is made and no unread mark is kept. A company that hides Messages is `hidden`; a role that cannot connect an own
- * account, or a company without Teams, is `no_access` (no line). A failed list is the company's own state, never an empty list.
+ * account is `no_access` (no line); a company whose Teams is not switched on is `not_set_up` (one line, T-386). A failed list is the company's own state, never an empty list.
  */
 export function readMessagesWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<LaneResult<MessagesRead>>[] {
   return perLane(group, "messages", (laneId) => withDeadline(readOneMessages(laneId, deps), deps.messagesDeadlineMs ?? MESSAGES_DEADLINE_MS));
@@ -345,8 +345,10 @@ async function readOneMessages(laneId: string, deps: GroupDeps): Promise<LaneOut
   const { g, state } = await read;
   switch (state.kind) {
     case "no_access":
-    case "not_enabled":
       return noAccessLane;
+    case "not_enabled":
+      // T-386: the company lists Teams in its menu but Teams is not switched on there: said in one line, so a company is never silently missing from the group list.
+      return okLane<MessagesRead>({ kind: "not_set_up" });
     case "unavailable":
       return okLane<MessagesRead>({ kind: "unavailable" });
     case "paused":
