@@ -61,14 +61,14 @@ describe("Shell, company scope", () => {
   it("keeps the Messages dot (per company) and adds only the group item when offered", () => {
     pathname = "/AA/inbox";
     render(
-      <Shell brand={BRAND} lanes={LANES} scope={{ kind: "lane", laneId: "AA" }} group={{ name: "Sample Group", href: "/group", pages: ["", "contacts"] }} signOut={async () => undefined}>
+      <Shell brand={BRAND} lanes={LANES} scope={{ kind: "lane", laneId: "AA" }} group={{ name: "Sample Group", href: "/group" }} signOut={async () => undefined}>
         <h1>Content</h1>
       </Shell>,
     );
     expect(refreshDot).toHaveBeenCalledWith("AA");
     const lists = [...document.querySelectorAll('[data-slot="lane-switcher"] ul')];
     expect(lists).toHaveLength(2);
-    for (const ul of lists) expect([...ul.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["/group", "/AA/inbox", "/BB/inbox"]);
+    for (const ul of lists) expect([...ul.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["/group", "/AA", "/BB"]); // T-387: Home, whatever page is open
   });
 
   it("without the group item the list is exactly the companies", () => {

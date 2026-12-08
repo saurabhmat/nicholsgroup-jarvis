@@ -32,7 +32,7 @@ describe("company shell snapshots (taken before T-307)", () => {
 describe("company switcher snapshots (taken before T-307)", () => {
   const sw = (props: Partial<Parameters<typeof LaneSwitcher>[0]>) => render(<LaneSwitcher lanes={TWO} currentLaneId="PKG" {...props} />).container.innerHTML;
   it("side menu list", () => expect(sw({})).toMatchSnapshot());
-  it("iPhone chip, keeping a page", () => expect(sw({ chip: true, segment: "finance" })).toMatchSnapshot());
+  it("iPhone chip", () => expect(sw({ chip: true })).toMatchSnapshot());
   it("one company", () => expect(sw({ lanes: ONE })).toMatchSnapshot());
   it("unknown current lane", () => expect(sw({ currentLaneId: "ZZ" })).toMatchSnapshot());
 });

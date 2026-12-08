@@ -310,10 +310,13 @@ test("switching company (a soft navigation) leaves nothing of the old mail VISIB
   test.skip(!GROUP_ON, "needs the group fixture (two companies): E2E_GROUP_VIEW=1 GROUP_SEED=1");
   await page.goto("/PKG/inbox/g311-pkg1");
   await expect(paneText(page, "Fixture PKG 1: evidence package questions")).toBeVisible({ timeout: 60_000 });
-  // The company switcher keeps the page (Mail) and is a client navigation: the earlier company's pane may stay in the page, hidden, for the same person (accepted); nobody can see it.
+  // The company switcher opens the other company's Home (T-387) and is a client navigation, and so is the menu's Mail link: the earlier company's pane may stay in the page, hidden, for the same
+  // person (accepted); nobody can see it.
   const switcher = page.locator("[data-slot=lane-switcher]:visible");
   await switcher.locator("summary").click();
-  await switcher.locator('a[href="/NC/inbox"]').click();
+  await switcher.locator('a[href="/NC"]').click();
+  await expect(page).toHaveURL(/\/NC$/);
+  await page.locator('a[href="/NC/inbox"]:visible').first().click();
   await expect(page).toHaveURL(/\/NC\/inbox$/);
   await expect(listUl(page).locator("li").first()).toBeVisible({ timeout: 60_000 });
   await settled(page);

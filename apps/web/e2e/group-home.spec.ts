@@ -253,7 +253,7 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
   });
 
   // ---- 16 test 21
-  test("21: on a group page the side menu shows only group pages; the company switcher keeps the page when the company has it, otherwise opens its Home", async ({ page }) => {
+  test("21: on a group page the side menu shows only group pages; the company switcher opens each company's Home from any page (T-387)", async ({ page }) => {
     await page.goto("/group");
     const menu = page.getByRole("navigation", { name: "Main" });
     const links = (await menu.getByRole("link").allInnerTexts()).map((t) => t.trim()).filter(Boolean);
@@ -263,10 +263,8 @@ test.describe("group Home for the owner (member of NC, PKG and the separate-plan
     await page.goto("/group/contacts");
     await page.locator("[data-slot=lane-switcher]").first().locator("summary").click();
     const hrefs = await page.locator("[data-slot=lane-switcher]").first().locator("ul a").evaluateAll((as) => as.map((a) => ({ name: (a.textContent ?? "").trim(), href: a.getAttribute("href") })));
-    expect(hrefs.find((h) => h.name === "Pub K Group")?.href).toBe("/PKG/contacts");
-    // The other half (a company that lacks the group page opens its Home) has no case here: the group's pages are Home and Contacts, and Contacts belongs to no module, so every company
-    // (NC with limit_to_enabled_modules included) has it. It is the company side's rule (requireModule, lib/lane-modules.ts) and is tested there.
-    expect(hrefs.find((h) => h.name === "Nichols Capital")?.href).toBe("/NC/contacts");
+    expect(hrefs.find((h) => h.name === "Pub K Group")?.href).toBe("/PKG");
+    expect(hrefs.find((h) => h.name === "Nichols Capital")?.href).toBe("/NC");
     await page.goto("/group");
     await page.locator("[data-slot=lane-switcher]").first().locator("summary").click();
     expect(await page.locator("[data-slot=lane-switcher]").first().locator("ul a").evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual(["/group", "/NC", "/PKG"]);
