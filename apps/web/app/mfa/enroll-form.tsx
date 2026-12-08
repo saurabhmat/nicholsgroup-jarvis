@@ -3,6 +3,7 @@
 // user enters codes, so a typo does not invalidate what they scanned.
 import { useActionState } from "react";
 import { Alert, AlertDescription, Button, Input, Label } from "@nichols/ui";
+import { cleanCode } from "@/lib/sign-in-code";
 import { beginEnrollment, verifyEnrollment, type EnrollmentState, type VerifyState } from "./actions";
 
 const ERRORS = {
@@ -24,8 +25,8 @@ export function EnrollForm({ next }: { next: string }) {
             <AlertDescription>{ERRORS.unavailable}</AlertDescription>
           </Alert>
         )}
-        <Button type="submit" disabled={starting}>
-          Set up authenticator
+        <Button type="submit" disabled={starting} aria-busy={starting || undefined}>
+          {starting ? "Setting up…" : "Set up authenticator"}
         </Button>
       </form>
     );
@@ -60,15 +61,18 @@ export function EnrollForm({ next }: { next: string }) {
             name="code"
             inputMode="numeric"
             autoComplete="one-time-code"
-            pattern="[0-9]{6}"
-            maxLength={6}
             required
             autoFocus
             aria-invalid={verify ? true : undefined}
+            onInput={(event) => {
+              // A pasted code may carry spaces: keep its digits (T-384).
+              const code = cleanCode(event.currentTarget.value);
+              if (event.currentTarget.value !== code) event.currentTarget.value = code;
+            }}
           />
         </div>
-        <Button type="submit" disabled={verifying}>
-          Verify
+        <Button type="submit" disabled={verifying} aria-busy={verifying || undefined}>
+          {verifying ? "Verifying…" : "Verify"}
         </Button>
       </form>
     </div>

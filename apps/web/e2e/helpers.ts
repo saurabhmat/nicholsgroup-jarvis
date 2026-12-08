@@ -27,6 +27,12 @@ export async function signOutViaUi(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Sign out" }).click();
 }
 
+/** Types a 6-digit code into the code step (T-384): the form sends itself at the sixth digit, once the page is interactive. */
+export async function enterCode(page: Page, label: "Code" | "Authenticator code", code: string): Promise<void> {
+  await expect(page.locator('form[data-auto="1"]')).toBeVisible({ timeout: 30_000 }); // first compile in next dev
+  await page.getByLabel(label, { exact: true }).fill(code);
+}
+
 /** Signs in with the emailed 6-digit code; the browser ends on the /mfa step. */
 export async function signInWithEmailCode(page: Page, email: string, path = "/sign-in"): Promise<void> {
   await page.goto(path);
@@ -34,8 +40,7 @@ export async function signInWithEmailCode(page: Page, email: string, path = "/si
   await page.getByRole("button", { name: "Email me a code" }).click();
   await expect(page).toHaveURL(/\/sign-in\/verify$/, { timeout: 30_000 }); // first compile in next dev
   const { code } = await latestSignInEmail(email);
-  await page.getByLabel("Code").fill(code);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await enterCode(page, "Code", code);
   await expect(page).toHaveURL(/\/mfa(\?|$)/, { timeout: 30_000 }); // first compile in next dev
 }
 
@@ -59,8 +64,7 @@ export async function completeMfa(page: Page, email: string): Promise<string> {
   if ((await heading.textContent())?.startsWith("Set up")) return enrollTotp(page, email);
   const secret = knownAuthenticator(email);
   if (!secret) throw new Error(`${email} was enrolled outside this run; reset the database (global setup does)`);
-  await page.getByLabel("Authenticator code").fill(totp(secret));
-  await page.getByRole("button", { name: "Verify" }).click();
+  await enterCode(page, "Authenticator code", totp(secret));
   return secret;
 }
 
