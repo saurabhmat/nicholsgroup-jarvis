@@ -291,19 +291,19 @@ describe("the comment composer", () => {
     const box = screen.getByLabelText("Write an update") as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "Hello team" } });
     fireEvent.click(screen.getByLabelText("Post update"));
-    await flush(20);
+    await sent(s, 1);
     const i = s.edits[0]?.body.intents[0] as Record<string, unknown>;
     expect(i).toMatchObject({ kind: "comment", boardId: ONE, itemId: "5000000002", text: "Hello team" });
     expect(String(i.textSha256)).toMatch(/^[0-9a-f]{64}$/);
     expect((screen.getByLabelText("Write an update") as HTMLTextAreaElement).value).toBe("");
   });
   it("keeps the text when the comment did not reach Monday", async () => {
-    await open(UNLOCKED, () => reply({ results: [{ status: "not_saved", actionId: null, reason: "not_live" }] }));
+    const s = await open(UNLOCKED, () => reply({ results: [{ status: "not_saved", actionId: null, reason: "not_live" }] }));
     fireEvent.click(screen.getAllByLabelText("Open Ship it")[0] as HTMLElement);
     await flush(10);
     fireEvent.change(screen.getByLabelText("Write an update"), { target: { value: "Keep me" } });
     fireEvent.click(screen.getByLabelText("Post update"));
-    await flush(20);
+    await sent(s, 1);
     expect((screen.getByLabelText("Write an update") as HTMLTextAreaElement).value).toBe("Keep me");
   });
   it("a locked or view-only page has no composer", async () => {
