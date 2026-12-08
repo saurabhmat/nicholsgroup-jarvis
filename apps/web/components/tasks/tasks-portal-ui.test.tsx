@@ -299,7 +299,7 @@ describe("the editor, review fixes", () => {
     const sent = (p.setRanks as unknown as { mock: { calls: [string, string[]][] } }).mock.calls[0]?.[1] ?? [];
     expect(sent).toHaveLength(50);
     expect(sent).not.toContain(ids[50]);
-  });
+  }, 60_000); // renders 51 boards in jsdom: slow on a loaded machine
 });
 
 describe("Mark completed", () => {

@@ -62,7 +62,7 @@ export type { EditItem };
 const OVERLAY_MAX_MS = 10 * 60_000;
 /** Another read when an answer was not fresh enough to retire a saved edit. */
 /** The waits between the rereads asked for after a save: 3 s, 6 s, 12 s, 24 s, then 30 s. */
-export const EDIT_REREAD_WAITS_MS: readonly number[] = [3000, 6000, 12_000, 24_000, 30_000];
+const EDIT_REREAD_WAITS_MS: readonly number[] = [3000, 6000, 12_000, 24_000, 30_000];
 
 const ACTIVITY_EVENTS = ["pointermove", "pointerdown", "keydown", "touchstart", "wheel"] as const;
 /** At 100% of the budget or Monday's daily limit nothing is read automatically (not on a timer, not on focus). */
