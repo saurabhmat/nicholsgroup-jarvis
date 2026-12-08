@@ -27,6 +27,8 @@ export type VerifiedSession = LaneSession & {
   mfaVerifiedAt: number | null;
   /** T-249: when the verified access token expires (epoch seconds, the `exp` claim). Background work that keeps the token checks it. */
   expiresAt?: number;
+  /** T-382: the person's sign-in address, from the verified claims only (never from a request). Absent when the token carries none. */
+  email?: string;
 };
 export type SessionReader = () => Promise<VerifiedSession | null>;
 export type Role = "owner" | "finance_operator" | "viewer" | "admin_technical";
@@ -80,6 +82,7 @@ async function verifiedSession(supabase: ReturnType<typeof authClient>): Promise
     aal: claims.aal === "aal2" ? "aal2" : "aal1",
     mfaVerifiedAt: totpVerifiedAt(claims.amr),
     ...(typeof claims.exp === "number" && Number.isFinite(claims.exp) ? { expiresAt: claims.exp } : {}),
+    ...(typeof claims.email === "string" && claims.email !== "" && claims.email.length <= 254 ? { email: claims.email } : {}),
   };
 }
 

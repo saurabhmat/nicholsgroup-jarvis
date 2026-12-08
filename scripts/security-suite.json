@@ -6,6 +6,8 @@
       "lib/assistant.test.ts",
       "lib/brain-import.test.ts",
       "lib/brain-interview.test.ts",
+      "lib/tasks-edit.test.ts",
+      "lib/tasks-editing.test.ts",
       "tests/assistant-registry.test.ts",
       "tests/connect-authorizer.test.ts",
       "tests/connection-test.test.ts",
@@ -21,6 +23,11 @@
       "tests/rule-7-fin-writers.test.ts",
       "tests/security-headers.test.ts",
       "tests/sync-now.test.ts",
+      "tests/tasks-edit-boundary.test.ts",
+      "tests/tasks-edit-e2e.test.ts",
+      "tests/tasks-edit-route.test.ts",
+      "tests/tasks-snapshot-after.test.ts",
+      "tests/tasks-portal-route.test.ts",
       "tests/tasks-routes.test.ts",
       "tests/teams-activity-routes.test.ts",
       "tests/teams-image-route.test.ts",
@@ -36,11 +43,21 @@
       "src/oauth/handlers-env.test.ts",
       "src/vault/canary-sinks.test.ts",
       "src/monday/connect.test.ts",
+      "src/monday/writer.test.ts",
+      "src/monday/write-boundary.test.ts",
+      "src/monday/write-guard.test.ts",
+      "src/monday/values.test.ts",
+      "src/monday/actions-purge-store.test.ts",
+      "src/monday/disconnect.test.ts",
       "src/vault/canary.test.ts",
       "src/webhooks/spoofing-catalog.test.ts"
     ],
     "packages/modules/approvals": [
-      "src/server/action-catalog.test.ts"
+      "src/server/action-catalog.test.ts",
+      "src/server/monday.test.ts",
+      "src/server/monday-editing.test.ts",
+      "src/server/monday-real-writer.test.ts",
+      "src/monday-intent.test.ts"
     ],
     "packages/ai": [
       "src/injection/real-registry.test.ts",
@@ -49,6 +66,7 @@
     "packages/core": [
       "src/auth/actions.test.ts",
       "src/auth/auth.test.ts",
+      "src/auth/cookie-reader.test.ts",
       "src/inngest/route.test.ts"
     ]
   },

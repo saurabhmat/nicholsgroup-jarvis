@@ -133,3 +133,6 @@ export function secondsToMidnightUtc(nowMs: number): number {
 export const isDailyLimit = (code: string | null | undefined): boolean => key(code ?? null) === key(MONDAY_DAILY_LIMIT_CODE);
 export const isComplexityTooBig = (code: string | null | undefined): boolean => key(code ?? null) === "requestmaxcomplexityexceeded";
 export const isCursorError = (code: string | null | undefined): boolean => CODE_CLASS[key(code ?? null)] === "cursor";
+
+/** The code of a 2xx answer whose body could not be read as a JSON object (T-381 A1): not an error Monday named, so a write that gets it has an UNKNOWN outcome. */
+export const MONDAY_UNREADABLE_CODE = "UNREADABLE_BODY";

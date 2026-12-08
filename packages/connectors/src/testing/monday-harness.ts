@@ -14,6 +14,10 @@ import { createMondayConnect } from "../monday/connect";
 import { createMondayDisconnect } from "../monday/disconnect";
 import { createMondayGuard } from "../monday/guard";
 import { createMondayReads } from "../monday/reader";
+import { createMondayWriteGuard } from "../monday/write-guard";
+import { createMondayReconciler } from "../monday/reconciler";
+import { createMondayWriter, type MondayApprovedAction } from "../monday/writer";
+import { createMondayWriteClient } from "../monday/write-client";
 import { SecretValue } from "../vault/secret";
 import type { ConnectionStore } from "../vault/connections";
 import type { TokenVault } from "../vault/tokens";
@@ -49,7 +53,12 @@ export type MondayHarnessOptions = {
   now?: () => number;
   /** Test hook: a short timeout for the timeout switch of the fake. */
   httpOptions?: { timeoutMs?: number };
+  /** The writer's database claim check (default: every action is claimed and open). */
+  claimOpen?: (actionId: string) => boolean;
 };
+
+/** An approved Monday action as the writer takes it (the hash is computed by the test). */
+export type { MondayApprovedAction };
 
 export function createMondayHarness(options: MondayHarnessOptions) {
   const rows = new Map<string, Row>();
@@ -111,11 +120,12 @@ export function createMondayHarness(options: MondayHarnessOptions) {
     },
   };
 
+  const columnAllowlist: string[] = [];
   const settings = {
     async read(laneId: string) {
       counters.settingsReads += 1;
       const monday = laneId in lanes ? lanes[laneId] ?? null : null;
-      return { version: version.n, monday };
+      return { version: version.n, monday, columnAllowlist: [...columnAllowlist] };
     },
   };
   const loader = {
@@ -142,6 +152,31 @@ export function createMondayHarness(options: MondayHarnessOptions) {
   });
   void errors;
   const reads = createMondayReads(api);
+  // T-381: the write client, the writer and the reconciler over the same guard, Vault and fake. `meters` counts every request the write side reports (one per Monday request, reads included).
+  const meters: string[] = [];
+  const claimed = new Map<string, Set<string>>();
+  const claimedStore = {
+    async claimedExternalIds(_l: string, _c: string, except: string, ids: readonly string[]) {
+      return ids.filter((id) => [...claimed.entries()].some(([action, set]) => action !== except && set.has(id)));
+    },
+  };
+  const write = createMondayWriteClient({
+    guard,
+    vault,
+    errors: { record: async (_l, _c, info) => void recorded.push(info) },
+    onReconnectRequired: async (_l, c, info) => {
+      reconnects.push(info);
+      const row = rows.get(c.id);
+      if (row) row.status = "reconnect_required";
+    },
+    logger,
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.httpOptions ? { httpOptions: options.httpOptions } : {}),
+  });
+  const readDeps = { guard, reads, meter: (laneId: string) => void meters.push(laneId), claimed: claimedStore, logger, ...(options.now ? { now: options.now } : {}) };
+  const writer = createMondayWriter({ ...readDeps, write, claims: { claimOpen: async (_l, id) => (options.claimOpen ? options.claimOpen(id) : true) }, sleep: async () => undefined, lookupPauseMs: 0 });
+  const reconciler = createMondayReconciler(readDeps);
+  const writeGuard = createMondayWriteGuard({ guard, reads });
   const connect = createMondayConnect({ api, connections, vault, settings });
   const disconnect = createMondayDisconnect({ loader, vault });
 
@@ -156,6 +191,14 @@ export function createMondayHarness(options: MondayHarnessOptions) {
   return {
     api,
     reads,
+    write,
+    writer,
+    reconciler,
+    writeGuard,
+    meters,
+    /** Records an id as another action's own (the lookups never take it as this one). */
+    claimIds: (actionId: string, ids: string[]) => void claimed.set(actionId, new Set(ids)),
+    columnAllowlist,
     connect,
     disconnect,
     guard,

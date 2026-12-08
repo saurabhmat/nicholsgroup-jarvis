@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUDGET, DASHBOARD, NOW, snapshot } from "../../tests/support/tasks-fixture";
 import { FAILED_RETRY_MS, SKIPPED_RECHECK_MS } from "@/lib/tasks-polling";
 import type { CompanyResult, Member } from "@/lib/tasks-view-model";
+import type { PortalResult } from "@/lib/tasks-client";
+import type { PortalWrite } from "@/lib/tasks-portal-schema";
 import { useTasksFeed } from "./use-tasks-feed";
 
-const mocks = vi.hoisted(() => ({ fetchSnapshot: vi.fn() }));
-vi.mock("@/lib/tasks-client", () => ({ fetchSnapshot: mocks.fetchSnapshot }));
+const mocks = vi.hoisted(() => ({ fetchSnapshot: vi.fn(), postPortal: vi.fn() }));
+vi.mock("@/lib/tasks-client", () => ({ fetchSnapshot: mocks.fetchSnapshot, postPortal: mocks.postPortal }));
 
 const A: Member = { code: "AAA", name: "Company A" };
 const B: Member = { code: "BBB", name: "Company B" };
@@ -31,6 +33,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   vi.setSystemTime(NOW);
   mocks.fetchSnapshot.mockReset();
+  mocks.postPortal.mockReset();
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
 });
 afterEach(() => {
@@ -271,5 +274,245 @@ describe("the second security pass", () => {
     await flush(10);
     expect(result.current.paused).toBe(false);
     expect(calls()).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------- T-380: writes into the portal's own tables, shown at once and put back on a refusal
+
+describe("writes into the portal's own tables (T-380)", () => {
+  const ONE = "9000000001";
+  const TWO = "9000000002";
+  const ITEM = "5000000001";
+  const answerOf = (r: CompanyResult | undefined) => (r?.status === "ok" ? r.answer : null);
+  const base = (over: Parameters<typeof snapshot>[1] = {}) => ok("AAA", { ranks: { [ONE]: 1 }, ranksAreDefault: false, canRank: true, canComplete: true, taskPrioritiesSavable: true, ...over });
+  const deferredPost = () => {
+    let resolve: (r: PortalResult) => void = () => undefined;
+    const promise = new Promise<PortalResult>((r) => (resolve = r));
+    return { promise, resolve };
+  };
+  const RANKS: PortalWrite = { action: "set_ranks", dashboard: "main", order: [TWO, ONE], known: [TWO, ONE] };
+  const PRIO: PortalWrite = { action: "set_task_priority", dashboard: "main", boardId: ONE, itemId: ITEM, priority: "High" };
+  const COMPLETE: PortalWrite = { action: "set_project_completed", dashboard: "main", boardId: ONE, completed: true };
+  const cases: [string, PortalWrite, (a: NonNullable<ReturnType<typeof answerOf>>) => unknown, unknown, unknown][] = [
+    ["set_ranks", RANKS, (a) => a.ranks, { [TWO]: 1, [ONE]: 2 }, { [ONE]: 1 }],
+    ["set_task_priority", PRIO, (a) => a.taskPriorities, { [ITEM]: "High" }, {}],
+    ["set_project_completed", COMPLETE, (a) => [Object.keys(a.completed), a.ranks], [[ONE], {}], [[], { [ONE]: 1 }]],
+  ];
+
+  it.each(cases)("%s: the page shows the change before the server has answered", async (_n, w, pick, after) => {
+    mocks.fetchSnapshot.mockResolvedValue(base());
+    const post = deferredPost();
+    mocks.postPortal.mockReturnValue(post.promise);
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    act(() => result.current.write("AAA", w));
+    expect(pick(answerOf(result.current.results.AAA) as never)).toEqual(after);
+    expect(result.current.saving).toBe(true);
+    await flush(0);
+    expect(mocks.postPortal).toHaveBeenCalledWith("AAA", w);
+    await act(async () => post.resolve({ ok: true }));
+    expect(result.current.saving).toBe(false);
+  });
+
+  it.each(cases)("%s: a refusal puts the old value back and shows one fixed line", async (_n, w, pick, _after, before) => {
+    mocks.fetchSnapshot.mockResolvedValue(base());
+    const post = deferredPost();
+    mocks.postPortal.mockReturnValue(post.promise);
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    act(() => result.current.write("AAA", w));
+    expect(pick(answerOf(result.current.results.AAA) as never)).not.toEqual(before);
+    await act(async () => post.resolve({ ok: false, reason: "not_owner" }));
+    expect(pick(answerOf(result.current.results.AAA) as never)).toEqual(before);
+    expect(result.current.saveError).toMatch(/^Couldn't (save project priorities|save the task priority|update the project): only an owner of this company can change it$/);
+    expect(result.current.saving).toBe(false);
+    act(() => result.current.dismissSaveError());
+    expect(result.current.saveError).toBeNull();
+  });
+
+  it("a request that fails (the network, a timeout) is put back the same way, with its own fixed words", async () => {
+    mocks.fetchSnapshot.mockResolvedValue(base());
+    mocks.postPortal.mockResolvedValue({ ok: false, reason: "failed" });
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    act(() => result.current.write("AAA", RANKS));
+    await flush(0);
+    expect(answerOf(result.current.results.AAA)?.ranks).toEqual({ [ONE]: 1 });
+    expect(result.current.saveError).toBe("Couldn't save project priorities: try again");
+  });
+
+  it("an answer that lands while the write is in flight never shows the old value, and a read that began before the write ended never takes the write off the page; the next read does", async () => {
+    mocks.fetchSnapshot.mockResolvedValueOnce(base());
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    const post = deferredPost();
+    mocks.postPortal.mockReturnValue(post.promise);
+    const newRanks = { [TWO]: 1, [ONE]: 2 };
+    const seen = () => answerOf(result.current.results.AAA)?.ranks;
+    act(() => result.current.write("AAA", RANKS));
+    expect(seen()).toEqual(newRanks);
+
+    // read 2 started while the write is in flight and answers with the OLD ranking: no flash of the old value
+    const r2 = deferred();
+    mocks.fetchSnapshot.mockReturnValueOnce(r2.promise);
+    act(() => result.current.refresh());
+    await act(async () => r2.resolve(base()));
+    expect(seen()).toEqual(newRanks);
+
+    // read 3 starts, then the write is saved, then read 3 answers with the OLD ranking (it began before the write ended): still the new value
+    const r3 = deferred();
+    mocks.fetchSnapshot.mockReturnValueOnce(r3.promise);
+    act(() => result.current.refresh());
+    await act(async () => post.resolve({ ok: true }));
+    expect(seen()).toEqual(newRanks);
+    await act(async () => r3.resolve(base()));
+    expect(seen()).toEqual(newRanks);
+
+    // the read that is asked for right after read 3 ended began after the write ended: the server's own answer replaces the laid-over write
+    mocks.fetchSnapshot.mockResolvedValue(base({ ranks: newRanks }));
+    await flush(5);
+    expect(calls()).toBe(4);
+    expect(seen()).toEqual(newRanks);
+    // ... and the write is gone from the page: when somebody else changes the ranking, that is what shows (nothing is lost, nothing is stuck)
+    mocks.fetchSnapshot.mockResolvedValue(base({ ranks: { [ONE]: 1, [TWO]: 2 } }));
+    await act(async () => {
+      result.current.refresh();
+    });
+    await flush(10);
+    expect(seen()).toEqual({ [ONE]: 1, [TWO]: 2 });
+  });
+
+  it("a saved write is asked for at once when no read is running, and stays on the page until that read lands", async () => {
+    mocks.fetchSnapshot.mockResolvedValueOnce(base());
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    expect(calls()).toBe(1);
+    mocks.postPortal.mockResolvedValue({ ok: true });
+    const read = deferred();
+    mocks.fetchSnapshot.mockReturnValueOnce(read.promise);
+    act(() => result.current.write("AAA", RANKS));
+    await flush(0);
+    expect(calls()).toBe(2); // the read for the saved write
+    expect(answerOf(result.current.results.AAA)?.ranks).toEqual({ [TWO]: 1, [ONE]: 2 });
+    await act(async () => read.resolve(base({ ranks: { [TWO]: 1, [ONE]: 2 } })));
+    expect(answerOf(result.current.results.AAA)?.ranks).toEqual({ [TWO]: 1, [ONE]: 2 });
+  });
+
+  it("each write goes to the company it names, and a write for one company never changes another's answer (rule 1)", async () => {
+    mocks.fetchSnapshot.mockImplementation((code: string) => Promise.resolve(ok(code, { ranks: { [ONE]: 1 }, canRank: true })));
+    mocks.postPortal.mockReturnValue(new Promise(() => undefined));
+    const { result } = renderHook(() => useTasksFeed([A, B], null));
+    await flush(10);
+    act(() => result.current.write("BBB", RANKS));
+    await flush(0);
+    expect(answerOf(result.current.results.BBB)?.ranks).toEqual({ [TWO]: 1, [ONE]: 2 });
+    expect(answerOf(result.current.results.AAA)?.ranks).toEqual({ [ONE]: 1 });
+    expect(mocks.postPortal.mock.calls.map((c) => c[0])).toEqual(["BBB"]);
+  });
+
+  it("a write for a dashboard that is not the one shown changes nothing on the page", async () => {
+    mocks.fetchSnapshot.mockResolvedValue(base());
+    mocks.postPortal.mockReturnValue(new Promise(() => undefined));
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    act(() => result.current.write("AAA", { ...RANKS, dashboard: "other" }));
+    expect(answerOf(result.current.results.AAA)?.ranks).toEqual({ [ONE]: 1 });
+  });
+
+  // ---- review fixes
+
+  it("C-M1: a company's second write is not sent before the first has answered, and the page ends on the second", async () => {
+    mocks.fetchSnapshot.mockResolvedValue(base());
+    const first = deferredPost();
+    const second = deferredPost();
+    mocks.postPortal.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    const w1: PortalWrite = { action: "set_ranks", dashboard: "main", order: [TWO, ONE], known: [TWO, ONE] };
+    const w2: PortalWrite = { action: "set_ranks", dashboard: "main", order: [ONE], known: [ONE] };
+    act(() => result.current.write("AAA", w1));
+    act(() => result.current.write("AAA", w2));
+    await flush(0);
+    expect(mocks.postPortal).toHaveBeenCalledTimes(1);
+    expect(answerOf(result.current.results.AAA)?.ranks).toEqual({ [ONE]: 1 }); // the page shows the second
+    await act(async () => first.resolve({ ok: true }));
+    expect(mocks.postPortal).toHaveBeenCalledTimes(2);
+    expect(mocks.postPortal).toHaveBeenLastCalledWith("AAA", w2);
+    await act(async () => second.resolve({ ok: true }));
+    expect(answerOf(result.current.results.AAA)?.ranks).toEqual({ [ONE]: 1 });
+  });
+
+  it("C-M1: when the first write fails the second still goes, and only the first is put back", async () => {
+    mocks.fetchSnapshot.mockResolvedValue(base());
+    const first = deferredPost();
+    mocks.postPortal.mockReturnValueOnce(first.promise).mockReturnValueOnce(new Promise(() => undefined));
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    act(() => result.current.write("AAA", RANKS));
+    act(() => result.current.write("AAA", COMPLETE));
+    await act(async () => first.resolve({ ok: false, reason: "failed" }));
+    await flush(0);
+    expect(mocks.postPortal).toHaveBeenCalledTimes(2);
+    expect(Object.keys(answerOf(result.current.results.AAA)?.completed ?? {})).toEqual([ONE]);
+    expect(result.current.saveError).toBe("Couldn't save project priorities: try again");
+  });
+
+  it("C-M1: AAA's writes never wait for BBB's", async () => {
+    mocks.fetchSnapshot.mockImplementation((code: string) => Promise.resolve(ok(code, { ranks: { [ONE]: 1 }, canRank: true })));
+    const slow = deferredPost();
+    mocks.postPortal.mockImplementation((code: string) => (code === "BBB" ? slow.promise : Promise.resolve({ ok: true })));
+    const { result } = renderHook(() => useTasksFeed([A, B], null));
+    await flush(10);
+    act(() => result.current.write("BBB", RANKS));
+    act(() => result.current.write("AAA", RANKS));
+    await flush(0);
+    expect(mocks.postPortal.mock.calls.map((c) => c[0])).toEqual(["BBB", "AAA"]);
+  });
+
+  it("a write for AAA stays laid over AAA while BBB's own answer lands", async () => {
+    mocks.fetchSnapshot.mockImplementation((code: string) => Promise.resolve(ok(code, { ranks: { [ONE]: 1 }, canRank: true })));
+    mocks.postPortal.mockReturnValue(new Promise(() => undefined));
+    const { result } = renderHook(() => useTasksFeed([A, B], null));
+    await flush(10);
+    act(() => result.current.write("AAA", RANKS));
+    const late = deferred();
+    mocks.fetchSnapshot.mockReturnValueOnce(late.promise);
+    act(() => result.current.refresh());
+    await act(async () => late.resolve(ok("AAA", { ranks: { [ONE]: 1 } })));
+    expect(answerOf(result.current.results.AAA)?.ranks).toEqual({ [TWO]: 1, [ONE]: 2 });
+    expect(answerOf(result.current.results.BBB)?.ranks).toEqual({ [ONE]: 1 });
+  });
+
+  it("S-L2: a saved write does not ask for a read while the company waits after a failed read; the write stays on the page, and the timer's read takes it off", async () => {
+    mocks.fetchSnapshot.mockResolvedValueOnce(base()).mockResolvedValueOnce(failed("network")).mockResolvedValue(base({ ranks: { [TWO]: 1, [ONE]: 2 } }));
+    mocks.postPortal.mockResolvedValue({ ok: true });
+    const { result } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    await flush(60_000); // the timer read fails: the company now waits FAILED_RETRY_MS
+    expect(calls()).toBe(2);
+    act(() => result.current.write("AAA", RANKS));
+    await flush(10);
+    expect(calls()).toBe(2); // no read of its own
+    expect(answerOf(result.current.results.AAA)?.ranks).toEqual({ [TWO]: 1, [ONE]: 2 });
+    await flush(FAILED_RETRY_MS + 1_000);
+    expect(calls()).toBe(3);
+    expect(answerOf(result.current.results.AAA)?.ranks).toEqual({ [TWO]: 1, [ONE]: 2 });
+  });
+
+  it("C-L1: leaving the page during a write changes no state and asks for no read; a read that was waiting to follow the write is not started", async () => {
+    mocks.fetchSnapshot.mockResolvedValueOnce(base());
+    const post = deferredPost();
+    mocks.postPortal.mockReturnValue(post.promise);
+    const { result, unmount } = renderHook(() => useTasksFeed([A], null));
+    await flush(10);
+    act(() => result.current.write("AAA", RANKS));
+    await flush(0);
+    unmount();
+    const before = calls();
+    await act(async () => post.resolve({ ok: false, reason: "failed" }));
+    await flush(10);
+    expect(calls()).toBe(before);
+    // the timer armed for the follow-up read is cleared on unmount
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

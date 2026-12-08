@@ -24,8 +24,8 @@ export { proposeQboDisconnect, qboExternalId } from "./qbo";
 // T-286: propose a Teams message (the one-step send of T-288 builds on it). Execution is `approveAndExecuteTeamsAction` in `@nichols/approvals/wire`.
 export { buildTeamsSend, proposeTeamsAction } from "./teams";
 // T-288: the pure helpers the page and the route share (the gates by name, the text hash). `sendTeamsMessage` itself is in `@nichols/approvals/wire`.
-export { teamsChatSendGate, TEAMS_SEND_GATES, teamsStepUpFromConfig } from "./capability";
-export type { TeamsSendGate } from "./capability";
+export { teamsChatSendGate, TEAMS_SEND_GATES, teamsStepUpFromConfig, mondayEditingGate, MONDAY_EDITING_GATES, mondayStepUpFromConfig } from "./capability";
+export type { TeamsSendGate, MondayEditingFacts, MondayEditingGate } from "./capability";
 export { TeamsSendRefusal, teamsSendFailureText, teamsTextHash } from "./teams-send";
 export type { SendTeamsInput, TeamsSendOutcome } from "./teams-send";
 export type { ProposeTeamsInput, TeamsPlace } from "./teams";
@@ -35,3 +35,8 @@ export type { ActionRow, ActionStatus, ActionType, QboActionType, TeamsActionTyp
 // action.reconcile_stuck (T-192); the wired sweep is `reconcileStuckLane` in `@nichols/approvals/wire`.
 export { RECONCILE_BATCH, reconcileStuckActions } from "./reconcile";
 export type { ActionReconciler, ReconcileDecision, ReconcileDeps, ReconcileInput, ReconcileSummary } from "./reconcile";
+// T-381: Monday edits. The one user step `runMondayEdit` is in `@nichols/approvals/wire` (the writer stays private to that file); these are the fixed reasons and their texts for the page.
+export { mondayEditFailureText, mondayReasonOf } from "./monday";
+export type { MondayEditInput } from "./monday";
+export { MONDAY_EDIT_REASONS, MONDAY_EDIT_STATUSES, MONDAY_REASON_TEXT, mondayReasonText } from "../monday-intent";
+export type { MondayEditReason, MondayEditResult, MondayEditStatus } from "../monday-intent";

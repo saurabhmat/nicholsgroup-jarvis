@@ -40,6 +40,8 @@ export { createProviderGate, isProviderDisabledError } from "../facade/gate";
 import { createProviderGate as makeProviderGate } from "../facade/gate";
 import { ConnectorError } from "../contract/errors";
 import { assertTeamsConnection } from "../teams/guard";
+import { assertMondayConnection } from "../monday/guard";
+import type { LaneBoundConnection } from "../contract/lane-bound";
 import { connectionLoader as writeConnectionLoader, laneConfigReader as writeLaneConfig } from "../vault/index";
 export const emailWriteGate = makeProviderGate({ laneConfig: writeLaneConfig });
 /** The authoritative, lane-bound connection row, whatever its provider (the dispatch refuses a provider that is not mail/calendar). */
@@ -81,5 +83,30 @@ export async function loadTeamsWriteConnection(laneId: Parameters<typeof writeCo
   const conn = await writeConnectionLoader.loadConnection(laneId, connectionId);
   if (conn.provider !== "microsoft_teams") throw new ConnectorError({ kind: "not_found", message: "Connection not found" });
   assertTeamsConnection(conn);
+  return conn;
+}
+
+// T-381: the Monday writer (update, move, archive, item, subitem, comment) and its reconciler read side. The write client itself is not exported: only the writer holds it.
+// `loadMondayWriteConnection` is the authoritative, lane-bound connection row and refuses a row that is not a Monday connection.
+export { mondayReconciler, mondayWriter } from "../monday/writer-entry";
+export {
+  MONDAY_LOOKUP_SKEW_MS,
+  MONDAY_WRITE_FAILURES,
+  mondayFailureCodeOf,
+  mondayLookupWindow,
+  prepareMondayWrite,
+  type MondayApprovedAction,
+  type MondayLookupWindow,
+  type MondayReadback,
+  type MondayReconciler,
+  type MondayWriteFailureCode,
+  type MondayWriter,
+  type PreparedMondayWrite,
+  type ReadBack,
+} from "../monday/writer";
+export async function loadMondayWriteConnection(laneId: Parameters<typeof writeConnectionLoader.loadConnection>[0], connectionId: string): Promise<LaneBoundConnection<"monday">> {
+  const conn = await writeConnectionLoader.loadConnection(laneId, connectionId);
+  if (conn.provider !== "monday") throw new ConnectorError({ kind: "not_found", message: "Connection not found" });
+  assertMondayConnection(conn);
   return conn;
 }

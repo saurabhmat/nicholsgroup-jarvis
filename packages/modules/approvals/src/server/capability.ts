@@ -95,3 +95,30 @@ export async function emailWriteCapability(deps: Pick<ApprovalsDeps, "readFacts"
 /** The connection statuses a QuickBooks disconnect may target. One list: `act.connection_ok` and the status trigger in SQL use the same three (T-195 review L4). */
 export const QBO_DISCONNECTABLE_STATUSES: readonly string[] = ["active", "degraded", "reconnect_required"];
 export const isQboDisconnectable = (status: string): boolean => QBO_DISCONNECTABLE_STATUSES.includes(status);
+
+/**
+ * What the Tasks page needs to know about the company's Monday editing (T-382; spec 6.3, 9.5), read without proposing anything. The gates of the database at propose, approve and claim, in ITS order:
+ *   not_owner, not_live (`approvals_live` is the JSON boolean true), policy (`write_actions_allowed` holds `monday`), drafts (`store_outbound_drafts` is true), not_connected (a Monday connection that is
+ *   active or degraded AND `monday.enabled` is the JSON boolean true). This only decides what is DRAWN: the route, the database and the writer decide again at every save.
+ */
+export type MondayEditingFacts = {
+  approvalsLive: boolean;
+  writeActionsAllowed: readonly string[];
+  storeOutboundDrafts: boolean;
+  /** `lane_config.monday.enabled === true` and a Monday connection of the company that is `active` or `degraded`. */
+  connected: boolean;
+  /** `approvals.monday_step_up_max_age_s`, clamped 300..43,200 exactly like `act.approve` (default 300). */
+  stepUpMaxAgeS: number;
+};
+export const MONDAY_EDITING_GATES = ["not_owner", "not_live", "policy", "drafts", "not_connected"] as const;
+export type MondayEditingGate = (typeof MONDAY_EDITING_GATES)[number];
+export function mondayEditingGate(facts: MondayEditingFacts, isOwner: boolean): MondayEditingGate | null {
+  if (!isOwner) return "not_owner";
+  if (!facts.approvalsLive) return "not_live";
+  if (!facts.writeActionsAllowed.includes("monday")) return "policy";
+  if (!facts.storeOutboundDrafts) return "drafts";
+  if (!facts.connected) return "not_connected";
+  return null;
+}
+/** The Monday step-up window of a lane config value: the same rule as the Teams window (`act.approve` reads both with `^[0-9]{1,5}$`, clamped 300..43,200, default 300). */
+export const mondayStepUpFromConfig = teamsStepUpFromConfig;

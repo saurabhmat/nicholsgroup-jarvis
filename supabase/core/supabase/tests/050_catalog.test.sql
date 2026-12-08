@@ -77,6 +77,7 @@ insert into security_definer_ok values
   ('core.teams_connection_ids', 'the Teams connection ids a user owns (core.may_resolve: the caller at aal2, or service_role for jobs); ids only; Teams rows are never in core.mailbox_ids (T-278)'),
   ('comms.teams_chat_read_mark', 'the one writer of the portal''s Teams read markers: the caller must own the Teams connection (core.teams_connection_ids, AAL2), forward only, at most 1000 rows per connection; an id and a time (T-282)'),
   ('comms.teams_chat_reads_provider_guard', 'trigger: a marker belongs to a microsoft_teams connection of its own lane; reads core.connections, writes nothing (T-282)'),
+  ('core.monday_actions_purge_connection', 'closes one disconnected Monday connection''s open edit actions (content purged; an executing one ends failed / reconcile_connection_disconnected); service_role only, lane-checked (T-381)'),
   ('core.teams_actions_purge_connection', 'closes one disconnected Teams connection''s open send actions (text purged; an executing one ends failed / reconcile_connection_disconnected); service_role only, lane-checked (T-286)'),
   ('core.act_claimed_external_ids', 'which message ids another action of the connection recorded on its claim (ids only); service_role only, lane-scoped (T-286 review)'),
   ('core.act_claim_outcome', 'the outcome recorded on one action''s execution claim; service_role only, lane-scoped (T-286 review)'),

@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./testing": "./src/testing/index.ts",
     "./testing/msw": "./src/testing/msw/index.ts",
+    "./testing/monday": "./src/testing/monday-harness.ts",
     "./writer": "./src/contract/writer.ts",
     "./internal": "./src/contract/internal.ts",
     "./redact": "./src/redact.ts",
@@ -32,6 +33,7 @@
     "./teams-pure": "./src/teams/pure.ts",
     "./teams-notices": "./src/teams/notices-entry.ts",
     "./monday-pure": "./src/monday/pure.ts",
+    "./monday-write-pure": "./src/monday/write-pure.ts",
     "./monday-discovery": "./src/monday/discovery.ts",
     "./monday-reader": "./src/monday/reader-entry.ts",
     "./monday-settings": "./src/monday/settings-entry.ts"

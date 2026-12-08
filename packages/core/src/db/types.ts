@@ -947,6 +947,15 @@ isOneToOne: false
 "mfa_verification_attempt":
 { Args: { "event": Json }; Returns: Json
                            },
+"monday_actions_purge_connection":
+{ Args: { "p_connection": string,"p_lane": string }; Returns: number
+                           },
+"monday_calls_add":
+{ Args: { "p_calls": number,"p_lane": string }; Returns: number
+                           },
+"monday_calls_today":
+{ Args: { "p_lane": string }; Returns: number
+                           },
 "news_begin_refresh":
 { Args: { "p_lane": string,"p_reserve": number }; Returns: Json
                            },
@@ -1037,6 +1046,24 @@ isOneToOne: false
                            },
 "sync_now_claim":
 { Args: { "p_lane": string }; Returns: Json
+                           },
+"tasks_check":
+{ Args: { "p_lane": string,"p_needs_owner": boolean }; Returns: undefined
+                           },
+"tasks_ids_ok":
+{ Args: { "p_ids": (string)[],"p_max": number }; Returns: boolean
+                           },
+"tasks_portal_state":
+{ Args: { "p_board_ids": (string)[],"p_dashboard": string,"p_item_board_ids": (string)[],"p_lane": string }; Returns: Json
+                           },
+"tasks_save_ranks":
+{ Args: { "p_board_ids": (string)[],"p_dashboard": string,"p_lane": string,"p_order": (string)[] }; Returns: number
+                           },
+"tasks_set_completed":
+{ Args: { "p_board_id": string,"p_completed": boolean,"p_dashboard": string,"p_lane": string }; Returns: undefined
+                           },
+"tasks_set_task_priority":
+{ Args: { "p_board_id": string,"p_item_id": string,"p_lane": string,"p_priority": string }; Returns: undefined
                            },
 "teams_account_limit":
 { Args: { "p_lane": string }; Returns: number

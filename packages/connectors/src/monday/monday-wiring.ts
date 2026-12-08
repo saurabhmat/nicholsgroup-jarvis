@@ -1,11 +1,11 @@
 import "server-only";
 // The Monday guard, API client, reads, connect, disconnect and call counter over the real Vault, lane router and error log (T-378). Server-only. Reads only: nothing here builds a write client (the write
-// side is a later task, behind the approvals module). Imported by `./reader-entry.ts` and `./settings-entry.ts` and by nothing else.
+// client and the writer are built elsewhere, behind the approvals module, T-381). Imported by the two reader entries and the approvals-only writer wiring, and by nothing else.
 import { attentionEventId, connAttentionNeeded, sendLaneEvent } from "@nichols/core/inngest";
 import type { ConnectorErrorInfo } from "../contract/schemas";
 import { createApiErrorSink } from "../error-log/sink";
 import { createReconnectRecorder } from "../quickbooks/reconnect";
-import { apiErrorStore, connectionLoader, mondayCallStore, mondaySettingsReader, connectionStore, getToken, reconnectStore, revokeToken, storeToken } from "../vault/index";
+import { apiErrorStore, connectionLoader, mondayActionsStore, mondayCallStore, mondaySettingsReader, connectionStore, getToken, reconnectStore, revokeToken, storeToken } from "../vault/index";
 import { createMondayApi } from "./api";
 import { MONDAY_MESSAGES } from "./constants";
 import { createMondayConnect } from "./connect";
@@ -34,7 +34,7 @@ export const guard = createMondayGuard({ connections: { load: (laneId, id) => co
 export const errors = createApiErrorSink({ store: apiErrorStore, messageFor });
 
 /** A token Monday refused: the connection is recorded as reconnect_required and the admin is notified (the recorder of QuickBooks, Microsoft and Teams). */
-const onReconnectRequired = createReconnectRecorder({
+export const onReconnectRequired = createReconnectRecorder({
   store: reconnectStore,
   notify: async ({ laneId, connectionId, provider, errorKind }) => {
     await sendLaneEvent(connAttentionNeeded.create({ laneId, connectionId, provider, reason: "reconnect_required", errorKind }, { id: attentionEventId(laneId, connectionId, "reconnect_required", new Date()) }));
@@ -46,5 +46,6 @@ export const mondayApi = createMondayApi({ guard, vault: { getToken }, errors, o
 export const mondayReads = createMondayReads(mondayApi);
 
 export const connectMonday = createMondayConnect({ api: mondayApi, connections: connectionStore, vault: { storeToken }, settings: settingsReader });
-export const disconnectMonday = createMondayDisconnect({ loader: connectionLoader, vault: { revokeToken } });
-export { connectionStore };
+// T-381: a disconnect also closes the connection's open `monday.*` actions (content purged; an executing one ends failed / reconcile_connection_disconnected).
+export const disconnectMonday = createMondayDisconnect({ loader: connectionLoader, vault: { revokeToken }, purgers: [{ name: "monday_actions", purge: (laneId, connectionId) => mondayActionsStore.purgeConnection(laneId, connectionId) }] });
+export { connectionStore, getToken };

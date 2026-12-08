@@ -48,7 +48,9 @@ describe("every caller of requireStepUp and every reader of the step-up time (T-
 
   it("the step-up time (`mfaVerifiedAt`) is read only by the guard and the session reader", () => {
     const named = production().filter((f) => /mfaVerifiedAt/.test(text(f))).map(rel).sort();
-    expect(named).toEqual(["packages/core/src/auth/index.ts"]);
+    // T-382: the Tasks page DRAWS "Unlock editing" / "Editing unlocked until" from the age of the step-up (`editingOf` is pure, given the time by `tasks-api.ts`). It decides nothing: every save is
+    // refused by the database (`act.approve` checks the window) whatever the page shows. Two more readers, listed here on purpose; any other file naming it still fails this test.
+    expect(named).toEqual(["apps/web/lib/tasks-api.ts", "apps/web/lib/tasks-editing.ts", "packages/core/src/auth/index.ts"]);
   });
 
   it("the Teams window of a lane is read in one place on the server (approvals wire); the request-facing probe passes no option", () => {

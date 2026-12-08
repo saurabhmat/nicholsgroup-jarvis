@@ -6,14 +6,19 @@ import { z } from "zod";
 import { ConnectorError } from "../contract/errors";
 import type { JobClientFor } from "../vault/tokens";
 
-export type MondaySettingsView = { version: number; monday: MondayConfig | null };
+export type MondaySettingsView = {
+  version: number;
+  monday: MondayConfig | null;
+  /** `approvals.monday_column_allowlist` (T-381, spec 5.3): when not empty it narrows the editable columns to these ids; it never widens the type list. Absent = none. */
+  columnAllowlist?: readonly string[];
+};
 export interface MondaySettingsReader {
   /** The lane's Monday settings (null = no `monday` section) with the settings version they came from. Throws a ConnectorError when unreadable or malformed (fail closed). */
   read(laneId: LaneId): Promise<MondaySettingsView>;
 }
 
 const LANE_ID = /^[A-Z]{1,8}$/;
-const view = z.object({ monday: mondaySchema.optional() });
+const view = z.object({ monday: mondaySchema.optional(), approvals: z.looseObject({ monday_column_allowlist: z.array(z.string().max(100)).max(500).optional() }).optional() });
 
 export function createMondaySettingsReader(clientFor: JobClientFor): MondaySettingsReader {
   return {
@@ -36,7 +41,7 @@ export function createMondaySettingsReader(clientFor: JobClientFor): MondaySetti
       const parsed = view.safeParse(row?.config === undefined || row?.config === null ? {} : row.config);
       if (!parsed.success) throw new ConnectorError({ kind: "provider_error", message: "The lane's Monday settings are not valid" });
       const version = typeof row?.version === "number" && Number.isInteger(row.version) ? row.version : 0;
-      return { version, monday: parsed.data.monday ?? null };
+      return { version, monday: parsed.data.monday ?? null, columnAllowlist: parsed.data.approvals?.monday_column_allowlist ?? [] };
     },
   };
 }

@@ -1,9 +1,12 @@
 "use client";
-// The cross-board Tasks view (T-379; ported from the source's TasksView): the filter bar, the three stat cards and the projects table with its open-project task tables. READ-ONLY in this task: no
-// archive column and bar, no task-priority select, no rank select or ranking editor, no "Mark completed" (the edit task and the ranking task add them behind the same props; no dead control is drawn).
+// The cross-board Tasks view (T-379; ported from the source's TasksView): the filter bar, the three stat cards and the projects table with its open-project task tables. Monday can be changed here only
+// where `actions.edit` says the person may change that board's company (T-382: allowed AND unlocked): the cell editors, the inline rename, the archive column with its floating bar and confirmation dialog
+// (at most 50 per click; disabled with a reason on a board whose Status has no Archive label); elsewhere none of it is drawn. The portal's own data can be changed (T-380) by an owner of the board's company: the rank select and the "Set priorities" editor, the
+// task-priority select on boards without a Priority column and "Mark completed" with its dialog; they are drawn only when `actions.portal` says the person may (no dead control is drawn).
 // Everything shown from Monday is text; counts and dates come from the view model (lib/tasks-view-model.ts). "Done" is the company's own `done_labels` (carried on each board), never a constant here.
-import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, Building2, Calendar, CalendarClock, ChevronRight, CircleDashed, Flag, Flame, FolderKanban, ListChecks, Maximize2, SlidersHorizontal, X, Archive } from "lucide-react";
-import { Fragment, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, Building2, CheckCircle2, Calendar, CalendarClock, ChevronRight, CircleDashed, Flag, Flame, FolderKanban, ListChecks, Maximize2, SlidersHorizontal, X, Archive } from "lucide-react";
+import { MAX_ARCHIVE_PER_CLICK } from "@/lib/tasks-edit-schema";
+import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { cn } from "@nichols/ui";
 import {
   addDays,
@@ -18,6 +21,8 @@ import {
   priorityRank,
   projectOrder,
   safeColor,
+  NO_ARCHIVE_LABEL_TITLE,
+  taskPrefix,
   taskTitle,
   todayET,
   type DueFilter,
@@ -26,11 +31,13 @@ import {
   type Member,
   type MergedBoardRef,
   type TasksBoard,
+  isPlaceholder,
 } from "@/lib/tasks-view-model";
-import type { ViewActions } from "./board-view";
+import { cellSaver, nameSaver, type ViewActions } from "./board-view";
 import CellEditor, { InlineText } from "./cell-editor";
 import FilterSelect from "./filter-select";
-import { RankBadge } from "./priority-editor";
+import type { TaskPriorityWord } from "@/lib/tasks-portal-limits";
+import PriorityEditor, { RankBadge, RankSelect } from "./priority-editor";
 
 interface Row {
   item: MondayItem;
@@ -79,6 +86,28 @@ const CARD_FILTERS: Record<CardKey, { due: DueFilter; hideDone: boolean; priorit
 type ProjectView = { status: string; dueSort: "" | "asc" | "desc"; showArchived: boolean };
 const DEFAULT_VIEW: ProjectView = { status: "", dueSort: "", showArchived: false };
 
+/** Priority for a task on a board without a Priority column: saved on the portal, not in Monday (the source's select). Only drawn for an owner of the board's company. */
+function TaskPrioritySelect({ value, onChange }: { value: string | null; onChange: (p: TaskPriorityWord | null) => void }) {
+  const color = value ? own(TASK_PRIORITY_COLORS, value) : undefined;
+  return (
+    <select
+      value={value ?? ""}
+      onChange={(e) => onChange(TASK_PRIORITIES.find((w) => w === e.target.value) ?? null)}
+      title="Priority (saved on this dashboard, not in Monday)"
+      aria-label="Task priority"
+      style={color ? { backgroundColor: color, borderColor: color } : undefined}
+      className={cn("h-7 w-full cursor-pointer rounded-md border pl-2 pr-6 text-xs outline-none focus:ring-2 focus:ring-blue-200", value ? "font-semibold text-white" : "border-slate-300 bg-white text-slate-400")}
+    >
+      <option value="">—</option>
+      {TASK_PRIORITIES.map((p) => (
+        <option key={p} value={p}>
+          {p}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export type TasksViewProps = {
   boards: TasksBoard[];
   /** The dashboard's source-label companies and their boards, for the filters. */
@@ -109,6 +138,43 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Inside each open project: its own status choice and due-date sort
   const [projectView, setProjectView] = useState<Record<string, ProjectView>>({});
+  // Project waiting for the owner's "mark as completed?" confirmation
+  const [confirmComplete, setConfirmComplete] = useState<{ laneId: string; boardId: string; name: string } | null>(null);
+  /** The button that opened the dialog: focus goes back to it when the dialog closes. */
+  const completeTrigger = useRef<HTMLElement | null>(null);
+  const closeComplete = () => {
+    setConfirmComplete(null);
+    completeTrigger.current?.focus();
+  };
+  const portal = actions.portal;
+  // Tasks ticked for archiving (`<CODE>.<itemId>` keys) and whether the "archive these?" confirmation is open (T-382)
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmArchive, setConfirmArchive] = useState(false);
+  /** Where focus goes when the archive dialog closes (the bar's button unmounts while the dialog is open): the bar again after Cancel / Escape, the page after an archive. */
+  const barButton = useRef<HTMLButtonElement | null>(null);
+  const pageRoot = useRef<HTMLDivElement | null>(null);
+  const restoreFocus = useRef(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeArchive = () => {
+    restoreFocus.current = true;
+    setConfirmArchive(false);
+  };
+  useEffect(() => {
+    if (!confirmArchive && restoreFocus.current) {
+      restoreFocus.current = false;
+      (barButton.current ?? pageRoot.current)?.focus();
+    }
+  }, [confirmArchive, selected]);
+  const editOn = (board: TasksBoard): boolean => actions.edit?.can(board.laneId) === true;
+  const toggleSelected = (keys: string[], on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const k of keys) {
+        if (on) next.add(k);
+        else next.delete(k);
+      }
+      return next;
+    });
   const viewOf = (id: string): ProjectView => projectView[id] ?? DEFAULT_VIEW;
   const setView = (id: string, patch: Partial<ProjectView>) => setProjectView((prev) => ({ ...prev, [id]: { ...(prev[id] ?? DEFAULT_VIEW), ...patch } }));
   const toggleProject = (id: string) =>
@@ -253,6 +319,11 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
       return { board: b, key: boardKey(b.laneId, b.id), total: mine.length, open: mine.length - doneN, overdue: mine.filter(isOverdue).length };
     });
 
+  // The companies whose projects this person may rank here (the server's word, per company), and their projects of the dashboard in the settings' order.
+  const rankLanes = portal ? members.filter((m) => portal.canRank(m.code) && companies.some((c) => c.boards.some((b) => b.laneId === m.code))) : [];
+  const editorProjects = companies.flatMap((c) => c.boards.filter((b) => rankLanes.some((l) => l.code === b.laneId)).map((b) => ({ laneId: b.laneId, id: b.id, name: b.name, company: c.name })));
+  const canCompleteAny = portal ? projectCards.some((p) => portal.canComplete(p.board.laneId)) : false;
+
   const anyFilter = company || project || task || status || priority || hideDone || due;
   const clear = () => {
     setCompany("");
@@ -266,16 +337,19 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
 
   // Every other Monday column, in board order (Priority and Status are already the first columns)
   const extraColumns = (board: TasksBoard) => (allColumns ? board.columns.filter((c) => c.id !== board.roles.status && c.id !== board.roles.priority && c.type !== "subtasks") : []);
-  const columnCount = (board: TasksBoard) => (allColumns ? 3 + extraColumns(board).length : hasDue ? 5 : 4);
+  const columnCount = (board: TasksBoard) => (allColumns ? 3 + extraColumns(board).length : hasDue ? 5 : 4) + (editOn(board) ? 1 : 0);
+  /** A task can be ticked for archive when its board has a Status column and a Status with an Archive label (the control is disabled, with its reason, otherwise). */
+  const archiveReason = (board: TasksBoard): string | null => (!board.roles.status ? "This board has no Status column" : !board.canArchive ? NO_ARCHIVE_LABEL_TITLE : null);
 
   const roleCell = (r: Row, colId: string | null) => {
     const col: MondayColumn | undefined = colId ? r.board.columns.find((c) => c.id === colId) : undefined;
     if (!col) return <span className="px-1.5 text-slate-300" title="This board has no such column">n/a</span>;
-    return <CellEditor col={col} cell={r.item.values[col.id]} users={r.board.users} />;
+    return <CellEditor col={col} cell={r.item.values[col.id]} users={r.board.users} onSave={cellSaver(actions, r.board, r.item, col)} archiveLabels={r.board.archiveLabels} />;
   };
 
-  // The priority of a task on a board without a Priority column: set on the portal (read-only here), shown as a coloured label
+  // The priority of a task on a board without a Priority column: set on the portal by an owner of the board's company, else shown as a coloured label
   const portalPriority = (r: Row) => {
+    if (portal?.canPrioritise(r.board.laneId)) return <TaskPrioritySelect value={r.priority} onChange={(p) => portal.setTaskPriority(r.board, r.item, p)} />;
     const color = r.priority ? own(TASK_PRIORITY_COLORS, r.priority) : undefined;
     return (
       <span className={cn("block min-h-[28px] truncate rounded px-2 py-1 text-xs", r.priority ? "font-semibold text-white" : "text-slate-300")} style={color ? { backgroundColor: color } : undefined}>
@@ -286,22 +360,37 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
 
   // One task row inside a project toggle
   const taskRow = (r: Row) => (
-    <tr key={itemKey(r.board.laneId, r.item.id)} className="group border-b border-slate-200 hover:bg-slate-50">
+    <tr key={itemKey(r.board.laneId, r.item.id)} className={cn("group border-b border-slate-200 hover:bg-slate-50", selected.has(itemKey(r.board.laneId, r.item.id)) && "bg-amber-50/60 hover:bg-amber-50")}>
       <td className="px-1 py-1.5 align-top">{r.board.roles.priority ? roleCell(r, r.board.roles.priority) : portalPriority(r)}</td>
+      {editOn(r.board) && (
+        <td className="px-1 py-1.5 text-center align-top">
+          <input
+            type="checkbox"
+            checked={selected.has(itemKey(r.board.laneId, r.item.id))}
+            onChange={(e) => toggleSelected([itemKey(r.board.laneId, r.item.id)], e.target.checked)}
+            disabled={archiveReason(r.board) !== null || isPlaceholder(r.item.id)}
+            title={archiveReason(r.board) ?? "Select to archive"}
+            aria-label={`Select ${taskTitle(r.item.name)} to archive`}
+            className="mt-1.5 h-4 w-4 cursor-pointer rounded border-slate-300 accent-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+          />
+        </td>
+      )}
       <td className="px-1 py-1.5 align-top">{roleCell(r, r.board.roles.status)}</td>
       <td className="px-2 py-1.5">
         <div className="flex items-start gap-1">
           <div className="min-w-0 flex-1">
             {/* The number in front of the name is hidden here (as in the source) */}
-            <InlineText value={taskTitle(r.item.name)} className="font-medium" />
+            <InlineText value={taskTitle(r.item.name)} onSave={nameSaver(actions, r.board, r.item, taskPrefix(r.item.name))} label={`Rename ${taskTitle(r.item.name)}`} className="font-medium" />
             <p className="truncate px-1.5 text-[11px]" style={{ color: r.groupColor }}>
               {r.group}
               {r.item.subitems.length > 0 && <span className="text-slate-400"> · {r.item.subitems.length} subitems</span>}
             </p>
           </div>
-          <button onClick={() => actions.openItem(r.item, r.board)} className="mt-0.5 p-1 text-slate-300 opacity-0 hover:text-blue-600 focus-visible:opacity-100 group-hover:opacity-100" title="Open item" aria-label={`Open ${taskTitle(r.item.name)}`}>
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
+          {!isPlaceholder(r.item.id) && (
+            <button onClick={() => actions.openItem(r.item, r.board)} className="mt-0.5 p-1 text-slate-300 opacity-0 hover:text-blue-600 focus-visible:opacity-100 group-hover:opacity-100" title="Open item" aria-label={`Open ${taskTitle(r.item.name)}`}>
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </td>
       {allColumns ? (
@@ -325,6 +414,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
     return (
       <tr key={itemKey(r.board.laneId, r.item.id)} className="border-b border-slate-200 bg-slate-50/80 text-slate-400">
         <td className="px-2.5 py-2 align-top text-xs">{r.board.roles.priority ? text(r.board.roles.priority) : (r.priority ?? "—")}</td>
+        {editOn(r.board) && <td className="px-1 py-2" />}
         <td className="px-1 py-2 align-top">
           <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600">
             <Archive className="h-3 w-3" /> Archived
@@ -336,9 +426,11 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
               <p className="break-words px-1.5 text-sm text-slate-500 line-through decoration-slate-300">{taskTitle(r.item.name)}</p>
               <p className="truncate px-1.5 text-[11px]">{r.group}</p>
             </div>
-            <button onClick={() => actions.openItem(r.item, r.board)} className="mt-0.5 p-1 text-slate-300 hover:text-blue-600" title="Open item" aria-label={`Open ${taskTitle(r.item.name)}`}>
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
+            {!isPlaceholder(r.item.id) && (
+              <button onClick={() => actions.openItem(r.item, r.board)} className="mt-0.5 p-1 text-slate-300 hover:text-blue-600" title="Open item" aria-label={`Open ${taskTitle(r.item.name)}`}>
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </td>
         {allColumns ? (
@@ -357,10 +449,13 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
     );
   };
 
+  // Ticked tasks that are still on the dashboard and can be archived by this person now
+  const selectedRows = rows.filter((r) => selected.has(itemKey(r.board.laneId, r.item.id)) && editOn(r.board) && archiveReason(r.board) === null);
+  const MAX_ARCHIVE = MAX_ARCHIVE_PER_CLICK;
   const th = (k: SortKey | undefined, children: ReactNode, className?: string) => <Th k={k} sort={sort} onSort={setSort} {...(className ? { className } : {})}>{children}</Th>;
 
   return (
-    <div className="space-y-4">
+    <div ref={pageRoot} tabIndex={-1} className="space-y-4 outline-none">
       <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-slate-300 bg-white p-2.5 shadow-md shadow-slate-900/5">
         <span className="inline-flex items-center gap-1.5 pl-1.5 pr-1 text-xs font-semibold uppercase tracking-wider text-slate-600">
           <SlidersHorizontal className="h-4 w-4 text-blue-600" /> Filters
@@ -440,6 +535,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
             <button onClick={() => setExpanded(expanded.size ? new Set() : new Set(projectCards.map((p) => p.key)))} className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 shadow-sm hover:border-slate-400 hover:bg-slate-50">
               {expanded.size ? "Collapse all" : "Expand all"}
             </button>
+            {portal && rankLanes.length > 0 && <PriorityEditor lanes={rankLanes} projects={editorProjects} ranking={portal.ranking} held={portal.held} onSave={portal.setRanks} />}
           </div>
         </div>
         <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-sm">
@@ -451,7 +547,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
                 <col className="w-[130px]" />
                 <col className="w-[84px]" />
                 {hasDue && <col className="w-[92px]" />}
-                <col className="w-[44px]" />
+                <col className={canCompleteAny ? "w-[72px]" : "w-[44px]"} />
               </colgroup>
               <thead>
                 <tr className="border-b border-slate-300 bg-slate-100 text-[11px] font-semibold uppercase tracking-wider text-slate-600">
@@ -509,7 +605,15 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
                           </div>
                         </td>
                         <td className={cn(PROJECT_TD, "truncate text-slate-600")}>{p.board.company}</td>
-                        <td className={PROJECT_TD}>{rank ? <RankBadge rank={rank} code={ranksMulti ? p.board.laneId : undefined} /> : <span className="text-slate-300">—</span>}</td>
+                        <td className={PROJECT_TD} onClick={portal?.canRank(p.board.laneId) ? (e) => e.stopPropagation() : undefined}>
+                          {portal?.canRank(p.board.laneId) ? (
+                            <RankSelect boardId={p.board.id} name={p.board.project} order={portal.ranking(p.board.laneId)} onSave={(order) => portal.setRanks(p.board.laneId, order)} />
+                          ) : rank ? (
+                            <RankBadge rank={rank} code={ranksMulti ? p.board.laneId : undefined} />
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </td>
                         <td className={cn(PROJECT_TD, "text-right font-medium tabular-nums text-slate-900")}>{p.open}</td>
                         {hasDue && (
                           <td className={cn(PROJECT_TD, "text-right tabular-nums")}>
@@ -524,6 +628,20 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
                           </td>
                         )}
                         <td className="whitespace-nowrap px-1 py-2 text-center">
+                          {portal?.canComplete(p.board.laneId) && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                completeTrigger.current = e.currentTarget;
+                                setConfirmComplete({ laneId: p.board.laneId, boardId: p.board.id, name: p.board.project });
+                              }}
+                              className="rounded-md p-1 text-slate-400 hover:bg-emerald-50 hover:text-emerald-600"
+                              title="Mark project completed"
+                              aria-label={`Mark ${p.board.project} completed`}
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                            </button>
+                          )}
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -582,10 +700,35 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
                                 </span>
                               </div>
                               <div className="overflow-x-auto rounded-lg border border-slate-300 bg-white">
-                                <table className="w-full min-w-[760px] table-fixed border-collapse text-sm" style={allColumns ? { minWidth: 500 + extraColumns(p.board).length * 170 } : undefined}>
+                                <table className="w-full min-w-[760px] table-fixed border-collapse text-sm" style={allColumns ? { minWidth: 500 + extraColumns(p.board).length * 170 } : editOn(p.board) ? { minWidth: 844 } : undefined}>
                                   <thead>
                                     <tr className="border-b border-slate-300 bg-slate-100 text-[11px] uppercase tracking-wider text-slate-600">
                                       {th("priority", "Priority", "w-[120px]")}
+                                      {editOn(p.board) && (
+                                        <th className="w-[84px] px-2 py-2 text-center font-medium">
+                                          {(() => {
+                                            const off = archiveReason(p.board) !== null;
+                                            const keys = off ? [] : tasks.map((t) => itemKey(t.board.laneId, t.item.id));
+                                            const all = keys.length > 0 && keys.every((k) => selected.has(k));
+                                            return (
+                                              <label className="inline-flex cursor-pointer items-center gap-1.5 normal-case" title={archiveReason(p.board) ?? "Select every task shown in this project"}>
+                                                <input
+                                                  type="checkbox"
+                                                  checked={all}
+                                                  ref={(el) => {
+                                                    if (el) el.indeterminate = !all && keys.some((k) => selected.has(k));
+                                                  }}
+                                                  onChange={(e) => toggleSelected(keys, e.target.checked)}
+                                                  disabled={keys.length === 0}
+                                                  aria-label="Select all tasks in this project to archive"
+                                                  className="h-3.5 w-3.5 rounded border-slate-300 accent-slate-700"
+                                                />
+                                                <span className="uppercase tracking-wider">Archive</span>
+                                              </label>
+                                            );
+                                          })()}
+                                        </th>
+                                      )}
                                       {th("status", "Status", "w-[140px]")}
                                       {allColumns ? (
                                         <>
@@ -644,6 +787,130 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
           </div>
         </div>
       </section>
+
+      {confirmArchive && selectedRows.length > 0 && actions.edit && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={closeArchive}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") closeArchive();
+            // Focus stays inside the dialog: Tab from the last control goes to the first and the other way round.
+            if (e.key === "Tab") {
+              const f = [...(dialogRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [])];
+              const first = f[0];
+              const last = f[f.length - 1];
+              if (first && last && e.shiftKey && document.activeElement === first) {
+                e.preventDefault();
+                last.focus();
+              } else if (first && last && !e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first.focus();
+              }
+            }
+          }}
+        >
+          <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="archive-title" className="w-full max-w-md rounded-xl border border-slate-300 bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start gap-3 p-5">
+              <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600">
+                <AlertTriangle className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2 id="archive-title" className="text-base font-semibold text-slate-900">
+                  {selectedRows.length === 1 ? "Archive this task?" : `Archive these ${String(selectedRows.length)} tasks?`}
+                </h2>
+                <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto text-sm text-slate-700">
+                  {selectedRows.map((r) => (
+                    <li key={itemKey(r.board.laneId, r.item.id)} className="break-words">
+                      “{taskTitle(r.item.name)}” <span className="text-xs text-slate-400">· {r.board.project}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-3 text-sm text-slate-500">
+                  {selectedRows.length === 1 ? "Its" : "Their"} status in Monday will be set to <strong>Archive</strong> and {selectedRows.length === 1 ? "it" : "they"} will no longer show on this dashboard. To bring {selectedRows.length === 1 ? "it" : "one"} back, change its status in Monday.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <button onClick={closeArchive} className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                Cancel
+              </button>
+              <button
+                autoFocus
+                onClick={() => {
+                  actions.edit?.archive(selectedRows.map((r) => ({ board: r.board, item: r.item })));
+                  setSelected(new Set());
+                  closeArchive();
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-800 px-4 text-sm font-semibold text-white hover:bg-slate-900"
+              >
+                <Archive className="h-4 w-4" /> Archive {selectedRows.length === 1 ? "task" : `${String(selectedRows.length)} tasks`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Selection bar: archive the ticked tasks together */}
+      {selectedRows.length > 0 && !confirmArchive && (
+        <div className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl bg-slate-900 py-2 pl-4 pr-2 text-white shadow-2xl">
+          <span className="text-sm font-medium tabular-nums">
+            {selectedRows.length} task{selectedRows.length === 1 ? "" : "s"} selected
+          </span>
+          {selectedRows.length > MAX_ARCHIVE && <span className="text-xs text-amber-300">Archive up to {MAX_ARCHIVE} at a time</span>}
+          <button
+            ref={barButton}
+            onClick={() => setConfirmArchive(true)}
+            disabled={selectedRows.length > MAX_ARCHIVE}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-sm font-semibold text-slate-900 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Archive className="h-4 w-4" /> Archive
+          </button>
+          <button onClick={() => setSelected(new Set())} className="h-8 rounded-lg px-3 text-sm text-slate-300 hover:bg-white/10 hover:text-white">
+            Clear
+          </button>
+        </div>
+      )}
+
+      {confirmComplete && portal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={closeComplete}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") closeComplete();
+          }}
+        >
+          <div role="alertdialog" aria-modal="true" aria-labelledby="complete-title" className="w-full max-w-md rounded-xl border border-slate-300 bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start gap-3 p-5">
+              <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
+                <CheckCircle2 className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <h2 id="complete-title" className="text-base font-semibold text-slate-900">
+                  Mark “{confirmComplete.name}” as completed?
+                </h2>
+                <p className="mt-2 text-sm text-slate-500">
+                  It moves from the dashboard to the <strong>Completed</strong> section on the left, and comes off the priority list. Its tasks can still be opened, and you can reopen it at any time. Monday isn&apos;t changed.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <button onClick={closeComplete} className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                Cancel
+              </button>
+              <button
+                autoFocus
+                onClick={() => {
+                  portal.setCompleted(confirmComplete.laneId, confirmComplete.boardId, true);
+                  closeComplete();
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700"
+              >
+                <CheckCircle2 className="h-4 w-4" /> Mark completed
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

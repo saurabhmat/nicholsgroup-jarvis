@@ -4,22 +4,25 @@ import "server-only";
 // every call below passes the lane and the database re-checks it (act.* functions are lane-scoped definer functions).
 import type { LaneBoundConnection } from "@nichols/connectors";
 import { prepareEmailWrite, laneMailboxes, mailboxAllowed, providerGate } from "@nichols/connectors/facade";
-import { GRAPH_MAIL_WRITE_FEATURE, emailWriteGate, googleEmailReconciler, googleEmailWriter, loadEmailWriteConnection, loadTeamsWriteConnection, microsoftEmailReconciler, microsoftEmailWriter, loadQuickbooksWriteConnection, quickbooksDisconnectVerifier, quickbooksWriter, teamsMessageReconciler, teamsMessageWriter } from "@nichols/connectors/write";
+import { GRAPH_MAIL_WRITE_FEATURE, emailWriteGate, googleEmailReconciler, googleEmailWriter, loadEmailWriteConnection, loadTeamsWriteConnection, microsoftEmailReconciler, microsoftEmailWriter, loadQuickbooksWriteConnection, quickbooksDisconnectVerifier, quickbooksWriter, teamsMessageReconciler, teamsMessageWriter, loadMondayWriteConnection, mondayReconciler, mondayWriter, type MondayApprovedAction } from "@nichols/connectors/write";
+import { findMondayConnection, mondayCallStore, mondayReads, mondayWriteGuard } from "@nichols/connectors/monday-reader";
 import type { LaneId } from "@nichols/core";
 import { getAudit, getLaneJobClient } from "@nichols/core/lane-router";
 import { createEmailWriteDispatch, type EmailWriteEntry } from "./email-dispatch";
 import { approveAndExecute, executeApproved, proposeEmailAction, type ProposeEmailInput } from "./email";
-import { isQboDisconnectable, teamsStepUpFromConfig } from "./capability";
+import { isQboDisconnectable, mondayStepUpFromConfig, teamsStepUpFromConfig, type MondayEditingFacts } from "./capability";
 import { approveAndExecuteQbo, executeApprovedQbo, type QboExecDeps } from "./qbo";
 import { reconcileStuckActions, type ReconcileDeps, type ReconcileSummary } from "./reconcile";
 import { createBriefingReplyGate } from "./briefing-gate";
 import { createEmailReconciler } from "./reconcile-email";
-import { ApprovalsError } from "./errors";
+import { ApprovalsError, toApprovalsError } from "./errors";
 import { createQboReconciler } from "./reconcile-qbo";
 import { createTeamsReconciler } from "./reconcile-teams";
+import { createMondayActionReconciler } from "./reconcile-monday";
+import { runMondayEdit as runMondayEditWith, type MondayConn, type MondayEditDeps, type MondayEditInput, type MondayWriteSurface } from "./monday";
+import { firstRow, isMondayRaw } from "./rows";
 import { approveAndExecuteTeams, executeApprovedTeams, type TeamsExecDeps } from "./teams";
 import { sendTeamsMessage as sendTeamsMessageWith, type SendTeamsInput } from "./teams-send";
-import { getRow } from "./email";
 import { isEmailType, isTeamsType } from "./types";
 import type { CapabilityFacts, ApprovalsDeps, ApprovalsPublicDeps, Rpc, UserCtx } from "./types";
 
@@ -149,7 +152,12 @@ const teamsDeps: TeamsExecDeps = Object.freeze({ ...approvalsDeps, loadWriteConn
  * QuickBooks writer. The type is read from the action row (RLS: the caller must be able to see it), never from the request.
  */
 export async function approveAndExecuteAction(ctx: UserCtx, input: { actionId: string; hashSeen: string }) {
-  const row = await getRow(ctx.rpc, ctx.laneId, input.actionId);
+  // A Monday edit is the proposer's own and is approved only inside `runMondayEdit` (T-381 security review S2): never here, never by the QuickBooks executor this would fall through to.
+  const raw = await ctx.rpc("act_get", { p_lane: ctx.laneId, p_id: input.actionId });
+  if (raw.error) throw toApprovalsError(raw.error);
+  if (!Array.isArray(raw.data) || raw.data.length === 0) throw new ApprovalsError("not_found");
+  if (isMondayRaw(raw.data[0])) throw new ApprovalsError("invalid");
+  const row = firstRow(raw.data);
   // A Teams message is approved only through its own entry (approveAndExecuteTeamsAction: its own step-up window, D-67); the generic approvals route never sends one.
   if (isTeamsType(row.actionType)) throw new ApprovalsError("invalid");
   return isEmailType(row.actionType) ? approveAndExecute(fullDeps, ctx, input) : approveAndExecuteQbo(qboDeps, ctx, input);
@@ -191,9 +199,57 @@ export async function teamsStepUpWindow(laneId: LaneId): Promise<number> {
   }
 }
 
+/**
+ * The facts behind the Tasks page's "can this person edit Monday here" (T-382; spec 6.3, 9.5): the company's `approvals_live`, policy write list, outbound drafts, `monday.enabled` with a usable Monday
+ * connection, and the Monday step-up window. Read for the LANE with the service-role client scoped by the lane id (as `teamsStepUpWindow`); never a request value. It proposes nothing and calls no
+ * Monday API. Throws when the rows cannot be read (the caller fails closed).
+ */
+export async function mondayEditingFacts(laneId: LaneId): Promise<MondayEditingFacts> {
+  const client = await getLaneJobClient(laneId);
+  const core = client.schema("core");
+  const [policy, config, conns] = await Promise.all([
+    core.from("lane_policies").select("write_actions_allowed, store_outbound_drafts").eq("lane_id", laneId).maybeSingle(),
+    core.from("lane_config_current").select("config").eq("lane_id", laneId).maybeSingle(),
+    core.from("connections").select("id").eq("lane_id", laneId).eq("provider", "monday").in("status", ["active", "degraded"]).limit(1),
+  ]);
+  if (policy.error || config.error || conns.error) throw new Error("monday editing facts unavailable");
+  const cfg = (config.data?.config ?? {}) as { approvals?: Record<string, unknown>; monday?: { enabled?: unknown } };
+  const approvals = cfg.approvals ?? {};
+  return {
+    approvalsLive: approvals.approvals_live === true,
+    writeActionsAllowed: ((policy.data?.write_actions_allowed as string[] | undefined) ?? []).filter((x) => typeof x === "string"),
+    storeOutboundDrafts: (policy.data as { store_outbound_drafts?: unknown } | null)?.store_outbound_drafts === true,
+    connected: cfg.monday?.enabled === true && (conns.data?.length ?? 0) > 0,
+    stepUpMaxAgeS: mondayStepUpFromConfig(approvals.monday_step_up_max_age_s),
+  };
+}
+
 /** Carries out a Teams message already approved in the database (a resume); the approver is read from the row. */
 export function executeApprovedTeamsAction(laneId: Parameters<typeof executeApprovedTeams>[1], actionId: string) {
   return executeApprovedTeams(teamsDeps, laneId, actionId);
+}
+
+/**
+ * The Monday edit executor's deps (T-381): the approvals-only writer and the Monday connection loader, private to this file. Reached only through `runMondayEdit` below, which the Tasks edit route (T-382)
+ * is the one caller of (lint). The writer's read side is shared with the reconciler through `mondayReconciler` (find, verify and settle only).
+ */
+const mondayWriteSurface: MondayWriteSurface = Object.freeze({
+  executeWrite: (laneId: LaneId, conn: MondayConn, action: MondayApprovedAction) => mondayWriter.executeWrite(laneId, conn, action),
+  verifyWrite: (laneId: LaneId, conn: MondayConn, action: MondayApprovedAction, externalId: string) => mondayWriter.verifyWrite(laneId, conn, action, externalId),
+});
+const mondayDeps: MondayEditDeps = Object.freeze({
+  ...approvalsDeps,
+  findConnection: findMondayConnection,
+  reads: mondayReads,
+  writeGuard: mondayWriteGuard,
+  loadWriteConnection: loadMondayWriteConnection,
+  writer: mondayWriteSurface,
+  meter: (laneId) => void mondayCallStore.add(laneId, 1).catch(() => undefined),
+});
+
+/** The one user step of a Monday edit (T-381): propose + approve the exact change + claim + ONE write + read back. The Tasks edit route (T-382) calls this after its own checks (same site, AAL2, the Monday step-up window, the module). */
+export function runMondayEdit(input: MondayEditInput) {
+  return runMondayEditWith(mondayDeps, input);
 }
 
 /** Carries out a QuickBooks disconnect already approved in the database (a resume); the approver is read from the row. */
@@ -221,6 +277,8 @@ const reconcileDeps: ReconcileDeps = Object.freeze({
     createQboReconciler({ verifier: quickbooksDisconnectVerifier as QboExecDeps["verifier"], loadWriteConnection: loadQuickbooksWriteConnection as QboExecDeps["loadWriteConnection"] }),
     // T-287: Teams messages are looked up and read back (find + verify only: this read side has no executeWrite).
     createTeamsReconciler({ reconciler: Object.freeze({ findWrite: teamsMessageReconciler.findWrite, verifyWrite: teamsMessageReconciler.verifyWrite }), loadWriteConnection: loadTeamsWriteConnection }),
+    // T-381: Monday edits are looked up and read back (find, verify and settle only: this read side has no executeWrite).
+    createMondayActionReconciler({ reconciler: Object.freeze({ findWrite: mondayReconciler.findWrite, verifyWrite: mondayReconciler.verifyWrite, settleWrite: mondayReconciler.settleWrite }), loadWriteConnection: loadMondayWriteConnection }),
   ]),
 });
 export function reconcileStuckLane(laneId: LaneId): Promise<ReconcileSummary> {

@@ -120,6 +120,20 @@ describe("tasks snapshot", () => {
     expect(b.editing.allowed).toBe(false);
   });
 
+  it("carries the person's `editing` as given (it is computed per person outside the cache), the Monday user and the Archive labels (T-382)", async () => {
+    const editing = { allowed: true, reason: null, unlocked: true, unlockedUntil: "2026-12-07T17:05:00.000Z" } as const;
+    const a = ok(await f.svc.snapshot(req({ editing })));
+    expect(a.editing).toEqual(editing);
+    expect(a.mondayUser).toBe("Syn");
+    expect(Array.isArray(a.archiveLabels)).toBe(true);
+    // a second person asking right after (the answer is cached per company) gets THEIR OWN flags, never the first person's
+    const other = ok(await f.svc.snapshot(req({ editing: { allowed: false, reason: "not_owner", unlocked: false, unlockedUntil: null } })));
+    expect(other.editing).toEqual({ allowed: false, reason: "not_owner", unlocked: false, unlockedUntil: null });
+    const none = ok(await f.svc.snapshot(req()));
+    expect(none.editing.allowed).toBe(false);
+    expect(none.editing.unlocked).toBe(false);
+  });
+
   it("carries the two settings the page needs (T-379): done labels and show_on_company_page", async () => {
     const a = ok(await f.svc.snapshot(req()));
     expect(a.doneLabels).toEqual(["Done", "Complete", "Completed"]);
@@ -262,6 +276,32 @@ describe("tasks snapshot", () => {
     const b = ok(await f.svc.snapshot(req({ portal: async () => ({ ranks: { "9000000001": 1, "123": 2 }, task_priorities: {}, completed: {} }) })));
     expect(b.ranks).toEqual({ "9000000001": 1 });
     expect(b.ranksAreDefault).toBe(false);
+  });
+
+  it("T-380: what the person may change comes from the server, per company: an owner may rank, prioritise and complete; anyone else may not", async () => {
+    const a = ok(await f.svc.snapshot(req({ isOwner: true })));
+    expect(a).toMatchObject({ canRank: true, canComplete: true, taskPrioritiesSavable: true, ranksSavable: true, completedSavable: true });
+    const b = ok(await f.svc.snapshot(req({ isOwner: false })));
+    expect(b).toMatchObject({ canRank: false, canComplete: false, taskPrioritiesSavable: false, ranksSavable: false, completedSavable: false });
+  });
+
+  it("T-380 (S-M2): when the portal tables cannot be read, no control is offered; when they can, it is", async () => {
+    const bad = ok(await f.svc.snapshot(req({ portal: async () => Promise.reject(new Error("db")) })));
+    expect(bad.errors).toContain("Project priorities could not be read");
+    expect(bad).toMatchObject({ canRank: false, canComplete: false, taskPrioritiesSavable: false, ranksSavable: false, completedSavable: false });
+    const good = ok(await f.svc.snapshot(req()));
+    expect(good).toMatchObject({ canRank: true, canComplete: true, taskPrioritiesSavable: true, ranksSavable: true, completedSavable: true });
+  });
+
+  it("T-380: a completed project leaves the default ranking and the others move up; the saved ranking and the marks are shown as the database has them", async () => {
+    const done = { portal: async () => ({ ranks: null, task_priorities: { "50000000011": "High" }, completed: { "9000000002": "2026-12-07T10:00:00Z" } }) };
+    const a = ok(await f.svc.snapshot(req(done)));
+    expect(a.ranks).toEqual({ "9000000001": 1 }); // the default order was Two, One; Two is completed
+    expect(a.ranksAreDefault).toBe(true);
+    expect(a.completed).toEqual({ "9000000002": { completedAt: "2026-12-07T10:00:00Z" } });
+    expect(a.taskPriorities).toEqual({ "50000000011": "High" });
+    const b = ok(await f.svc.snapshot(req({ portal: async () => ({ ranks: { "9000000001": 1, "9000000002": null }, task_priorities: {}, completed: {} }) })));
+    expect(b.ranks).toEqual({ "9000000001": 1 }); // a null rank is not a rank
   });
 
   it("limits the Monday requests in flight to three per company", async () => {

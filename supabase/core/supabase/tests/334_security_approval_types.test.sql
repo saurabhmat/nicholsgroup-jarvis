@@ -1,8 +1,10 @@
+-- T-381 (changed on purpose, Dec 2026): the six monday.* action types (monday.item.update, .move, .archive, .create, monday.subitem.create, monday.comment.create) are allowed now, policy
+-- class `monday`, owner only; so they are on the reviewed list below, `monday` leaves the inert classes, and the names refused as unbuilt no longer include monday.item.create / .update.
 -- T-170 (security suite), area 6, database side. Catalog-driven: the set of action types is READ from the definition of act.is_allowed_type and
 -- the set of lane policy classes from the check constraint, so a new type or class fails here until it is classified below.
 --   * every allowed type is in the reviewed list with its policy class, roles and executor family;
 --   * a type outside the list, and the names a monday.com / Notion / calendar / Google-revoke action would have, cannot be proposed;
---   * the policy classes `calendar`, `monday`, `notion` (accepted by the lane policy but backed by no type or executor) enable nothing;
+--   * the policy classes `calendar`, `notion` (accepted by the lane policy but backed by no type or executor) enable nothing (`monday` is backed by six types since T-381);
 --   * for each type, act.type_allowed is true only for its own class: no class enables another type.
 begin;
 select plan(12);
@@ -15,12 +17,18 @@ insert into reviewed_types values
   ('qbo.disconnect', 'qbo_disconnect', array['owner','admin_technical'], 'quickbooks'),
   ('teams.chat.send', 'teams_send', array['owner','admin_technical'], 'teams'),
   ('teams.channel.post', 'teams_send', array['owner','admin_technical'], 'teams'),
-  ('teams.channel.reply', 'teams_send', array['owner','admin_technical'], 'teams');
+  ('teams.channel.reply', 'teams_send', array['owner','admin_technical'], 'teams'),
+  -- T-381: Monday edits, owner only (act.write_roles default branch), class monday
+  ('monday.item.update', 'monday', array['owner'], 'monday'),
+  ('monday.item.move', 'monday', array['owner'], 'monday'),
+  ('monday.item.archive', 'monday', array['owner'], 'monday'),
+  ('monday.item.create', 'monday', array['owner'], 'monday'),
+  ('monday.subitem.create', 'monday', array['owner'], 'monday'),
+  ('monday.comment.create', 'monday', array['owner'], 'monday');
 -- Classes the lane policy accepts that no type uses: inert by construction (finding F-03); an entry here that becomes gated fails.
 create temp table inert_classes (c text primary key, why text not null) on commit drop;
 insert into inert_classes values
   ('calendar', 'no calendar action type or executor'),
-  ('monday', 'no monday.item.* action type or executor'),
   ('notion', 'no notion action type or executor');
 
 -- Types as the database defines them: the function is CALLED over every `<prefix>.<verb>` a pattern could admit (prefixes: every class and its words, every
@@ -28,7 +36,7 @@ insert into inert_classes values
 create temp table cand on commit drop as
 select p || '.' || v as t from unnest(array['email','qbo','teams','calendar','monday','notion','google','microsoft','quickbooks','stripe','gohighlevel','payment','transfer','file','doc','slack','task','project','contact','memory','brain','lane','user','approval','audit','secret']
   || array(select distinct unnest(string_to_array(m[1], '_')) from regexp_matches((select pg_get_constraintdef(oid) from pg_constraint where conname = 'lane_policies_write_actions_allowed_check'), '''([a-z_]+)''', 'g') m)) p
-cross join unnest(array['send','save_draft','create','update','delete','post','reply','set_status','disconnect','revoke_grant','chat.send','channel.post','channel.reply','item.create','item.update','item.set_status','event.create','event.update','page.update','page.create','edit','forward','archive','draft','approve','execute','read','write','move','share','invite','remove','grant']) v;
+cross join unnest(array['send','save_draft','create','update','delete','post','reply','set_status','disconnect','revoke_grant','chat.send','channel.post','channel.reply','item.create','item.update','item.move','item.archive','subitem.create','comment.create','item.set_status','event.create','event.update','page.update','page.create','edit','forward','archive','draft','approve','execute','read','write','move','share','invite','remove','grant']) v;
 create temp table db_types on commit drop as select t from cand where act.is_allowed_type(t);
 create temp table db_classes on commit drop as
   select m[1] as c from regexp_matches(
@@ -70,7 +78,7 @@ begin
   end loop;
   return v;
 end $$;
-select is(pg_temp.matrix_violations(), '{}'::text[], 'class x type matrix: a class enables only its own types; the inert classes (calendar, monday, notion) enable no type');
+select is(pg_temp.matrix_violations(), '{}'::text[], 'class x type matrix: a class enables only its own types; the inert classes (calendar, notion) enable no type');
 
 -- Names an unbuilt executor would have: not allowed, and refused by propose for the service role with THE SPECIFIC refusal, on a REAL connection of the lane.
 insert into core.connections (id, lane_id, provider, external_account_id, status, features, owner_user_id)
@@ -85,7 +93,7 @@ end $$;
 set local role service_role;
 select is(pg_temp.refusal('email.save_draft'), 'accepted', 'control: an allowed type on this real connection is accepted');
 select is((select coalesce(array_agg(t || ' => ' || pg_temp.refusal(t) order by t), '{}') from unnest(array[
-    'monday.item.create', 'monday.item.update', 'monday.item.set_status', 'notion.page.update', 'calendar.event.create', 'calendar.event.update',
+    'monday.item.set_status', 'monday.item.delete', 'monday.board.create', 'monday.comment.delete', 'notion.page.update', 'calendar.event.create', 'calendar.event.update',
     'google.revoke_grant', 'qbo.post', 'qbo.delete', 'email.delete', 'email.forward', 'teams.chat.delete', 'teams.message.edit', 'payment.create', 'transfer.create']) t
   where pg_temp.refusal(t) is distinct from '42501 act: this action type is not allowed'), '{}'::text[],
   'types of unbuilt or forbidden writes are refused with exactly 42501 "act: this action type is not allowed" on a real connection (not by a later or unrelated error)');

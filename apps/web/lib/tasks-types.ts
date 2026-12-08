@@ -34,9 +34,11 @@ export type TasksStale = { since: string; kind: "rate_limited" | "daily_limit" |
 
 export type TasksEditing = {
   allowed: boolean;
-  /** Why not (spec 6.3). This task has no write path, so an owner sees `not_live` and everyone else `not_owner`; the write task replaces it with the real gates. */
-  reason: "not_owner" | "not_live" | "policy" | "drafts" | "not_connected" | null;
+  /** Why not (spec 6.3, 9.5), the first gate that is off in the database's order: `not_owner`, `not_live`, `policy`, `drafts`, `not_connected` (T-382: computed per person on the server, lib/tasks-editing.ts). */
+  reason: "not_owner" | "not_live" | "policy" | "drafts" | "not_connected" | "unavailable" | null;
+  /** The authenticator step-up is inside the company's Monday window (only when `allowed`). */
   unlocked: boolean;
+  /** When the window ends (ISO), or null. */
   unlockedUntil: string | null;
 };
 
@@ -47,6 +49,8 @@ export type TasksSnapshot = {
   dashboard: string;
   boards: MondayBoard[];
   users: MondayUser[];
+  /** The Monday user of this company's connection (the comments are posted as this user; T-382), or null when it could not be read. */
+  mondayUser?: string | null;
   /** board id -> rank (1 = top), for the boards of this dashboard. */
   ranks: Record<string, number>;
   /** True when no ranking was ever saved for the dashboard and `ranks` is the settings' default order. */
@@ -61,8 +65,12 @@ export type TasksSnapshot = {
   editing: TasksEditing;
   /** The person may mark a project completed or reopen it (an owner of this company). */
   canComplete: boolean;
+  /** The person may rank this company's projects and set task priorities on boards without a Priority column (an owner of this company; T-380). The page shows no control without it. */
+  canRank: boolean;
   /** `lane_config.monday.done_labels`: the status labels that count as done (T-379: the page counts open tasks and overdue ones with them; a setting, never a constant in the page). */
   doneLabels: string[];
+  /** `lane_config.monday.archive_labels`: a status label that means archived is never offered in the status picker (archiving is its own action; T-382). */
+  archiveLabels?: string[];
   /** `lane_config.monday.show_on_company_page` (T-379: the company page shows its one line when false; a person who cannot read the settings learns it here). */
   showOnCompanyPage: boolean;
   /** Fixed texts (a board name from the settings may be part of one); never Monday's own message. */

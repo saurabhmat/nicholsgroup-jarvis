@@ -17,7 +17,7 @@ import { isConnectorError } from "@nichols/connectors";
 import { FORWARD_NOT_FORWARDABLE_MESSAGE, FORWARD_SOURCE_GONE_MESSAGE, FORWARD_TOO_LONG_MESSAGE, OUTCOME_UNKNOWN_MESSAGE, VERIFICATION_MISMATCH_MESSAGE } from "@nichols/connectors/write";
 import { capabilityOf } from "./capability";
 import { ApprovalsError, NOT_ENABLED_MICROSOFT_MESSAGE, toApprovalsError } from "./errors";
-import { firstRow, hashOfRow, rowsOf } from "./rows";
+import { firstRow, hashOfRow, isMondayRaw, rowsOf } from "./rows";
 import type { ActionRow, ApprovalsDeps, ApprovalsPublicDeps, EmailActionType, EmailApprovedAction, ProposerKind, Rpc, UserCtx } from "./types";
 import { EMAIL_ACTION_TYPES, isEmailType } from "./types";
 
@@ -194,6 +194,8 @@ export async function getRow(rpc: Rpc, laneId: LaneId, actionId: string): Promis
   const { data, error } = await rpc("act_get", { p_lane: laneId, p_id: actionId });
   if (error) throw toApprovalsError(error);
   if (!Array.isArray(data) || data.length === 0) throw new ApprovalsError("not_found");
+  // A Monday edit is not an approval of this module's list (T-381 S2, S3): it does not exist for the generic readers.
+  if (isMondayRaw(data[0])) throw new ApprovalsError("not_found");
   return firstRow(data);
 }
 
