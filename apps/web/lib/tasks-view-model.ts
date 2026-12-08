@@ -463,7 +463,24 @@ export type PendingPortalWrite = {
   settledSeq: number | null;
 };
 /** T-382: a Monday edit in flight, laid over the company's answers in the same way (`edit` is what it shows at once, or null for a new task or a comment, which appear with the reread). */
-export type PendingEdit = { id: number; code: string; edit: EditOverlay | null; at: string; settledSeq: number | null; /** The edit without its request id, so a double click on the same change is one request (`editSignature`). */ sig: string };
+export type PendingEdit = {
+  id: number;
+  code: string;
+  edit: EditOverlay | null;
+  at: string;
+  /** Not null once the save has ended (`edit` of the feed); the entry is retired by an answer fetched no earlier than `endedAt`. */
+  settledSeq: number | null;
+  /** The edit without its request id, so a double click on the same change is one request (`editSignature`). */
+  sig: string;
+  /** The server's time when the save ended (ISO; the edit answer's `at`), or null while in flight. Only an answer whose `fetchedAt` is not earlier than this retires the entry. */
+  endedAt: string | null;
+  /** The browser's clock when it ended (ms), only for the 10-minute cap. */
+  endedLocal: number | null;
+  /** The cell (company, board, item, column / name / move) this edit changes, or null for a create, an archive or a comment: at most one save per cell is in flight. */
+  key: string | null;
+  /** A newer value for a cell whose save is still on its way: shown at once, sent (rebuilt from fresh data) when the first save has settled and a fresh answer landed. Never sent as it is. */
+  wanting: boolean;
+};
 export type PendingWrite = PendingPortalWrite | PendingEdit;
 
 /** A change laid over a company's snapshot until the server's own state has been read. */
@@ -471,7 +488,13 @@ export type EditOverlay =
   | { kind: "cell"; boardId: string; itemId: string; colId: string; cell: MondayCell }
   | { kind: "name"; boardId: string; itemId: string; name: string }
   | { kind: "move"; boardId: string; itemId: string; groupId: string }
-  | { kind: "archive"; boardId: string; itemIds: string[] };
+  | { kind: "archive"; boardId: string; itemIds: string[] }
+  /** A new task / subitem shown at once as a placeholder (not editable) until a fresh answer holds it. */
+  | { kind: "create"; boardId: string; groupId: string; name: string; tempId: string; parentItemId: string | null };
+
+/** The id prefix of a placeholder row (a task or subitem that Monday has not confirmed yet). */
+export const PLACEHOLDER_PREFIX = "pending:";
+export const isPlaceholder = (id: string): boolean => id.startsWith(PLACEHOLDER_PREFIX);
 
 function mapItem(items: MondayItem[], id: string, fn: (i: MondayItem) => MondayItem): MondayItem[] {
   return items.map((i) => (i.id === id ? fn(i) : i.subitems.length > 0 ? { ...i, subitems: mapItem(i.subitems, id, fn) } : i));
@@ -494,6 +517,11 @@ export function applyOverlay(snap: TasksSnapshot, o: EditOverlay): TasksSnapshot
         const gone = b.items.filter((i) => ids.has(i.id));
         const have = new Set(b.archivedItems.map((i) => i.id));
         return { ...b, items: b.items.filter((i) => !ids.has(i.id)), archivedItems: [...b.archivedItems, ...gone.filter((i) => !have.has(i.id))] };
+      }
+      case "create": {
+        const row = (groupId: string): MondayItem => ({ id: `${PLACEHOLDER_PREFIX}${o.tempId}`, name: o.name, boardId: b.id, groupId, updatedAt: "", values: {}, subitems: [] });
+        if (o.parentItemId === null) return { ...b, items: [...b.items, row(o.groupId)] };
+        return { ...b, items: b.items.map((i) => (i.id === o.parentItemId ? { ...i, subitems: [...i.subitems, row(i.groupId)] } : i)) };
       }
     }
   });
@@ -572,6 +600,7 @@ export const canEditMonday = (e: TasksEditing | undefined): boolean => e?.allowe
 /** The line under the header for a company whose boards cannot be changed by this person, or null (editing on, or on after "Unlock editing"). Fixed wording (spec 9.5). */
 export function viewOnlyText(e: TasksEditing | undefined, company: string): string | null {
   if (e === undefined || e.reason === null) return null;
+  if (e.reason === "unavailable") return "Editing is not available right now.";
   return e.reason === "not_owner" ? "View only: only an owner can change Monday boards." : `View only: changes to Monday are switched off for ${company}.`;
 }
 

@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthError } from "@nichols/core/auth";
 import type { MondayEditResult } from "@nichols/approvals/monday-intent";
-import type { MondayEditInput } from "@nichols/approvals/server";
+import type { MondayEditInput, MondayEditingFacts } from "@nichols/approvals/server";
 import { createTasksRoutes, EDIT_BUDGET_MS, EDIT_LIMIT_MAX, EDIT_MAX_DURATION_S, TASKS_LIMIT_WINDOW_MS } from "@/lib/tasks-api";
 import { createWindowLimiter } from "@/lib/teams-activity";
 import { readFileSync } from "node:fs";
@@ -28,9 +28,11 @@ type Opts = {
   runEdit?: false;
   limiter?: { take(key: string): number };
   now?: () => number;
+  facts?: () => Promise<MondayEditingFacts>;
+  mfaVerifiedAt?: number | null;
 };
 function setup(opts: Opts = {}) {
-  const log = { lanes: [] as string[], runs: [] as MondayEditInput[], errors: [] as string[], rpcCalls: [] as string[] };
+  const log = { invalidated: [] as string[], lanes: [] as string[], runs: [] as MondayEditInput[], errors: [] as string[], rpcCalls: [] as string[] };
   const client = {
     schema: () => ({
       rpc: async (fn: string, args: Record<string, unknown>) => {
@@ -51,10 +53,11 @@ function setup(opts: Opts = {}) {
       requireLane: async (l: string) => {
         log.lanes.push(l);
         if (opts.laneError) throw opts.laneError;
-        return { client, session: { userId: ME, ...(opts.email === null ? {} : { email: opts.email ?? EMAIL }) }, laneId: l } as never;
+        return { client, session: { userId: ME, mfaVerifiedAt: opts.mfaVerifiedAt ?? null, ...(opts.email === null ? {} : { email: opts.email ?? EMAIL }) }, laneId: l } as never;
       },
     }),
-    service: {} as never,
+    service: { snapshot: async () => ({ status: 404, reason: "not_enabled" }), updates: async () => ({ status: 404, reason: "not_enabled" }), invalidateAnswers: (l: string) => void log.invalidated.push(l) } as never,
+    ...(opts.facts ? { facts: opts.facts } : {}),
     gate: async () => ({ limited: false, newsShown: true, visible: () => opts.moduleVisible !== false }),
     limiter: { take: () => 0 },
     ...(opts.runEdit === false ? {} : { runEdit: run }),
@@ -65,7 +68,7 @@ function setup(opts: Opts = {}) {
   return { routes, log, run };
 }
 
-const JSON_SAME = { "sec-fetch-site": "same-origin", "content-type": "application/json" };
+const JSON_SAME = { "sec-fetch-site": "same-origin", origin: "http://localhost:3000", "content-type": "application/json" };
 const post = (body: unknown, lane = "AAA", headers: Record<string, string> = JSON_SAME, raw?: string) =>
   new Request(`http://localhost:3000/api/lanes/${lane}/tasks/edit`, { method: "POST", headers, body: raw ?? JSON.stringify(body) });
 const bodyOf = async (r: Response) => (await r.json()) as Record<string, unknown>;
@@ -79,16 +82,20 @@ describe("the guards of the edit route, in order", () => {
     expect((await routes.edit(post(one(cell()), "AAA", { ...JSON_SAME, "sec-fetch-site": "cross-site" }), "AAA")).status).toBe(403);
     expect((await routes.edit(post(one(cell()), "AAA", { ...JSON_SAME, "sec-fetch-site": "same-site" }), "AAA")).status).toBe(403);
     expect((await routes.edit(post(one(cell()), "AAA", { ...JSON_SAME, origin: "https://evil.example.test" }), "AAA")).status).toBe(403);
-    expect((await routes.edit(post(one(cell()), "AAA", { "sec-fetch-site": "same-origin", "content-type": "text/plain" }), "AAA")).status).toBe(415);
-    expect((await routes.edit(post(one(cell()), "AAA", { "sec-fetch-site": "same-origin" }), "AAA")).status).toBe(415);
+    expect((await routes.edit(post(one(cell()), "AAA", { "sec-fetch-site": "same-origin", origin: "http://localhost:3000", "content-type": "text/plain" }), "AAA")).status).toBe(415);
+    expect((await routes.edit(post(one(cell()), "AAA", { "sec-fetch-site": "same-origin", origin: "http://localhost:3000" }), "AAA")).status).toBe(415);
     expect((await routes.edit(post(one(cell()), "aaa"), "aaa")).status).toBe(404);
     expect(log.lanes).toEqual([]);
     expect(run).not.toHaveBeenCalled();
   });
-  it("an Origin equal to the request's own origin is accepted", async () => {
-    const { routes, run } = setup();
+  it("an Origin equal to the request's own origin is accepted; a MISSING Origin is refused (403), like the Teams send route", async () => {
+    const { routes, run, log } = setup();
     expect((await routes.edit(post(one(cell()), "AAA", { ...JSON_SAME, origin: "http://localhost:3000" }), "AAA")).status).toBe(200);
     expect(run).toHaveBeenCalledTimes(1);
+    const noOrigin = { "sec-fetch-site": "same-origin", "content-type": "application/json" };
+    expect((await routes.edit(post(one(cell()), "AAA", noOrigin), "AAA")).status).toBe(403);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(log.lanes).toHaveLength(1);
   });
   it("no session (401), AAL1 (403), not a member (404), the module hidden (404) and no projects view (404) are fixed refusals; nothing is proposed", async () => {
     for (const [laneError, status] of [[new AuthError("no_session"), 401], [new AuthError("mfa_required"), 403], [new AuthError("forbidden"), 404]] as const) {
@@ -149,15 +156,16 @@ describe("the body", () => {
     expect((await refused(one(cell(1, { clientRequestId: "not-a-uuid" })))).status).toBe(400);
     expect((await refused({ intents: [archive(1), { ...archive(2), clientRequestId: ID(1) }] })).status).toBe(400);
   });
-  it("several intents are accepted only as an archive of ONE board, at most 50, each task once", async () => {
+  it("several intents are accepted only as an archive of ONE board, at most 10 (the page's chunk), each task once", async () => {
     expect((await refused({ intents: [cell(1), cell(2)] })).status).toBe(400); // not an archive
     expect((await refused({ intents: [archive(1, B1), archive(2, B2)] })).status).toBe(400); // two boards
     expect((await refused({ intents: [archive(1), { ...archive(1), clientRequestId: ID(2) }] })).status).toBe(400); // the same task twice
+    expect((await refused({ intents: Array.from({ length: 11 }, (_, i) => archive(i + 1)) })).status).toBe(400); // 11
     expect((await refused({ intents: Array.from({ length: 51 }, (_, i) => archive(i + 1)) })).status).toBe(400); // 51
     const { routes, run } = setup();
-    const r = await routes.edit(post({ intents: Array.from({ length: 50 }, (_, i) => archive(i + 1)) }), "AAA");
+    const r = await routes.edit(post({ intents: Array.from({ length: 10 }, (_, i) => archive(i + 1)) }), "AAA");
     expect(r.status).toBe(200);
-    expect(run).toHaveBeenCalledTimes(50);
+    expect(run).toHaveBeenCalledTimes(10);
   });
 });
 
@@ -207,17 +215,17 @@ describe("what comes back", () => {
       const r = await routes.edit(post(one(cell())), "AAA");
       expect(r.status).toBe(200);
       expect(r.headers.get("cache-control")).toBe("no-store");
-      expect(await bodyOf(r)).toEqual({ results: [result] });
+      expect(await bodyOf(r)).toEqual({ results: [result], at: expect.any(String) });
     }
   });
   it("anything that is not a known status, a UUID or a known reason is replaced by a fixed code, never passed on", async () => {
     const odd = { status: "exploded", actionId: "boards/9000000001 secret", reason: `Monday said: ${CANARY_NAME}` } as unknown as MondayEditResult;
     const { routes } = setup({ run: () => odd });
     const out = await bodyOf(await routes.edit(post(one(cell())), "AAA"));
-    expect(out).toEqual({ results: [{ status: "unknown", actionId: null, reason: "refused" }] });
+    expect(out).toMatchObject({ results: [{ status: "unknown", actionId: null, reason: "refused" }] });
     expect(JSON.stringify(out)).not.toContain(CANARY_NAME);
     const nothing = setup({ run: () => ({}) as unknown as MondayEditResult });
-    expect(await bodyOf(await nothing.routes.edit(post(one(cell())), "AAA"))).toEqual({ results: [{ status: "unknown", actionId: null, reason: "outcome_unknown" }] });
+    expect(await bodyOf(await nothing.routes.edit(post(one(cell())), "AAA"))).toMatchObject({ results: [{ status: "unknown", actionId: null, reason: "outcome_unknown" }] });
   });
   it("a thrown error is one fixed answer: an unknown outcome, the class only in the log, nothing from the body anywhere", async () => {
     const { routes, log } = setup({
@@ -229,7 +237,7 @@ describe("what comes back", () => {
     const r = await routes.edit(post(one(intent)), "AAA");
     const text = JSON.stringify(await bodyOf(r));
     expect(r.status).toBe(200);
-    expect(JSON.parse(text)).toEqual({ results: [{ status: "unknown", actionId: null, reason: "outcome_unknown" }] });
+    expect(JSON.parse(text)).toMatchObject({ results: [{ status: "unknown", actionId: null, reason: "outcome_unknown" }] });
     for (const c of [CANARY_NAME, CANARY_VALUE, CANARY_COMMENT]) {
       expect(text).not.toContain(c);
       expect(log.errors.join("\n")).not.toContain(c);
@@ -274,6 +282,19 @@ describe("what comes back", () => {
 });
 
 describe("the limiter and the time limit", () => {
+  it("the limiter counts ACTIONS: ten archive intents use ten of the 120 a minute, and a batch that does not fit is refused whole, nothing proposed", async () => {
+    let t = 1_000_000;
+    const limiter = createWindowLimiter(EDIT_LIMIT_MAX, TASKS_LIMIT_WINDOW_MS, () => t);
+    const { routes, run } = setup({ limiter });
+    const batch = (from: number) => ({ intents: Array.from({ length: 10 }, (_, i) => archive(from + i)) });
+    for (let k = 0; k < EDIT_LIMIT_MAX / 10; k += 1) expect((await routes.edit(post(batch(k * 10 + 1)), "AAA")).status).toBe(200);
+    expect(run).toHaveBeenCalledTimes(EDIT_LIMIT_MAX);
+    const over = await routes.edit(post(batch(500)), "AAA");
+    expect(over.status).toBe(429);
+    expect(run).toHaveBeenCalledTimes(EDIT_LIMIT_MAX);
+    t += TASKS_LIMIT_WINDOW_MS + 1;
+    expect((await routes.edit(post(batch(600)), "AAA")).status).toBe(200);
+  });
   it("120 edits a minute per person and company: its own bucket; the 121st waits; another company is not affected", async () => {
     let t = 1_000_000;
     const limiter = createWindowLimiter(EDIT_LIMIT_MAX, TASKS_LIMIT_WINDOW_MS, () => t);
@@ -291,5 +312,44 @@ describe("the limiter and the time limit", () => {
     const src = readFileSync(new URL("../app/api/lanes/[laneId]/tasks/edit/route.ts", import.meta.url), "utf8");
     expect(src).toMatch(new RegExp(`export const maxDuration = ${String(EDIT_MAX_DURATION_S)};`));
     expect(EDIT_BUDGET_MS).toBeLessThan(EDIT_MAX_DURATION_S * 1000);
+  });
+});
+
+
+describe("after a save, the company's cached answers are dropped; a locked session reads nothing", () => {
+  it("invalidates for saved and for unknown, not for a refusal; the answer carries the server's own time", async () => {
+    const saved = setup();
+    const r = await saved.routes.edit(post(one(cell())), "AAA");
+    expect(saved.log.invalidated).toEqual(["AAA"]);
+    expect(typeof ((await bodyOf(r)) as { at?: unknown }).at).toBe("string");
+    const unknown = setup({ run: () => ({ status: "unknown", actionId: ID(2), reason: "outcome_unknown" }) });
+    await unknown.routes.edit(post(one(cell())), "AAA");
+    expect(unknown.log.invalidated).toEqual(["AAA"]);
+    const thrown = setup({ run: () => { throw new Error("x"); } });
+    await thrown.routes.edit(post(one(cell())), "AAA");
+    expect(thrown.log.invalidated).toEqual(["AAA"]);
+    for (const result of [{ status: "not_saved", actionId: null, reason: "not_live" }, { status: "changed_in_monday", actionId: null, reason: "changed_in_monday" }] as MondayEditResult[]) {
+      const refused = setup({ run: () => result });
+      await refused.routes.edit(post(one(cell())), "AAA");
+      expect(refused.log.invalidated, result.status).toEqual([]);
+    }
+  });
+  const FACTS: MondayEditingFacts = { approvalsLive: true, writeActionsAllowed: ["monday"], storeOutboundDrafts: true, connected: true, stepUpMaxAgeS: 300 };
+  it("a session whose step-up is over gets step_up_required for every action with no call to runMondayEdit", async () => {
+    const nowMs = Date.UTC(2026, 11, 7, 12, 0, 0);
+    const old = Math.floor(nowMs / 1000) - 3600;
+    const locked = setup({ facts: async () => FACTS, mfaVerifiedAt: old, now: () => nowMs });
+    const r = await locked.routes.edit(post({ intents: [archive(1), archive(2)] }), "AAA");
+    expect(await bodyOf(r)).toMatchObject({ results: [{ status: "not_saved", reason: "step_up_required" }, { status: "not_saved", reason: "step_up_required" }] });
+    expect(locked.run).not.toHaveBeenCalled();
+    expect(locked.log.invalidated).toEqual([]);
+    const fresh = setup({ facts: async () => FACTS, mfaVerifiedAt: Math.floor(nowMs / 1000) - 10, now: () => nowMs });
+    expect((await fresh.routes.edit(post(one(cell())), "AAA")).status).toBe(200);
+    expect(fresh.run).toHaveBeenCalledTimes(1);
+  });
+  it("facts that cannot be read leave the decision to the database (the action still goes to runMondayEdit)", async () => {
+    const { routes, run } = setup({ facts: async () => { throw new Error("down"); } });
+    expect((await routes.edit(post(one(cell())), "AAA")).status).toBe(200);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });

@@ -4,10 +4,10 @@
 // (allowed AND unlocked) the name, the group (a group of this board only; not for a subitem), the cells and the subitems are editable and the comment composer is drawn; otherwise it is the read-only drawer.
 // The composer says what it will do ("Posts this exact text to Monday as <Monday user> with your name (logged)."): Ctrl/Cmd+Enter posts on a desktop, the button only on a phone; the text is kept when the
 // post fails and cleared only when Monday has it. The comment is the person's own typing: it goes into the request and nowhere else (rule 6).
-import { ExternalLink, Loader2, MessageSquare, Send } from "lucide-react";
+import { ExternalLink, Loader2, Lock, MessageSquare, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fetchUpdates, type UpdatesResult } from "@/lib/tasks-client";
-import { commentProblem } from "@/lib/tasks-edit";
+import { commentProblem, isEditableColumn, LOCKED_COLUMN_TITLE } from "@/lib/tasks-edit";
 import { isSubtasks, mondayItemHref, type MondayItem, type MondayUpdate, type TasksBoard } from "@/lib/tasks-view-model";
 import { cellSaver, nameSaver, SubitemTable, type ViewActions } from "./board-view";
 import CellEditor, { InlineText } from "./cell-editor";
@@ -38,7 +38,7 @@ export default function ItemDrawer({ item, board, parent, actions = READ_ONLY, o
           </SheetDescription>
           <SheetTitle asChild>
             <div className="text-lg">
-              <InlineText value={item.name} onSave={nameSaver(actions, board, item)} label="Rename" className="text-lg font-semibold" multiline />
+              <InlineText value={item.name} onSave={nameSaver(actions, board, item)} label="Rename" className="text-lg font-semibold" />
             </div>
           </SheetTitle>
           <div className="flex items-center gap-3 text-sm">
@@ -66,8 +66,9 @@ export default function ItemDrawer({ item, board, parent, actions = READ_ONLY, o
         <div className="space-y-1 p-4">
           {columns.map((c) => (
             <div key={c.id} className="grid grid-cols-[160px_1fr] items-start gap-2 py-1">
-              <span className="truncate pt-1.5 text-sm text-slate-500" title={c.title}>
+              <span className="flex items-center gap-1 truncate pt-1.5 text-sm text-slate-500" title={c.title}>
                 {c.title}
+                {edit && !isEditableColumn(c) && <Lock className="h-3 w-3 flex-shrink-0 text-slate-400" aria-label={LOCKED_COLUMN_TITLE} role="img"><title>{LOCKED_COLUMN_TITLE}</title></Lock>}
               </span>
               <div className="min-w-0 max-w-sm">
                 <CellEditor col={c} cell={item.values[c.id]} users={board.users} full onSave={cellSaver(actions, board, item, c)} archiveLabels={board.archiveLabels} />

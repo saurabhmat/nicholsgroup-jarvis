@@ -7,15 +7,13 @@
 // the board's company (T-380): each change is shown at once, goes to that company's own route, and is put back with one fixed line if it is refused; a person who may not change a company's boards gets no
 // control for them (the server's answer says so, per company). Monday text is drawn as text; "Open in Monday" only on a `<slug>.monday.com` address.
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, ExternalLink, Loader2, LockKeyhole, RefreshCw, RotateCcw, X } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { cn } from "@nichols/ui";
-import { mondayReasonText } from "@nichols/approvals/monday-intent";
-import { archiveIntent, cellIntent, commentIntent, commentProblem, createItemIntent, createSubitemIntent, inputAcceptable, moveIntent, newRequestId, overlayOf, renameIntent, sendTextHash, unlockHref } from "@/lib/tasks-edit";
-import { ARCHIVE_CHUNK } from "@/lib/tasks-edit-schema";
-import { normalizeMondayText } from "@nichols/approvals/monday-intent";
-import { boardKey, canEditMonday, companiesOf, dashboardTitle, formatTime, lineText, mondayBoardHref, NOT_CONNECTED_TEXT, PAUSED_TEXT, rankedKeys, unlockedUntilText, viewOnlyText, type Member, type MondayItem, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
+import { mondayReasonText, normalizeMondayText } from "@nichols/approvals/monday-intent";
+import { archiveIntent, cellEditItem, commentIntent, commentProblem, createItemIntent, createSubitemIntent, inputAcceptable, moveEditItem, newRequestId, overlayOf, renameEditItem, sendTextHash, unlockHref, type EditItem } from "@/lib/tasks-edit";
+import { ARCHIVE_CHUNK, MAX_ARCHIVE_PER_CLICK } from "@/lib/tasks-edit-schema";
+import { boardKey, canEditMonday, companiesOf, dashboardTitle, formatTime, lineText, mondayBoardHref, NOT_CONNECTED_TEXT, PAUSED_TEXT, rankedKeys, taskPrefix, unlockedUntilText, viewOnlyText, type Member, type MondayItem, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
 import BoardView, { type EditActions, type ViewActions } from "./board-view";
-import type { EditItem } from "./use-tasks-feed";
 import type { PortalWrite } from "@/lib/tasks-portal-schema";
 import { MAX_KNOWN } from "@/lib/tasks-portal-limits";
 import type { TaskPriorityWord } from "@/lib/tasks-portal-limits";
@@ -42,6 +40,8 @@ export type FeedView = {
   savingMonday?: boolean;
   /** One fixed line for a refusal made in the page itself (a value the server would refuse, a browser that cannot make a request id). */
   notice?: (text: string) => void;
+  /** Companies whose unconfirmed saved changes were dropped after 10 minutes. */
+  lastKnown?: ReadonlySet<string>;
 };
 
 const timeAgo = (iso: string, now: number): string => {
@@ -114,6 +114,8 @@ export default function TasksMain({
   );
   // ---- the Monday editors (T-382): the server's word per company, then one intent per change to that company's own route
   const feedEdit = feed.edit;
+  /** The request id of each comment draft (S3): kept while the text is unchanged and the comment is not known to be saved. */
+  const commentIds = useRef(new Map<string, { text: string; id: string }>());
   const notice = feed.notice;
   const editing = merged.editing;
   const editActions: EditActions | undefined = useMemo(() => {
@@ -129,33 +131,28 @@ export default function TasksMain({
       can: (laneId) => canEditMonday(editing[laneId]),
       mondayUser: (laneId) => merged.mondayUsers[laneId] ?? null,
       cell: (board, item, col, input) => {
-        const id = newRequestId();
-        if (id === null) return say(mondayReasonText("unavailable"));
         if (!inputAcceptable(col, input)) return say(`Couldn't save to Monday: ${mondayReasonText("value")}`);
-        const intent = cellIntent({ board, item }, col, input, id);
-        if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("value")}`);
-        void feedEdit(board.laneId, [{ intent, overlay: overlayOf(intent, col, board.users) }]);
+        const it = cellEditItem({ board, item }, col, input, board.users);
+        if (it === null) return say(`Couldn't save to Monday: ${mondayReasonText("value")}`);
+        void feedEdit(board.laneId, [it]);
       },
       rename: (board, item, name) => {
-        const id = newRequestId();
-        if (id === null) return say(mondayReasonText("unavailable"));
-        if (name.trim() === "") return;
-        const intent = renameIntent({ board, item }, name, id);
-        if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("value")}`);
-        void feedEdit(board.laneId, [{ intent, overlay: overlayOf(intent, null, board.users) }]);
+        // Never only the hidden task number: the typed title must not be empty.
+        if (name.slice(taskPrefix(item.name).length).trim() === "") return say(`Couldn't save to Monday: ${mondayReasonText("invalid")}`);
+        const it = renameEditItem({ board, item }, name);
+        if (it === null) return say(`Couldn't save to Monday: ${mondayReasonText("invalid")}`);
+        void feedEdit(board.laneId, [it]);
       },
       move: (board, item, groupId) => {
-        const id = newRequestId();
-        if (id === null) return say(mondayReasonText("unavailable"));
         if (groupId === item.groupId || !board.groups.some((g) => g.id === groupId)) return; // only a group of this board
-        const intent = moveIntent({ board, item }, groupId, id);
-        if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("group")}`);
-        void feedEdit(board.laneId, [{ intent, overlay: overlayOf(intent, null, board.users) }]);
+        const it = moveEditItem({ board, item }, groupId);
+        if (it === null) return say(`Couldn't save to Monday: ${mondayReasonText("group")}`);
+        void feedEdit(board.laneId, [it]);
       },
       archive: (rows) => {
         // At most 50 per click; each board's tasks go to that board's company in requests of ten (one action per task).
         const byBoard = new Map<string, { board: TasksBoard; items: MondayItem[] }>();
-        for (const r of rows.slice(0, 50)) {
+        for (const r of rows.slice(0, MAX_ARCHIVE_PER_CLICK)) {
           const k = boardKey(r.board.laneId, r.board.id);
           const g = byBoard.get(k) ?? { board: r.board, items: [] };
           g.items.push(r.item);
@@ -177,25 +174,32 @@ export default function TasksMain({
         if (id === null) return say(mondayReasonText("unavailable")), false;
         const intent = createItemIntent(board.id, groupId, name, id);
         if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("invalid")}`), false;
-        return (await send(board.laneId, [{ intent, overlay: null }])) === "saved";
+        return (await send(board.laneId, [{ intent, overlay: overlayOf(intent, null, board.users) }])) === "saved";
       },
       createSubitem: async (board, parent, name) => {
         const id = newRequestId();
         if (id === null) return say(mondayReasonText("unavailable")), false;
         const intent = createSubitemIntent(board.id, parent.id, name, id);
         if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("invalid")}`), false;
-        return (await send(board.laneId, [{ intent, overlay: null }])) === "saved";
+        return (await send(board.laneId, [{ intent, overlay: overlayOf(intent, null, board.users) }])) === "saved";
       },
       comment: async (board, item, text) => {
         if (commentProblem(text) !== null) return "failed";
-        const id = newRequestId();
-        const hash = await sendTextHash(normalizeMondayText(text));
+        // The request id stays with the draft: Post again after "not sure" with the SAME text sends the same id (the database answers the existing action, never a second comment); a changed text is a new edit.
+        const canon = normalizeMondayText(text);
+        const slot = `${board.laneId}|${board.id}|${item.id}`;
+        const kept = commentIds.current.get(slot);
+        const id = kept !== undefined && kept.text === canon ? kept.id : newRequestId();
+        const hash = await sendTextHash(canon);
         if (id === null || hash === null) return say(mondayReasonText("unavailable")), "failed";
+        commentIds.current.set(slot, { text: canon, id });
         const intent = commentIntent({ board, item }, text, hash, id);
         if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("invalid")}`), "failed";
         const ends = await feedEdit(board.laneId, [{ intent, overlay: null }]);
         // Only a comment that reached Monday clears the box; when the outcome is not known the text stays and the page says to check the board.
-        return ends[0] !== undefined && ends[0].keep && ends[0].text === null ? "saved" : "failed";
+        const done = ends[0] !== undefined && ends[0].keep && ends[0].text === null;
+        if (done) commentIds.current.delete(slot);
+        return done ? "saved" : "failed";
       },
     };
   }, [feedEdit, notice, editing, merged.mondayUsers]);
@@ -353,6 +357,12 @@ export default function TasksMain({
               {t}
             </span>
           ))}
+        </p>
+      )}
+
+      {feed.lastKnown !== undefined && feed.lastKnown.size > 0 && (
+        <p data-testid="last-known" className="text-xs text-slate-500">
+          Showing Monday&apos;s last known values.
         </p>
       )}
 

@@ -67,6 +67,39 @@ export function unsafeHrefs(src: string): string[] {
   return bad;
 }
 
+/**
+ * The imports of a view or helper file that reach connector, approvals or module code (C7). The REAL specifiers are pinned: the only approvals import is the plain `@nichols/approvals/monday-intent`; the only
+ * connectors imports are the plain `@nichols/connectors/monday-pure` (types only) and `@nichols/connectors/monday-write-pure`. Any other `@nichols/approvals...`, `@nichols/connectors...` or `@nichols/modules...` fails.
+ */
+export function badImports(src: string): string[] {
+  const bad: string[] = [];
+  for (const m of src.matchAll(/^(?:import|export)\s+(type\s+)?[^;]*?from\s+["']([^"']+)["']/gm)) {
+    const spec = m[2] ?? "";
+    const typeOnly = m[1] !== undefined;
+    if (!/^@nichols\/(?:approvals|connectors|modules)(?:\/|$)/.test(spec) && !/modules\/approvals/.test(spec)) continue;
+    if (spec === "@nichols/approvals/monday-intent" || spec === "@nichols/connectors/monday-write-pure") continue;
+    if (spec === "@nichols/connectors/monday-pure" && typeOnly) continue;
+    bad.push(spec);
+  }
+  return bad;
+}
+
+describe("the import check pins the real specifiers (negative controls)", () => {
+  it("allows the two plain approvals / connectors modules and nothing else", () => {
+    expect(badImports('import { mondayIntentSchema } from "@nichols/approvals/monday-intent";')).toEqual([]);
+    expect(badImports('import type { MondayBoard } from "@nichols/connectors/monday-pure";')).toEqual([]);
+    expect(badImports('import { x } from "@nichols/connectors/monday-write-pure";')).toEqual([]);
+    expect(badImports('import { x } from "@nichols/connectors/monday-pure";')).toEqual(["@nichols/connectors/monday-pure"]);
+    expect(badImports('import { runMondayEdit } from "@nichols/approvals/wire";')).toEqual(["@nichols/approvals/wire"]);
+    expect(badImports('import type { T } from "@nichols/approvals/server";')).toEqual(["@nichols/approvals/server"]);
+    expect(badImports('import { c } from "@nichols/connectors";')).toEqual(["@nichols/connectors"]);
+    expect(badImports('import { c } from "@nichols/connectors/write";')).toEqual(["@nichols/connectors/write"]);
+    expect(badImports('import { c } from "@nichols/modules/approvals";')).toEqual(["@nichols/modules/approvals"]);
+    expect(badImports('export { runMondayEdit } from "@nichols/approvals/wire";')).toEqual(["@nichols/approvals/wire"]);
+    expect(badImports('import { x } from "@nichols/core/auth";')).toEqual([]);
+  });
+});
+
 describe("the Tasks view", () => {
   it("finds its files", () => {
     expect(view.length).toBeGreaterThan(8);
@@ -78,9 +111,7 @@ describe("the Tasks view", () => {
     expect(s).not.toMatch(/\beval\(|new Function\(/);
   });
   it.each(view)("%s: connector and approvals modules only as types", (f) => {
-    for (const m of text(f).matchAll(/^import\s+(type\s+)?[^;]*?from\s+["']([^"']+)["']/gm)) {
-      if (/@nichols\/connectors|modules\/approvals|@nichols\/modules/.test(m[2] ?? "")) expect(m[1], `${f}: ${m[2]}`).toBeTruthy();
-    }
+    expect(badImports(text(f)), f).toEqual([]);
   });
   it.each(view)("%s: every external link carries rel=noopener noreferrer", (f) => {
     const s = text(f);
@@ -97,9 +128,7 @@ describe("the Tasks view", () => {
     for (const f of libFiles) {
       const s = text(f);
       expect(s, f).not.toMatch(/dangerouslySetInnerHTML|innerHTML|insertAdjacentHTML|localStorage|sessionStorage|indexedDB|document\.cookie|window\.open|\beval\(/);
-      for (const m of s.matchAll(/^import\s+(type\s+)?[^;]*?from\s+["']([^"']+)["']/gm)) {
-        if (/@nichols\/connectors|modules\/approvals|@nichols\/modules/.test(m[2] ?? "")) expect(m[1], `${f}: ${m[2]}`).toBeTruthy();
-      }
+      expect(badImports(s), f).toEqual([]);
     }
   });
   it("the components do not call window.open", () => {
@@ -161,6 +190,21 @@ describe("the Tasks view", () => {
     const targets = [...client.matchAll(/fetch\(`([^`]*)/g)].map((m) => (m[1] ?? "").replace(/\$\{qs \? $/, ""));
     expect(targets).toHaveLength(4);
     for (const t of targets) expect(t, t).toMatch(/^\/api\/lanes\/\$\{encodeURIComponent\(code\)\}\/tasks\/(snapshot|updates\?item=\$\{encodeURIComponent\(itemId\)\}|portal|edit)(\$\{qs \? )?$|^\/api\/lanes\/\$\{encodeURIComponent\(code\)\}\/tasks\/updates\?item=\$\{encodeURIComponent\(itemId\)\}$/);
+  });
+  /** Problems of the client file against the write rules: exactly two literal POSTs, no non-literal method, every fetch aimed at one of the company's own task routes. */
+  const writeProblems = (src: string): string[] => {
+    const bad: string[] = [];
+    if ((src.match(/method:\s*["'](POST|PUT|PATCH|DELETE)["']/g) ?? []).length !== 2) bad.push("not exactly two writes");
+    if (/\bmethod\s*:\s*(?=[^\s"'])/.test(src)) bad.push("method that is not a literal");
+    for (const m of src.matchAll(/fetch\(`([^`]*)/g)) if (!/^\/api\/lanes\/\$\{encodeURIComponent\(code\)\}\/tasks\/(snapshot|updates|portal|edit)/.test(m[1] ?? "")) bad.push(`fetch target ${m[1] ?? ""}`);
+    return bad;
+  };
+  it("the write rules hold for the real client and catch a third POST builder, another path and a method that is not a literal (negative controls)", () => {
+    const client = text(join(WEB, "lib/tasks-client.ts"));
+    expect(writeProblems(client)).toEqual([]);
+    expect(writeProblems(`${client}\nasync function postThird() { return fetch(\`/api/lanes/\${encodeURIComponent(code)}/tasks/portal\`, { method: "POST" }); }`)).toContain("not exactly two writes");
+    expect(writeProblems(client.replace("/tasks/edit`, {", "/tasks/other`, {"))).toEqual(expect.arrayContaining([expect.stringContaining("fetch target")]));
+    expect(writeProblems(client.replace('method: "POST"', "method: verb"))).toEqual(expect.arrayContaining(["method that is not a literal"]));
   });
   /** Problems of one source against the request rules of S-L4. */
   const requestProblems = (src: string): string[] => {

@@ -157,7 +157,7 @@ describe("postEdit: one POST to the company's own route", () => {
     const f = vi.fn((...args: [string, RequestInit]) => (void args, json(200, okBody())));
     vi.stubGlobal("fetch", f);
     const r = await postEdit("AAA", [intent()]);
-    expect(r).toEqual({ ok: true, results: [{ status: "saved", reason: null }] });
+    expect(r).toEqual({ ok: true, results: [{ status: "saved", reason: null }], at: null });
     const [url, init] = f.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/lanes/AAA/tasks/edit");
     expect(init).toMatchObject({ method: "POST", credentials: "same-origin", cache: "no-store", headers: { "content-type": "application/json" } });
@@ -182,7 +182,7 @@ describe("postEdit: one POST to the company's own route", () => {
     expect(await postEdit("AAA", [intent()])).toEqual({ ok: false, kind: "unknown" });
     vi.stubGlobal("fetch", vi.fn(() => json(200, { results: [{ status: "exploded CANARY", actionId: EID, reason: "Monday said CANARY" }] })));
     const r = await postEdit("AAA", [intent()]);
-    expect(r).toEqual({ ok: true, results: [{ status: "unknown", reason: null }] });
+    expect(r).toEqual({ ok: true, results: [{ status: "unknown", reason: null }], at: null });
     expect(JSON.stringify(r)).not.toContain("CANARY");
   });
   it("when no answer came at all it sends the SAME body once more (same request ids); a second loss is an unknown outcome", async () => {

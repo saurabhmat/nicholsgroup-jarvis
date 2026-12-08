@@ -7,7 +7,7 @@ import { Fragment, useMemo, useState } from "react";
 import { cn } from "@nichols/ui";
 import type { CellInput } from "@/lib/tasks-edit";
 import type { TaskPriorityWord } from "@/lib/tasks-portal-limits";
-import { groupColor, isSubtasks, type MondayColumn, type MondayItem, type TasksBoard } from "@/lib/tasks-view-model";
+import { groupColor, isPlaceholder, isSubtasks, type MondayColumn, type MondayItem, type TasksBoard } from "@/lib/tasks-view-model";
 import CellEditor, { InlineText } from "./cell-editor";
 
 const colWidth = (col: MondayColumn): string =>
@@ -60,12 +60,12 @@ export type ViewActions = {
 /** `onSave` for one cell, or undefined (read-only) when the person may not change this board's company. */
 export function cellSaver(actions: ViewActions, board: TasksBoard, item: MondayItem, col: MondayColumn): ((input: CellInput) => void) | undefined {
   const e = actions.edit;
-  return e?.can(board.laneId) ? (input) => e.cell(board, item, col, input) : undefined;
+  return e?.can(board.laneId) && !isPlaceholder(item.id) ? (input) => e.cell(board, item, col, input) : undefined;
 }
 /** `onSave` for the name of an item, or undefined. `prefix` is kept in front of what is typed (a task number the page hides). */
 export function nameSaver(actions: ViewActions, board: TasksBoard, item: MondayItem, prefix = ""): ((name: string) => void) | undefined {
   const e = actions.edit;
-  return e?.can(board.laneId) ? (name) => e.rename(board, item, prefix + name) : undefined;
+  return e?.can(board.laneId) && !isPlaceholder(item.id) ? (name) => e.rename(board, item, prefix + name) : undefined;
 }
 
 export default function BoardView({ board, actions }: { board: TasksBoard; actions: ViewActions }) {
@@ -149,7 +149,7 @@ export default function BoardView({ board, actions }: { board: TasksBoard; actio
                       const isOpen = expanded.has(item.id);
                       return (
                         <Fragment key={item.id}>
-                          <tr className="group border-b border-slate-200 hover:bg-slate-50/60">
+                          <tr className={cn("group border-b border-slate-200 hover:bg-slate-50/60", isPlaceholder(item.id) && "animate-pulse opacity-60")} aria-busy={isPlaceholder(item.id) || undefined}>
                             <td className="sticky left-0 z-10 min-w-[320px] max-w-[320px] bg-white px-2 py-1 group-hover:bg-slate-50" style={{ boxShadow: `inset 4px 0 0 ${color}` }}>
                               <div className="flex items-center gap-1 pl-1">
                                 {hasSubitems ? (
@@ -220,7 +220,7 @@ export function SubitemTable({ parent, columns, board, actions }: { parent: Mond
         </thead>
         <tbody>
           {parent.subitems.map((sub) => (
-            <tr key={sub.id} className="border-b border-slate-200">
+            <tr key={sub.id} className={cn("border-b border-slate-200", isPlaceholder(sub.id) && "animate-pulse opacity-60")} aria-busy={isPlaceholder(sub.id) || undefined}>
               <td className="min-w-[260px] max-w-[260px] px-2 py-1">
                 <InlineText value={sub.name} onSave={nameSaver(actions, board, sub)} label={`Rename ${sub.name}`} />
               </td>
@@ -238,7 +238,7 @@ export function SubitemTable({ parent, columns, board, actions }: { parent: Mond
               </td>
             </tr>
           )}
-          {actions.edit?.can(board.laneId) && (
+          {actions.edit?.can(board.laneId) && !isPlaceholder(parent.id) && (
             <tr>
               <td className="px-2 py-1">
                 <AddRow placeholder="+ Add subitem" onAdd={(name) => actions.edit?.createSubitem(board, parent, name) ?? Promise.resolve(false)} />

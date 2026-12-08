@@ -42,7 +42,7 @@ type Db = Pick<LaneClient, "schema">;
 type Rpc = { schema(n: string): { rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: unknown }> } };
 export type TasksRouteDeps = {
   guards: () => Promise<Pick<Guards, "requireLane">>;
-  service: Pick<TasksSnapshotService, "snapshot" | "updates">;
+  service: Pick<TasksSnapshotService, "snapshot" | "updates" | "invalidateAnswers">;
   gate?: (client: Db, laneId: string) => Promise<LaneGate>;
   /** Test hook: the per-person limiter of the read routes (default: this process's own, in memory). */
   limiter?: { take(key: string): number };
@@ -62,6 +62,9 @@ export type TasksRouteDeps = {
 const SHARED_LIMITER = createWindowLimiter(TASKS_LIMIT_MAX, TASKS_LIMIT_WINDOW_MS);
 const PORTAL_LIMITER = createWindowLimiter(TASKS_LIMIT_MAX, TASKS_LIMIT_WINDOW_MS);
 const EDIT_LIMITER = createWindowLimiter(EDIT_LIMIT_MAX, TASKS_LIMIT_WINDOW_MS);
+/** The `after` query value: an ISO instant (digits, T, Z, colon, dot, plus, minus only; at most 40 characters). */
+const AFTER = /^[0-9TZ:.+-]{10,40}$/;
+const AFTER_MAX_AGE_MS = 10 * 60_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The user's own (RLS) `core` rpc of a lane client, as the approvals module takes it. */
 function coreRpcOf(client: Db): MondayEditInput["rpc"] {
@@ -175,12 +178,21 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
       guarded(async () => {
         const ctx = await begin(request, laneId);
         if (ctx instanceof Response) return ctx;
-        const q = query(request, ["dashboard", "refresh"]);
+        const q = query(request, ["dashboard", "refresh", "after"]);
         if (!q) return json({ error: "bad_request" }, 400);
         const dashboard = q.get("dashboard");
         const refresh = q.get("refresh");
-        if ((dashboard !== null && !DASHBOARD.test(dashboard)) || (refresh !== null && refresh !== "1")) return json({ error: "bad_request" }, 400);
-        const out = await deps.service.snapshot({ laneId: ctx.laneId, dashboardId: dashboard, refresh: refresh === "1", isOwner: ctx.isOwner, editing: await editingFor(ctx), portal: portalReader(ctx.client, ctx.laneId) });
+        const afterRaw = q.get("after");
+        if ((dashboard !== null && !DASHBOARD.test(dashboard)) || (refresh !== null && refresh !== "1") || (afterRaw !== null && !AFTER.test(afterRaw))) return json({ error: "bad_request" }, 400);
+        const editing = await editingFor(ctx);
+        // `after` (T-382 C1): "an answer fetched no earlier than this instant". Honoured ONLY for a person who may edit this company; clamped to now; ignored when older than 10 minutes or not a real instant. Never an error.
+        let after: number | undefined;
+        if (afterRaw !== null && editing.allowed) {
+          const t = Date.parse(afterRaw);
+          const nowMs = clock();
+          if (Number.isFinite(t) && nowMs - Math.min(t, nowMs) <= AFTER_MAX_AGE_MS) after = Math.min(t, nowMs);
+        }
+        const out = await deps.service.snapshot({ laneId: ctx.laneId, dashboardId: dashboard, refresh: refresh === "1", isOwner: ctx.isOwner, editing, ...(after !== undefined ? { after } : {}), portal: portalReader(ctx.client, ctx.laneId) });
         return out.status === 200 ? json(out.body, 200) : json({ error: "not_found" }, 404);
       }),
     /**
@@ -266,8 +278,8 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
      */
     edit: (request: Request, laneId: string): Promise<Response> =>
       guarded(async () => {
-        const origin = request.headers.get("origin");
-        if (!sameSiteHeader(request, "GET") || (origin !== null && origin !== ownOrigin(request))) return json({ error: "forbidden" }, 403);
+        // A POST must carry an `Origin` equal to this request's own origin (like the Teams send route): a missing one is refused.
+        if (!sameSiteHeader(request, "POST")) return json({ error: "forbidden" }, 403);
         if (!/^application\/json\s*(;|$)/i.test(request.headers.get("content-type") ?? "")) return json({ error: "unsupported" }, 415);
         const run = deps.runEdit;
         if (!run) return json({ error: "unavailable" }, 503);
@@ -285,6 +297,22 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
         if (!parsed.success) return json({ error: "bad_request" }, 400);
         const email = ctx.session.email;
         if (typeof email !== "string" || email === "") return json({ error: "unavailable" }, 503);
+        // The limiter counts ACTIONS: `begin` took one token for the request, one more per further intent. A batch that does not fit is refused whole, before any work.
+        for (let i = 1; i < parsed.data.intents.length; i += 1) {
+          const wait = editLimiter.take(`${laneId}:${ctx.session.userId}`);
+          if (wait > 0) return json({ error: "rate_limited", seconds: wait }, 429, { "retry-after": String(wait) });
+        }
+        // A locked session (the step-up window is over) is answered for every action with NO Monday read and nothing proposed; the database decides again at approve.
+        if (deps.facts) {
+          let locked = false;
+          try {
+            const e = editingOf(await deps.facts(ctx.laneId), true, ctx.session.mfaVerifiedAt, clock());
+            locked = e.allowed && !e.unlocked;
+          } catch {
+            locked = false;
+          }
+          if (locked) return json({ results: parsed.data.intents.map(() => ({ status: "not_saved", actionId: null, reason: "step_up_required" })), at: new Date(clock()).toISOString() }, 200);
+        }
         const rpc = coreRpcOf(ctx.client);
         const started = clock();
         const results: ReturnType<typeof cleanResult>[] = [];
@@ -302,7 +330,9 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
             results.push({ status: "unknown", actionId: null, reason: "outcome_unknown" });
           }
         }
-        return json({ results }, 200);
+        // The company's cached answers are dropped after any action that changed, or may have changed, Monday (spec 7.2): the next read goes to Monday.
+        if (results.some((r) => r.status === "saved" || r.status === "unknown")) deps.service.invalidateAnswers(ctx.laneId);
+        return json({ results, at: new Date(clock()).toISOString() }, 200);
       }),
     updates: (request: Request, laneId: string): Promise<Response> =>
       guarded(async () => {

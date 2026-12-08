@@ -53,6 +53,6 @@ describe("the fixed values", () => {
   it("editingOff and EDITING_UNREADABLE are off with a reason, never unlocked", () => {
     expect(editingOff(false)).toEqual({ allowed: false, reason: "not_owner", unlocked: false, unlockedUntil: null });
     expect(editingOff(true).reason).toBe("not_live");
-    expect(EDITING_UNREADABLE).toEqual({ allowed: false, reason: "not_connected", unlocked: false, unlockedUntil: null });
+    expect(EDITING_UNREADABLE).toEqual({ allowed: false, reason: "unavailable", unlocked: false, unlockedUntil: null });
   });
 });

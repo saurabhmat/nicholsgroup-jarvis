@@ -3,6 +3,7 @@ import { boardUrl, safeColor as connectorSafeColor } from "@nichols/connectors/m
 import { BUDGET, DASHBOARD, NOW, snapshot } from "../tests/support/tasks-fixture";
 import type { PortalWrite } from "./tasks-portal-schema";
 import {
+  viewOnlyText,
   boardKey,
   companiesOf,
   dashboardTitle,
@@ -299,5 +300,16 @@ describe("T-380: writes shown at once (pure)", () => {
     expect(portalErrorText("set_ranks", "not_connected")).toBe("Couldn't save project priorities: Monday is not connected for this company");
     expect(portalErrorText("set_task_priority", "failed")).toBe("Couldn't save the task priority: try again");
     expect(portalErrorText("set_project_completed", "unavailable")).toBe("Couldn't update the project: Monday did not answer, try again in a minute");
+  });
+});
+
+describe("viewOnlyText (C8)", () => {
+  const e = (reason: "not_owner" | "disabled" | "unavailable" | null) => ({ allowed: reason === null, reason, unlocked: false, unlockedUntil: null }) as never;
+  it("a state that could not be read is not called 'switched off'", () => {
+    expect(viewOnlyText(e("unavailable"), "Acme")).toBe("Editing is not available right now.");
+    expect(viewOnlyText(e("disabled"), "Acme")).toBe("View only: changes to Monday are switched off for Acme.");
+    expect(viewOnlyText(e("not_owner"), "Acme")).toBe("View only: only an owner can change Monday boards.");
+    expect(viewOnlyText(e(null), "Acme")).toBeNull();
+    expect(viewOnlyText(undefined, "Acme")).toBeNull();
   });
 });

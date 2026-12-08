@@ -39,13 +39,23 @@ const flush = async (ms = 0) => {
     await vi.advanceTimersByTimeAsync(ms);
   });
 };
-const saved = (n = 1) => ({ results: Array.from({ length: n }, (_, i) => ({ status: "saved", actionId: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`, reason: null })) });
+const saved = (n = 1) => ({ results: Array.from({ length: n }, (_, i) => ({ status: "saved", actionId: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`, reason: null })), at: new Date().toISOString() });
 type Edit = { url: string; body: { intents: Record<string, unknown>[] } };
-/** A fake server: GETs answer the snapshot (read again each time), POSTs to the edit route are recorded and answered by `answer`. */
+/** The instant of an answer another server instance cached long ago. */
+const OLD = "2026-12-07T11:00:00.000Z";
+/**
+ * A fake server with a memory: a saved rename / new task / archive is held by "Monday" from then on. GETs answer the snapshot fetched NOW (its `fetchedAt` is the fake clock), or - with `state.stale` - an
+ * OLD cached answer without any of the changes (another instance's cache); with `state.hold` a GET waits until `release()`. POSTs to the edit route are recorded and answered by `answer`.
+ */
 function server(editing: TasksEditing, answer: (e: Edit) => Promise<Response> = (e) => reply(saved(e.body.intents.length)), only?: MondayBoard[]) {
   const edits: Edit[] = [];
-  const names = new Map<string, string>(); // what Monday holds after a saved rename
-  const state = { editing };
+  const names = new Map<string, string>();
+  const made: { id: string; boardId: string; groupId: string; name: string }[] = [];
+  const archived = new Set<string>();
+  const state = { editing, stale: false, hold: false, gets: 0, held: [] as (() => void)[], mondayUser: "Robot User" as string | undefined };
+  const release = () => {
+    for (const r of state.held.splice(0)) r();
+  };
   const f = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
     if (init?.method === "POST") {
       const e = { url: String(url), body: JSON.parse(init.body ?? "null") as Edit["body"] };
@@ -53,15 +63,30 @@ function server(editing: TasksEditing, answer: (e: Edit) => Promise<Response> = 
       const res = await answer(e);
       const out = (await res.clone().json().catch(() => null)) as { results?: { status: string }[] } | null;
       e.body.intents.forEach((i, n) => {
-        if (out?.results?.[n]?.status === "saved" && typeof i.name === "string" && typeof i.itemId === "string") names.set(i.itemId, i.name);
+        if (out?.results?.[n]?.status !== "saved") return;
+        if (typeof i.name === "string" && typeof i.itemId === "string") names.set(i.itemId, i.name);
+        if (i.kind === "create_item") made.push({ id: `7000${String(made.length)}`, boardId: String(i.boardId), groupId: String(i.groupId), name: String(i.name) });
+        if (i.kind === "archive") archived.add(String(i.itemId));
       });
       return res;
     }
-    const snap = snapshot("AAA", { editing: state.editing, mondayUser: "Robot User", archiveLabels: ["Archive"], ...(only ? { boards: only } : {}) });
-    return new Response(JSON.stringify({ ...snap, boards: snap.boards.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, name: names.get(i.id) ?? i.name })) })) }), { status: 200 });
+    state.gets += 1;
+    if (state.hold) await new Promise<void>((r) => state.held.push(r));
+    const snap = snapshot("AAA", { editing: state.editing, archiveLabels: ["Archive"], ...(state.mondayUser ? { mondayUser: state.mondayUser } : {}), ...(only ? { boards: only } : {}), fetchedAt: state.stale ? OLD : new Date().toISOString() });
+    const boards = state.stale
+      ? snap.boards
+      : snap.boards.map((b) => ({
+          ...b,
+          items: [
+            ...b.items.filter((i) => !archived.has(i.id)).map((i) => ({ ...i, name: names.get(i.id) ?? i.name })),
+            ...made.filter((m) => m.boardId === b.id).map((m) => ({ id: m.id, name: m.name, boardId: b.id, groupId: m.groupId, updatedAt: "2026-12-07T12:00:00Z", values: {}, subitems: [] })),
+          ],
+          archivedItems: [...b.archivedItems, ...b.items.filter((i) => archived.has(i.id))],
+        }));
+    return new Response(JSON.stringify({ ...snap, boards }), { status: 200 });
   });
   vi.stubGlobal("fetch", f);
-  return { edits, f, state };
+  return { edits, f, state, release };
 }
 const open = async (editing: TasksEditing, answer?: (e: Edit) => Promise<Response>, path = `/group/projects?board=AAA.${ONE}`, only?: MondayBoard[]) => {
   window.history.replaceState(null, "", path);
@@ -193,48 +218,56 @@ describe("the saving states", () => {
     });
   });
 
-  it("a refusal puts the old value back and says the fixed sentence", async () => {
-    await open(UNLOCKED, () => reply({ results: [{ status: "not_saved", actionId: null, reason: "not_live" }] }));
+  // In each of these the reread is held back (`state.hold`): what the page shows BEFORE any fresh answer is what the rollback itself did.
+  it("a refusal puts the old value back at once and says the fixed sentence", async () => {
+    const s = await open(UNLOCKED, () => reply({ results: [{ status: "not_saved", actionId: null, reason: "not_live" }], at: new Date().toISOString() }));
+    s.state.hold = true;
     await rename("Ship it", "Nope");
     await flush(10);
     expect(screen.queryByText("Nope")).toBeNull();
-    expect(screen.getAllByText(/Draft plan/).length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("Rename Ship it")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toMatch(/^Couldn't save to Monday: /);
+    expect(s.state.gets).toBeGreaterThan(0);
   });
 
-  it("'changed in Monday' shows the red banner and the latest value, not the typed one", async () => {
-    await open(UNLOCKED, () => reply({ results: [{ status: "changed_in_monday", actionId: null, reason: "changed_in_monday" }] }));
+  it("'changed in Monday' puts the old value back at once and shows the red banner", async () => {
+    const s = await open(UNLOCKED, () => reply({ results: [{ status: "changed_in_monday", actionId: null, reason: "changed_in_monday" }], at: new Date().toISOString() }));
+    s.state.hold = true;
     await rename("Ship it", "Mine");
     await flush(10);
     expect(screen.getByRole("alert").textContent).toContain("Changed in Monday since the page loaded. The latest value is shown.");
     expect(screen.queryByText("Mine")).toBeNull();
+    expect(screen.getByLabelText("Rename Ship it")).toBeTruthy();
   });
 
-  it("an unknown outcome says to check the board before doing it again", async () => {
-    await open(UNLOCKED, () => reply({ results: [{ status: "unknown", actionId: null, reason: "outcome_unknown" }] }));
+  it("an unknown outcome keeps the typed value (until a fresh answer) and says to check the board", async () => {
+    const s = await open(UNLOCKED, () => reply({ results: [{ status: "unknown", actionId: null, reason: "outcome_unknown" }], at: new Date().toISOString() }));
+    s.state.hold = true;
     await rename("Ship it", "Maybe");
     await flush(10);
     expect(screen.getByRole("alert").textContent).toContain("Not sure it reached Monday: check the board before doing it again.");
+    expect(screen.getByText("Maybe")).toBeTruthy();
   });
 
-  it("a step-up that lapsed meanwhile puts the page back to 'Unlock editing'", async () => {
-    const s = await open(UNLOCKED, () => {
-      s.state.editing = LOCKED; // the server now knows the window is over
-      return reply({ results: [{ status: "not_saved", actionId: null, reason: "step_up_required" }] });
-    });
+  it("a step-up that lapsed meanwhile puts the page back to 'Unlock editing' BEFORE any new answer", async () => {
+    const s = await open(UNLOCKED, () => reply({ results: [{ status: "not_saved", actionId: null, reason: "step_up_required" }], at: new Date().toISOString() }));
+    s.state.hold = true;
     await rename("Ship it", "Late");
     await flush(10);
     expect(screen.getByText("Unlock editing")).toBeTruthy();
     expect(screen.queryByLabelText(/^Rename /)).toBeNull();
+    expect(screen.queryByText("Late")).toBeNull();
   });
 
-  it("a network failure with no answer leaves the same sentence as an unknown outcome, never a stack or a body", async () => {
-    await open(UNLOCKED, () => Promise.reject(new TypeError("fetch failed CANARY-NET")));
+  it("a network failure with no answer: the SAME request ids are sent once more, then 'not sure' with the fixed sentence; never a stack or a body", async () => {
+    const s = await open(UNLOCKED, () => Promise.reject(new TypeError("fetch failed CANARY-NET")));
+    s.state.hold = true;
     await rename("Ship it", "Offline");
     await flush(200);
-    const alert = screen.getByRole("alert").textContent ?? "";
-    expect(alert).not.toContain("CANARY");
-    expect(alert.length).toBeGreaterThan(10);
+    expect(s.edits).toHaveLength(2);
+    expect(s.edits[1]?.body).toEqual(s.edits[0]?.body);
+    expect(screen.getByRole("alert").textContent).toBe("Not sure it reached Monday: check the board before doing it again.");
+    expect(document.body.textContent).not.toContain("CANARY");
   });
 });
 
@@ -343,5 +376,329 @@ describe("archive", () => {
     await flush(50);
     expect(screen.getByRole("alert").textContent).toMatch(/^Couldn't save to Monday: /);
     expect(screen.getByLabelText("Select Ship it to archive")).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------- C1: the page shows Monday's NEW state after a save, never a cached old one
+describe("after a save the page waits for a FRESH answer", () => {
+  const getsWithAfter = (s: ReturnType<typeof server>) => s.f.mock.calls.map((c) => String(c[0])).filter((u) => u.includes("after="));
+
+  it("the reread asks for an answer fetched no earlier than the server's own end-of-save time", async () => {
+    const s = await open(UNLOCKED);
+    await rename("Ship it", "Fresh name");
+    await flush(10);
+    const asked = getsWithAfter(s);
+    expect(asked.length).toBeGreaterThan(0);
+    const instant = new URL(asked[0] ?? "", "http://x").searchParams.get("after") ?? "";
+    expect(Date.parse(instant) - NOW).toBeLessThan(1000); // the server's own end-of-save time (the fake clock), not the browser's later time
+    expect(Date.parse(instant)).toBeGreaterThanOrEqual(NOW);
+  });
+
+  it("a cached OLD answer does not retire the saved change (no flash back, another read is asked for); a fresh one does", async () => {
+    const s = await open(UNLOCKED);
+    s.state.stale = true;
+    await rename("Ship it", "Fresh name");
+    await flush(10);
+    expect(screen.getByText("Fresh name")).toBeTruthy();
+    const before = s.state.gets;
+    await flush(3500); // the wait before the next read
+    expect(s.state.gets).toBeGreaterThan(before);
+    expect(screen.getByText("Fresh name")).toBeTruthy(); // still the saved value
+    s.state.stale = false;
+    await flush(3500);
+    expect(screen.getByText("Fresh name")).toBeTruthy(); // Monday's own answer holds it now
+    // The change is no longer laid over answers: a later old answer shows the old text again (which proves the overlay was retired by the fresh one).
+    s.state.stale = true;
+    await flush(61_000);
+    expect(screen.queryByText("Fresh name")).toBeNull();
+  });
+
+  it("a new task shows at once as a placeholder (not editable, busy) and stays until a fresh answer holds it", async () => {
+    const s = await open(UNLOCKED);
+    s.state.hold = true;
+    const add = screen.getAllByPlaceholderText("+ Add item")[0] as HTMLInputElement;
+    fireEvent.change(add, { target: { value: "Brand new" } });
+    fireEvent.keyDown(add, { key: "Enter" });
+    await flush(10);
+    const row = screen.getByText("Brand new").closest("tr") as HTMLElement;
+    expect(row.getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByLabelText("Rename Brand new")).toBeNull(); // not editable yet
+    s.state.hold = false;
+    s.release();
+    await flush(10);
+    expect(screen.getAllByText("Brand new")).toHaveLength(1);
+    expect((screen.getByText("Brand new").closest("tr") as HTMLElement).getAttribute("aria-busy")).toBeNull();
+    expect(screen.getByLabelText("Rename Brand new")).toBeTruthy();
+  });
+
+  it("with only OLD answers the placeholder stays; a refused new task takes it away with the sentence", async () => {
+    const s = await open(UNLOCKED);
+    s.state.stale = true;
+    const add = screen.getAllByPlaceholderText("+ Add item")[0] as HTMLInputElement;
+    fireEvent.change(add, { target: { value: "Stays" } });
+    fireEvent.keyDown(add, { key: "Enter" });
+    await flush(4000);
+    expect(screen.getByText("Stays")).toBeTruthy();
+    cleanup();
+    const r = await open(UNLOCKED, () => reply({ results: [{ status: "not_saved", actionId: null, reason: "not_live" }], at: new Date().toISOString() }));
+    r.state.hold = true;
+    const add2 = screen.getAllByPlaceholderText("+ Add item")[0] as HTMLInputElement;
+    fireEvent.change(add2, { target: { value: "Refused one" } });
+    fireEvent.keyDown(add2, { key: "Enter" });
+    await flush(10);
+    expect(screen.queryByText("Refused one")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toMatch(/^Couldn't save to Monday: /);
+  });
+
+  it("an edit nobody confirms is dropped after 10 minutes with one plain line, which goes with the next fresh answer", async () => {
+    const s = await open(UNLOCKED);
+    s.state.stale = true;
+    await rename("Ship it", "Unconfirmed");
+    await flush(5 * 60_000);
+    expect(screen.getByText("Unconfirmed")).toBeTruthy();
+    expect(screen.queryByTestId("last-known")).toBeNull();
+    await flush(6 * 60_000);
+    expect(screen.queryByText("Unconfirmed")).toBeNull();
+    expect(screen.getByTestId("last-known").textContent).toBe("Showing Monday's last known values.");
+    s.state.stale = false;
+    await flush(121_000); // the timer's next read is fresh
+    expect(screen.queryByTestId("last-known")).toBeNull();
+  });
+
+  it("an archived task leaves the list at once and stays out until a fresh answer", async () => {
+    const s = await open(UNLOCKED, undefined, "/group/projects");
+    fireEvent.click(screen.getByText("Expand all"));
+    await flush(10);
+    s.state.hold = true;
+    fireEvent.click(screen.getByLabelText("Select Ship it to archive"));
+    fireEvent.click(screen.getByText("Archive", { selector: "button" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByText("Archive task"));
+    await flush(10);
+    expect(screen.queryByLabelText("Select Ship it to archive")).toBeNull();
+  });
+
+  it("an answer that lands DURING a save never shows the old value, and nothing is lost after it", async () => {
+    let release: (r: Response) => void = () => undefined;
+    const s = await open(UNLOCKED, () => new Promise<Response>((r) => (release = r)));
+    await rename("Ship it", "Mid save");
+    s.state.stale = true;
+    await flush(61_000); // the timer's read lands while the save is out: old data
+    expect(screen.getByText("Mid save")).toBeTruthy();
+    s.state.stale = false;
+    await act(async () => {
+      release(new Response(JSON.stringify(saved()), { status: 200 }));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    await flush(100);
+    expect(screen.getByText("Mid save")).toBeTruthy();
+  });
+
+  it("two saves ending one after the other cause ONE reread, after the last", async () => {
+    const releases: ((r: Response) => void)[] = [];
+    const s = await open(UNLOCKED, () => new Promise<Response>((r) => releases.push(r)));
+    s.state.hold = true; // count the reads without answering them
+    const g0 = s.state.gets;
+    await rename("Ship it", "First");
+    await rename("Review copy", "Second");
+    await flush(10);
+    await act(async () => {
+      releases[0]?.(new Response(JSON.stringify(saved()), { status: 200 }));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(s.state.gets).toBe(g0); // one save still out: no reread yet
+    await act(async () => {
+      releases[1]?.(new Response(JSON.stringify(saved()), { status: 200 }));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(s.state.gets).toBe(g0 + 1);
+    s.release();
+  });
+
+  it("leaving the page during a save changes nothing afterwards (no error, no state set on a gone page)", async () => {
+    let release: (r: Response) => void = () => undefined;
+    const errors: unknown[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void errors.push(a));
+    await open(UNLOCKED, () => new Promise<Response>((r) => (release = r)));
+    await rename("Ship it", "Gone");
+    cleanup();
+    await act(async () => {
+      release(new Response(JSON.stringify(saved()), { status: 200 }));
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(errors).toEqual([]);
+    spy.mockRestore();
+  });
+});
+
+// ---------------------------------------------------------------- C2: one save of a cell at a time; the newest wanted value is sent from FRESH data
+describe("a second edit of the same cell waits for the first", () => {
+  const held = () => {
+    const releases: ((r: Response) => void)[] = [];
+    let n = 0;
+    const answer = (e: Edit) => {
+      void e;
+      n += 1;
+      return n === 1 ? new Promise<Response>((r) => releases.push(r)) : reply(saved(e.body.intents.length));
+    };
+    return { releases, answer };
+  };
+  const finishFirst = async (releases: ((r: Response) => void)[], body: unknown = saved()) => {
+    await act(async () => {
+      releases[0]?.(new Response(JSON.stringify(body), { status: 200 }));
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    await flush(20);
+  };
+
+  it("the newer value is shown at once, sent after the first is confirmed, with `before` = Monday's own text and a new request id", async () => {
+    const h = held();
+    const s = await open(UNLOCKED, h.answer);
+    await rename("Ship it", "One");
+    await rename("One", "Two");
+    expect(s.edits).toHaveLength(1);
+    expect(screen.getByText("Two")).toBeTruthy();
+    await finishFirst(h.releases);
+    expect(s.edits).toHaveLength(2);
+    const [a, b] = [s.edits[0]?.body.intents[0], s.edits[1]?.body.intents[0]];
+    expect(b).toMatchObject({ name: "Two", before: { name: "One" } });
+    expect(b?.clientRequestId).not.toBe(a?.clientRequestId);
+    expect(screen.getByText("Two")).toBeTruthy();
+  });
+
+  it("only the LATEST wanted value is kept: One, Two, Three sends One and then Three", async () => {
+    const h = held();
+    const s = await open(UNLOCKED, h.answer);
+    await rename("Ship it", "One");
+    await rename("One", "Two");
+    await rename("Two", "Three");
+    await finishFirst(h.releases);
+    expect(s.edits.map((e) => e.body.intents[0]?.name)).toEqual(["One", "Three"]);
+  });
+
+  it("the same value again while the first is out is dropped, and a value that equals what Monday then holds sends nothing", async () => {
+    const h = held();
+    const s = await open(UNLOCKED, h.answer);
+    await rename("Ship it", "One");
+    await rename("One", "Two");
+    await rename("Two", "One"); // back to the value in flight: the wanted value is now the same as what was saved
+    await finishFirst(h.releases);
+    expect(s.edits).toHaveLength(1);
+    expect(screen.getByText("One")).toBeTruthy();
+  });
+
+  it("when the first is refused the newer value goes with it, with the first's sentence", async () => {
+    const h = held();
+    const s = await open(UNLOCKED, h.answer);
+    s.state.hold = true;
+    await rename("Ship it", "One");
+    await rename("One", "Two");
+    await finishFirst(h.releases, { results: [{ status: "not_saved", actionId: null, reason: "not_live" }], at: new Date().toISOString() });
+    expect(s.edits).toHaveLength(1);
+    expect(screen.queryByText("Two")).toBeNull();
+    expect(screen.queryByText("One")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toMatch(/^Couldn't save to Monday: /);
+  });
+});
+
+// ---------------------------------------------------------------- C8: what could not be read is not "switched off"
+describe("editing state that could not be read", () => {
+  const UNAVAILABLE: TasksEditing = { allowed: false, reason: "unavailable", unlocked: false, unlockedUntil: null };
+  it("on the first load it says editing is not available right now, not that it is switched off", async () => {
+    await open(UNAVAILABLE);
+    expect(screen.getByTestId("view-only").textContent).toBe("Editing is not available right now.");
+  });
+  it("a later 'unavailable' keeps what the page knew: the editors stay mounted", async () => {
+    const s = await open(UNLOCKED);
+    s.state.editing = UNAVAILABLE;
+    await flush(61_000);
+    expect(s.state.gets).toBeGreaterThan(1);
+    expect(screen.getAllByLabelText(/^Rename /).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("view-only")).toBeNull();
+  });
+  it("the page goes back to 'Unlock editing' by itself when the window ends", async () => {
+    await open({ ...UNLOCKED, unlockedUntil: new Date(NOW + 5 * 60_000).toISOString() });
+    expect(screen.queryByText("Unlock editing")).toBeNull();
+    await flush(6 * 60_000);
+    expect(screen.getByText("Unlock editing")).toBeTruthy();
+    expect(screen.queryByLabelText(/^Rename /)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------- S3: a comment is never posted twice after "not sure"
+describe("a comment draft keeps its request id", () => {
+  it("Post again with the same text after 'not sure' sends the SAME id; a changed text is a new edit with a new id", async () => {
+    const s = await open(UNLOCKED, () => reply({ results: [{ status: "unknown", actionId: null, reason: "outcome_unknown" }], at: new Date().toISOString() }));
+    fireEvent.click(screen.getAllByLabelText("Open Ship it")[0] as HTMLElement);
+    await flush(10);
+    const box = screen.getByLabelText("Write an update") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Same words" } });
+    fireEvent.click(screen.getByLabelText("Post update"));
+    await flush(30);
+    expect((screen.getByLabelText("Write an update") as HTMLTextAreaElement).value).toBe("Same words");
+    fireEvent.click(screen.getByLabelText("Post update"));
+    await flush(30);
+    expect(s.edits).toHaveLength(2);
+    expect(s.edits[1]?.body.intents[0]?.clientRequestId).toBe(s.edits[0]?.body.intents[0]?.clientRequestId);
+    fireEvent.change(screen.getByLabelText("Write an update"), { target: { value: "Other words" } });
+    fireEvent.click(screen.getByLabelText("Post update"));
+    await flush(30);
+    expect(s.edits).toHaveLength(3);
+    expect(s.edits[2]?.body.intents[0]?.clientRequestId).not.toBe(s.edits[0]?.body.intents[0]?.clientRequestId);
+  });
+});
+
+// ---------------------------------------------------------------- C5: the title, C6: the archive dialog
+describe("the drawer title and the archive dialog", () => {
+  it("the drawer title is a single-line input (Enter saves, Escape cancels)", async () => {
+    const s = await open(UNLOCKED);
+    fireEvent.click(screen.getAllByLabelText("Open Ship it")[0] as HTMLElement);
+    await flush(10);
+    const trigger = screen.getAllByLabelText("Rename").at(0) as HTMLElement;
+    fireEvent.click(trigger);
+    const field = screen.getAllByLabelText("Rename").at(0) as HTMLElement;
+    expect(field.tagName).toBe("INPUT");
+    fireEvent.change(field, { target: { value: "Cancelled" } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    await flush(10);
+    expect(s.edits).toEqual([]);
+  });
+  it("a rename to nothing is refused on the page: nothing is sent", async () => {
+    const s = await open(UNLOCKED);
+    fireEvent.click(screen.getByLabelText("Rename Ship it"));
+    const input = screen.getByLabelText("Rename Ship it");
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await flush(10);
+    expect(s.edits).toEqual([]);
+    expect(screen.getByRole("alert").textContent).toMatch(/^Couldn't save to Monday: /);
+  });
+  it("Escape closes the archive dialog and puts focus back on the bar's button; Tab stays inside the dialog", async () => {
+    await open(UNLOCKED, undefined, "/group/projects");
+    fireEvent.click(screen.getByText("Expand all"));
+    await flush(10);
+    fireEvent.click(screen.getByLabelText("Select Ship it to archive"));
+    fireEvent.click(screen.getByText("Archive", { selector: "button" }));
+    const dialog = screen.getByRole("alertdialog");
+    const buttons = within(dialog).getAllByRole("button");
+    (buttons[buttons.length - 1] as HTMLElement).focus();
+    fireEvent.keyDown(dialog.parentElement as HTMLElement, { key: "Tab" });
+    expect(document.activeElement).toBe(buttons[0]);
+    fireEvent.keyDown(dialog.parentElement as HTMLElement, { key: "Escape" });
+    await flush(10);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect((document.activeElement as HTMLElement).textContent).toContain("Archive");
+  });
+  it("a 504 on one archive chunk: the other chunk is still sent, the page keeps both optimistic and says to check the board", async () => {
+    const many = [board(ONE, "Website Refresh", Array.from({ length: 12 }, (_, i) => item(`50000${String(i).padStart(5, "0")}`, ONE, `Task ${String(i).padStart(2, "0")}`, { status: 0 })))];
+    let n = 0;
+    const s = await open(UNLOCKED, (e) => (n += 1) === 1 ? reply({ error: "gateway" }, 504) : reply(saved(e.body.intents.length)), "/group/projects", many);
+    fireEvent.click(screen.getByText("Expand all"));
+    await flush(10);
+    fireEvent.click(screen.getByLabelText("Select all tasks in this project to archive"));
+    fireEvent.click(screen.getByText("Archive", { selector: "button" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByText("Archive 12 tasks"));
+    await flush(100);
+    expect(s.edits.map((e) => e.body.intents.length)).toEqual([10, 2]);
+    expect(screen.getByRole("alert").textContent).toBe("Not sure it reached Monday: check the board before doing it again.");
   });
 });

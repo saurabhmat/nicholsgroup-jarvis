@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MondayEditIntent } from "@nichols/approvals/monday-intent";
 import { fetchSnapshot, postEdit, postPortal } from "@/lib/tasks-client";
-import { editSignature, endOf, type EditEnd, type EditOverlay } from "@/lib/tasks-edit";
+import { editSignature, endOf, type EditEnd, type EditItem } from "@/lib/tasks-edit";
 import { dueAt, FAILED_RETRY_MS, FOCUS_MIN_GAP_MS, idleLimitMs, isIdle, MAX_TIMER_MS } from "@/lib/tasks-polling";
 import type { PortalWrite } from "@/lib/tasks-portal-schema";
 import { dashboardsOfResults, overlayWrites, portalErrorText, refreshAllowedAtOf, type CompanyResult, type Member, type MergedDashboard, type PendingEdit, type PendingWrite } from "@/lib/tasks-view-model";
@@ -54,8 +54,14 @@ export type Feed = {
   savingMonday: boolean;
   /** One fixed line for a refusal made in the page itself (a value the server would refuse), shown in the same red line as a failed save. */
   notice: (text: string) => void;
+  /** Companies whose saved edits were dropped after 10 minutes without a fresh answer: "Showing Monday's last known values." until the next fresh answer. */
+  lastKnown: ReadonlySet<string>;
 };
-export type EditItem = { intent: MondayEditIntent; overlay: EditOverlay | null };
+export type { EditItem };
+/** An edit that a fresh answer has not yet confirmed is laid over answers for at most this long (then the plain "last known values" line). */
+export const OVERLAY_MAX_MS = 10 * 60_000;
+/** Another read when an answer was not fresh enough to retire a saved edit. */
+const EDIT_REREAD_MS = 3000;
 
 const ACTIVITY_EVENTS = ["pointermove", "pointerdown", "keydown", "touchstart", "wheel"] as const;
 /** At 100% of the budget or Monday's daily limit nothing is read automatically (not on a timer, not on focus). */
@@ -76,6 +82,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   const [pendingList, setPendingList] = useState<PendingWrite[]>([]);
   /** Companies whose Monday step-up lapsed while the page was open (a save answered `step_up_required`): their editors go back to "Unlock editing" until a fresh answer says otherwise. */
   const [relocked, setRelocked] = useState<ReadonlySet<string>>(new Set());
+  const [lastKnown, setLastKnown] = useState<ReadonlySet<string>>(new Set());
 
   const codesKey = members.map((m) => m.code).join(",");
   const codes = useMemo(() => (codesKey === "" ? [] : codesKey.split(",")), [codesKey]);
@@ -106,6 +113,11 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   /** Each company's writes are sent one after the other: the tail of that company's chain. */
   const chains = useRef<Record<string, Promise<unknown>>>({});
   const runRef = useRef<(which: readonly string[], refresh: boolean) => Promise<void>>(() => Promise.resolve());
+  const editRef = useRef<(code: string, items: readonly EditItem[]) => Promise<readonly EditEnd[]>>(() => Promise.resolve([]));
+  const rereadRef = useRef<(code: string) => void>(() => undefined);
+  /** The rebuild function of each waiting (wanted) value, by its pending entry id. */
+  const wantedFns = useRef(new Map<number, NonNullable<EditItem["again"]>>());
+  const editReread = useRef<Record<string, ReturnType<typeof setTimeout> | undefined>>({});
 
   const setPending = useCallback((next: PendingWrite[]) => {
     pending.current = next;
@@ -121,8 +133,14 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
 
   /** One answer lands: it is applied at once unless a newer read of that company has started. */
   const apply = useCallback(
-    (code: string, r: CompanyResult, seq: number, refresh: boolean) => {
+    (code: string, r0: CompanyResult, seq: number, refresh: boolean) => {
       if (seqs.current[code] !== seq) return;
+      // The server could not say whether editing is on right now (`unavailable`): what the page knew is kept (an editor being typed in is never unmounted).
+      let r = r0;
+      if (r0.status === "ok" && r0.answer.editing.reason === "unavailable") {
+        const before = latest.current[code];
+        if (before?.status === "ok") r = { status: "ok", answer: { ...r0.answer, editing: before.answer.editing } };
+      }
       const t = Date.now();
       // A failed read keeps what the page already shows (the "Synced <time>" line, drawn from the answer's own time, keeps growing); the company is asked again only after a wait.
       // Not when the server said 401/403: the person may no longer open that company, so its boards leave the page (a reload would not show them either).
@@ -141,9 +159,40 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       if (r.status === "ok") {
         setLoading(false);
         setJustRefreshed((was) => (refresh ? was || r.answer.justRefreshed : false));
-        // A read that began after a saved write ended carries that write: the page needs the laid-over copy no more.
-        const keep = pending.current.filter((p) => !(p.code === code && p.settledSeq !== null && seq > p.settledSeq));
-        if (keep.length !== pending.current.length) setPending(keep);
+        // Portal writes: a read that began after the write ended carries it (read numbers). Monday edits: only an answer FETCHED no earlier than the save's end (server time) carries it; an older one (a cached
+        // answer of another instance) keeps the overlay and another read is asked for. The first answer that is not an old one lets a waiting value of the same cell go (built from this fresh answer).
+        const fetchedMs = Date.parse(r.answer.fetchedAt);
+        const retired = new Set<string>();
+        let waiting = false;
+        const keep = pending.current.filter((p) => {
+          if (p.code !== code) return true;
+          if (!("sig" in p)) return !(p.settledSeq !== null && seq > p.settledSeq);
+          if (p.wanting || p.endedAt === null) return true;
+          if (Number.isFinite(fetchedMs) && fetchedMs >= Date.parse(p.endedAt)) {
+            if (p.key !== null) retired.add(p.key);
+            return false;
+          }
+          waiting = true;
+          return true;
+        });
+        const sends: { code: string; item: EditItem | null; id: number }[] = [];
+        const rest = keep.filter((p) => {
+          if (!("sig" in p) || !p.wanting || p.key === null || !retired.has(p.key)) return true;
+          if (keep.some((q) => "sig" in q && !q.wanting && q.code === code && q.key === p.key)) return true; // another save of the cell is still unconfirmed
+          const fn = wantedFns.current.get(p.id);
+          wantedFns.current.delete(p.id);
+          sends.push({ code, item: fn ? fn(r.answer) : null, id: p.id });
+          return false;
+        });
+        if (rest.length !== pending.current.length) setPending(rest);
+        if (r.answer.stale === null) setLastKnown((s0) => (s0.has(code) ? new Set([...s0].filter((c) => c !== code)) : s0));
+        for (const x of sends) if (x.item !== null) void editRef.current(x.code, [x.item]);
+        if (waiting && editReread.current[code] === undefined) {
+          editReread.current[code] = setTimeout(() => {
+            editReread.current[code] = undefined;
+            rereadRef.current(code);
+          }, EDIT_REREAD_MS);
+        }
       }
     },
     [store, setPending],
@@ -167,7 +216,10 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
         const seq = (seqs.current[code] = (seqs.current[code] ?? 0) + 1);
         flight.set(code, (flight.get(code) ?? 0) + 1);
         try {
-          const r = await fetchSnapshot(code, d, ask, ac.signal);
+          // The end of the newest saved edit of this company that no answer has confirmed yet: the server must not answer from before it (C1).
+          const ended = pending.current.flatMap((p) => ("sig" in p && p.code === code && p.endedAt !== null ? [p.endedAt] : []));
+          const after = ended.length > 0 ? ended.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b)) : undefined;
+          const r = await fetchSnapshot(code, d, ask, ac.signal, undefined, after);
           if (epoch.current !== my) return null;
           // Without a dashboard asked for, companies answer with their own default: the first answering company's wins.
           if (d === null && dash.current === null && r.status === "ok") {
@@ -342,6 +394,8 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
       mounted.current = false;
       if (rereadTimer.current !== null) clearTimeout(rereadTimer.current);
       rereadTimer.current = null;
+      for (const t of Object.values(editReread.current)) if (t !== undefined) clearTimeout(t);
+      editReread.current = {};
     };
   }, []);
 
@@ -386,12 +440,34 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
     (code: string, items: readonly EditItem[]): Promise<readonly EditEnd[]> => {
       if (items.length === 0) return Promise.resolve([]);
       const sigs = items.map((i) => editSignature(code, i.intent));
-      // The same change as one still in flight is the double click: one request, one action.
-      if (sigs.some((sg) => pending.current.some((p) => "sig" in p && p.code === code && p.settledSeq === null && p.sig === sg))) return Promise.resolve([]);
+      const only = items.length === 1 ? (items[0] as EditItem) : null;
+      const key = only?.key !== undefined ? `${code}|${only.key}` : null;
+      if (only && key !== null) {
+        // ONE save of a cell at a time (C2): while the cell's save is in flight, or saved but not yet confirmed by a fresh answer, a newer value is only WANTED: shown at once, the latest one wins, and sent when the
+        // first is confirmed, built from the fresh answer (its `before` is Monday's own text, with a new request id).
+        const sig = sigs[0] as string;
+        const busy = pending.current.filter((p): p is PendingEdit => "sig" in p && p.code === code && p.key === key && !p.wanting);
+        if (busy.length > 0) {
+          const wantedNow = pending.current.find((p): p is PendingEdit => "sig" in p && p.code === code && p.key === key && p.wanting);
+          const current = wantedNow ? wantedNow.sig : (busy[busy.length - 1] as PendingEdit).sig;
+          if (current === sig) return Promise.resolve([]); // the same value again (a double click)
+          const dropped = wantedNow ? wantedNow.id : -1;
+          wantedFns.current.delete(dropped);
+          const id = (nextWrite.current += 1);
+          if (only.again) wantedFns.current.set(id, only.again);
+          setPending([...pending.current.filter((p) => p.id !== dropped), { id, code, edit: only.overlay, at: new Date().toISOString(), settledSeq: null, sig, endedAt: null, endedLocal: null, key, wanting: true }]);
+          setSaveError(null);
+          lastActivity.current = Date.now();
+          return Promise.resolve([]);
+        }
+      } else if (sigs.some((sg) => pending.current.some((p) => "sig" in p && !p.wanting && p.code === code && p.settledSeq === null && p.sig === sg))) {
+        // The same change as one still in flight is the double click: one request, one action.
+        return Promise.resolve([]);
+      }
       const first = nextWrite.current;
       nextWrite.current += items.length;
       const at = new Date().toISOString();
-      const entries: PendingEdit[] = items.map((it, n) => ({ id: first + n + 1, code, edit: it.overlay, at, settledSeq: null, sig: sigs[n] as string }));
+      const entries: PendingEdit[] = items.map((it, n) => ({ id: first + n + 1, code, edit: it.overlay, at, settledSeq: null, sig: sigs[n] as string, endedAt: null, endedLocal: null, key: n === 0 ? key : null, wanting: false }));
       setPending([...pending.current, ...entries]);
       setSaveError(null);
       lastActivity.current = Date.now();
@@ -403,23 +479,35 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
         if (!mounted.current) return ends;
         const seq = seqs.current[code] ?? 0;
         const mine = new Map(entries.map((e, n) => [e.id, ends[n] as ReturnType<typeof endOf>]));
+        // The server's own time when the save ended (the answer's `at`); the browser's only when the answer never came ("not sure").
+        const endedAt = r.ok && r.at !== null ? r.at : new Date().toISOString();
+        const refusedKeys = new Set(entries.filter((e) => e.key !== null && mine.get(e.id)?.keep === false).map((e) => e.key as string));
         setPending(
           pending.current.flatMap((p) => {
+            if ("sig" in p && p.wanting && p.key !== null && refusedKeys.has(p.key)) {
+              wantedFns.current.delete(p.id); // the first save was refused: the newer value goes with it
+              return [];
+            }
             const end = mine.get(p.id);
             if (end === undefined) return [p];
-            return end.keep ? [{ ...p, settledSeq: seq }] : [];
+            return end.keep ? [{ ...p, settledSeq: seq, endedAt, endedLocal: Date.now() } as PendingWrite] : [];
           }),
         );
         const text = ends.find((e) => e.text !== null)?.text ?? null;
         if (text !== null) setSaveError(text);
         if (ends.some((e) => e.relock)) setRelocked((s) => new Set([...s, code]));
         // One reread of the company when its last save has ended (a save still in flight asks for it when it ends).
-        if (!pending.current.some((p) => p.code === code && p.settledSeq === null)) reread(code);
+        if (!pending.current.some((p) => p.code === code && p.settledSeq === null && !("sig" in p && p.wanting))) reread(code);
         return ends;
       });
     },
     [setPending, reread],
   );
+
+  useEffect(() => {
+    editRef.current = edit;
+    rereadRef.current = reread;
+  }, [edit, reread]);
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -433,16 +521,33 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   // The answers with the pending writes laid over them (the timer above works on the plain answers).
   const overlaid = useMemo(() => overlayWrites(results, pendingList), [results, pendingList]);
   const shown = useMemo(() => {
-    if (relocked.size === 0) return overlaid;
+    // The window ends by itself: the page goes back to "Unlock editing" when `unlockedUntil` passes (the clock moves every 30 s), without waiting for a snapshot.
+    let lapsed: string[] = [];
+    for (const [code, r] of Object.entries(overlaid)) {
+      const until = r?.status === "ok" && r.answer.editing.unlocked ? Date.parse(r.answer.editing.unlockedUntil ?? "") : Number.NaN;
+      if (Number.isFinite(until) && until <= now) lapsed = [...lapsed, code];
+    }
+    if (relocked.size === 0 && lapsed.length === 0) return overlaid;
     const out: Results = { ...overlaid };
-    for (const code of relocked) {
+    for (const code of [...relocked, ...lapsed]) {
       const r = out[code];
       if (r?.status === "ok") out[code] = { status: "ok", answer: { ...r.answer, editing: { ...r.answer.editing, unlocked: false, unlockedUntil: null } } };
     }
     return out;
-  }, [overlaid, relocked]);
+  }, [overlaid, relocked, now]);
+  // An edit nobody has confirmed 10 minutes after its save ended is dropped: the page shows what Monday last told it, said once in plain words.
+  useEffect(() => {
+    const old = pending.current.filter((p) => "sig" in p && p.endedLocal !== null && now - p.endedLocal > OVERLAY_MAX_MS);
+    if (old.length === 0) return;
+    const gone = new Set(old.map((p) => p.id));
+    const codesGone = new Set(old.map((p) => p.code));
+    for (const p of old) wantedFns.current.delete(p.id);
+    setPending(pending.current.filter((p) => !gone.has(p.id) && !("sig" in p && p.wanting && codesGone.has(p.code))));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the notice follows the drop made just above
+    setLastKnown((s0) => new Set([...s0, ...codesGone]));
+  }, [now, setPending]);
   const saving = pendingList.some((p) => p.settledSeq === null);
   const savingMonday = pendingList.some((p) => "sig" in p && p.settledSeq === null);
   const dismissSaveError = useCallback(() => setSaveError(null), []);
-  return { results: shown, chosen, loading, refreshing, paused, justRefreshed, refresh, now, dashboards, refreshAllowedAt, write, saving, saveError, dismissSaveError, edit, savingMonday, notice: setSaveError };
+  return { results: shown, chosen, loading, refreshing, paused, justRefreshed, refresh, now, dashboards, refreshAllowedAt, write, saving, saveError, dismissSaveError, edit, savingMonday, notice: setSaveError, lastKnown };
 }

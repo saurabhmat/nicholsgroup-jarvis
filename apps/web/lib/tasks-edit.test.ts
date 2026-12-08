@@ -84,7 +84,7 @@ describe("inputAcceptable: nothing obviously refused is sent", () => {
 });
 
 describe("what a save ends as", () => {
-  const ok = (o: object) => ({ ok: true as const, results: [o as never] });
+  const ok = (o: object) => ({ ok: true as const, results: [o as never], at: "2026-12-07T17:00:00.000Z" });
   it("saved keeps the change and says nothing", () => {
     expect(endOf(ok({ status: "saved", actionId: ID, reason: null }), 0)).toEqual({ keep: true, text: null, relock: false });
   });
@@ -132,7 +132,7 @@ describe("what is shown at once", () => {
     expect(optimisticCell({ type: "checkbox" }, true, []).value).toEqual({ checked: true });
     expect(optimisticCell({ type: "status", labels: [{ index: 1, label: "Done", color: "#0a0" }] }, "Done", []).text).toBe("Done");
   });
-  it("overlays: cell, name, move, archive; a new task or comment shows nothing until the reread", () => {
+  it("overlays: cell, name, move, archive and a new task (a placeholder row); a comment shows nothing until the reread", () => {
     const col = { type: "date" as const };
     const upd = cellIntent(T, { id: "date" }, "2026-12-09", ID);
     const ren = renameIntent(T, "Draft 2", ID);
@@ -149,7 +149,10 @@ describe("what is shown at once", () => {
     const archived = applyOverlay(snap, overlayOf(arc, null, []) as never).boards[0];
     expect(archived?.items).toHaveLength(0);
     expect(archived?.archivedItems.map((i) => i.id)).toContain("5000000001");
-    expect(overlayOf(cre, null, [])).toBeNull();
+    expect(overlayOf(cre, null, [])).toMatchObject({ kind: "create", groupId: "g1", name: "New" });
+    const created = applyOverlay(snap, overlayOf(cre, null, []) as never).boards[0];
+    expect(created?.items.at(-1)?.id.startsWith("pending:")).toBe(true);
+    expect(created?.items.at(-1)?.name).toBe("New");
   });
 });
 

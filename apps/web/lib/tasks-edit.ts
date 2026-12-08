@@ -5,15 +5,23 @@
 //     caller and reused only for a retry of that same edit.
 //   * OVERLAYS: the change shown at once (the source's `optimisticCell`, `mapItems`, archive filter), laid over the company's snapshot until the server's own state has been read (use-tasks-feed.ts).
 // A name, a cell text or a comment here is the person's own typing or Monday text: it is data, never markup, and it is never logged (rule 6, rule 9).
-import { mondayIntentSchema, mondayReasonText, normalizeMondayName, normalizeMondayText, type MondayEditIntent } from "@nichols/approvals/monday-intent";
+import { mondayIntentSchema, mondayReasonText, normalizeMondayText, type MondayEditIntent } from "@nichols/approvals/monday-intent";
 import type { EditFailure, EditOutcome, EditResult } from "./tasks-client";
+import type { TasksSnapshot } from "./tasks-types";
 import { CHANGED_IN_MONDAY_TEXT, UNKNOWN_OUTCOME_TEXT, statusIndex, type EditOverlay, type MondayCell, type MondayColumn, type MondayItem, type MondayUser, type TasksBoard } from "./tasks-view-model";
 
 export { applyOverlay, type EditOverlay } from "./tasks-view-model";
 
 /** The column types the editors can change (spec 9.1; the source's list). */
 export const EDITABLE_TYPES: ReadonlySet<string> = new Set(["text", "long_text", "status", "people", "date", "timeline", "link", "numbers", "checkbox", "email", "phone"]);
-export const isEditableColumn = (col: Pick<MondayColumn, "type">): boolean => EDITABLE_TYPES.has(col.type);
+/** The column ids the server's intent schema takes. */
+const COLUMN_ID = /^[a-z0-9_]{1,100}$/;
+export const isEditableColumn = (col: Pick<MondayColumn, "type" | "id">): boolean => EDITABLE_TYPES.has(col.type) && COLUMN_ID.test(col.id);
+/** The snapshot cuts a cell's text at 2,000 characters while the server compares the whole text: a text or long-text cell at or over that length cannot be saved safely (C3). */
+export const SNAPSHOT_TEXT_CUT = 2000;
+export const tooLongToEdit = (col: Pick<MondayColumn, "type">, cell?: MondayCell): boolean => (col.type === "text" || col.type === "long_text") && [...(cell?.text ?? "")].length >= SNAPSHOT_TEXT_CUT;
+export const TOO_LONG_TITLE = "Too long to edit here. Edit it in Monday.";
+export const LOCKED_COLUMN_TITLE = "Edit this column in Monday";
 
 /** What an editor produces for a cell (the intent's `cell` type): see `mondayIntentSchema`. */
 export type CellInput = string | boolean | string[] | { from: string; to: string } | { url: string; text: string } | { phone: string; country: string } | null;
@@ -160,7 +168,7 @@ export function optimisticCell(col: Pick<MondayColumn, "type" | "labels">, input
     }
     case "link": {
       const l = obj(input);
-      return typeof l.url === "string" && l.url !== "" ? { text: `${typeof l.text === "string" ? l.text : ""} - ${l.url}`, value: { url: l.url, text: typeof l.text === "string" ? l.text : "" } } : { text: "", value: {} };
+      return typeof l.url === "string" && l.url !== "" ? { text: typeof l.text === "string" && l.text !== "" ? `${l.text} - ${l.url}` : l.url, value: { url: l.url, text: typeof l.text === "string" ? l.text : "" } } : { text: "", value: {} };
     }
     case "checkbox":
       return input === true ? { text: "v", value: { checked: true } } : { text: "", value: {} };
@@ -190,13 +198,15 @@ export function overlayOf(intent: MondayEditIntent, col: Pick<MondayColumn, "typ
       return { kind: "move", boardId: intent.boardId, itemId: intent.itemId, groupId: intent.groupId };
     case "archive":
       return { kind: "archive", boardId: intent.boardId, itemIds: [intent.itemId] };
+    case "create_item":
+      return { kind: "create", boardId: intent.boardId, groupId: intent.groupId, name: intent.name, tempId: intent.clientRequestId, parentItemId: null };
+    case "create_subitem":
+      return { kind: "create", boardId: intent.boardId, groupId: "", name: intent.name, tempId: intent.clientRequestId, parentItemId: intent.parentItemId };
     default:
       return null;
   }
 }
 
-/** Trims a typed name the way the server will (NFC, ends trimmed). */
-export const typedName = normalizeMondayName;
 
 // ---------------------------------------------------------------- what the answer means for the page (spec 11.3)
 
@@ -210,7 +220,7 @@ export type EditEnd = { keep: boolean; text: string | null; relock: boolean };
 const FAILURE_TEXT: Record<Exclude<EditFailure, "unknown">, string> = {
   signed_out: "Your session ended. Sign in again.",
   rate_limited: "Too many changes. Wait a moment.",
-  not_found: `Couldn't save to Monday: ${mondayReasonText("board")}`,
+  not_found: "Tasks are not available for this company.",
   unavailable: `Couldn't save to Monday: ${mondayReasonText("unavailable")}`,
   failed: `Couldn't save to Monday: ${mondayReasonText("shape")}`,
 };
@@ -262,4 +272,85 @@ export async function sendTextHash(canonical: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+
+// ---------------------------------------------------------------- one change of one cell, serialised (C2)
+
+/**
+ * One change as the feed takes it. `key` names the cell it changes (board, item, column / name / move): at most ONE save of a cell is in flight, a newer value waits (the latest wins). `again` builds the
+ * change from the FRESH answer that confirmed the save before it: `before` is then Monday's own text and the request id is new.
+ */
+export type EditItem = {
+  intent: MondayEditIntent;
+  overlay: EditOverlay | null;
+  key?: string;
+  again?: (answer: TasksSnapshot) => EditItem | null;
+};
+
+type FoundRaw = { board: Pick<TasksBoard, "id" | "roles">; item: MondayItem; columns: readonly MondayColumn[] };
+/** An item of the answer by id (a task or a subitem), with its board and the columns that apply to it. */
+export function findInAnswer(answer: TasksSnapshot, boardId: string, itemId: string): FoundRaw | null {
+  const b = answer.boards.find((x) => x.id === boardId);
+  if (!b) return null;
+  for (const i of b.items) {
+    if (i.id === itemId) return { board: b, item: i, columns: b.columns };
+    const sub = i.subitems.find((x) => x.id === itemId);
+    if (sub) return { board: b, item: sub, columns: b.subitemColumns };
+  }
+  return null;
+}
+
+/** Whether a cell already holds what the editor would produce (the text Monday would read back is the same). */
+const cellHolds = (col: Pick<MondayColumn, "type" | "labels">, cell: MondayCell | undefined, input: CellInput, users: readonly MondayUser[]): boolean => (cell?.text ?? "") === (optimisticCell(col, input, users).text ?? "");
+
+export function cellEditItem(t: EditTarget, col: Pick<MondayColumn, "id" | "type" | "labels">, input: CellInput, users: readonly MondayUser[]): EditItem | null {
+  const id = newRequestId();
+  if (id === null) return null;
+  const intent = cellIntent(t, col, input, id);
+  if (intent === null) return null;
+  return {
+    intent,
+    overlay: overlayOf(intent, col, users),
+    key: `${t.board.id}|${t.item.id}|${col.id}`,
+    again: (answer) => {
+      const hit = findInAnswer(answer, t.board.id, t.item.id);
+      if (!hit) return null;
+      const fresh = hit.columns.find((c) => c.id === col.id) ?? col;
+      if (cellHolds(fresh, hit.item.values[col.id], input, answer.users)) return null;
+      return cellEditItem({ board: hit.board, item: hit.item }, fresh, input, answer.users);
+    },
+  };
+}
+export function renameEditItem(t: EditTarget, name: string): EditItem | null {
+  const id = newRequestId();
+  if (id === null) return null;
+  const intent = renameIntent(t, name, id);
+  if (intent === null) return null;
+  return {
+    intent,
+    overlay: overlayOf(intent, null, []),
+    key: `${t.board.id}|${t.item.id}|name`,
+    again: (answer) => {
+      const hit = findInAnswer(answer, t.board.id, t.item.id);
+      if (!hit || hit.item.name === name) return null;
+      return renameEditItem({ board: hit.board, item: hit.item }, name);
+    },
+  };
+}
+export function moveEditItem(t: EditTarget, groupId: string): EditItem | null {
+  const id = newRequestId();
+  if (id === null) return null;
+  const intent = moveIntent(t, groupId, id);
+  if (intent === null) return null;
+  return {
+    intent,
+    overlay: overlayOf(intent, null, []),
+    key: `${t.board.id}|${t.item.id}|move`,
+    again: (answer) => {
+      const hit = findInAnswer(answer, t.board.id, t.item.id);
+      if (!hit || hit.item.groupId === groupId) return null;
+      return moveEditItem({ board: hit.board, item: hit.item }, groupId);
+    },
+  };
 }

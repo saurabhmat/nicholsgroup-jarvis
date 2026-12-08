@@ -12,7 +12,7 @@
     "./server": "./src/server/index.ts",
     "./wire": "./src/server/wire.ts",
     "./monday-intent": "./src/monday-intent.ts",
-    "./testing/monday-world": "./src/server/test-stubs/monday-world.ts"
+    "./testing": "./src/server/test-stubs/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -b",

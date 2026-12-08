@@ -55,6 +55,8 @@ export type SnapshotDeps = {
   calls: MondayCallStore;
   now?: () => number;
 };
+/** An entry younger than this is never read again because of `after`. */
+const AFTER_FLOOR_MS = 5000;
 export type SnapshotRequest = {
   laneId: LaneId;
   /** The requested dashboard id, or null for the default one. */
@@ -67,6 +69,12 @@ export type SnapshotRequest = {
    * owner, `not_owner` for anyone else), which is what every caller that only needs the boards passes implicitly.
    */
   editing?: TasksEditing;
+  /**
+   * T-382 (C1): the answer must have been fetched no earlier than this instant (epoch ms; the route validates, clamps and only passes it for a person who may edit this company). A cached entry older than
+   * this is read again through the normal path (budget, holds and the single flight still apply; when they forbid the read the stale answer is returned, marked stale), except that an entry younger than
+   * 5 seconds is never read again because of it (a floor against a loop).
+   */
+  after?: number;
   /** The portal tables, read through the person's own client (RLS). A failure is shown as a fixed line and the defaults are used. */
   portal(args: { dashboardId: string; boardIds: string[]; itemBoardIds: string[] }): Promise<PortalState>;
 };
@@ -160,6 +168,11 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
     const p = connectionId ? prefix(laneId, connectionId) : `${laneId}:`;
     for (const m of [users, discovery, subcols, snapshots] as Map<string, unknown>[]) for (const k of [...m.keys()]) if (k.startsWith(p)) m.delete(k);
     lanes.delete(laneId);
+  }
+  /** Drops the company's cached boards only (T-382, spec 7.2: after any Monday write of the company); holds, budget state and the user list stay. */
+  function invalidateAnswers(laneId: LaneId): void {
+    const p = `${laneId}:`;
+    for (const k of [...snapshots.keys()]) if (k.startsWith(p)) snapshots.delete(k);
   }
   function reset(): void {
     users.clear();
@@ -470,6 +483,8 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
       else wantFetch = st.holdUntil <= t0;
     }
     if (!wantFetch && !isFresh && !exhausted && !dailyHeld && st.holdUntil <= t0) wantFetch = true;
+    // `after` (T-382): a cached answer from before the person's save is not good enough, unless it is younger than the floor, the budget is used up or a hold is on.
+    if (!wantFetch && req.after !== undefined && entry !== undefined && entry.at < req.after && t0 - entry.at >= AFTER_FLOOR_MS && !exhausted && !dailyHeld && st.holdUntil <= t0) wantFetch = true;
 
     let stale: TasksStale | null = null;
     let fetched: Fetched | undefined = entry;
@@ -548,7 +563,7 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
         dashboard: dashboardId,
         boards: fetched.boards,
         users: knownUsers,
-        mondayUser,
+        ...(req.editing?.allowed === true ? { mondayUser } : {}),
         ranks,
         ranksAreDefault,
         taskPriorities: Object.fromEntries(Object.entries(portal.task_priorities).filter(([, v]) => typeof v === "string")),
@@ -638,6 +653,6 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
     return true;
   }
 
-  return { snapshot, updates, invalidate, reset, dailyHeld, takeCheck, _sizes: () => ({ users: users.size, discovery: discovery.size, subcols: subcols.size, snapshots: snapshots.size }), _keys: () => [...users.keys(), ...discovery.keys(), ...subcols.keys(), ...snapshots.keys()] };
+  return { snapshot, updates, invalidate, invalidateAnswers, reset, dailyHeld, takeCheck, _sizes: () => ({ users: users.size, discovery: discovery.size, subcols: subcols.size, snapshots: snapshots.size }), _keys: () => [...users.keys(), ...discovery.keys(), ...subcols.keys(), ...snapshots.keys()] };
 }
 export type TasksSnapshotService = ReturnType<typeof createTasksSnapshot>;

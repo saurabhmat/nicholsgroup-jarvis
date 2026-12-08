@@ -5,7 +5,8 @@
 // task-priority select on boards without a Priority column and "Mark completed" with its dialog; they are drawn only when `actions.portal` says the person may (no dead control is drawn).
 // Everything shown from Monday is text; counts and dates come from the view model (lib/tasks-view-model.ts). "Done" is the company's own `done_labels` (carried on each board), never a constant here.
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, Building2, CheckCircle2, Calendar, CalendarClock, ChevronRight, CircleDashed, Flag, Flame, FolderKanban, ListChecks, Maximize2, SlidersHorizontal, X, Archive } from "lucide-react";
-import { Fragment, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { MAX_ARCHIVE_PER_CLICK } from "@/lib/tasks-edit-schema";
+import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { cn } from "@nichols/ui";
 import {
   addDays,
@@ -30,6 +31,7 @@ import {
   type Member,
   type MergedBoardRef,
   type TasksBoard,
+  isPlaceholder,
 } from "@/lib/tasks-view-model";
 import { cellSaver, nameSaver, type ViewActions } from "./board-view";
 import CellEditor, { InlineText } from "./cell-editor";
@@ -148,6 +150,21 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
   // Tasks ticked for archiving (`<CODE>.<itemId>` keys) and whether the "archive these?" confirmation is open (T-382)
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmArchive, setConfirmArchive] = useState(false);
+  /** Where focus goes when the archive dialog closes (the bar's button unmounts while the dialog is open): the bar again after Cancel / Escape, the page after an archive. */
+  const barButton = useRef<HTMLButtonElement | null>(null);
+  const pageRoot = useRef<HTMLDivElement | null>(null);
+  const restoreFocus = useRef(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeArchive = () => {
+    restoreFocus.current = true;
+    setConfirmArchive(false);
+  };
+  useEffect(() => {
+    if (!confirmArchive && restoreFocus.current) {
+      restoreFocus.current = false;
+      (barButton.current ?? pageRoot.current)?.focus();
+    }
+  }, [confirmArchive, selected]);
   const editOn = (board: TasksBoard): boolean => actions.edit?.can(board.laneId) === true;
   const toggleSelected = (keys: string[], on: boolean) =>
     setSelected((prev) => {
@@ -351,7 +368,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
             type="checkbox"
             checked={selected.has(itemKey(r.board.laneId, r.item.id))}
             onChange={(e) => toggleSelected([itemKey(r.board.laneId, r.item.id)], e.target.checked)}
-            disabled={archiveReason(r.board) !== null}
+            disabled={archiveReason(r.board) !== null || isPlaceholder(r.item.id)}
             title={archiveReason(r.board) ?? "Select to archive"}
             aria-label={`Select ${taskTitle(r.item.name)} to archive`}
             className="mt-1.5 h-4 w-4 cursor-pointer rounded border-slate-300 accent-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
@@ -430,11 +447,11 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
 
   // Ticked tasks that are still on the dashboard and can be archived by this person now
   const selectedRows = rows.filter((r) => selected.has(itemKey(r.board.laneId, r.item.id)) && editOn(r.board) && archiveReason(r.board) === null);
-  const MAX_ARCHIVE = 50;
+  const MAX_ARCHIVE = MAX_ARCHIVE_PER_CLICK;
   const th = (k: SortKey | undefined, children: ReactNode, className?: string) => <Th k={k} sort={sort} onSort={setSort} {...(className ? { className } : {})}>{children}</Th>;
 
   return (
-    <div className="space-y-4">
+    <div ref={pageRoot} tabIndex={-1} className="space-y-4 outline-none">
       <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-slate-300 bg-white p-2.5 shadow-md shadow-slate-900/5">
         <span className="inline-flex items-center gap-1.5 pl-1.5 pr-1 text-xs font-semibold uppercase tracking-wider text-slate-600">
           <SlidersHorizontal className="h-4 w-4 text-blue-600" /> Filters
@@ -770,12 +787,25 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
       {confirmArchive && selectedRows.length > 0 && actions.edit && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => setConfirmArchive(false)}
+          onClick={closeArchive}
           onKeyDown={(e) => {
-            if (e.key === "Escape") setConfirmArchive(false);
+            if (e.key === "Escape") closeArchive();
+            // Focus stays inside the dialog: Tab from the last control goes to the first and the other way round.
+            if (e.key === "Tab") {
+              const f = [...(dialogRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [])];
+              const first = f[0];
+              const last = f[f.length - 1];
+              if (first && last && e.shiftKey && document.activeElement === first) {
+                e.preventDefault();
+                last.focus();
+              } else if (first && last && !e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first.focus();
+              }
+            }
           }}
         >
-          <div role="alertdialog" aria-modal="true" aria-labelledby="archive-title" className="w-full max-w-md rounded-xl border border-slate-300 bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
+          <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="archive-title" className="w-full max-w-md rounded-xl border border-slate-300 bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start gap-3 p-5">
               <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600">
                 <AlertTriangle className="h-5 w-5" />
@@ -797,7 +827,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
               </div>
             </div>
             <div className="flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-slate-50 px-5 py-3">
-              <button onClick={() => setConfirmArchive(false)} className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              <button onClick={closeArchive} className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">
                 Cancel
               </button>
               <button
@@ -805,7 +835,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
                 onClick={() => {
                   actions.edit?.archive(selectedRows.map((r) => ({ board: r.board, item: r.item })));
                   setSelected(new Set());
-                  setConfirmArchive(false);
+                  closeArchive();
                 }}
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-800 px-4 text-sm font-semibold text-white hover:bg-slate-900"
               >
@@ -824,6 +854,7 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
           </span>
           {selectedRows.length > MAX_ARCHIVE && <span className="text-xs text-amber-300">Archive up to {MAX_ARCHIVE} at a time</span>}
           <button
+            ref={barButton}
             onClick={() => setConfirmArchive(true)}
             disabled={selectedRows.length > MAX_ARCHIVE}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-sm font-semibold text-slate-900 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"

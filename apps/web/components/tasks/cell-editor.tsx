@@ -4,10 +4,10 @@
 // `onSave` with the editor's OUTPUT (a label name, a list of person ids, a date, a timeline, a link, a boolean, a string; `null` clears), never a Monday value: the page builds an intent from it.
 // Rule 9 (spec 13.3): every string is React text; a link only after the scheme check (http, https, mailto) with rel="noopener noreferrer" and target="_blank"; a colour only as #rrggbb; avatars are
 // initials (no photo is ever requested, P-8). A people cell that holds a team is read-only (an edit would drop the team); a timeline is saved only with both ends or with neither; a link needs a url.
-import { Check, ExternalLink } from "lucide-react";
+import { Check, ExternalLink, Lock } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@nichols/ui";
-import { hasTeam, isEditableColumn, type CellInput } from "@/lib/tasks-edit";
+import { EDITABLE_TYPES, hasTeam, isEditableColumn, LOCKED_COLUMN_TITLE, TOO_LONG_TITLE, tooLongToEdit, type CellInput } from "@/lib/tasks-edit";
 import { initials, isArchiveLabelOf, peopleIds, safeColor, safeHref, statusIndex, type MondayCell, type MondayColumn, type MondayUser } from "@/lib/tasks-view-model";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
@@ -98,8 +98,20 @@ export function InlineText({ value, onSave, multiline = false, placeholder = "�
 export default function CellEditor({ col, cell, users, full = false, onSave, archiveLabels = [] }: CellProps) {
   const text = cell?.text ?? "";
   const dash = <span className="text-slate-300">—</span>;
-  if (onSave && isEditableColumn(col) && !(col.type === "people" && hasTeam(cell))) return <EditableCell col={col} cell={cell} users={users} full={full} onSave={onSave} archiveLabels={archiveLabels} />;
-  const readOnlyTitle = col.type === "people" && hasTeam(cell) ? "This cell includes a team. Edit it in Monday." : undefined;
+  const tooLong = tooLongToEdit(col, cell);
+  // A column of an editable type whose id the server cannot take (not `[a-z0-9_]`): read-only with the lock and its reason, like the types Monday itself does not let us change.
+  if (onSave && EDITABLE_TYPES.has(col.type) && !isEditableColumn(col)) {
+    return (
+      <span className="flex items-center gap-1" title={LOCKED_COLUMN_TITLE}>
+        <span className="min-w-0 flex-1">
+          <CellEditor col={col} cell={cell} users={users} full={full} archiveLabels={archiveLabels} />
+        </span>
+        <Lock className="h-3 w-3 flex-shrink-0 text-slate-400" aria-hidden />
+      </span>
+    );
+  }
+  if (onSave && isEditableColumn(col) && !tooLong && !(col.type === "people" && hasTeam(cell))) return <EditableCell col={col} cell={cell} users={users} full={full} onSave={onSave} archiveLabels={archiveLabels} />;
+  const readOnlyTitle = col.type === "people" && hasTeam(cell) ? "This cell includes a team. Edit it in Monday." : onSave && tooLong ? TOO_LONG_TITLE : undefined;
   switch (col.type) {
     case "status": {
       const current = statusIndex(cell);
@@ -136,7 +148,7 @@ export default function CellEditor({ col, cell, users, full = false, onSave, arc
       return <span className={cn("block min-h-[28px] truncate px-1.5 py-1 text-sm", !from && "text-slate-300")}>{from ? `${fmtDate(from)} – ${fmtDate(to)}` : "—"}</span>;
     }
     case "long_text":
-      return full ? <InlineText value={text} multiline /> : <span className={cn("block min-h-[28px] truncate px-1.5 py-1", !text && "text-slate-300")} title={text || undefined}>{text || "—"}</span>;
+      return full ? <InlineText value={text} multiline /> : <span className={cn("block min-h-[28px] truncate px-1.5 py-1", !text && "text-slate-300")} title={readOnlyTitle ?? (text || undefined)}>{text || "—"}</span>;
     case "link": {
       const url = typeof obj(cell?.value).url === "string" ? (obj(cell?.value).url as string) : "";
       const label = typeof obj(cell?.value).text === "string" ? (obj(cell?.value).text as string) : "";
@@ -157,7 +169,7 @@ export default function CellEditor({ col, cell, users, full = false, onSave, arc
       return <span className="mx-1.5 block min-h-[28px] py-1 text-sm">{obj(cell?.value).checked ? "✓" : dash}</span>;
     default:
       // text, numbers, email, phone and every column type this page does not know: the text Monday shows
-      return text ? <span className="block min-h-[28px] truncate px-1.5 py-1 text-slate-700" title={text}>{text}</span> : <span className="block min-h-[28px] px-1.5 py-1">{dash}</span>;
+      return text ? <span className="block min-h-[28px] truncate px-1.5 py-1 text-slate-700" title={readOnlyTitle ?? text}>{text}</span> : <span className="block min-h-[28px] px-1.5 py-1">{dash}</span>;
   }
 }
 

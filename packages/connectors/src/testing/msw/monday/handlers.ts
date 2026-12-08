@@ -104,6 +104,8 @@ export interface FakeMonday {
   badItems: number;
   /** T-381: serve the mutations (default false: every mutation is refused with 400). */
   writes: boolean;
+  /** T-382: every board also has one column of each other editable type (long text `details`, numbers `amount`, timeline `span`, link `ref`, checkbox `flag`, email `mail`, phone `tel`), with a value on every item. Default false. */
+  extraColumns: boolean;
   /** Every mutation seen, in order (applied or not). */
   mutations: FakeMutation[];
   mutationCount(): number;
@@ -138,6 +140,26 @@ const statusSettings = (labels: Record<string, string>) => ({
   labels_positions_v2: Object.fromEntries(Object.keys(labels).map((k, i) => [k, i])),
   deactivated_labels: [] as number[],
 });
+/** The fake's `extraColumns` switch (module level because `columnsOf` and `itemOf` are plain functions). */
+let EXTRA_COLUMNS = false;
+const EXTRA_COLUMN_LIST = [
+  { id: "details", title: "Details", type: "long_text", settings: {} },
+  { id: "amount", title: "Amount", type: "numbers", settings: {} },
+  { id: "span", title: "Span", type: "timeline", settings: {} },
+  { id: "ref", title: "Reference", type: "link", settings: {} },
+  { id: "flag", title: "Flag", type: "checkbox", settings: {} },
+  { id: "mail", title: "Contact email", type: "email", settings: {} },
+  { id: "tel", title: "Phone", type: "phone", settings: {} },
+];
+const extraValues = (i: number): Record<string, unknown>[] => [
+  { id: "details", text: `long ${String(i)}`, value: JSON.stringify({ text: `long ${String(i)}` }) },
+  { id: "amount", text: String(10 + i), value: JSON.stringify(String(10 + i)) },
+  { id: "span", text: "2026-12-01 - 2026-12-05", value: JSON.stringify({ from: "2026-12-01", to: "2026-12-05" }) },
+  { id: "ref", text: "Doc - https://example.test/a", value: JSON.stringify({ url: "https://example.test/a", text: "Doc" }) },
+  { id: "flag", text: "v", value: JSON.stringify({ checked: "true" }) },
+  { id: "mail", text: "a@example.test", value: JSON.stringify({ email: "a@example.test", text: "a@example.test" }) },
+  { id: "tel", text: "+15550100000", value: JSON.stringify({ phone: "+15550100000", countryShortName: "US" }) },
+];
 const PRIORITY_LABELS = { "0": "Critical", "1": "High", "2": "Medium", "3": "Low" };
 
 function columnsOf(b: FakeBoard): { id: string; title: string; type: string; settings: unknown }[] {
@@ -156,6 +178,7 @@ function columnsOf(b: FakeBoard): { id: string; title: string; type: string; set
     { id: "person", title: "Owner", type: "people", settings: {} },
     { id: "date", title: "Due date", type: "date", settings: {} },
     { id: "notes", title: "Notes", type: "text", settings: {} },
+    ...(EXTRA_COLUMNS ? EXTRA_COLUMN_LIST : []),
   ];
 }
 
@@ -178,6 +201,7 @@ function itemOf(b: FakeBoard, i: number, sub: boolean): Record<string, unknown> 
     { id: "person", text: FAKE_USERS[i % 2]?.name ?? "", value: JSON.stringify({ personsAndTeams: [{ id: Number(FAKE_USERS[i % 2]?.id), kind: "person" }] }) },
     ...(sub ? [] : [{ id: "date", text: `2026-12-${pad((i % 28) + 1, 2)}`, value: JSON.stringify({ date: `2026-12-${pad((i % 28) + 1, 2)}` }) }, { id: "notes", text: `note ${String(i)}`, value: JSON.stringify(`note ${String(i)}`) }]),
   ];
+  if (EXTRA_COLUMNS && !sub) values.push(...extraValues(i));
   const base: Record<string, unknown> = {
     id: sub ? `82${boardNo(b)}${pad(i, 4)}` : itemId(b, i),
     name: sub ? `Subitem ${String(i)}` : `${b.name} task ${String(i)}`,
@@ -285,6 +309,10 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
     let cell: { text: string; value: string | null };
     switch (col.type) {
       case "status": {
+        if (Object.keys(rec).length === 0) {
+          cell = { text: "", value: null }; // `{}` clears
+          break;
+        }
         const idx = typeof rec.index === "number" ? String(rec.index) : typeof rec.label === "string" ? statusIndexOf(b, colId, rec.label) : null;
         const label = idx === null ? undefined : labelsOf(b, colId)[idx];
         if (label === undefined) throw new WriteRefusal("ColumnValueException");
@@ -292,21 +320,60 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
         break;
       }
       case "people": {
+        if (Object.keys(rec).length === 0) {
+          cell = { text: "", value: null };
+          break;
+        }
         const list = Array.isArray(rec.personsAndTeams) ? (rec.personsAndTeams as { id: number }[]) : [];
         cell = { text: list.map((p) => FAKE_USERS.find((u) => u.id === String(p.id))?.name ?? `User ${String(p.id)}`).join(", "), value: JSON.stringify({ personsAndTeams: list }) };
         break;
       }
       case "date":
+        if (Object.keys(rec).length === 0) {
+          cell = { text: "", value: null };
+          break;
+        }
         if (typeof rec.date !== "string") throw new WriteRefusal("ColumnValueException");
         cell = { text: rec.date, value: JSON.stringify({ date: rec.date }) };
         break;
       case "text":
-      case "numbers":
         if (typeof v !== "string") throw new WriteRefusal("ColumnValueException");
         cell = { text: v, value: v === "" ? null : JSON.stringify(v) };
         break;
+      case "numbers": {
+        if (typeof v !== "string") throw new WriteRefusal("ColumnValueException");
+        // Monday shows a number without trailing zeros ("1000.50" reads back as "1000.5").
+        const shown = v === "" ? "" : String(Number(v));
+        cell = { text: shown, value: v === "" ? null : JSON.stringify(shown) };
+        break;
+      }
       case "long_text":
-        cell = { text: String(rec.text ?? ""), value: JSON.stringify({ text: String(rec.text ?? "") }) };
+        cell = Object.keys(rec).length === 0 ? { text: "", value: null } : { text: String(rec.text ?? ""), value: JSON.stringify({ text: String(rec.text ?? "") }) };
+        break;
+      case "timeline":
+        if (Object.keys(rec).length === 0) cell = { text: "", value: null };
+        else if (typeof rec.from === "string" && typeof rec.to === "string") cell = { text: `${rec.from} - ${rec.to}`, value: JSON.stringify({ from: rec.from, to: rec.to }) };
+        else throw new WriteRefusal("ColumnValueException");
+        break;
+      case "link":
+        if (Object.keys(rec).length === 0) cell = { text: "", value: null };
+        else if (typeof rec.url === "string") {
+          const label = typeof rec.text === "string" ? rec.text : "";
+          cell = { text: label === "" ? rec.url : `${label} - ${rec.url}`, value: JSON.stringify({ url: rec.url, text: label }) };
+        } else throw new WriteRefusal("ColumnValueException");
+        break;
+      case "checkbox":
+        cell = rec.checked === "true" || rec.checked === true ? { text: "v", value: JSON.stringify({ checked: "true" }) } : { text: "", value: null };
+        break;
+      case "email":
+        if (Object.keys(rec).length === 0) cell = { text: "", value: null };
+        else if (typeof rec.email === "string") cell = { text: rec.email, value: JSON.stringify({ email: rec.email, text: typeof rec.text === "string" ? rec.text : rec.email }) };
+        else throw new WriteRefusal("ColumnValueException");
+        break;
+      case "phone":
+        if (Object.keys(rec).length === 0) cell = { text: "", value: null };
+        else if (typeof rec.phone === "string" && typeof rec.countryShortName === "string") cell = { text: rec.phone, value: JSON.stringify({ phone: rec.phone, countryShortName: rec.countryShortName }) };
+        else throw new WriteRefusal("ColumnValueException");
         break;
       default:
         throw new WriteRefusal("ColumnValueException");
@@ -731,6 +798,12 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
     set refuseUserFilter(v: boolean) {
       state.refuseUserFilter = v;
     },
+    get extraColumns() {
+      return EXTRA_COLUMNS;
+    },
+    set extraColumns(v: boolean) {
+      EXTRA_COLUMNS = v;
+    },
     get writes() {
       return wstate.writes;
     },
@@ -767,6 +840,7 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
     rename: (id, n) => void names.set(id, n),
     setUser: (t, u) => void users.set(t, u),
     reset() {
+      EXTRA_COLUMNS = false;
       wstate.writes = false;
       wstate.mutations.length = 0;
       wstate.writeFaults.length = 0;

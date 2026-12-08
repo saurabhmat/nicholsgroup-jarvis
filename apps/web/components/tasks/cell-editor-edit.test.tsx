@@ -142,3 +142,31 @@ describe("link", () => {
     expect(onSave).toHaveBeenLastCalledWith({ url: "https://example.test/a", text: "Doc" });
   });
 });
+
+describe("columns and texts the page cannot take (C3, C4)", () => {
+  it("a plain text cell of 2000 characters is read-only too", () => {
+    const { container } = render(<CellEditor col={col("text")} cell={{ text: "y".repeat(2000), value: null }} users={users} onSave={vi.fn()} />);
+    expect(container.querySelector('[title="Too long to edit here. Edit it in Monday."]')).not.toBeNull();
+    expect(container.querySelector("button, textarea, input")).toBeNull();
+  });
+  it("a text of 2000 characters or more is read-only with the Monday title; one character less is editable", () => {
+    const long = "x".repeat(2000);
+    const { container } = render(<CellEditor col={col("long_text")} cell={{ text: long, value: null }} users={users} onSave={vi.fn()} />);
+    expect(screen.queryByLabelText("Change Field")).toBeNull();
+    expect(container.querySelector('[title="Too long to edit here. Edit it in Monday."]')).not.toBeNull();
+    cleanup();
+    const ok = render(<CellEditor col={col("long_text")} cell={{ text: "x".repeat(1999), value: null }} users={users} onSave={vi.fn()} />);
+    expect(ok.container.querySelector('[title="Too long to edit here. Edit it in Monday."]')).toBeNull();
+    expect(ok.container.querySelector("button, textarea, input")).not.toBeNull();
+  });
+  it("a column whose id the server cannot take shows the Lock and the Monday title, with no editor", () => {
+    const { container } = render(<CellEditor col={col("text", { id: "Bad-Id" })} cell={{ text: "hello", value: null }} users={users} onSave={vi.fn()} />);
+    expect(container.querySelector('[title="Edit this column in Monday"]')).not.toBeNull();
+    expect(container.querySelector("button, textarea, input")).toBeNull();
+  });
+  it("a column with a plain id is editable as before", () => {
+    const { container } = render(<CellEditor col={col("text", { id: "text_mk1_x" })} cell={{ text: "hello", value: null }} users={users} onSave={vi.fn()} />);
+    expect(container.querySelector('[title="Edit this column in Monday"]')).toBeNull();
+    expect(container.querySelector("button, textarea, input")).not.toBeNull();
+  });
+});

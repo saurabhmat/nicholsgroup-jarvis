@@ -80,7 +80,7 @@ export const JOB_RUNNERS = [...INNGEST_CLIENT, ...APPROVALS, ...TOKEN_VAULT];
 export const WRITE_SUBPATHS = ["@nichols/connectors/write"];
 export const WRITE_DIRS = ["packages/connectors/src/write", "packages/connectors/dist/write"];
 /** Test harness modules: test files only (T-034), plus the harness's own sources. */
-export const TEST_ONLY_MODULES = ["msw", "@nichols/connectors/testing", "@nichols/ai/testing"];
+export const TEST_ONLY_MODULES = ["msw", "@nichols/connectors/testing", "@nichols/ai/testing", "@nichols/approvals/testing"];
 export const TEST_HARNESS = ["packages/connectors/src/testing", "packages/ai/src/testing.ts", "packages/ai/src/mock.ts"];
 /** Files that may read process.env (besides test files and vitest configs). */
 export const PROCESS_ENV_ALLOWED = [
@@ -243,7 +243,7 @@ export const RESTRICTED_NAMES = {
     hint: "only the approvals package reconciles Monday edits",
   },
   // T-381: the one user step of a Monday edit (propose + approve + claim + ONE write + read back). The ONE caller outside the approvals package is the Tasks edit route (T-382).
-  runMondayEdit: { allow: [...APPROVALS, MONDAY_EDIT_ROUTE], allowReexport: [], hint: "only the approvals package and the Tasks edit route (T-382) edit Monday" },
+  runMondayEdit: { allow: [...APPROVALS, MONDAY_EDIT_ROUTE, "apps/web/tests/tasks-edit-e2e.test.ts"], allowReexport: [], hint: "only the approvals package and the Tasks edit route (T-382) edit Monday" },
   // T-286 review L3: the entries that propose and carry out a Teams send are called by the approvals package and, from T-288, by ONE route: the Messages send route. No other route, page, job or tool may name them.
   proposeTeamsAction: { allow: [...APPROVALS, TEAMS_SEND_ROUTE], allowReexport: [], hint: "only the approvals package and the Messages send route (T-288) propose a Teams message" },
   approveAndExecuteTeamsAction: { allow: [...APPROVALS, TEAMS_SEND_ROUTE], allowReexport: [], hint: "only the approvals package and the Messages send route (T-288) carry out a Teams message" },

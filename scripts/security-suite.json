@@ -26,6 +26,7 @@
       "tests/tasks-edit-boundary.test.ts",
       "tests/tasks-edit-e2e.test.ts",
       "tests/tasks-edit-route.test.ts",
+      "tests/tasks-snapshot-after.test.ts",
       "tests/tasks-portal-route.test.ts",
       "tests/tasks-routes.test.ts",
       "tests/teams-activity-routes.test.ts",

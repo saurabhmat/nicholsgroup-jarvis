@@ -15,7 +15,7 @@ const rec = (v: unknown): Record<string, unknown> => (typeof v === "object" && v
 /** What this person may do to Monday in this company, read defensively: anything that is not exactly an allowed, known shape is "no" (the page draws no editor; the server decides again at every save). */
 export function readEditing(v: unknown): TasksEditing {
   const e = rec(v);
-  const reasons = ["not_owner", "not_live", "policy", "drafts", "not_connected"];
+  const reasons = ["not_owner", "not_live", "policy", "drafts", "not_connected", "unavailable"];
   const allowed = e.allowed === true;
   const reason = typeof e.reason === "string" && reasons.includes(e.reason) ? (e.reason as TasksEditing["reason"]) : null;
   const until = typeof e.unlockedUntil === "string" && !Number.isNaN(new Date(e.unlockedUntil).getTime()) ? e.unlockedUntil : null;
@@ -89,11 +89,13 @@ function readNotShown(b: Record<string, unknown>, now: number): CompanyResult | 
 export const FETCH_DEADLINE_MS = 50_000;
 
 /** Reads one company's snapshot for `dashboard` (null = the company's default). `refresh` is the Refresh button (the server bounds it). Never throws. */
-export async function fetchSnapshot(code: string, dashboard: string | null, refresh: boolean, signal?: AbortSignal, now: () => number = Date.now): Promise<CompanyResult> {
+export async function fetchSnapshot(code: string, dashboard: string | null, refresh: boolean, signal?: AbortSignal, now: () => number = Date.now, after?: string): Promise<CompanyResult> {
   if (!LANE.test(code)) return { status: "failed", code: "unavailable" };
   const q = new URLSearchParams();
   if (dashboard !== null) q.set("dashboard", dashboard);
   if (refresh) q.set("refresh", "1");
+  // T-382: the answer must have been fetched no earlier than this server instant (the end of the person's last save); the server honours it only for a person who may edit.
+  if (after !== undefined && /^[0-9TZ:.+-]{10,40}$/.test(after)) q.set("after", after);
   const qs = q.toString();
   // The caller's signal and our own deadline, joined by hand (`AbortSignal.any` is not everywhere); a deadline is a failed read with code `network`.
   const ac = new AbortController();
@@ -205,7 +207,8 @@ export async function postPortal(code: string, write: PortalWrite, signal?: Abor
 export type EditOutcome = { status: MondayEditStatus; reason: string | null };
 /** Why a request got no per-action answer. `unknown`: it may have reached Monday (a lost answer, a time-out, a 5xx after the work began). The others: nothing was proposed. */
 export type EditFailure = "signed_out" | "rate_limited" | "not_found" | "unavailable" | "failed" | "unknown";
-export type EditResult = { ok: true; results: EditOutcome[] } | { ok: false; kind: EditFailure };
+/** `at`: the server's own time when the request ended (ISO), or null: a read fetched no earlier than it carries the saved change. */
+export type EditResult = { ok: true; results: EditOutcome[]; at: string | null } | { ok: false; kind: EditFailure };
 
 /** A request is given up after this long: just over the route's own limit (`EDIT_MAX_DURATION_S`, 120 s). */
 export const EDIT_DEADLINE_MS = 125_000;
@@ -251,7 +254,8 @@ export async function postEdit(code: string, intents: readonly MondayEditIntent[
         const status = (MONDAY_EDIT_STATUSES as readonly unknown[]).includes(x.status) ? (x.status as MondayEditStatus) : "unknown";
         return { status, reason: isMondayEditReason(x.reason) ? x.reason : null };
       });
-      return { ok: true, results };
+      const at = typeof b.at === "string" && !Number.isNaN(Date.parse(b.at)) ? new Date(b.at).toISOString() : null;
+      return { ok: true, results, at };
     } catch {
       return timedOut || signal?.aborted ? { ok: false, kind: "unknown" } : "lost";
     } finally {

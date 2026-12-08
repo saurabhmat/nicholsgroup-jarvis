@@ -4,8 +4,8 @@
 import { mondayEditingGate, type MondayEditingFacts } from "@nichols/approvals/server";
 import type { TasksEditing } from "./tasks-types";
 
-/** Editing off for a reason the facts could not be read for: the page says "switched off", never an error. */
-export const EDITING_UNREADABLE: TasksEditing = { allowed: false, reason: "not_connected", unlocked: false, unlockedUntil: null };
+/** The facts could not be read: the page keeps what it knew (an editor being typed in is never unmounted); on a first load it says "Editing is not available right now." */
+export const EDITING_UNREADABLE: TasksEditing = { allowed: false, reason: "unavailable", unlocked: false, unlockedUntil: null };
 
 /** A person who may not edit anything (read-only callers). */
 export const editingOff = (isOwner: boolean): TasksEditing => ({ allowed: false, reason: isOwner ? "not_live" : "not_owner", unlocked: false, unlockedUntil: null });
