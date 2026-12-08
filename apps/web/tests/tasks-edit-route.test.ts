@@ -30,6 +30,7 @@ type Opts = {
   now?: () => number;
   facts?: () => Promise<MondayEditingFacts>;
   mfaVerifiedAt?: number | null;
+  owner?: boolean;
 };
 function setup(opts: Opts = {}) {
   const log = { invalidated: [] as string[], lanes: [] as string[], runs: [] as MondayEditInput[], errors: [] as string[], rpcCalls: [] as string[] };
@@ -38,7 +39,7 @@ function setup(opts: Opts = {}) {
       rpc: async (fn: string, args: Record<string, unknown>) => {
         log.rpcCalls.push(fn);
         if (fn === "allowed_lanes") return { data: (opts.views ?? ["projects"]).includes(args.p_view as string) ? ["AAA", "BBB"] : [], error: null };
-        if (fn === "has_lane_role") return { data: true, error: null };
+        if (fn === "has_lane_role") return { data: opts.owner !== false, error: null };
         return { data: null, error: null };
       },
     }),
@@ -347,9 +348,19 @@ describe("after a save, the company's cached answers are dropped; a locked sessi
     expect((await fresh.routes.edit(post(one(cell())), "AAA")).status).toBe(200);
     expect(fresh.run).toHaveBeenCalledTimes(1);
   });
-  it("facts that cannot be read leave the decision to the database (the action still goes to runMondayEdit)", async () => {
-    const { routes, run } = setup({ facts: async () => { throw new Error("down"); } });
-    expect((await routes.edit(post(one(cell())), "AAA")).status).toBe(200);
-    expect(run).toHaveBeenCalledTimes(1);
+  it("facts that cannot be read: every action is not_saved 'unavailable', runMondayEdit is not called, nothing is proposed, nothing is invalidated", async () => {
+    const { routes, run, log } = setup({ facts: async () => { throw new Error("down"); } });
+    const r = await routes.edit(post({ intents: [archive(1), archive(2)] }), "AAA");
+    expect(r.status).toBe(200);
+    expect(await bodyOf(r)).toMatchObject({ results: [{ status: "not_saved", reason: "unavailable" }, { status: "not_saved", reason: "unavailable" }] });
+    expect(run).not.toHaveBeenCalled();
+    expect(log.invalidated).toEqual([]);
+  });
+  it("the early step-up check uses THIS person's owner flag: a non-owner with a lapsed step-up is not told 'step_up_required' (the database refuses at the proposal)", async () => {
+    const nowMs = Date.UTC(2026, 11, 7, 12, 0, 0);
+    const lapsed = setup({ owner: false, facts: async () => FACTS, mfaVerifiedAt: Math.floor(nowMs / 1000) - 3600, now: () => nowMs });
+    const r = await lapsed.routes.edit(post(one(cell())), "AAA");
+    expect(JSON.stringify(await bodyOf(r))).not.toContain("step_up_required");
+    expect(lapsed.run).toHaveBeenCalledTimes(1);
   });
 });

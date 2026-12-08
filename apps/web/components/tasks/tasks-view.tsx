@@ -386,9 +386,11 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
               {r.item.subitems.length > 0 && <span className="text-slate-400"> · {r.item.subitems.length} subitems</span>}
             </p>
           </div>
-          <button onClick={() => actions.openItem(r.item, r.board)} className="mt-0.5 p-1 text-slate-300 opacity-0 hover:text-blue-600 focus-visible:opacity-100 group-hover:opacity-100" title="Open item" aria-label={`Open ${taskTitle(r.item.name)}`}>
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
+          {!isPlaceholder(r.item.id) && (
+            <button onClick={() => actions.openItem(r.item, r.board)} className="mt-0.5 p-1 text-slate-300 opacity-0 hover:text-blue-600 focus-visible:opacity-100 group-hover:opacity-100" title="Open item" aria-label={`Open ${taskTitle(r.item.name)}`}>
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </td>
       {allColumns ? (
@@ -424,9 +426,11 @@ export default function TasksView({ boards, companies, members, ranks, ranksMult
               <p className="break-words px-1.5 text-sm text-slate-500 line-through decoration-slate-300">{taskTitle(r.item.name)}</p>
               <p className="truncate px-1.5 text-[11px]">{r.group}</p>
             </div>
-            <button onClick={() => actions.openItem(r.item, r.board)} className="mt-0.5 p-1 text-slate-300 hover:text-blue-600" title="Open item" aria-label={`Open ${taskTitle(r.item.name)}`}>
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
+            {!isPlaceholder(r.item.id) && (
+              <button onClick={() => actions.openItem(r.item, r.board)} className="mt-0.5 p-1 text-slate-300 hover:text-blue-600" title="Open item" aria-label={`Open ${taskTitle(r.item.name)}`}>
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </td>
         {allColumns ? (

@@ -12,7 +12,7 @@ import { cn } from "@nichols/ui";
 import { mondayReasonText, normalizeMondayText } from "@nichols/approvals/monday-intent";
 import { archiveIntent, cellEditItem, commentIntent, commentProblem, createItemIntent, createSubitemIntent, inputAcceptable, moveEditItem, newRequestId, overlayOf, renameEditItem, sendTextHash, unlockHref, type EditItem } from "@/lib/tasks-edit";
 import { ARCHIVE_CHUNK, MAX_ARCHIVE_PER_CLICK } from "@/lib/tasks-edit-schema";
-import { boardKey, canEditMonday, companiesOf, dashboardTitle, formatTime, lineText, mondayBoardHref, NOT_CONNECTED_TEXT, PAUSED_TEXT, rankedKeys, taskPrefix, unlockedUntilText, viewOnlyText, type Member, type MondayItem, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
+import { boardKey, canEditMonday, companiesOf, isPlaceholder, dashboardTitle, formatTime, lineText, mondayBoardHref, NOT_CONNECTED_TEXT, PAUSED_TEXT, rankedKeys, taskPrefix, unlockedUntilText, viewOnlyText, type Member, type MondayItem, type MergedDashboard, type MergedTasks, type TasksBoard } from "@/lib/tasks-view-model";
 import BoardView, { type EditActions, type ViewActions } from "./board-view";
 import type { PortalWrite } from "@/lib/tasks-portal-schema";
 import { MAX_KNOWN } from "@/lib/tasks-portal-limits";
@@ -91,7 +91,9 @@ export default function TasksMain({
   const ranked = useMemo(() => rankedKeys(merged.ranks, members), [merged.ranks, members]);
   const actions: ViewActions = useMemo(
     () => ({
-      openItem: (item, board) => setOpened({ boardKey: boardKey(board.laneId, board.id), itemId: item.id }),
+      openItem: (item, board) => {
+        if (!isPlaceholder(item.id)) setOpened({ boardKey: boardKey(board.laneId, board.id), itemId: item.id });
+      },
       // Every change names its company and goes to that company's own route (rule 1); the dashboard is the one shown.
       ...(write && dashboardId
         ? {
@@ -114,8 +116,8 @@ export default function TasksMain({
   );
   // ---- the Monday editors (T-382): the server's word per company, then one intent per change to that company's own route
   const feedEdit = feed.edit;
-  /** The request id of each comment draft (S3): kept while the text is unchanged and the comment is not known to be saved. */
-  const [commentIds] = useState(() => new Map<string, { text: string; id: string }>());
+  /** The request id of each comment draft (S3): kept ONLY while the outcome is unknown and the text (its hash; the text itself is never kept) is unchanged. Saved or refused: the slot is gone, the next Post is a new request. */
+  const [commentIds] = useState(() => new Map<string, { hash: string; id: string }>());
   const notice = feed.notice;
   const editing = merged.editing;
   const editActions: EditActions | undefined = useMemo(() => {
@@ -188,17 +190,22 @@ export default function TasksMain({
         // The request id stays with the draft: Post again after "not sure" with the SAME text sends the same id (the database answers the existing action, never a second comment); a changed text is a new edit.
         const canon = normalizeMondayText(text);
         const slot = `${board.laneId}|${board.id}|${item.id}`;
-        const kept = commentIds.get(slot);
-        const id = kept !== undefined && kept.text === canon ? kept.id : newRequestId();
         const hash = await sendTextHash(canon);
-        if (id === null || hash === null) return say(mondayReasonText("unavailable")), "failed";
-        commentIds.set(slot, { text: canon, id });
+        if (hash === null) return say(mondayReasonText("unavailable")), "failed";
+        const kept = commentIds.get(slot);
+        const id = kept !== undefined && kept.hash === hash ? kept.id : newRequestId();
+        if (id === null) return say(mondayReasonText("unavailable")), "failed";
+        commentIds.set(slot, { hash, id });
         const intent = commentIntent({ board, item }, text, hash, id);
-        if (intent === null) return say(`Couldn't save to Monday: ${mondayReasonText("invalid")}`), "failed";
+        if (intent === null) {
+          commentIds.delete(slot);
+          return say(`Couldn't save to Monday: ${mondayReasonText("invalid")}`), "failed";
+        }
         const ends = await feedEdit(board.laneId, [{ intent, overlay: null }]);
-        // Only a comment that reached Monday clears the box; when the outcome is not known the text stays and the page says to check the board.
+        // Only a comment that reached Monday clears the box; when the outcome is not known the text stays, the request id stays with the draft (the database answers the existing action) and the page says to check the board.
         const done = ends[0] !== undefined && ends[0].keep && ends[0].text === null;
-        if (done) commentIds.delete(slot);
+        const unknown = ends[0] === undefined || (ends[0].keep && ends[0].text !== null); // no answer of its own (the same request is still out) counts as unknown
+        if (!unknown) commentIds.delete(slot); // saved, or definitely refused or failed: a new Post is a new request
         return done ? "saved" : "failed";
       },
     };

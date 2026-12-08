@@ -73,10 +73,15 @@ export function unsafeHrefs(src: string): string[] {
  */
 export function badImports(src: string): string[] {
   const bad: string[] = [];
-  for (const m of src.matchAll(/^(?:import|export)\s+(type\s+)?[^;]*?from\s+["']([^"']+)["']/gm)) {
-    const spec = m[2] ?? "";
-    const typeOnly = m[1] !== undefined;
-    if (!/^@nichols\/(?:approvals|connectors|modules)(?:\/|$)/.test(spec) && !/modules\/approvals/.test(spec)) continue;
+  const found: { spec: string; typeOnly: boolean }[] = [];
+  for (const m of src.matchAll(/^(?:import|export)\s+(type\s+)?[^;]*?from\s+["']([^"']+)["']/gm)) found.push({ spec: m[2] ?? "", typeOnly: m[1] !== undefined });
+  // A side-effect import, a dynamic import and a require reach the same code.
+  for (const m of src.matchAll(/^\s*import\s+["']([^"']+)["']/gm)) found.push({ spec: m[1] ?? "", typeOnly: false });
+  for (const m of src.matchAll(/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g)) found.push({ spec: m[1] ?? "", typeOnly: false });
+  for (const m of src.matchAll(/\brequire\s*\(\s*["']([^"']+)["']\s*\)/g)) found.push({ spec: m[1] ?? "", typeOnly: false });
+  for (const { spec, typeOnly } of found) {
+    // The package names, and a relative path that walks into the packages' own files.
+    if (!/^@nichols\/(?:approvals|connectors|modules)(?:\/|$)/.test(spec) && !/modules\/approvals/.test(spec) && !/(?:^|\/)packages\/(?:connectors|modules)(?:\/|$)/.test(spec)) continue;
     if (spec === "@nichols/approvals/monday-intent" || spec === "@nichols/connectors/monday-write-pure") continue;
     if (spec === "@nichols/connectors/monday-pure" && typeOnly) continue;
     bad.push(spec);
@@ -97,6 +102,15 @@ describe("the import check pins the real specifiers (negative controls)", () => 
     expect(badImports('import { c } from "@nichols/modules/approvals";')).toEqual(["@nichols/modules/approvals"]);
     expect(badImports('export { runMondayEdit } from "@nichols/approvals/wire";')).toEqual(["@nichols/approvals/wire"]);
     expect(badImports('import { x } from "@nichols/core/auth";')).toEqual([]);
+  });
+  it("also catches a dynamic import, a require, a side-effect import and a relative path into the packages", () => {
+    expect(badImports('const m = await import("@nichols/approvals/wire");')).toEqual(["@nichols/approvals/wire"]);
+    expect(badImports("const m = require('@nichols/connectors/write');")).toEqual(["@nichols/connectors/write"]);
+    expect(badImports('import "@nichols/connectors/write";')).toEqual(["@nichols/connectors/write"]);
+    expect(badImports('import { x } from "../../../../packages/connectors/src/monday/writer";')).toEqual(["../../../../packages/connectors/src/monday/writer"]);
+    expect(badImports('const m = await import("../../packages/modules/approvals/src/server");')).toEqual(["../../packages/modules/approvals/src/server"]);
+    expect(badImports('const m = await import("@nichols/approvals/monday-intent");')).toEqual([]);
+    expect(badImports('import "./local-styles.css";')).toEqual([]);
   });
 });
 

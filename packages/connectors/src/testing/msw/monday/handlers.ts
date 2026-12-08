@@ -140,8 +140,6 @@ const statusSettings = (labels: Record<string, string>) => ({
   labels_positions_v2: Object.fromEntries(Object.keys(labels).map((k, i) => [k, i])),
   deactivated_labels: [] as number[],
 });
-/** The fake's `extraColumns` switch (module level because `columnsOf` and `itemOf` are plain functions). */
-let EXTRA_COLUMNS = false;
 const EXTRA_COLUMN_LIST = [
   { id: "details", title: "Details", type: "long_text", settings: {} },
   { id: "amount", title: "Amount", type: "numbers", settings: {} },
@@ -162,7 +160,7 @@ const extraValues = (i: number): Record<string, unknown>[] => [
 ];
 const PRIORITY_LABELS = { "0": "Critical", "1": "High", "2": "Medium", "3": "Low" };
 
-function columnsOf(b: FakeBoard): { id: string; title: string; type: string; settings: unknown }[] {
+function columnsOf(b: FakeBoard, extra = false): { id: string; title: string; type: string; settings: unknown }[] {
   if (b.type === "sub_items_board") {
     return [
       { id: "name", title: "Subitem", type: "name", settings: {} },
@@ -178,7 +176,7 @@ function columnsOf(b: FakeBoard): { id: string; title: string; type: string; set
     { id: "person", title: "Owner", type: "people", settings: {} },
     { id: "date", title: "Due date", type: "date", settings: {} },
     { id: "notes", title: "Notes", type: "text", settings: {} },
-    ...(EXTRA_COLUMNS ? EXTRA_COLUMN_LIST : []),
+    ...(extra ? EXTRA_COLUMN_LIST : []),
   ];
 }
 
@@ -191,7 +189,7 @@ const groupsOf = (b: FakeBoard) => [
 const boardNo = (b: FakeBoard) => b.id.slice(-2);
 const itemId = (b: FakeBoard, i: number) => `81${boardNo(b)}${pad(i, 4)}`;
 
-function itemOf(b: FakeBoard, i: number, sub: boolean): Record<string, unknown> {
+function itemOf(b: FakeBoard, i: number, sub: boolean, extra = false): Record<string, unknown> {
   const archived = b.archiveLabel && i === 3 && !sub;
   const statusIdx = archived ? 3 : i % 3;
   const labels = STATUS_LABELS(b.archiveLabel);
@@ -201,7 +199,7 @@ function itemOf(b: FakeBoard, i: number, sub: boolean): Record<string, unknown> 
     { id: "person", text: FAKE_USERS[i % 2]?.name ?? "", value: JSON.stringify({ personsAndTeams: [{ id: Number(FAKE_USERS[i % 2]?.id), kind: "person" }] }) },
     ...(sub ? [] : [{ id: "date", text: `2026-12-${pad((i % 28) + 1, 2)}`, value: JSON.stringify({ date: `2026-12-${pad((i % 28) + 1, 2)}` }) }, { id: "notes", text: `note ${String(i)}`, value: JSON.stringify(`note ${String(i)}`) }]),
   ];
-  if (EXTRA_COLUMNS && !sub) values.push(...extraValues(i));
+  if (extra && !sub) values.push(...extraValues(i));
   const base: Record<string, unknown> = {
     id: sub ? `82${boardNo(b)}${pad(i, 4)}` : itemId(b, i),
     name: sub ? `Subitem ${String(i)}` : `${b.name} task ${String(i)}`,
@@ -209,7 +207,7 @@ function itemOf(b: FakeBoard, i: number, sub: boolean): Record<string, unknown> 
     group: { id: b.summaryGroup && i === 2 ? "summary" : i % 2 === 0 ? "topics" : "doing" },
     column_values: values,
   };
-  if (!sub) base.subitems = b.subitems && i === 0 ? [itemOf(b, 0, true), itemOf(b, 1, true)] : [];
+  if (!sub) base.subitems = b.subitems && i === 0 ? [itemOf(b, 0, true, extra), itemOf(b, 1, true, extra)] : [];
   return base;
 }
 
@@ -218,20 +216,20 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
   const faults: FakeMondayFault[] = [];
   const names = new Map<string, string>();
   const users = new Map<string, { id: string; name: string }>([[opts.token ?? FAKE_MONDAY_TOKEN, FAKE_USERS[0]], [FAKE_MONDAY_TOKEN_OTHER_USER, FAKE_USERS[1]]]);
-  const state = { missing: new Set<string>(), forbidden: new Set<string>(), refuseUserFilter: false, odd: false, badItems: 0, itemCounts: new Map<string, number>() };
+  const state = { missing: new Set<string>(), forbidden: new Set<string>(), refuseUserFilter: false, odd: false, badItems: 0, extra: false, itemCounts: new Map<string, number>() };
   /** Items `start..end` of a board (generated on demand). */
   const itemsOf = (b: FakeBoard, start: number, end: number): Record<string, unknown>[] => {
     const total = state.itemCounts.get(b.id) ?? b.items;
     const out: Record<string, unknown>[] = [];
     for (let i = start; i < Math.min(end, total); i++) {
-      let item = itemOf(b, i, false);
+      let item = itemOf(b, i, false, state.extra);
       if (state.odd && i === 1) item = { ...item, group: null, column_values: (item.column_values as Record<string, unknown>[]).map((c) => (c.id === "notes" ? { ...c, text: null, value: null } : c.id === "status" ? { ...c, text: "" } : c)) };
       if (i < state.badItems) item = { ...item, id: "not-a-number" };
       out.push(item);
     }
     return out;
   };
-  const columnsFor = (b: FakeBoard) => (state.odd ? columnsOf(b).map((c) => (c.id === "notes" ? { id: c.id, title: c.title, type: c.type } : c)) : columnsOf(b));
+  const columnsFor = (b: FakeBoard) => (state.odd ? columnsOf(b, state.extra).map((c) => (c.id === "notes" ? { id: c.id, title: c.title, type: c.type } : c)) : columnsOf(b, state.extra));
   const token = opts.token ?? FAKE_MONDAY_TOKEN;
 
   // ---- T-381: the write overlay
@@ -267,7 +265,7 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
     if (!base) {
       const loc = locate(id);
       if (!loc || state.missing.has(loc.board.id)) return null;
-      const raw = itemOf(loc.board, loc.index, loc.sub);
+      const raw = itemOf(loc.board, loc.index, loc.sub, state.extra);
       base = {
         id,
         name: raw.name as string,
@@ -302,7 +300,7 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
   /** Applies one `column_values` entry to an item's overlay (a column that does not exist, or a label that does not exist, is refused). */
   function applyCell(it: FakeItem, colId: string, v: unknown): void {
     const b = boardOfItem(it);
-    const col = b ? columnsOf(b).find((c) => c.id === colId) : undefined;
+    const col = b ? columnsOf(b, state.extra).find((c) => c.id === colId) : undefined;
     if (!b || !col) throw new WriteRefusal("InvalidColumnIdException");
     const o = wstate.overrides.get(it.id) ?? { cells: {} };
     const rec = typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
@@ -439,7 +437,7 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
       case "change_simple_column_value": {
         const it = item(v.item);
         const b = boardOfItem(it);
-        const col = b ? columnsOf(b).find((c) => c.id === v.column) : undefined;
+        const col = b ? columnsOf(b, state.extra).find((c) => c.id === v.column) : undefined;
         if (!b || !col || it.boardId !== v.board) throw new WriteRefusal("InvalidColumnIdException");
         if (col.type !== "status") throw new WriteRefusal("ColumnValueException");
         applyCell(it, String(v.column), { label: String(v.value) });
@@ -799,10 +797,10 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
       state.refuseUserFilter = v;
     },
     get extraColumns() {
-      return EXTRA_COLUMNS;
+      return state.extra;
     },
     set extraColumns(v: boolean) {
-      EXTRA_COLUMNS = v;
+      state.extra = v;
     },
     get writes() {
       return wstate.writes;
@@ -840,7 +838,7 @@ export function createFakeMonday(opts: { token?: string } = {}): FakeMonday {
     rename: (id, n) => void names.set(id, n),
     setUser: (t, u) => void users.set(t, u),
     reset() {
-      EXTRA_COLUMNS = false;
+      state.extra = false;
       wstate.writes = false;
       wstate.mutations.length = 0;
       wstate.writeFaults.length = 0;

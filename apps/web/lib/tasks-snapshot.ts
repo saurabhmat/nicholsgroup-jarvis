@@ -55,8 +55,12 @@ export type SnapshotDeps = {
   calls: MondayCallStore;
   now?: () => number;
 };
-/** An entry younger than this is never read again because of `after`. */
-const AFTER_FLOOR_MS = 5000;
+/**
+ * An entry younger than this is never read again because of `after`, and a dashboard is never read twice within it because of `after` (T-382, second pass). Worst case of the forced reads: at most 4 a minute
+ * per dashboard (one per 15 s), only for a person who may edit the company, never in the reduced state, with the budget used up, under a hold, inside a Refresh window or for a locked owner. A save's
+ * invalidation adds one normal read per not-fresh entry (the single flight shares it).
+ */
+const AFTER_FLOOR_MS = 15_000;
 export type SnapshotRequest = {
   laneId: LaneId;
   /** The requested dashboard id, or null for the default one. */
@@ -71,8 +75,9 @@ export type SnapshotRequest = {
   editing?: TasksEditing;
   /**
    * T-382 (C1): the answer must have been fetched no earlier than this instant (epoch ms; the route validates, clamps and only passes it for a person who may edit this company). A cached entry older than
-   * this is read again through the normal path (budget, holds and the single flight still apply; when they forbid the read the stale answer is returned, marked stale), except that an entry younger than
-   * 5 seconds is never read again because of it (a floor against a loop).
+   * this is read again through the normal path (the single flight still applies), except that an entry younger than 15 seconds is never read again because of it (a floor against a loop), and it is ignored
+   * in the reduced state, with the budget used up, under a hold, inside a Refresh window (it is not a Refresh: it never touches the Refresh clock or the discovery cache). The answer's `fetchedAt` is the instant
+   * its read STARTED; an answer that started before `after` is read again once more (same guards and floor).
    */
   after?: number;
   /** The portal tables, read through the person's own client (RLS). A failure is shown as a fixed line and the defaults are used. */
@@ -88,6 +93,10 @@ type Fetched = {
   errors: string[];
   /** The complexity budget was under 20% when this was read: the fresh time doubles until `slowUntil`. */
   slowUntil: number;
+  /** The company's generation when the read STARTED: a read that started before a save's invalidation is never cached. */
+  gen: number;
+  /** A save of the company happened after this was read: not fresh, still usable as a stale answer within `STALE_KEEP_MS`. */
+  invalidated?: boolean;
 };
 type Entry<T> = { at: number; value: T };
 
@@ -154,6 +163,10 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
   const subcols = new Map<string, Entry<MondayColumn[]>>();
   const snapshots = new Map<string, Fetched>();
   const inflight = new Map<string, Promise<Fetched>>();
+  /** Per company: increased by every invalidation of its answers (T-382). */
+  const gens = new Map<string, number>();
+  /** The last time a read of this key was forced by `after`. */
+  const lastForced = new Map<string, number>();
   const lanes = new Map<string, LaneState>();
 
   const lane = (laneId: string): LaneState => {
@@ -169,10 +182,15 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
     for (const m of [users, discovery, subcols, snapshots] as Map<string, unknown>[]) for (const k of [...m.keys()]) if (k.startsWith(p)) m.delete(k);
     lanes.delete(laneId);
   }
-  /** Drops the company's cached boards only (T-382, spec 7.2: after any Monday write of the company); holds, budget state and the user list stay. */
+  /**
+   * Marks the company's cached boards as older than a save (T-382, spec 7.2: after any Monday write of the company): not fresh any more, but KEPT, so that with the budget used up or a hold on (writes are never
+   * blocked by either) the next viewer still gets the last snapshot, marked stale. A read that started before this call is not stored when it ends (the generation). Holds, budget state and the user list stay.
+   * All of the company's dashboards: which ones hold the board is not known to the route.
+   */
   function invalidateAnswers(laneId: LaneId): void {
     const p = `${laneId}:`;
-    for (const k of [...snapshots.keys()]) if (k.startsWith(p)) snapshots.delete(k);
+    gens.set(laneId, (gens.get(laneId) ?? 0) + 1);
+    for (const [k, v] of snapshots) if (k.startsWith(p)) v.invalidated = true;
   }
   function reset(): void {
     users.clear();
@@ -180,6 +198,8 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
     subcols.clear();
     snapshots.clear();
     inflight.clear();
+    gens.clear();
+    lastForced.clear();
     lanes.clear();
   }
 
@@ -299,6 +319,9 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
 
   async function fetchDashboard(laneId: LaneId, conn: LaneBoundConnection, cfg: { monday: MondayConfig; version: number }, dashboardId: string, refresh: boolean): Promise<Fetched> {
     const st = lane(laneId);
+    // The answer's time is when the read STARTED (it can only be older than what it shows, never newer), and the generation of the company at that moment.
+    const startedAt = now();
+    const gen = gens.get(laneId) ?? 0;
     return counted(laneId, async (meter) => {
       const ac = new AbortController();
       const timer = setTimeout(() => ac.abort(), FETCH_DEADLINE_MS);
@@ -378,7 +401,7 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
           const left = dropped.get(id) ?? 0;
           if (left > 0) errors.push(`${name}: ${String(left)} ${left === 1 ? "item" : "items"} could not be read and ${left === 1 ? "is" : "are"} left out`);
         }
-        return { at: now(), dashboard, boards, errors, slowUntil };
+        return { at: startedAt, dashboard, boards, errors, slowUntil, gen };
       } finally {
         clearTimeout(timer);
       }
@@ -469,7 +492,7 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
     const key = `${prefix(laneId, conn.id)}${String(view.version)}:${dashboardId}`;
     const entry = snapshots.get(key);
     const freshMs = baseRefresh * 1000 * (entry && entry.slowUntil > t0 ? 2 : 1);
-    const isFresh = entry !== undefined && t0 - entry.at < freshMs;
+    const isFresh = entry !== undefined && entry.invalidated !== true && t0 - entry.at < freshMs;
     const notice: TasksBudgetView["notice"] = dailyHeld ? "daily_limit" : exhausted ? "exhausted" : reduced ? "reduced" : null;
 
     // Refresh: the button reads now, within its own limits.
@@ -483,21 +506,37 @@ export function createTasksSnapshot(deps: SnapshotDeps) {
       else wantFetch = st.holdUntil <= t0;
     }
     if (!wantFetch && !isFresh && !exhausted && !dailyHeld && st.holdUntil <= t0) wantFetch = true;
-    // `after` (T-382): a cached answer from before the person's save is not good enough, unless it is younger than the floor, the budget is used up or a hold is on.
-    if (!wantFetch && req.after !== undefined && entry !== undefined && entry.at < req.after && t0 - entry.at >= AFTER_FLOOR_MS && !exhausted && !dailyHeld && st.holdUntil <= t0) wantFetch = true;
+    // `after` (T-382): a cached answer from before the person's save is not good enough, unless it is younger than the floor. It is not a Refresh, and it is ignored inside a Refresh window, in the reduced
+    // state, with the budget used up, under a hold. (The route passes it only for a person whose editing is allowed AND unlocked.)
+    const afterAllowed = req.after !== undefined && !justRefreshed && !reduced && !exhausted && !dailyHeld && st.holdUntil <= t0;
+    let forcedOnly = false;
+    if (!wantFetch && afterAllowed && req.after !== undefined && entry !== undefined && entry.at < req.after && t0 - entry.at >= AFTER_FLOOR_MS) {
+      wantFetch = true;
+      forcedOnly = true;
+    }
+    const asRefresh = req.refresh && !forcedOnly;
 
     let stale: TasksStale | null = null;
     let fetched: Fetched | undefined = entry;
     if (wantFetch) {
-      if (req.refresh) {
+      if (forcedOnly) lastForced.set(key, t0);
+      if (asRefresh) {
         st.lastRefresh.set(dashboardId, t0);
         if (dailyHeld) st.lastDailyRefresh = t0;
         else if (exhausted) st.lastBudgetRefresh = t0;
       }
       try {
-        fetched = await singleFlight(key, () => fetchDashboard(laneId, conn, { monday: cfg, version: view.version }, dashboardId, req.refresh));
-        snapshots.set(key, fetched);
-        bound();
+        fetched = await singleFlight(key, () => fetchDashboard(laneId, conn, { monday: cfg, version: view.version }, dashboardId, asRefresh));
+        // The flight this call joined may have started before `after`: read again once (the same guards; never twice within the floor).
+        if (afterAllowed && req.after !== undefined && fetched.at < req.after && now() - (lastForced.get(key) ?? 0) >= AFTER_FLOOR_MS) {
+          lastForced.set(key, now());
+          fetched = await singleFlight(key, () => fetchDashboard(laneId, conn, { monday: cfg, version: view.version }, dashboardId, false));
+        }
+        // A read that started before a save's invalidation is answered to its callers (with its true start time) but never cached.
+        if (fetched.gen === (gens.get(laneId) ?? 0)) {
+          snapshots.set(key, fetched);
+          bound();
+        }
         st.holdUntil = 0;
         st.holdKind = null;
         st.dailyUntil = 0;

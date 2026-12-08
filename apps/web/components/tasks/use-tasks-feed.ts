@@ -13,6 +13,7 @@
 // and shows one fixed sentence; "not sure it arrived" keeps it until the reread; a lapsed authenticator window puts the company back to "Unlock editing" without touching what is shown.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchSnapshot, postEdit, postPortal } from "@/lib/tasks-client";
+import { mondayReasonText } from "@nichols/approvals/monday-intent";
 import { editSignature, endOf, type EditEnd, type EditItem } from "@/lib/tasks-edit";
 import { dueAt, FAILED_RETRY_MS, FOCUS_MIN_GAP_MS, idleLimitMs, isIdle, MAX_TIMER_MS } from "@/lib/tasks-polling";
 import type { PortalWrite } from "@/lib/tasks-portal-schema";
@@ -60,7 +61,8 @@ export type { EditItem };
 /** An edit that a fresh answer has not yet confirmed is laid over answers for at most this long (then the plain "last known values" line). */
 const OVERLAY_MAX_MS = 10 * 60_000;
 /** Another read when an answer was not fresh enough to retire a saved edit. */
-const EDIT_REREAD_MS = 3000;
+/** The waits between the rereads asked for after a save: 3 s, 6 s, 12 s, 24 s, then 30 s. */
+export const EDIT_REREAD_WAITS_MS: readonly number[] = [3000, 6000, 12_000, 24_000, 30_000];
 
 const ACTIVITY_EVENTS = ["pointermove", "pointerdown", "keydown", "touchstart", "wheel"] as const;
 /** At 100% of the budget or Monday's daily limit nothing is read automatically (not on a timer, not on focus). */
@@ -117,6 +119,9 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
   /** The rebuild function of each waiting (wanted) value, by its pending entry id. */
   const wantedFns = useRef(new Map<number, NonNullable<EditItem["again"]>>());
   const editReread = useRef<Record<string, ReturnType<typeof setTimeout> | undefined>>({});
+  /** How many rereads of a company were asked for since its last save ended (the wait grows), and whether asking with `after` has stopped (a stale answer, or editing no longer allowed). */
+  const rereadCount = useRef<Record<string, number>>({});
+  const afterOff = useRef<Record<string, boolean>>({});
 
   const setPending = useCallback((next: PendingWrite[]) => {
     pending.current = next;
@@ -174,23 +179,39 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
           waiting = true;
           return true;
         });
+        // Asking with `after` stops when the answer says Monday could not be read (stale: budget, hold, reconnect) or editing is no longer allowed here: the overlay then waits for the normal polling and the cap.
+        const until = Date.parse(r.answer.editing.unlockedUntil ?? "");
+        // (the answer is the server's newest word on the window: it also clears a lapse seen at a save, above)
+        const editable = r.answer.editing.allowed && r.answer.editing.unlocked && (!Number.isFinite(until) || until > Date.now());
+        afterOff.current[code] = r.answer.stale !== null || !r.answer.editing.allowed || !r.answer.editing.unlocked;
+        const dropped: string[] = [];
         const sends: { code: string; item: EditItem | null; id: number }[] = [];
         const rest = keep.filter((p) => {
           if (!("sig" in p) || !p.wanting || p.key === null || !retired.has(p.key)) return true;
           if (keep.some((q) => "sig" in q && !q.wanting && q.code === code && q.key === p.key)) return true; // another save of the cell is still unconfirmed
           const fn = wantedFns.current.get(p.id);
           wantedFns.current.delete(p.id);
+          // A waiting value is sent only while editing is still allowed and unlocked for the company; otherwise it is dropped with the line the page has for a locked or view-only company.
+          if (!editable) {
+            dropped.push(r.answer.editing.allowed ? "step_up_required" : "not_live");
+            return false;
+          }
           sends.push({ code, item: fn ? fn(r.answer) : null, id: p.id });
           return false;
         });
         if (rest.length !== pending.current.length) setPending(rest);
         if (r.answer.stale === null) setLastKnown((s0) => (s0.has(code) ? new Set([...s0].filter((c) => c !== code)) : s0));
         for (const x of sends) if (x.item !== null) void editRef.current(x.code, [x.item]);
-        if (waiting && editReread.current[code] === undefined) {
+        if (dropped.length > 0) setSaveError(`Couldn't save to Monday: ${mondayReasonText(dropped[0] as "not_live")}`);
+        if (!waiting) rereadCount.current[code] = 0;
+        // Another read is asked for only while it can help: not when the answer is stale or editing is no longer allowed here (the normal polling and the 10-minute cap take over).
+        if (waiting && !afterOff.current[code] && editReread.current[code] === undefined) {
+          const n = rereadCount.current[code] ?? 0;
+          rereadCount.current[code] = n + 1;
           editReread.current[code] = setTimeout(() => {
             editReread.current[code] = undefined;
             rereadRef.current(code);
-          }, EDIT_REREAD_MS);
+          }, EDIT_REREAD_WAITS_MS[Math.min(n, EDIT_REREAD_WAITS_MS.length - 1)]);
         }
       }
     },
@@ -217,7 +238,7 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
         try {
           // The end of the newest saved edit of this company that no answer has confirmed yet: the server must not answer from before it (C1).
           const ended = pending.current.flatMap((p) => ("sig" in p && p.code === code && p.endedAt !== null ? [p.endedAt] : []));
-          const after = ended.length > 0 ? ended.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b)) : undefined;
+          const after = ended.length > 0 && afterOff.current[code] !== true ? ended.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b)) : undefined;
           const r = await fetchSnapshot(code, d, ask, ac.signal, undefined, after);
           if (epoch.current !== my) return null;
           // Without a dashboard asked for, companies answer with their own default: the first answering company's wins.
@@ -495,6 +516,8 @@ export function useTasksFeed(members: readonly Member[], asked: string | null): 
         const text = ends.find((e) => e.text !== null)?.text ?? null;
         if (text !== null) setSaveError(text);
         if (ends.some((e) => e.relock)) setRelocked((s) => new Set([...s, code]));
+        rereadCount.current[code] = 0;
+        afterOff.current[code] = false;
         // One reread of the company when its last save has ended (a save still in flight asks for it when it ends).
         if (!pending.current.some((p) => p.code === code && p.settledSeq === null && !("sig" in p && p.wanting))) reread(code);
         return ends;

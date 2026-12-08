@@ -59,7 +59,7 @@ function server(editing: TasksEditing, answer: (e: Edit) => Promise<Response> = 
   const names = new Map<string, string>();
   const made: { id: string; boardId: string; groupId: string; name: string }[] = [];
   const archived = new Set<string>();
-  const state = { editing, stale: false, hold: false, gets: 0, held: [] as (() => void)[], mondayUser: "Robot User" as string | undefined };
+  const state = { editing, stale: false, staleLine: false, hold: false, gets: 0, held: [] as (() => void)[], mondayUser: "Robot User" as string | undefined };
   const release = () => {
     for (const r of state.held.splice(0)) r();
   };
@@ -90,7 +90,7 @@ function server(editing: TasksEditing, answer: (e: Edit) => Promise<Response> = 
           ],
           archivedItems: [...b.archivedItems, ...b.items.filter((i) => archived.has(i.id))],
         }));
-    return new Response(JSON.stringify({ ...snap, boards }), { status: 200 });
+    return new Response(JSON.stringify({ ...snap, boards, ...(state.staleLine ? { stale: { since: OLD, kind: "transient", retryAt: null } } : {}) }), { status: 200 });
   });
   vi.stubGlobal("fetch", f);
   return { edits, f, state, release };
@@ -412,7 +412,7 @@ describe("after a save the page waits for a FRESH answer", () => {
     expect(s.state.gets).toBeGreaterThan(before);
     expect(screen.getByText("Fresh name")).toBeTruthy(); // still the saved value
     s.state.stale = false;
-    await flush(3500);
+    await flush(6000); // the read at 9 s is a fresh one
     expect(screen.getByText("Fresh name")).toBeTruthy(); // Monday's own answer holds it now
     // The change is no longer laid over answers: a later old answer shows the old text again (which proves the overlay was retired by the fresh one).
     s.state.stale = true;
@@ -707,5 +707,124 @@ describe("the drawer title and the archive dialog", () => {
     await flush(100);
     expect(s.edits.map((e) => e.body.intents.length)).toEqual([10, 2]);
     expect(screen.getByRole("alert").textContent).toBe("Not sure it reached Monday: check the board before doing it again.");
+  });
+});
+
+// ---------------------------------------------------------------- second pass: the reread loop backs off and stops; a waiting value needs editing still allowed; placeholders; comment ids
+describe("the reread after a save backs off (3, 6, 12, 24, then 30 seconds) and stops when it cannot help", () => {
+  const asks = (s: ReturnType<typeof server>) => s.f.mock.calls.filter((c) => (c[1] as { method?: string } | undefined)?.method !== "POST" && String(c[0]).includes("after=")).length;
+  it("asks at once, then after 3 s, 9 s, 21 s and 45 s (never every 3 s)", async () => {
+    const s = await open(UNLOCKED);
+    s.state.stale = true; // old answers only: the overlay keeps waiting
+    await rename("Ship it", "Waiting");
+    await flush(10);
+    expect(asks(s)).toBe(1);
+    await flush(3000);
+    expect(asks(s)).toBe(2);
+    await flush(5000); // 8 s: the next wait is 6 s from the second
+    expect(asks(s)).toBe(2);
+    await flush(2000);
+    expect(asks(s)).toBe(3);
+    await flush(11_000); // 21 s
+    expect(asks(s)).toBe(4);
+    await flush(20_000); // 41 s: the next is at 45 s
+    expect(asks(s)).toBe(4);
+    await flush(5000);
+    expect(asks(s)).toBe(5);
+  });
+  it("a stale answer (budget, hold) stops it: no further reread, and the normal poll no longer carries `after`", async () => {
+    const s = await open(UNLOCKED);
+    s.state.stale = true;
+    await rename("Ship it", "Waiting");
+    await flush(10);
+    s.state.staleLine = true;
+    await flush(3000); // this reread is answered stale
+    const n = asks(s);
+    expect(n).toBe(2);
+    await flush(50_000);
+    expect(asks(s)).toBe(n);
+    const before = s.state.gets;
+    await flush(15_000); // the normal poll, without `after`
+    expect(s.state.gets).toBeGreaterThan(before);
+    expect(asks(s)).toBe(n);
+    expect(screen.getByText("Waiting")).toBeTruthy(); // the overlay waits for the polling and the cap
+  });
+  it("an answer that says editing is no longer allowed here stops it too", async () => {
+    const s = await open(UNLOCKED);
+    s.state.stale = true;
+    await rename("Ship it", "Waiting");
+    await flush(10);
+    s.state.editing = { allowed: false, reason: "not_live", unlocked: false, unlockedUntil: null };
+    await flush(3000);
+    const n = asks(s);
+    await flush(50_000);
+    expect(asks(s)).toBe(n);
+  });
+});
+
+describe("a waiting value is sent only while editing is still allowed and unlocked", () => {
+  it("when the confirming answer says the window is over, it is dropped with the page's own line and nothing is sent", async () => {
+    const releases: ((r: Response) => void)[] = [];
+    let n = 0;
+    const s = await open(UNLOCKED, (e) => (n += 1) === 1 ? new Promise<Response>((r) => releases.push(r)) : reply(saved(e.body.intents.length)));
+    await rename("Ship it", "One");
+    await rename("One", "Two");
+    s.state.editing = { allowed: true, reason: null, unlocked: false, unlockedUntil: null };
+    await act(async () => {
+      releases[0]?.(new Response(JSON.stringify(saved()), { status: 200 }));
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    await flush(100);
+    expect(s.edits).toHaveLength(1);
+    expect(screen.getByRole("alert").textContent).toMatch(/^Couldn't save to Monday: /);
+  });
+});
+
+describe("a task that is only a placeholder cannot be opened", () => {
+  it("no Open button while it is saving, one once Monday's own row is there", async () => {
+    const s = await open(UNLOCKED);
+    s.state.hold = true;
+    const add = screen.getAllByPlaceholderText("+ Add item")[0] as HTMLInputElement;
+    fireEvent.change(add, { target: { value: "Brand new" } });
+    fireEvent.keyDown(add, { key: "Enter" });
+    await flush(10);
+    expect(screen.getByText("Brand new")).toBeTruthy();
+    expect(screen.queryByLabelText("Open Brand new")).toBeNull();
+    s.state.hold = false;
+    s.release();
+    await flush(10);
+    expect(screen.getByLabelText("Open Brand new")).toBeTruthy();
+  });
+});
+
+describe("a comment keeps its request id only while the outcome is unknown", () => {
+  const post = async (s: ReturnType<typeof server>, n: number) => {
+    fireEvent.click(screen.getByLabelText("Post update"));
+    await act(async () => {
+      await vi.waitFor(() => expect(s.edits.length).toBe(n), { timeout: 10_000 });
+    });
+    await flush(30);
+  };
+  const idOf = (s: ReturnType<typeof server>, n: number) => s.edits[n]?.body.intents[0]?.clientRequestId;
+  const openDrawer = async (answer: (e: Edit) => Promise<Response>) => {
+    const s = await open(UNLOCKED, answer);
+    fireEvent.click(screen.getAllByLabelText("Open Ship it")[0] as HTMLElement);
+    await flush(10);
+    return s;
+  };
+  it("refused, then Post again with the same text: a NEW request id", async () => {
+    const s = await openDrawer(() => reply({ results: [{ status: "not_saved", actionId: null, reason: "not_live" }], at: new Date().toISOString() }));
+    fireEvent.change(screen.getByLabelText("Write an update"), { target: { value: "Same words" } });
+    await post(s, 1);
+    await post(s, 2);
+    expect(idOf(s, 1)).not.toBe(idOf(s, 0));
+  });
+  it("saved, then the same words again: a new request id", async () => {
+    const s = await openDrawer((e) => reply(saved(e.body.intents.length)));
+    fireEvent.change(screen.getByLabelText("Write an update"), { target: { value: "Same words" } });
+    await post(s, 1);
+    fireEvent.change(screen.getByLabelText("Write an update"), { target: { value: "Same words" } });
+    await post(s, 2);
+    expect(idOf(s, 1)).not.toBe(idOf(s, 0));
   });
 });

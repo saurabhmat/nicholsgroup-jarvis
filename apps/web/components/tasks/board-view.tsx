@@ -163,9 +163,11 @@ export default function BoardView({ board, actions }: { board: TasksBoard; actio
                                   <InlineText value={item.name} onSave={nameSaver(actions, board, item)} label={`Rename ${item.name}`} />
                                 </div>
                                 {item.subitems.length > 0 && <span className="flex-shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">{item.subitems.length}</span>}
-                                <button onClick={() => actions.openItem(item, board)} className="flex-shrink-0 p-1 text-slate-300 opacity-0 hover:text-blue-600 focus-visible:opacity-100 group-hover:opacity-100" title="Open item" aria-label={`Open ${item.name}`}>
-                                  <Maximize2 className="h-3.5 w-3.5" />
-                                </button>
+                                {!isPlaceholder(item.id) && (
+                                  <button onClick={() => actions.openItem(item, board)} className="flex-shrink-0 p-1 text-slate-300 opacity-0 hover:text-blue-600 focus-visible:opacity-100 group-hover:opacity-100" title="Open item" aria-label={`Open ${item.name}`}>
+                                    <Maximize2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
                               </div>
                             </td>
                             {columns.map((c) => (

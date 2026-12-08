@@ -185,9 +185,9 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
         const afterRaw = q.get("after");
         if ((dashboard !== null && !DASHBOARD.test(dashboard)) || (refresh !== null && refresh !== "1") || (afterRaw !== null && !AFTER.test(afterRaw))) return json({ error: "bad_request" }, 400);
         const editing = await editingFor(ctx);
-        // `after` (T-382 C1): "an answer fetched no earlier than this instant". Honoured ONLY for a person who may edit this company; clamped to now; ignored when older than 10 minutes or not a real instant. Never an error.
+        // `after` (T-382 C1): "an answer fetched no earlier than this instant". Honoured ONLY for a person who may edit this company AND has unlocked editing (a locked owner cannot have saved anything); clamped to now; ignored when older than 10 minutes or not a real instant. Never an error.
         let after: number | undefined;
-        if (afterRaw !== null && editing.allowed) {
+        if (afterRaw !== null && editing.allowed && editing.unlocked) {
           const t = Date.parse(afterRaw);
           const nowMs = clock();
           if (Number.isFinite(t) && nowMs - Math.min(t, nowMs) <= AFTER_MAX_AGE_MS) after = Math.min(t, nowMs);
@@ -306,10 +306,12 @@ export function createTasksRoutes(deps: TasksRouteDeps) {
         if (deps.facts) {
           let locked = false;
           try {
-            const e = editingOf(await deps.facts(ctx.laneId), true, ctx.session.mfaVerifiedAt, clock());
+            // `isOwner` of THIS person: a non-owner is `not_owner` here, never a hint about the company's gates (the database refuses them at the proposal).
+            const e = editingOf(await deps.facts(ctx.laneId), ctx.isOwner, ctx.session.mfaVerifiedAt, clock());
             locked = e.allowed && !e.unlocked;
           } catch {
-            locked = false;
+            // The facts cannot be read: nothing is proposed and Monday is not asked (no read, no write); every action is "not saved, unavailable".
+            return json({ results: parsed.data.intents.map(() => ({ status: "not_saved", actionId: null, reason: "unavailable" })), at: new Date(clock()).toISOString() }, 200);
           }
           if (locked) return json({ results: parsed.data.intents.map(() => ({ status: "not_saved", actionId: null, reason: "step_up_required" })), at: new Date(clock()).toISOString() }, 200);
         }
