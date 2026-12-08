@@ -1,6 +1,6 @@
 import { Suspense, use, type ReactNode } from "react";
 import { cn } from "../lib/utils";
-import { activeKeyFor, GROUP_BASE, GROUP_PAGES, menuEntries, menuGroupOf, menuKeyFor, MOBILE_TABS, NAV_ITEMS, navItem, pageHeading, scopeHref, type MenuGroupId, type NavKey, type NavScope } from "../lib/nav";
+import { activeKeyFor, GROUP_BASE, GROUP_PAGES, menuEntries, menuGroupOf, menuKeyFor, MOBILE_TABS, navItem, pageHeading, scopeHref, type MenuGroupId, type NavKey, type NavScope } from "../lib/nav";
 import { TabIcon } from "./tab-icon";
 import { LaneSwitcher, type ShellGroupEntry, type ShellLane, type ShellLink } from "./lane-switcher";
 
@@ -42,6 +42,11 @@ export type AppShellProps = {
    * menu and tabs add the entries of the settled list (in their usual place) when it arrives; nothing else waits for it. The list must never reject.
    */
   latePages?: Promise<readonly NavKey[]>;
+  /**
+   * T-387, company scope only: entries whose place is drawn as a placeholder (the same aria-hidden block the group's optional pages use while `latePages` is pending), never as a link. For the shell the
+   * app draws WHILE a change of company loads, when it does not yet know which pages that company shows. Home and Settings are never placeholders.
+   */
+  pendingKeys?: readonly NavKey[];
   Link?: ShellLink;
   children: ReactNode;
 };
@@ -63,11 +68,11 @@ function Star({ className }: { className?: string }) {
  * selected while one of them is open.
  * Light theme, colours from the T-022 tokens only.
  */
-export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hiddenKeys, firstName, now, signOut, menuExtra, navAccessory, latePages, Link = DefaultLink, children }: AppShellProps) {
+export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hiddenKeys, firstName, now, signOut, menuExtra, navAccessory, latePages, pendingKeys, Link = DefaultLink, children }: AppShellProps) {
   const inGroup = scope.kind === "group";
   // The company list: in the group scope the group is the current item and no company is; on a company page the group (if offered) is a plain item.
   const switcherLaneId = scope.kind === "lane" ? scope.laneId : "";
-  const switcherGroup: ShellGroupEntry | undefined = scope.kind === "group" ? { name: scope.name, href: GROUP_BASE, current: true, pages: scope.pages.map((k) => navItem(k).segment) } : groupProp ? { ...groupProp, current: false } : undefined;
+  const switcherGroup: ShellGroupEntry | undefined = scope.kind === "group" ? { name: scope.name, href: GROUP_BASE, current: true } : groupProp ? { ...groupProp, current: false } : undefined;
   const hidden = new Set<NavKey>((hiddenKeys ?? []).filter((k) => k !== "home" && k !== "settings"));
   const active = activeKeyFor(scope, pathname);
   // The group has only some pages; a company has all of them.
@@ -78,13 +83,14 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
   // The placeholder of the page being drawn is neutral, not selected: the list has not said that the module is shown, and a selected entry that then disappears would mislead. The rule "an entry is a link
   // only when a member shows the module" stays: a placeholder is never a link.
   const optional = (key: NavKey) => scope.kind === "group" && GROUP_PAGES.includes(key) && !scope.pages.includes(key);
+  const lanePending = (key: NavKey) => scope.kind === "lane" && key !== "home" && key !== "settings" && (pendingKeys ?? []).includes(key);
   const withLate = (render: (shown: (key: NavKey) => boolean, pending: (key: NavKey) => boolean) => ReactNode): ReactNode =>
     latePages && scope.kind === "group" ? (
       <Suspense fallback={render(shownIn([...scope.pages, ...GROUP_PAGES]), optional)}>
         <Late promise={latePages} render={(late) => render(shownIn([...scope.pages, ...late]), () => false)} />
       </Suspense>
     ) : (
-      render(shown, () => false)
+      render(shown, lanePending)
     );
   const menuActive = menuKeyFor(active);
   // One side menu entry: a link, or (until the late list has settled) the placeholder of a page that may not be shown. Under a group it is indented one step (T-346).
@@ -113,7 +119,6 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
   const pathParts = pathname.slice(base.length).split("/").filter(Boolean);
   const switchGroup = pathParts.length === 1 ? menuGroupOf(active) : null;
   const heading = pageHeading(active, firstName, now);
-  const segment = NAV_ITEMS.find((i) => i.key === active)?.segment ?? "";
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
       <a
@@ -134,7 +139,7 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
           </p>
           <p data-slot="brand-product" className="break-words text-xs leading-snug text-sidebar-section">{brand.product}</p>
         </div>
-        <LaneSwitcher lanes={lanes} currentLaneId={switcherLaneId} segment={segment} Link={Link} {...(switcherGroup ? { group: switcherGroup } : {})} />
+        <LaneSwitcher lanes={lanes} currentLaneId={switcherLaneId} Link={Link} {...(switcherGroup ? { group: switcherGroup } : {})} />
         <nav aria-label="Main" className="flex flex-1 flex-col gap-1">
           {withLate((sh, pending) =>
             menuEntries(sh).map((entry) => {
@@ -173,7 +178,7 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
 
       {/* iPhone header band */}
       <header data-slot="mobile-header" className="flex flex-col gap-3 bg-sidebar px-4 pb-4 pt-3 text-sidebar-foreground md:hidden">
-        <LaneSwitcher lanes={lanes} currentLaneId={switcherLaneId} segment={segment} Link={Link} chip {...(switcherGroup ? { group: switcherGroup } : {})} />
+        <LaneSwitcher lanes={lanes} currentLaneId={switcherLaneId} Link={Link} chip {...(switcherGroup ? { group: switcherGroup } : {})} />
         {/* Visual title only: the page's own h1 stays in the accessibility tree. */}
         <p aria-hidden="true" data-slot="mobile-title" className="font-heading text-2xl font-semibold text-sidebar-strong">
           {heading.lead}

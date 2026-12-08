@@ -10,6 +10,7 @@ import { moduleVisible, type LaneModule } from "@nichols/core/lane-config";
 import { laneHref, type NavKey } from "@nichols/ui";
 import { guards } from "./guards";
 import { laneConfigRow } from "./lane-reads";
+import { NAV_OF } from "./module-nav";
 import { timed } from "./timed";
 
 /**
@@ -89,8 +90,6 @@ export const laneGate = cache(async (laneId: string): Promise<LaneGate> => {
   }
 });
 
-/** The navigation entry each module owns. Home and Settings belong to no module and are always shown. */
-const NAV_OF: Partial<Record<LaneModule, NavKey>> = { finance: "finance", approvals: "approvals", assistant: "assistant", projects: "projects", comms: "inbox", calendar: "calendar", brain: "onboarding", messages: "messages" };
 
 /** The navigation keys a lane hides. Empty for an unlimited lane. */
 export function hiddenNavKeys(gate: LaneGate): NavKey[] {
@@ -98,8 +97,8 @@ export function hiddenNavKeys(gate: LaneGate): NavKey[] {
 }
 
 /**
- * For a page of a module: a lane that hides the module sends the visitor to the lane's Home. The company switcher keeps the page name
- * when it changes company (/AA/finance -> /BB/finance), so this is the landing for a page the other company does not have.
+ * For a page of a module: a lane that hides the module sends the visitor to the lane's Home (a typed address, an old link or a bookmark of a page the company does not have).
+ * The company list itself always opens a company's Home (T-387).
  */
 export async function requireModule(laneId: string, module: LaneModule): Promise<void> {
   // Belt and braces: the gate only answers "hidden" for a company the caller really belongs to (the lane check ran), and the code is a plain code.

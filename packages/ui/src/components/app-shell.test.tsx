@@ -46,10 +46,12 @@ describe("AppShell", () => {
     }
   });
 
-  it("T-271: the company switcher keeps the page for a new page and for a page under Settings", () => {
-    for (const [path, href] of [["/PKG/claude", "/APK/claude"], ["/PKG/approvals", "/APK/approvals"]] as const) {
+  it("T-387 (was T-271: kept the page): the company switcher opens the other company's Home from a page and from a page under Settings", () => {
+    for (const [path, gone] of [["/PKG/claude", "/APK/claude"], ["/PKG/approvals", "/APK/approvals"], ["/PKG/finance", "/APK/finance"]] as const) {
       const { container, unmount } = shell({ lanes: TWO, pathname: path });
-      expect([...container.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toContain(href);
+      const hrefs = [...container.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+      expect(hrefs).not.toContain(gone);
+      for (const list of container.querySelectorAll('[data-slot="lane-switcher"] ul')) expect([...list.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["/PKG", "/APK"]);
       unmount();
     }
   });
@@ -299,10 +301,10 @@ describe("LaneSwitcher", () => {
     expect(container.querySelector("a")).toBeNull();
   });
 
-  it("lists exactly the lanes it is given, linking to the same module in the other lane", () => {
-    render(<LaneSwitcher lanes={TWO} currentLaneId="PKG" segment="finance" />);
+  it("lists exactly the lanes it is given, each linking to that company's Home (T-387)", () => {
+    render(<LaneSwitcher lanes={TWO} currentLaneId="PKG" />);
     const links = screen.getAllByRole("link", { hidden: true });
-    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/PKG/finance", "/APK/finance"]);
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/PKG", "/APK"]);
     expect(screen.queryByText("Nichols Law")).toBeNull();
     expect(links[0]?.getAttribute("aria-current")).toBe("true");
   });
