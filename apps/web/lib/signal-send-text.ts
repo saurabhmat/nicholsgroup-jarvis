@@ -71,7 +71,7 @@ export const SIGNAL_COMPOSER_TEXT = {
   notSent: "Not sent",
   unknown: "Outcome unknown",
   /** After an unknown outcome the text is NOT offered for a resend: the person checks Signal on their phone first. */
-  unknownHelp: "Check Signal on your phone before sending again. The message was not put back in the box.",
+  unknownHelp: "The message was not put back in the box.",
   countOver: "Too long for Signal",
   unlock: "Unlock sending with your authenticator code",
   unlockButton: "Unlock sending",
@@ -97,7 +97,8 @@ export const SIGNAL_OFF_TEXT = {
   unreachable: "The Signal bridge cannot be reached, so sending is off.",
   too_old: "The Signal bridge needs an update, so sending is off.",
   attention: "The Signal bridge needs attention, so sending is off.",
-  unlinked: "Signal was unlinked from your phone, so sending is off. Link it again in Settings.",
+  unlinked: "Signal was unlinked from your phone, so sending is off.",
+  relink: "Link it again in Settings",
   unavailable: "Whether sending is on could not be checked just now. Reload the page in a minute.",
   step_up: "Unlock sending with your authenticator code",
 } as const;

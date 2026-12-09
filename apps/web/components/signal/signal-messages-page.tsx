@@ -1,6 +1,7 @@
 // The company's Messages page (T-396; docs/specs/signal.md 9.1): today's placeholder when Signal is not set up for the company, otherwise the Signal view in the style of the Teams page: two panes on a wide screen
-// (the person's conversations, the open one), the list full screen on the phone and a conversation full screen with a back arrow. READ SIDE ONLY: no composer, no send button, no "New message" (T-398). Everything
-// shown comes from the portal's own database through the person's own session (lib/signal-texts.ts); this file and the page never call the bridge. The heading and the card are fixed text (part of the prefetched shell);
+// (the person's conversations, the open one), the list full screen on the phone and a conversation full screen with a back arrow. T-398 adds the composer below the open conversation (or ONE line saying which gate is
+// off) and "New message" above the list, both only for the owner of the connection and only from `sends` (the gates decided on the server, lib/signal-send-gates.ts); a view drawn without `sends` has neither.
+// Everything shown comes from the portal's own database through the person's own session (lib/signal-texts.ts); this file and the page never call the bridge (the contact list of "New message" is the portal's own route). The heading and the card are fixed text (part of the prefetched shell);
 // the lane check streams in the eyebrow and the page's own reads run inside Suspense, after one company check (T-276). Every state has a fixed text (rule 9: nothing from a message or a setting is a sentence).
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
@@ -8,12 +9,16 @@ import { Alert, AlertDescription, cn, EmptyState, laneHref, navItem, PageHeader 
 import { LaneEyebrow, ModulePlaceholder } from "@/components/module-page";
 import { CardSkeleton } from "@/components/page-skeleton";
 import { signalPageFor } from "@/lib/signal-texts-real";
+import { signalSendViewsFor } from "@/lib/signal-send-real";
+import type { SignalSendView } from "@/lib/signal-send-gates";
 import type { SignalBand, SignalPageView } from "@/lib/signal-texts";
 import { dayLabel } from "@/lib/teams-format";
 import { droppedText, SIGNAL_PAGE_TEXT } from "@/lib/signal-texts-text";
 import { SignalConversation } from "./signal-conversation";
 import { SignalConversationList } from "./signal-conversation-list";
 import { SignalLive, SignalReadMarker } from "./signal-live";
+import { SignalNewMessage } from "./signal-new-message";
+import { SignalSendSlot } from "./signal-send-slot";
 import { SourceBar } from "./source-bar";
 
 type SearchParams = Record<string, string | string[] | undefined>;
@@ -35,13 +40,14 @@ async function SignalTextsBody({ params, searchParams }: { params: Promise<{ lan
   const laneId = (await params).laneId;
   const query = await searchParams;
   const view = await signalPageFor(laneId, { conv: Array.isArray(query?.conv) ? query.conv[0] : query?.conv, pages: query?.pages });
-  return <SignalScreen laneId={laneId} view={view} />;
+  const sends = view.kind === "linked" ? await signalSendViewsFor(laneId, view.send).catch((): Record<string, SignalSendView> => ({})) : undefined; // a failed read draws no composer: the page itself is unchanged
+  return <SignalScreen laneId={laneId} view={view} sends={sends} />;
 }
 
 const settingsHref = (laneId: string): string => `${laneHref(laneId, "settings")}#connections`;
 
 /** The page below the header for a given view (the tests render this directly). */
-export function SignalScreen({ laneId, view }: { laneId: string; view: SignalPageView }): ReactNode {
+export function SignalScreen({ laneId, view, sends }: { laneId: string; view: SignalPageView; /** The composer's gates by connection id (T-398); absent: no composer and no "New message". */ sends?: Readonly<Record<string, SignalSendView>> | undefined }): ReactNode {
   switch (view.kind) {
     case "not_set_up":
       return <ModulePlaceholder module="texts" />; // today's placeholder, unchanged
@@ -72,7 +78,7 @@ export function SignalScreen({ laneId, view }: { laneId: string; view: SignalPag
         </div>
       );
     case "linked":
-      return <Linked laneId={laneId} view={view} />;
+      return <Linked laneId={laneId} view={view} sends={sends ?? {}} />;
   }
 }
 
@@ -91,11 +97,13 @@ function bandText(b: SignalBand): string {
   }
 }
 
-function Linked({ laneId, view }: { laneId: string; view: Extract<SignalPageView, { kind: "linked" }> }) {
+function Linked({ laneId, view, sends }: { laneId: string; view: Extract<SignalPageView, { kind: "linked" }>; sends: Readonly<Record<string, SignalSendView>> }) {
   const { conversations, open, bands, missing } = view;
   const showConversation = open !== null || missing;
   const newestIncoming = open === null ? null : ([...open.messages].reverse().find((m) => !m.fromSelf)?.at ?? null);
   const openRow = open === null ? null : conversations.find((c) => c.id === open.id);
+  // "New message" is offered while some connection of the person's own may send (the first one that can)
+  const newFrom = Object.entries(sends).find(([, v]) => v.kind === "ready")?.[0] ?? null;
   return (
     <div className="flex min-h-0 min-w-0 flex-col gap-3 lg:flex-1" data-testid="signal-linked" data-view={showConversation ? "conversation" : "list"}>
       <SourceBar sources={[{ key: "signal", label: "Signal", active: true }]} />
@@ -118,6 +126,11 @@ function Linked({ laneId, view }: { laneId: string; view: Extract<SignalPageView
           ))}
         </div>
       ) : null}
+      {newFrom !== null ? (
+        <div className={cn(showConversation && "max-lg:hidden")} data-testid="signal-new-slot">
+          <SignalNewMessage laneId={laneId} connectionId={newFrom} />
+        </div>
+      ) : null}
       {conversations.length === 0 && !showConversation ? (
         <EmptyState
           title={SIGNAL_PAGE_TEXT.noMessagesTitle}
@@ -130,7 +143,10 @@ function Linked({ laneId, view }: { laneId: string; view: Extract<SignalPageView
           </section>
           <section data-testid="signal-right" className={cn("flex min-h-0 min-w-0 flex-col rounded-card border border-border bg-card", !showConversation && "max-lg:hidden")}>
             {open !== null ? (
-              <SignalConversation laneId={laneId} open={open} />
+              <>
+                <SignalConversation laneId={laneId} open={open} />
+                {openRow ? <SignalSendSlot laneId={laneId} conversationId={open.id} view={sends[openRow.connectionId]} /> : null}
+              </>
             ) : missing ? (
               <div className="flex flex-col gap-2 p-4">
                 <Link href={laneHref(laneId, "texts")} prefetch={false} aria-label={SIGNAL_PAGE_TEXT.backToList} data-testid="signal-back" className="inline-flex min-h-11 min-w-11 items-center text-primary lg:hidden">

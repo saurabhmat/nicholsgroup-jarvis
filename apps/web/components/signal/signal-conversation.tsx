@@ -1,7 +1,7 @@
 // One open Signal conversation (T-396; docs/specs/signal.md 9.1, 11): the newest messages at the bottom, a day separator per New York day, the sender's name in a group, and a fixed line for every kind that
 // has no text of its own (view-once, attachment, sticker, deleted, unsupported). "Edited" and a timer icon where they apply; "Load earlier" adds 50 more by a link (`?pages=`), no script. Message text is untrusted
 // (rule 9): React text only (`dangerouslySetInnerHTML` is never used under components/signal; a test scans for it), no link is made from it, control and bidirectional characters were removed by the loader, a very long word
-// wraps. NO composer and no send button here (T-398 adds them below the list; where they will be, nothing is drawn).
+// wraps. The composer (T-398) is drawn BELOW this component by the page (components/signal/signal-send-slot.tsx).
 import Link from "next/link";
 import { cn, laneHref } from "@nichols/ui";
 import { clockTime, dayKey, dayLabel, fullTime } from "@/lib/teams-format";
