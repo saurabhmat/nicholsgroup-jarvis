@@ -124,8 +124,8 @@ export async function startRelay(o: AppOptions): Promise<RelayApp> {
     clock,
     log,
     seams: {
-      queueStats: (lane) => queue.stats(lane),
-      lastEventAt: (id) => queue.lastEventAtOf(id),
+      queueStats: o.seams?.queueStats ?? ((lane) => queue.stats(lane)),
+      lastEventAt: o.seams?.lastEventAt ?? ((id) => queue.lastEventAtOf(id)),
       onUnlinked: async (e) => {
         enqueueUnlinked(e.connection_id, e.lane, e.at);
         await o.seams?.onUnlinked?.(e);

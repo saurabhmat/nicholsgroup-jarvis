@@ -26,6 +26,8 @@ describe("every /v1 request is checked first (spec 16.1)", () => {
   it("refuses unsigned, wrong secret, old, future, replayed, bad lane, tampered body: 401 and no signal-cli call", async () => {
     h = await harness({ accounts: false });
     const { call, fake, clock } = h;
+    await until(() => fake.callsOf("listAccounts").length > 0); // the check at the first stream open (T-391)
+    fake.resetCalls();
     const path = "/v1/contacts";
     const body = { connection_id: ids.conn1 };
     const bare = await fetch(`http://127.0.0.1:${h.app.port}${path}`, { method: "POST", body: JSON.stringify(body) });
@@ -48,6 +50,8 @@ describe("every /v1 request is checked first (spec 16.1)", () => {
 
   it("refuses a body over 256 KB with 413 and a bad body with 400", async () => {
     h = await harness({ accounts: false });
+    await until(() => h?.fake.callsOf("listAccounts").length === 1);
+    h.fake.resetCalls();
     expect((await h.call("PKG", "POST", "/v1/contacts", { connection_id: ids.conn1, pad: "x".repeat(300_000) })).status).toBe(413);
     expect((await h.call("PKG", "POST", "/v1/contacts", { connection_id: "nope" })).json).toEqual({ error: "bad_request" });
     expect((await h.call("PKG", "POST", "/v1/contacts", { connection_id: ids.conn1, extra: 1 })).json).toEqual({ error: "bad_request" });
@@ -458,6 +462,7 @@ describe("unlinked device (spec 6.2, 16.15)", () => {
     const events: string[] = [];
     h = await harness({ app: { seams: { onUnlinked: (e) => void events.push(e.connection_id) } } });
     await link(h, "PKG", ids.conn1, acct());
+    await h.clock.advance(11_000); // past the 10 s gap between two checks
     h.fake.unlink(SYNTHETIC.accountA.aci);
     const r = await h.call("PKG", "POST", "/v1/send", sendBody());
     expect(r.json).toEqual({ state: "refused", code: "unlinked" });

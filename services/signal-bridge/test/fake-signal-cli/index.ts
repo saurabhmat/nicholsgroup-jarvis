@@ -176,11 +176,15 @@ export class FakeSignalCli {
     for (const c of [...this.clients]) this.closeClient(c);
   }
 
-  /** Daemon restart: the memory is gone and event ids from before no longer match. Accounts stay (they are files). */
-  restartDaemon(): void {
+  /**
+   * Daemon restart: the memory is gone and event ids from before no longer match. Accounts stay (they are files).
+   * `keepEvents` models "an id signal-cli does not know while it still holds events": the kept events stay, their ids are new,
+   * so a client that reconnects with an old id gets every kept event again (as signal-cli does for an unknown id).
+   */
+  restartDaemon(opts: { keepEvents?: boolean } = {}): void {
     this.dropStreams();
-    this.events = [];
-    this.seq = 1;
+    if (opts.keepEvents !== true) this.events = [];
+    if (opts.keepEvents !== true) this.seq = 1;
     this.idPrefix = `${Date.now() + 1}-`;
   }
 

@@ -273,6 +273,16 @@ describe("events (SSE)", () => {
     expect(text).toContain('"new"');
   });
 
+  it("a restart that keeps its events gives them new ids: an old id gets every kept event again", async () => {
+    const id = fake.emitReceive(accountA.aci, envelope("first", 1_800_000_000_001));
+    fake.emitReceive(accountA.aci, envelope("second", 1_800_000_000_002));
+    fake.restartDaemon({ keepEvents: true });
+    expect(fake.bufferedEvents).toBe(2);
+    const text = await readSse({ "Last-Event-ID": id }, "", (t) => t.includes('"second"'));
+    expect(text).toContain('"first"');
+    expect(text).toContain('"second"');
+  });
+
   it("dropStreams cuts the connection; the account query filters; an unknown account is 400", async () => {
     fake.addAccount({ ...accountB });
     const reading = readSse({}, `?account=${accountB.aci}`, (t) => t.includes("for b"));
