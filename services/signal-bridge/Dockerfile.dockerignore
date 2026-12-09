@@ -1,0 +1,17 @@
+# Used by `docker build -f services/signal-bridge/Dockerfile .` from the repository root (T-392).
+# Everything is left out except what the Dockerfile copies by name. The Dockerfile copies by name anyway, so the
+# image is the same if a builder does not read this file; the file only keeps the build context small.
+*
+!services/signal-bridge/Dockerfile
+!services/signal-bridge/entrypoint.sh
+!services/signal-bridge/package.json
+!services/signal-bridge/signal-cli.version
+!services/signal-bridge/src
+!services/signal-bridge/scripts/fetch-signal-cli.mjs
+!services/signal-bridge/bundle/package.json
+!services/signal-bridge/bundle/package-lock.json
+!packages/signal-wire/package.json
+!packages/signal-wire/src
+**/node_modules
+**/dist
+**/*.test.ts

@@ -1,0 +1,9 @@
+{
+  "name": "signal-bridge-bundle-tools",
+  "private": true,
+  "description": "Build-stage tools of the bridge image only (not a workspace package, not installed by pnpm): esbuild turns the relay and signal-wire into one file; zod is bundled into it. Locked with integrity hashes in package-lock.json.",
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "zod": "4.6.7"
+  }
+}

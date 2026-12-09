@@ -1,0 +1,7 @@
+# The one place that says which signal-cli the bridge image contains (spec docs/specs/signal.md 4.2).
+# Read by the Dockerfile build (scripts/fetch-signal-cli.mjs) and by the relay (released_on). Update at least every three months.
+version: 0.14.11
+sha256: 8653c5eb2b6ca7ba7561a198142b5534b7aa082460e4080afa2968948d969c77
+released_on: 2026-12-07
+file: signal-cli-0.14.11.tar.gz
+url: https://github.com/AsamK/signal-cli/releases/download/v0.14.11/signal-cli-0.14.11.tar.gz
