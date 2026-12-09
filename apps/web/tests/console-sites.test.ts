@@ -99,6 +99,7 @@ const REVIEWED = new Set([
   "packages/core/src/inngest/failure-tracking.ts",
   "packages/modules/approvals/src/server/email.ts",
   "packages/modules/approvals/src/server/monday.ts", // T-381: one line, ids only (lane and action)
+  "packages/modules/approvals/src/server/signal.ts", // T-397: one line, ids only (lane and action)
   "packages/modules/approvals/src/server/qbo.ts",
   "packages/modules/approvals/src/server/reconcile.ts",
   "packages/modules/approvals/src/server/teams.ts",
