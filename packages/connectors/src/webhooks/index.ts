@@ -5,6 +5,7 @@ import { getServerEnv } from "@nichols/core/env/server";
 import { inngestAvailable, sendLaneEvent } from "@nichols/core/inngest";
 import { createSignalWebhook } from "../signal/webhook";
 import { microsoftSubscriptionStore, signalIngestStore, signalSecretStore, webhookStore } from "../vault/index";
+import { sha256Hex } from "./crypto";
 import { createWebhookHandler } from "./handler";
 import { createMicrosoftNotificationHandler } from "./microsoft";
 import { WEBHOOK_PROVIDERS } from "./registry";
