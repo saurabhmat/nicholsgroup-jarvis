@@ -78,7 +78,7 @@ describe("GET updates", () => {
     const first = await (await t.routes.updates(get(U(K1)), "AA")).json();
     const again = await (await t.routes.updates(get(U(K1, first.cursor)), "AA")).json();
     expect(again).toEqual({ changed: false, cursor: first.cursor });
-    expect(first.cursor).toBe(stampOf([{ id: K1, group: false, title: "Direct Friend", at: new Date(T0).toISOString(), time: "", unread: false, preview: "CANARY-PREVIEW", previewFromSelf: false, previewTimed: false }], [{ id: "m1", fromSelf: false, sender: "Friend", at: new Date(T0).toISOString(), kind: "text", body: "CANARY-BODY", attachments: 0, edited: false, expiresAt: null, viaPortal: false }]));
+    expect(first.cursor).toBe(stampOf([{ id: K1, connectionId: K1, group: false, title: "Direct Friend", at: new Date(T0).toISOString(), time: "", unread: false, preview: "CANARY-PREVIEW", previewFromSelf: false, previewTimed: false }], [{ id: "m1", fromSelf: false, sender: "Friend", at: new Date(T0).toISOString(), kind: "text", body: "CANARY-BODY", attachments: 0, edited: false, expiresAt: null, viaPortal: false }]));
   });
 
   it("reads only the database through the person's own session (the two readers, in the asked company)", async () => {
