@@ -1026,7 +1026,7 @@ grant execute on function core.signal_action_recipient(text, uuid) to service_ro
 -- Called by the writer while the action is `executing` (its text is still held; the guard purges it with the terminal state), for every row of spec 10.4 in which the text reached the conversation.
 --   * Idempotent: the key is (connection, conversation, `self`, timestamp). A second call, also after the action ended and its text was purged, finds the message and returns.
 --   * Refuses (P0002) an unknown action, an action of another company, a connection that is not a Signal connection of the company; (P0001) a claim without a recorded timestamp, and a message that is not there
---     while the text can no longer be read.
+--     while the action is not executing with its claim marked `sent` and its text held (the text can no longer be read).
 --   * Keeps nothing when the company's policy does not keep text (rule 6) or when the conversation is gone (purged meanwhile): it returns, and the audit row says which (code only).
 create or replace function comms.signal_record_sent(p_lane text, p_action uuid)
 returns void
@@ -1052,7 +1052,7 @@ begin
     raise exception 'signal record sent: not found' using errcode = 'P0002';
   end if;
   select c.external_id, c.outcome into v_ext, v_out from act.execution_claims c where c.action_id = p_action and c.lane_id = p_lane;
-  if v_out is distinct from 'sent' or v_ext is null or v_ext !~ '^[1-9][0-9]{0,15}$' or v_ext::numeric > 9007199254740991 then
+  if v_ext is null or v_ext !~ '^[1-9][0-9]{0,15}$' or v_ext::numeric > 9007199254740991 then
     raise exception 'signal record sent: no timestamp recorded' using errcode = 'P0001';
   end if;
   v_ms := v_ext::bigint;
@@ -1061,7 +1061,7 @@ begin
              where m.connection_id = v_a.connection_id and m.conversation_id = v_conv and m.author = 'self' and m.sent_at_ms = v_ms) then
     return;
   end if;
-  if v_a.status <> 'executing' or v_a.payload_purged_at is not null or pg_catalog.jsonb_typeof(v_a.payload -> 'text') <> 'string' then
+  if v_a.status <> 'executing' or v_out is distinct from 'sent' or v_a.payload_purged_at is not null or pg_catalog.jsonb_typeof(v_a.payload -> 'text') <> 'string' then
     raise exception 'signal record sent: the text is no longer held' using errcode = 'P0001';
   end if;
   select p.store_messenger_text, p.messenger_text_retention_days into v_keep, v_days from core.lane_policies p where p.lane_id = p_lane;

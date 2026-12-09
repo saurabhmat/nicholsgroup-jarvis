@@ -7,7 +7,7 @@
 -- Monday); the 1-hour expiry; the waiting count; comms.signal_record_sent for each result row of spec 10.4, twice, and refused for another company; core.signal_action_recipient; the disconnect purge; grants
 -- against their twins; the audit rows hold ids, type, hash and codes, never text. Synthetic data only: companies AA and BB, example.test addresses, made-up ids.
 begin;
-select plan(1);
+select plan(227);
 \ir helpers/lane_rls.psql
 
 create function pg_temp.claims_amr(p_email text, p_aal text, p_at bigint) returns text language sql as $$
@@ -285,12 +285,12 @@ insert into cases (label, tgt, pl, want) values
   ('client_request_id in capitals', jsonb_build_object('conversation_id', pg_temp.conv('00000000-0000-4000-8000-000000039701'), 'client_request_id', upper(pg_temp.rid(1))), pg_temp.pl(), false),
   ('client_request_id that is not a UUID', jsonb_build_object('conversation_id', pg_temp.conv('00000000-0000-4000-8000-000000039701'), 'client_request_id', 'abc'), pg_temp.pl(), false),
   ('client_request_id that is a number', jsonb_build_object('conversation_id', pg_temp.conv('00000000-0000-4000-8000-000000039701'), 'client_request_id', 5), pg_temp.pl(), false),
-  ('conversation_id in capitals', jsonb_build_object('conversation_id', upper(pg_temp.conv('00000000-0000-4000-8000-000000039701')), 'client_request_id', pg_temp.rid(1)), pg_temp.pl(), false),
+  ('conversation_id in capitals', jsonb_build_object('conversation_id', '0000000A-0000-4000-8000-00000000000A', 'client_request_id', pg_temp.rid(1)), pg_temp.pl(), false),
   ('conversation_id that is a number', jsonb_build_object('conversation_id', 5, 'client_request_id', pg_temp.rid(1)), pg_temp.pl(), false),
   ('conversation_id that is a phone number', jsonb_build_object('conversation_id', '+15555550100', 'client_request_id', pg_temp.rid(1)), pg_temp.pl(), false),
   ('conversation_id that is a list of two', jsonb_build_object('conversation_id', jsonb_build_array(pg_temp.conv('00000000-0000-4000-8000-000000039701'), pg_temp.conv('00000000-0000-4000-8000-000000039705')), 'client_request_id', pg_temp.rid(1)), pg_temp.pl(), false);
 select is((select coalesce(array_agg(label order by n), '{}') from cases where act.signal_shape_ok(tgt, pl) is distinct from want), '{}'::text[], 'the shape table: every valid case passes and every other case (missing and extra keys, both recipients, a number, two recipients, attachment, mention, quote, edit, text rules) is refused');
-select is((select count(*)::int from cases), 50, 'the shape table has its 50 cases');
+select is((select count(*)::int from cases), 48, 'the shape table has its 48 cases');
 
 -- ---------------------------------------------------------------- propose: each refusal has its own text; nothing is stored on a refusal
 select is(pg_temp.mk('p1', 1), 'ok', 'POSITIVE CONTROL: the owner of S1 proposes a send in a conversation of S1');
