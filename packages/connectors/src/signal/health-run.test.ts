@@ -7,7 +7,7 @@ import { createFakeBridge } from "./fake-bridge";
 import { createSignalBridgeReading } from "./health";
 import { createSignalHealthRun, type SignalNotice } from "./health-run";
 import type { SignalConnectionRow } from "./ingest-store";
-import { createSignalHarness, PERSON_A, PERSON_B, type SignalHarness } from "./test-harness";
+import { createSignalHarness, PERSON_A, PERSON_B, signalConfig, type SignalHarness } from "./test-harness";
 
 const NOW = Date.UTC(2026, 11, 9, 15, 0, 0);
 const bridge = createFakeBridge({ now: () => NOW });
@@ -78,7 +78,7 @@ describe("a healthy bridge", () => {
     expect(bridge.calls.map((x) => [x.method, x.path])).toEqual([["GET", "/v1/health"]]);
   });
   it("a company without `signal.enabled` (or without a section) is skipped: no bridge call, no row", async () => {
-    h.settings.set("AA", { ...h.settings.get("AA")!, enabled: false });
+    h.settings.set("AA", { ...signalConfig(), enabled: false });
     expect(await run("AA")).toEqual({ skipped: "not_enabled" });
     h.settings.set("BB", null);
     expect(await run("BB")).toEqual({ skipped: "not_enabled" });
@@ -192,7 +192,8 @@ describe("rule 9: what a notice holds", () => {
     expect(r.result.reachable).toBe(true);
     expect(JSON.stringify(h.logs)).not.toContain("secret text");
     notifyFails = false;
-    h.rows.get(c.id)!.status = "active";
+    const row = h.rows.get(c.id);
+    if (row) row.status = "active";
     await ok();
     for (const n of notices) {
       expect(Object.keys(n).every((k) => k === "laneId" || k === "reason" || k === "connectionId")).toBe(true);
