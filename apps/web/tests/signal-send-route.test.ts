@@ -185,11 +185,10 @@ describe("POST send: the limits", () => {
     expect(t.run).not.toHaveBeenCalled();
   });
   it("the real limiter: a second send within two seconds is 429, a different person is not", async () => {
-    let t0 = NOW;
     const mk = (userId: string) =>
       createSignalSendRoutes({
-        now: () => t0,
-        guards: async () => ({ requireLane: async () => ({ client: {}, session: { userId } }) as never, requireStepUp: async () => ({}) as never }),
+        now: () => NOW,
+        guards: async () => ({ requireLane: async () => ({ client: { schema: () => ({ rpc: () => Promise.resolve({ data: null, error: null }) }) }, session: { userId } }) as never, requireStepUp: async () => ({}) as never }),
         window: async () => 300,
         run: (async () => ({ status: "sent", actionId: "a" })) as never,
         hashOf: signalTextHash,
@@ -202,7 +201,6 @@ describe("POST send: the limits", () => {
     expect((await a.send(post(body("one")), "ZZ")).status).toBe(200);
     expect((await a.send(post(body("two")), "ZZ")).status).toBe(429);
     expect((await mk("33333333-3333-4333-8333-333333333333").send(post(body("three")), "ZZ")).status).toBe(200);
-    t0 += 1;
   });
 });
 
