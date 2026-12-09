@@ -89,6 +89,8 @@ export class Relay {
   /** null until the first `listAccounts` answer; false when the last one failed */
   private listOk: boolean | null = null;
   private cachedVersion = "unknown";
+  /** `finishLink` calls still waiting for the phone or still storing their account: no orphan is removed meanwhile */
+  private finishing = 0;
 
   constructor(private readonly o: RelayOptions) {}
 
@@ -144,6 +146,15 @@ export class Relay {
   }
 
   private async finishLink(attempt: Attempt, uri: string): Promise<void> {
+    this.finishing += 1;
+    try {
+      await this.finishLinkInner(attempt, uri);
+    } finally {
+      this.finishing -= 1;
+    }
+  }
+
+  private async finishLinkInner(attempt: Attempt, uri: string): Promise<void> {
     let number: string | null = null;
     let aci: string | null = null;
     try {
@@ -402,6 +413,17 @@ export class Relay {
 
   // ---- unlinked device (6.2) ----
 
+  private listedAccounts(result: unknown): { aci: string | null; number: string | null }[] {
+    if (!Array.isArray(result)) throw new CliError("malformed", true);
+    const out: { aci: string | null; number: string | null }[] = [];
+    for (const item of result) {
+      if (typeof item !== "object" || item === null) continue;
+      const a = item as Record<string, unknown>;
+      out.push({ aci: typeof a["aci"] === "string" ? a["aci"].toLowerCase() : null, number: typeof a["number"] === "string" ? a["number"] : null });
+    }
+    return out;
+  }
+
   private listedIds(result: unknown): Set<string> {
     const set = new Set<string>();
     if (!Array.isArray(result)) throw new CliError("malformed", true);
@@ -427,13 +449,17 @@ export class Relay {
 
   private async doRefresh(): Promise<void> {
     let listed: Set<string>;
+    let raw: { aci: string | null; number: string | null }[];
     try {
-      listed = this.listedIds(await this.o.cli.rpc("listAccounts", {}));
+      const result = await this.o.cli.rpc("listAccounts", {});
+      listed = this.listedIds(result);
+      raw = this.listedAccounts(result);
     } catch {
       this.listOk = false; // cannot tell: nothing is marked
       return;
     }
     this.listOk = true;
+    await this.removeOrphans(raw);
     for (const [id, e] of this.o.accounts.all()) {
       const present = listed.has(e.aci) || (e.number !== null && listed.has(e.number));
       if (!present && e.unlinked_at === null) {
@@ -449,6 +475,23 @@ export class Relay {
         this.o.accounts.setUnlinked(id, null);
         this.o.log.info("account_listed_again", { lane: e.lane, connection_id: id });
       }
+    }
+  }
+
+  /**
+   * An account that signal-cli lists but that is in no entry of the map (a link that finished after the relay stopped
+   * waiting, or across a restart) is removed locally: `deleteLocalAccountData`, never `unregister`. Not while a link is
+   * still finishing (the account may be about to be stored). One log line, no number and no id.
+   */
+  private async removeOrphans(listed: { aci: string | null; number: string | null }[]): Promise<void> {
+    if (this.finishing > 0) return;
+    const known = this.o.accounts.all();
+    for (const a of listed) {
+      if (a.aci === null && a.number === null) continue;
+      const mapped = known.some(([, e]) => (a.aci !== null && e.aci === a.aci) || (a.number !== null && e.number === a.number));
+      if (mapped || this.finishing > 0) continue;
+      const ok = await this.removeLocal((a.number ?? a.aci) as string);
+      this.o.log.warn(ok ? "orphan_account_removed" : "orphan_account_remove_failed", {});
     }
   }
 

@@ -20,3 +20,25 @@ export function writeFileDurable(path: string, data: string): void {
   }
   renameSync(tmp, path);
 }
+
+/** Flushes a directory's entries (a created or renamed file is then also durable, not only its bytes). */
+export function fsyncDir(path: string): void {
+  const fd = openSync(path, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Appends one line to `path` (created 0600) and fsyncs it. */
+export function appendLineDurable(path: string, line: string): void {
+  const fd = openSync(path, "a", 0o600);
+  try {
+    fchmodSync(fd, 0o600);
+    writeSync(fd, `${line}\n`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}

@@ -6,12 +6,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import { realScheduler, type Scheduler } from "./clock";
+import { unlinkedEvent } from "@nichols/signal-wire";
 import { AccountMap } from "./accounts";
 import { CliClient } from "./cli-client";
 import { childEnv, type Config } from "./config";
+import { Deliverer, type FetchFn } from "./delivery";
+import { EventStream } from "./events";
 import { ensureDir } from "./files";
 import { InstanceLock, SecondInstanceError } from "./lock";
 import { createLogger, loadLogKey, type Logger, type LogSink } from "./log";
+import { EventQueue, SEEN_KEEP_MS } from "./queue";
 import { Relay, type RelaySeams } from "./relay";
 import { SendRecords } from "./send-records";
 import { createRelayServer } from "./server";
@@ -35,6 +39,8 @@ export type AppOptions = {
   cliPort?: number;
   cliTimeoutMs?: number;
   seams?: RelaySeams;
+  /** how the portal is called (tests give a fake portal; the default is the global `fetch`) */
+  fetch?: FetchFn;
   /** where `signal-cli.version` is (T-392 writes it); the line `released_on: YYYY-MM-DD` or `released_on=YYYY-MM-DD` is read */
   versionFile?: string;
   /** test only: do not listen on the config's port but on this one (0 = any) */
@@ -45,6 +51,8 @@ export type RelayApp = {
   readonly server: Server;
   readonly port: number;
   readonly relay: Relay;
+  readonly queue: EventQueue;
+  readonly stream: EventStream | null;
   readonly log: Logger;
   readonly logKey: string;
   readonly supervisor: Supervisor | null;
@@ -87,6 +95,25 @@ export async function startRelay(o: AppOptions): Promise<RelayApp> {
   if (badRecords > 0) log.warn("send_records_unreadable", { count: badRecords });
   records.prune(clock.now());
 
+  const queue = new EventQueue(relayDir, () => clock.now());
+  const loaded = queue.load();
+  for (const code of loaded.codes) log.warn("queue_start", { code, files: loaded.corrupt_files });
+  queue.pruneSeen();
+  const deliverer = new Deliverer({ queue, config: o.config, clock, log, ...(o.fetch === undefined ? {} : { fetch: o.fetch }) });
+
+  /** One `unlinked` event per transition: its id comes from the time of the transition, so a repeat is a duplicate and dropped */
+  const enqueueUnlinked = (connectionId: string, lane: string, at: string): void => {
+    const ev = unlinkedEvent(connectionId, Date.parse(at));
+    if (ev !== undefined && queue.add(lane, connectionId, ev)) {
+      log.info("unlinked_queued", { lane, connection_id: connectionId });
+      deliverer.kick(lane);
+    }
+  };
+  // a transition saved in the map but not yet queued (the relay ended between the two writes) is queued now
+  for (const [id, e] of accounts.all()) {
+    if (e.unlinked_at !== null && clock.now() - Date.parse(e.unlinked_at) < SEEN_KEEP_MS - 86_400_000) enqueueUnlinked(id, e.lane, e.unlinked_at);
+  }
+
   const serves = o.config.lanes.size > 0;
   const lock = serves ? new InstanceLock(relayDir, clock) : null;
   const cli = new CliClient({ ...(o.cliPort === undefined ? {} : { port: o.cliPort }), ...(o.cliTimeoutMs === undefined ? {} : { timeoutMs: o.cliTimeoutMs }) });
@@ -96,7 +123,14 @@ export async function startRelay(o: AppOptions): Promise<RelayApp> {
     cli,
     clock,
     log,
-    ...(o.seams === undefined ? {} : { seams: o.seams }),
+    seams: {
+      queueStats: (lane) => queue.stats(lane),
+      lastEventAt: (id) => queue.lastEventAtOf(id),
+      onUnlinked: async (e) => {
+        enqueueUnlinked(e.connection_id, e.lane, e.at);
+        await o.seams?.onUnlinked?.(e);
+      },
+    },
     releasedOn: () => readReleasedOn(o.versionFile),
     instanceOk: () => lock === null || lock.isHeld,
   });
@@ -124,6 +158,7 @@ export async function startRelay(o: AppOptions): Promise<RelayApp> {
   log.info("relay_listening", { lanes: o.config.lanes.size, port });
 
   const stops: (() => void)[] = [];
+  let stream: EventStream | null = null;
   let supervisor: Supervisor | null = null;
   let closed = false;
 
@@ -145,16 +180,26 @@ export async function startRelay(o: AppOptions): Promise<RelayApp> {
       onGiveUp: () => fatal("signal_cli_restart_limit"),
     });
     supervisor.start();
+    stream = new EventStream({ cli, accounts, queue, clock, log, onOpen: () => void relay.refreshAccounts(), onQueued: (lane) => deliverer.kick(lane), fatal });
+    stream.start();
+    deliverer.start();
     stops.push(clock.every(ACCOUNT_CHECK_EVERY_MS, () => void relay.refreshAccounts()));
     stops.push(clock.after(30_000, () => void relay.refreshAccounts()));
   }
-  stops.push(clock.every(3_600_000, () => void records.prune(clock.now())));
+  stops.push(
+    clock.every(3_600_000, () => {
+      records.prune(clock.now());
+      queue.pruneSeen();
+    }),
+  );
 
   function makeApp(): RelayApp {
     return {
       server,
       port,
       relay,
+      queue,
+      stream,
       log,
       logKey,
       supervisor,
@@ -164,6 +209,8 @@ export async function startRelay(o: AppOptions): Promise<RelayApp> {
         if (closed) return;
         closed = true;
         for (const s of stops) s();
+        deliverer.stop();
+        await stream?.stop();
         await supervisor?.stop();
         lock?.release();
         await new Promise<void>((resolve) => {
