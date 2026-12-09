@@ -124,8 +124,8 @@ export function createSignalWebhook(deps: SignalWebhookDeps): (request: Request)
       return refuse("unavailable", "vault_unavailable", laneId);
     }
     if (secrets === null) return refuse("unavailable", "no_secrets", laneId); // not set up yet: the bridge retries (503), nothing is dropped
-    const accepted = [secrets.current.from.reveal(), ...(secrets.previous ? [secrets.previous.from.reveal()] : [])];
-    const verdict = verifyRequest({ method: "POST", path: SIGNAL_WEBHOOK_PATH, headers, body, secretsForLane: (l) => (l === lane ? accepted : undefined), nonces, now: at });
+    const keys = [secrets.current.from.reveal(), ...(secrets.previous ? [secrets.previous.from.reveal()] : [])];
+    const verdict = verifyRequest({ method: "POST", path: SIGNAL_WEBHOOK_PATH, headers, body, secretsForLane: (l) => (l === lane ? keys : undefined), nonces, now: at });
     if (!verdict.ok) return refuse(verdict.code, "signature", laneId);
 
     const clog = log.child({ laneId });
@@ -149,16 +149,19 @@ export function createSignalWebhook(deps: SignalWebhookDeps): (request: Request)
     // Every event ends listed or the batch is refused: an event whose own id cannot be read cannot be listed, so one such event refuses the whole batch.
     const dropped: Record<DropReason, number> = { malformed: 0, unknown_connection: 0, not_kept: 0, inactive: 0, rejected: 0 };
     const listed = new Set<string>();
+    const order: string[] = []; // the batch's own ids, in its order: the answer lists them in that order
     const valid: SignalEvent[] = [];
     for (const raw of batch) {
       const parsed = eventSchema.safeParse(raw);
       if (parsed.success && consistent(parsed.data)) {
         valid.push(parsed.data);
+        order.push(parsed.data.event_id);
         continue;
       }
       const id = raw !== null && typeof raw === "object" ? eventIdSchema.safeParse((raw as { event_id?: unknown }).event_id) : null;
       if (!id?.success) return refuse("bad_request", "event_without_id", laneId);
       listed.add(id.data);
+      order.push(id.data);
       dropped.malformed += 1;
     }
 
@@ -211,7 +214,8 @@ export function createSignalWebhook(deps: SignalWebhookDeps): (request: Request)
     const counts = Object.fromEntries(REASONS.map((r) => [r, dropped[r]]));
     clog.info("signal.webhook.done", { outcome: "ok", events: batch.length, accepted: listed.size, ...counts });
     const header = REASONS.filter((r) => dropped[r] > 0).map((r) => `${r}=${String(dropped[r])}`).join(",");
-    return reply(200, { accepted: [...listed] }, header ? { "x-signal-dropped": header } : {});
+    const accepted = [...new Set(order)].filter((id) => listed.has(id));
+    return reply(200, { accepted }, header ? { "x-signal-dropped": header } : {});
   };
 }
 
