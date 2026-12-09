@@ -95,6 +95,33 @@ export const connAttentionNeeded = eventType("conn/attention.needed", {
 export const attentionEventId = (laneId: string, connectionId: string, reason: (typeof CONN_ATTENTION_REASONS)[number], now: Date): string =>
   `attn:${laneId}:${connectionId}:${reason}:${now.toISOString().slice(0, 10)}`;
 
+export const SIGNAL_ATTENTION_REASONS = ["unreachable", "second_instance", "program_old", "program_too_old", "unlinked", "dropped_grew"] as const;
+
+/**
+ * The Signal bridge (or one linked account) needs a person's attention (T-395; spec 12): the bridge is unreachable, a second instance was refused, the program is older than 75 or 90 days, a device was unlinked on
+ * the phone (`connectionId`), or the bridge dropped events it could not deliver. Notification event for the company's owner and admin_technical; no consumer exists yet (as `conn/attention.needed`). Enums and ids
+ * only: no message text, name, number or account id, never the bridge's own words.
+ */
+export const signalAttentionNeeded = eventType("signal/attention.needed", {
+  schema: z.strictObject({
+    laneId: laneIdSchema,
+    reason: z.enum(SIGNAL_ATTENTION_REASONS),
+    connectionId: z.uuid().optional(),
+  }),
+});
+
+/** "Check now" or an operator asks for one company's Signal health run (T-395). Lane id only. */
+export const signalHealthRequested = eventType("signal/health.requested", {
+  schema: z.strictObject({ laneId: laneIdSchema }),
+});
+
+/** The business day in New York (`YYYY-MM-DD`) of an instant: the "same day" of a notice. */
+export const newYorkDay = (now: Date): string => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+
+/** The Inngest event id of a Signal notice: one per company, reason, connection and New York day, so the same state never notifies twice on one day (spec 12). */
+export const signalAttentionEventId = (laneId: string, reason: (typeof SIGNAL_ATTENTION_REASONS)[number], connectionId: string | undefined, now: Date): string =>
+  `signal-attn:${laneId}:${reason}:${connectionId ?? "company"}:${newYorkDay(now)}`;
+
 /** Purge one lane's expired rows (T-042). Sent by the daily schedule for each enabled lane, or by hand. Lane id only. */
 export const retentionPurgeRequested = eventType("retention/purge.requested", {
   schema: z.strictObject({ laneId: laneIdSchema }),
@@ -134,4 +161,6 @@ export const LANE_EVENTS = [
   retentionPurgeRequested,
   finQboReportsRequested,
   finQboNormalizeRequested,
+  signalAttentionNeeded,
+  signalHealthRequested,
 ] as const;

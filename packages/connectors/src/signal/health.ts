@@ -46,13 +46,18 @@ export function bridgeErrorCode(e: unknown): NonNullable<BridgeCheckResult["erro
   }
 }
 
-export function createSignalBridgeCheck(deps: { client: Pick<SignalClient, "health">; store: SignalHealthStore; now?: () => number }) {
+/** The reading and the relay's own answer (null when the bridge could not be read). The answer carries per-account states: server-side only, never sent to a browser. */
+export type BridgeReading = { result: BridgeCheckResult; answer: HealthAnswer | null };
+
+export function createSignalBridgeReading(deps: { client: Pick<SignalClient, "health">; store: SignalHealthStore; now?: () => number }) {
   const now = deps.now ?? Date.now;
-  return async function check(laneId: LaneId): Promise<BridgeCheckResult> {
+  return async function read(laneId: LaneId): Promise<BridgeReading> {
     const at = now();
     let result: BridgeCheckResult;
+    let answer: HealthAnswer | null = null;
     try {
       const h: HealthAnswer = await deps.client.health(laneId);
+      answer = h;
       const age = programAgeDays(h.program_released_on, at);
       result = {
         reachable: true,
@@ -75,7 +80,14 @@ export function createSignalBridgeCheck(deps: { client: Pick<SignalClient, "heal
     } catch {
       /* the card still shows this reading; the record is retried by the next check */
     }
-    return result;
+    return { result, answer };
+  };
+}
+
+export function createSignalBridgeCheck(deps: { client: Pick<SignalClient, "health">; store: SignalHealthStore; now?: () => number }) {
+  const reading = createSignalBridgeReading(deps);
+  return async function check(laneId: LaneId): Promise<BridgeCheckResult> {
+    return (await reading(laneId)).result;
   };
 }
 

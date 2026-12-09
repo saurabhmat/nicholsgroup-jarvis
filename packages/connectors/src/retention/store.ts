@@ -28,6 +28,8 @@ export interface RetentionStore {
   purgeTeamsChatReads(laneId: LaneId): Promise<number>;
   /** core.teams_activity_purge (T-289): deletes the activity rows of the lane's disconnected Teams connections. */
   purgeTeamsActivity(laneId: LaneId): Promise<number>;
+  /** core.signal_purge (T-395): the Signal messages past their timer or retention, of disconnected connections or of a company that stopped keeping text, then empty conversations. Rows deleted (both tables). */
+  purgeSignal(laneId: LaneId): Promise<number>;
 }
 
 export function createRetentionStore(clientFor: JobClientFor): RetentionStore {
@@ -55,5 +57,17 @@ export function createRetentionStore(clientFor: JobClientFor): RetentionStore {
     purgePushSubscriptions: (laneId) => call(laneId, "push_subscriptions_purge", {}),
     purgeTeamsChatReads: (laneId) => call(laneId, "teams_chat_reads_purge", {}),
     purgeTeamsActivity: (laneId) => call(laneId, "teams_activity_purge", {}),
+    async purgeSignal(laneId) {
+      try {
+        const client = await clientFor(laneId);
+        const core = client.schema("core");
+        const { data, error } = await (core.rpc.bind(core) as unknown as Rpc)("signal_purge", { p_lane: laneId });
+        const d = data as { messages?: unknown; conversations?: unknown } | null;
+        if (error || !d || typeof d.messages !== "number" || typeof d.conversations !== "number" || !Number.isInteger(d.messages) || !Number.isInteger(d.conversations) || d.messages < 0 || d.conversations < 0) throw new RetentionStoreError();
+        return d.messages + d.conversations;
+      } catch {
+        throw new RetentionStoreError();
+      }
+    },
   };
 }

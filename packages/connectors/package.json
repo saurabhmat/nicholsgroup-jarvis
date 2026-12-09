@@ -38,7 +38,8 @@
     "./monday-reader": "./src/monday/reader-entry.ts",
     "./monday-settings": "./src/monday/settings-entry.ts",
     "./signal-settings": "./src/signal/settings-entry.ts",
-    "./signal-pure": "./src/signal/pure-entry.ts"
+    "./signal-pure": "./src/signal/pure-entry.ts",
+    "./signal-jobs": "./src/signal/jobs-entry.ts"
   },
   "scripts": {
     "typecheck": "tsc -b",
