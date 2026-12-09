@@ -27,6 +27,8 @@ import { emailWriteAllowed, laneGate, type LaneGate } from "./lane-modules";
 import { microsoftReplyableFor } from "./reply-microsoft-live";
 import { loadChatLists, type ChatRowView, type ChatSource } from "./teams-chats";
 import { teamsSectionFor } from "./teams-connection";
+import { signalGroupFor } from "./signal-texts-real";
+import type { GroupSignalRead } from "./signal-texts";
 import { messagesStateOf, type MessagesState } from "./teams-messages";
 
 
@@ -61,13 +63,15 @@ export type GroupDeps = {
   /** T-322: the combined summary's two per-company reads (lib/combined-summary): the eligibility rule the run uses, and this company's own stored copy. Reads only. */
   combinedEligible: typeof combinedEligible;
   latestCombined: typeof latestCombined;
+  /** T-396: the company Messages page's own Signal conversation list (lib/signal-texts, database only): null when the company is silent there. */
+  signalGroup: (laneId: string) => Promise<GroupSignalRead | null>;
   /** T-315 F2: the deadline of one company's Messages read, in ms (tests inject a short one; the public reader uses `MESSAGES_DEADLINE_MS`). */
   messagesDeadlineMs?: number;
 };
 // Repeats exactly the two calls of the company Messages page's private `messagesState` (components/messages-page.tsx): `teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true })`, then `messagesStateOf`.
 const teamsChatState = async (g: Guards, laneId: string): Promise<MessagesState> => messagesStateOf(await teamsSectionFor(g, laneId, undefined, undefined, { keepEmpty: true }));
 // T-316: this file never holds the approvals module's own dependencies: the Microsoft reply check comes ready-made (a read) from lib/reply-microsoft-live.
-const realDeps: GroupDeps = { emailWriteAllowed, microsoftReplyable: microsoftReplyableFor, guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, mailboxesFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists, combinedEligible, latestCombined };
+const realDeps: GroupDeps = { emailWriteAllowed, microsoftReplyable: microsoftReplyableFor, guards, firstNameFor, laneGate, briefingFor, latestBriefing, waitingCount, homeFinanceFor, hasFinanceView, inboxFor, waitingFor, mailboxesFor, homeFinanceDetailFor, financePnlFor, financeOverviewFor, calendarFor, teamsChatState, loadChatLists, combinedEligible, latestCombined, signalGroup: signalGroupFor };
 
 /** A member company as the group sections carry it: its code and display name from the lane record (never from row content). */
 export type GroupMember = Pick<LaneSummary, "laneId" | "name">;
@@ -379,6 +383,28 @@ async function readOneMessages(laneId: string, deps: GroupDeps): Promise<LaneOut
 export function readMessages(group: LoadedGroup): Promise<LaneResult<MessagesRead>>[] {
   if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
   return readMessagesWith(group, realDeps);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Signal (T-396)
+
+/** One company's Signal answer for the group Messages list: the person's own conversations (an id, a cleaned title, a time, a one-line preview; never a message body beyond the 120-character preview). */
+export type SignalRead = GroupSignalRead;
+
+/**
+ * Per company: the person's OWN Signal conversations, the SAME read the company's Messages page makes (`signalGroupFor`: database only, through the person's own session; row security answers nothing to anyone else).
+ * A company with no `signal` section, not enabled, not shown in the group, whose policy does not keep text, or where the person has no connection of their own is `hidden` (silent). The bridge is never called.
+ */
+export function readSignalWith(group: { readonly members: readonly GroupMember[] }, deps: GroupDeps): Promise<LaneResult<SignalRead>>[] {
+  return perLane(group, "signal", async (laneId) => {
+    const read = await deps.signalGroup(laneId);
+    return read === null ? hiddenLane : okLane<SignalRead>(read);
+  });
+}
+
+/** Per company: the person's own Signal conversations (see `readSignalWith`), for the group `loadGroup()` returned. */
+export function readSignal(group: LoadedGroup): Promise<LaneResult<SignalRead>>[] {
+  if (!isLoadedGroup(group)) throw new Error(NOT_LOADED);
+  return readSignalWith(group, realDeps);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Inbox (T-313)
