@@ -50,6 +50,8 @@
       "src/signal/secrets.test.ts",
       "src/signal/webhook.test.ts",
       "src/signal/health-run.test.ts",
+      "src/signal/writer.test.ts",
+      "src/signal/write-boundary.test.ts",
       "src/monday/connect.test.ts",
       "src/monday/writer.test.ts",
       "src/monday/write-boundary.test.ts",
@@ -65,6 +67,8 @@
       "src/server/monday.test.ts",
       "src/server/monday-editing.test.ts",
       "src/server/monday-real-writer.test.ts",
+      "src/server/signal.test.ts",
+      "src/server/reconcile-signal.test.ts",
       "src/monday-intent.test.ts"
     ],
     "packages/ai": [
