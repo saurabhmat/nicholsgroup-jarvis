@@ -127,7 +127,7 @@ describe("the input: three keys and nothing else, refused before the database", 
     await refusedBeforeDb({ conversationId: CONV, text: "x" });
     await refusedBeforeDb({ conversationId: CONV, clientRequestId: req(1) });
     await refusedBeforeDb({ ...world().input(), text: 5 });
-    await refusedBeforeDb({ ...world().input(), conversationId: CONV.toUpperCase() });
+    await refusedBeforeDb({ ...world().input(), conversationId: "AAAAAAAA-2222-4333-8444-555555555555" });
     await refusedBeforeDb({ ...world().input(), clientRequestId: "nope" });
     await refusedBeforeDb(null);
     await refusedBeforeDb("text");

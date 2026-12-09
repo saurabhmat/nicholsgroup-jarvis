@@ -392,8 +392,9 @@ export async function executeApprovedSignal(deps: SignalSendDeps, laneId: LaneId
       await audit(deps, laneId, { kind: "service" }, "action.record_failed", actionId, { stage: recorded ? "verify" : sentRecorded ? "message" : "claim" }).catch(() => undefined);
       return unknownOutcome("sent_unverified", actionId);
     }
-    if (stage === "send") {
-      // the writer threw although it should return a value after the request left: the outcome is not known, never a failure and never a second send
+    if (stage === "send" && !isConnectorError(e)) {
+      // The writer throws a ConnectorError only for a refusal made BEFORE any request left (and returns a value once it has left). Anything else escaping it (a bug, a crash) says nothing about whether the
+      // request left: the outcome is unknown, never a failure and never a second send.
       await audit(deps, laneId, { kind: "service" }, "action.outcome_pending", actionId, {}).catch(() => undefined);
       return unknownOutcome("outcome_unknown", actionId);
     }

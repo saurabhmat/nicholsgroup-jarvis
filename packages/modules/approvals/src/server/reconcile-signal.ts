@@ -10,7 +10,6 @@
 //   unknown, or the relay cannot be reached -> undecided: looked at again next sweep; at `reconcile_give_up_minutes` the action ends failed / `outcome_unknown` ("check Signal on your phone before sending
 //                                          again"). NEVER a send.
 // The action's text is still held while it is `executing`, which is what the recording needs; it is purged with the terminal transition.
-import { isConnectorError } from "@nichols/connectors";
 import { parseSignalSend } from "@nichols/connectors/signal-write-pure";
 import type { SignalReconciler } from "@nichols/connectors/write";
 import type { LaneId } from "@nichols/core";
@@ -19,6 +18,8 @@ import type { SignalActionRow } from "./rows";
 import { signalActionOf, type SignalConn } from "./signal";
 import type { Rpc } from "./types";
 
+/** Spec 10.4: a relay that cannot be reached (or a lookup that cannot be made) leaves the action `executing`; at `reconcile_give_up_minutes` it ends failed / `outcome_unknown`. */
+const UNDECIDED = { kind: "undecided", code: "outcome_unknown" } as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type SignalReconcilerDeps = {
@@ -27,17 +28,6 @@ export type SignalReconcilerDeps = {
   /** The lane's service-role rpc: the recording steps (`act_claim_sent`, `signal_record_sent`) of a send the relay says went out. */
   jobRpc(laneId: LaneId): Promise<Rpc>;
 };
-
-/** A connector failure as an undecided code (the action is looked at again until the give-up time). Codes only, never a message. */
-function undecidedOf(e: unknown): { kind: "undecided"; code: string } {
-  if (isConnectorError(e)) {
-    if (e.info.kind === "reconnect_required" || e.info.kind === "connection_unavailable") return { kind: "undecided", code: "reconcile_connection_unhealthy" };
-    if (e.info.kind === "forbidden") return { kind: "undecided", code: "reconcile_feature_off" };
-    if (e.info.kind === "not_found") return { kind: "undecided", code: "reconcile_not_found" };
-    if (e.info.kind === "rate_limited") return { kind: "undecided", code: "reconcile_rate_limited" };
-  }
-  return { kind: "undecided", code: "reconcile_lookup_failed" };
-}
 
 export function createSignalActionReconciler(deps: SignalReconcilerDeps): ActionReconciler {
   return {
@@ -53,18 +43,18 @@ export function createSignalActionReconciler(deps: SignalReconcilerDeps): Action
       let conn: SignalConn;
       try {
         conn = await deps.loadWriteConnection(laneId, row.connectionId);
-      } catch (e) {
-        // A connection row that is gone is not "the message is gone": its own code.
-        return withSent(isConnectorError(e) && e.info.kind === "not_found" ? { kind: "undecided" as const, code: "reconcile_connection_missing" } : undecidedOf(e));
+      } catch {
+        // A connection that cannot be loaded (gone, unhealthy, paused) says nothing about the message: undecided, as an unreachable relay is.
+        return withSent(UNDECIDED);
       }
 
       let found: Awaited<ReturnType<SignalReconciler["lookup"]>>;
       try {
         found = await deps.reconciler.lookup(laneId, conn, action);
-      } catch (e) {
-        return withSent(undecidedOf(e));
+      } catch {
+        return withSent(UNDECIDED);
       }
-      if (found.kind === "unknown") return withSent({ kind: "undecided", code: "outcome_unknown" });
+      if (found.kind === "unknown") return withSent(UNDECIDED);
       if (found.kind === "none") {
         // The claim already recorded a timestamp, so the relay HAS sent it; "no record" then contradicts it: not a plain "not sent".
         return sentBefore ? { kind: "undecided", code: "reconcile_lookup_failed", sentUnverified: true } : { kind: "failed", code: "not_sent", outcome: "outcome_unknown" };
