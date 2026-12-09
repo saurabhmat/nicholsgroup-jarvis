@@ -6,6 +6,7 @@ import { createMondaySettingsReader } from "../monday/settings";
 import { createSignalSettingsReader } from "../signal/settings";
 import { createSignalSecretStore } from "../signal/secrets";
 import { createSignalLinkStore } from "../signal/link-store";
+import { createSignalIngestStore } from "../signal/ingest-store";
 import { createSignalHealthStore } from "../signal/health-store";
 import { createConnectionStore } from "./connections";
 import { createLaneConfigReader } from "./lane-config";
@@ -50,6 +51,8 @@ export const signalSettingsReader = createSignalSettingsReader(getLaneJobClient)
 export const signalSecretStore = createSignalSecretStore(getLaneJobClient);
 export const signalLinkStore = createSignalLinkStore(getLaneJobClient);
 export const signalHealthStore = createSignalHealthStore(getLaneJobClient);
+/** The inbound webhook, the purge and the daily health job's database side (T-395). */
+export const signalIngestStore = createSignalIngestStore(getLaneJobClient);
 
 export const { getToken, storeToken, rotateToken, revokeToken } = vault;
 
