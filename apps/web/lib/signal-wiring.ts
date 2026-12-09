@@ -22,7 +22,7 @@ export async function signalSettingsLite(laneId: LaneId): Promise<SignalSettings
   const view = await signalSettings(laneId);
   const s = view.signal;
   if (s === null) return null;
-  return { enabled: s.enabled, linkRoles: s.link_roles, maxAccounts: s.max_accounts_per_person, bridgeId: s.bridge.id, bridgeUrl: s.bridge.url, features: s.features };
+  return { enabled: s.enabled, linkRoles: s.link_roles, maxAccounts: s.max_accounts_per_person, bridgeId: s.bridge.id, bridgeUrl: s.bridge.url, features: s.features, showInGroup: s.show_in_group };
 }
 
 export const signalBridgeCardDeps = (g: Pick<Guards, "requireRole" | "requireStepUp">): CardDeps => ({ guards: g, settings: signalSettingsLite, status: (client, laneId) => signalSecretsStatus(client as never, laneId) });

@@ -13,7 +13,7 @@ import { SIGNAL_BRIDGE_ROLES, type BridgeCheck } from "./signal-bridge-api";
 import { stepUpWindowOf } from "./monday-connection";
 
 type Db = Pick<LaneClient, "schema">;
-export type SignalSettingsLite = { enabled: boolean; linkRoles: readonly ("owner" | "admin_technical" | "viewer")[]; maxAccounts: number; bridgeId: string; bridgeUrl: string; features: readonly string[] };
+export type SignalSettingsLite = { enabled: boolean; linkRoles: readonly ("owner" | "admin_technical" | "viewer")[]; maxAccounts: number; bridgeId: string; bridgeUrl: string; features: readonly string[]; /** `signal.show_in_group` (default true when absent). */ showInGroup?: boolean };
 
 // ---------------------------------------------------------------- the last Check now (in memory, ten minutes; the database keeps the reading too)
 const CHECK_TTL_MS = 10 * 60_000;
