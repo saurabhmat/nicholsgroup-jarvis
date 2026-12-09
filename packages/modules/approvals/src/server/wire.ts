@@ -4,7 +4,7 @@ import "server-only";
 // every call below passes the lane and the database re-checks it (act.* functions are lane-scoped definer functions).
 import type { LaneBoundConnection } from "@nichols/connectors";
 import { prepareEmailWrite, laneMailboxes, mailboxAllowed, providerGate } from "@nichols/connectors/facade";
-import { GRAPH_MAIL_WRITE_FEATURE, emailWriteGate, googleEmailReconciler, googleEmailWriter, loadEmailWriteConnection, loadTeamsWriteConnection, microsoftEmailReconciler, microsoftEmailWriter, loadQuickbooksWriteConnection, quickbooksDisconnectVerifier, quickbooksWriter, teamsMessageReconciler, teamsMessageWriter, loadMondayWriteConnection, mondayReconciler, mondayWriter, type MondayApprovedAction } from "@nichols/connectors/write";
+import { GRAPH_MAIL_WRITE_FEATURE, emailWriteGate, googleEmailReconciler, googleEmailWriter, loadEmailWriteConnection, loadTeamsWriteConnection, microsoftEmailReconciler, microsoftEmailWriter, loadQuickbooksWriteConnection, quickbooksDisconnectVerifier, quickbooksWriter, teamsMessageReconciler, teamsMessageWriter, loadMondayWriteConnection, mondayReconciler, mondayWriter, loadSignalWriteConnection, signalReconciler, signalWriter, type MondayApprovedAction } from "@nichols/connectors/write";
 import { findMondayConnection, mondayCallStore, mondayReads, mondayWriteGuard } from "@nichols/connectors/monday-reader";
 import type { LaneId } from "@nichols/core";
 import { getAudit, getLaneJobClient } from "@nichols/core/lane-router";
@@ -19,8 +19,10 @@ import { ApprovalsError, toApprovalsError } from "./errors";
 import { createQboReconciler } from "./reconcile-qbo";
 import { createTeamsReconciler } from "./reconcile-teams";
 import { createMondayActionReconciler } from "./reconcile-monday";
+import { createSignalActionReconciler } from "./reconcile-signal";
+import { sendSignalMessage as sendSignalMessageWith, type SignalConn, type SignalSendDeps, type SignalSendOutcome, type SignalWriteSurface } from "./signal";
 import { runMondayEdit as runMondayEditWith, type MondayConn, type MondayEditDeps, type MondayEditInput, type MondayWriteSurface } from "./monday";
-import { firstRow, isMondayRaw } from "./rows";
+import { firstRow, isMondayRaw, isSignalRaw } from "./rows";
 import { approveAndExecuteTeams, executeApprovedTeams, type TeamsExecDeps } from "./teams";
 import { sendTeamsMessage as sendTeamsMessageWith, type SendTeamsInput } from "./teams-send";
 import { isEmailType, isTeamsType } from "./types";
@@ -156,7 +158,7 @@ export async function approveAndExecuteAction(ctx: UserCtx, input: { actionId: s
   const raw = await ctx.rpc("act_get", { p_lane: ctx.laneId, p_id: input.actionId });
   if (raw.error) throw toApprovalsError(raw.error);
   if (!Array.isArray(raw.data) || raw.data.length === 0) throw new ApprovalsError("not_found");
-  if (isMondayRaw(raw.data[0])) throw new ApprovalsError("invalid");
+  if (isMondayRaw(raw.data[0]) || isSignalRaw(raw.data[0])) throw new ApprovalsError("invalid"); // a Signal send is likewise the proposer's own one-step action (T-397)
   const row = firstRow(raw.data);
   // A Teams message is approved only through its own entry (approveAndExecuteTeamsAction: its own step-up window, D-67); the generic approvals route never sends one.
   if (isTeamsType(row.actionType)) throw new ApprovalsError("invalid");
@@ -252,6 +254,28 @@ export function runMondayEdit(input: MondayEditInput) {
   return runMondayEditWith(mondayDeps, input);
 }
 
+/**
+ * The Signal send executor's deps (T-397): the approvals-only writer and the Signal connection loader, private to this file. Reached only through `sendSignalMessage` below, which the Messages send route
+ * (T-398) is the one caller of (lint). The writer is reached lazily, so a test that replaces the write subpath needs no Signal member to import this file.
+ */
+const signalWriteSurface: SignalWriteSurface = Object.freeze({
+  executeWrite: (laneId: LaneId, conn: SignalConn, action: Parameters<SignalWriteSurface["executeWrite"]>[2]) => signalWriter.executeWrite(laneId, conn, action),
+});
+const signalDeps: SignalSendDeps = Object.freeze({
+  ...approvalsDeps,
+  loadWriteConnection: (laneId: LaneId, connectionId: string) => loadSignalWriteConnection(laneId, connectionId),
+  writer: signalWriteSurface,
+});
+
+/**
+ * "Send = your approval" for a Signal message (T-397): the one entry the Signal send route (T-398) calls after its own checks (same site, AAL2, the Signal step-up window, the gates of the page, the text hash).
+ * Propose + approve the exact text + claim + ONE send + verify + record, inline; see `signal.ts` for the order and what each refusal is. `ctx.userId` is the signed-in person from the caller's verified
+ * session; the input holds the conversation id, the text and the client request id and nothing else.
+ */
+export function sendSignalMessage(ctx: UserCtx, input: unknown): Promise<SignalSendOutcome> {
+  return sendSignalMessageWith(signalDeps, ctx, input);
+}
+
 /** Carries out a QuickBooks disconnect already approved in the database (a resume); the approver is read from the row. */
 export function executeApprovedDisconnect(laneId: Parameters<typeof executeApprovedQbo>[1], actionId: string) {
   return executeApprovedQbo(qboDeps, laneId, actionId);
@@ -279,6 +303,8 @@ const reconcileDeps: ReconcileDeps = Object.freeze({
     createTeamsReconciler({ reconciler: Object.freeze({ findWrite: teamsMessageReconciler.findWrite, verifyWrite: teamsMessageReconciler.verifyWrite }), loadWriteConnection: loadTeamsWriteConnection }),
     // T-381: Monday edits are looked up and read back (find, verify and settle only: this read side has no executeWrite).
     createMondayActionReconciler({ reconciler: Object.freeze({ findWrite: mondayReconciler.findWrite, verifyWrite: mondayReconciler.verifyWrite, settleWrite: mondayReconciler.settleWrite }), loadWriteConnection: loadMondayWriteConnection }),
+    // T-397: Signal sends are looked up in the relay's send record (`lookup` only: this read side has no executeWrite and no send call). Lazy, like the writer above.
+    createSignalActionReconciler({ reconciler: Object.freeze({ lookup: (laneId, conn, action) => signalReconciler.lookup(laneId, conn, action) }), loadWriteConnection: (laneId, connectionId) => loadSignalWriteConnection(laneId, connectionId), jobRpc }),
   ]),
 });
 export function reconcileStuckLane(laneId: LaneId): Promise<ReconcileSummary> {

@@ -40,3 +40,7 @@ export { mondayEditFailureText, mondayReasonOf } from "./monday";
 export type { MondayEditInput } from "./monday";
 export { MONDAY_EDIT_REASONS, MONDAY_EDIT_STATUSES, MONDAY_REASON_TEXT, mondayReasonText } from "../monday-intent";
 export type { MondayEditReason, MondayEditResult, MondayEditStatus } from "../monday-intent";
+// T-397: Signal sending. The one user step `sendSignalMessage` is in `@nichols/approvals/wire` (the writer stays private to that file); these are the pure pieces the route (T-398) and the page share: the
+// text hash the route compares with the browser's, the gates by name, the fixed result and the reason of a failure code (its sentence is `signalFailureSentence` of `@nichols/connectors/signal-write-pure`).
+export { SIGNAL_SEND_GATES, signalGateOf, signalOutcomeOfFailure, signalSendInputSchema, signalTextHash } from "./signal";
+export type { SignalNotSentReason, SignalSendGate, SignalSendInput, SignalSendOutcome, SignalUnknownReason } from "./signal";

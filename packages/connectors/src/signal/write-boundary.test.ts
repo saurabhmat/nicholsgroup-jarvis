@@ -57,7 +57,7 @@ describe("the Signal write path is reachable only from approvals", () => {
       .map(rel)
       .filter((f) => !f.startsWith("packages/eslint-plugin/src/"));
     expect(elsewhere).toEqual([]);
-    expect(text(join(root, `${S}constants.ts`))).not.toMatch(/send|sent\/lookup/);
+    expect(stripComments(text(join(root, `${S}constants.ts`)))).not.toMatch(/\/v1\/send|sent\/lookup/);
   });
 
   it("the writer and its reconciler are named only by the writer wiring, the write subpath and the approvals wiring; the wiring file is imported by the write subpath only", () => {

@@ -264,6 +264,28 @@ describe("the link flow", () => {
     expect(bridge.localUnlinks).toEqual([c.id]);
     expect(h.disconnected).toEqual([c.id]);
   });
+  it("T-397: disconnect closes the connection's open sends FIRST (before the bridge forgets the keys), once, for this connection only", async () => {
+    const c = h.seed("AA", PERSON_A);
+    const other = h.seed("AA", PERSON_A, { status: "reconnect_required" });
+    await h.links.disconnect("AA", PERSON_A, c.id);
+    expect(h.purged).toEqual([{ connectionId: c.id, unlinksSeen: 0 }]);
+    expect(bridge.localUnlinks).toEqual([c.id]);
+    expect(h.rows.get(other.id)?.status).toBe("reconnect_required");
+  });
+  it("T-397: if the open sends cannot be closed, nothing is changed: the bridge keeps the keys and the row stays", async () => {
+    const c = h.seed("AA", PERSON_A);
+    h.flags.purgeFails = true;
+    await fails(h.links.disconnect("AA", PERSON_A, c.id));
+    expect(bridge.localUnlinks).toEqual([]);
+    expect(h.disconnected).toEqual([]);
+    expect(h.rows.get(c.id)?.status).toBe("active");
+  });
+  it("T-397: a connection of another person or company is refused before any purge", async () => {
+    const c = h.seed("AA", PERSON_A);
+    expect((await fails(h.links.disconnect("AA", PERSON_B, c.id))).kind).toBe("not_found");
+    expect((await fails(h.links.disconnect("BB", PERSON_A, c.id))).kind).toBe("not_found");
+    expect(h.purged).toEqual([]);
+  });
   it("disconnect with the bridge down changes nothing", async () => {
     const c = h.seed("AA", PERSON_A);
     bridge.switches.unreachable = true;
