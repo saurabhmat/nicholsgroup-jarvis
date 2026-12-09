@@ -15,14 +15,16 @@ TMP=$(mktemp -d)
 log() { printf '%s\n' "$*"; }
 cleanup() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
+  # the files under data belong to the service user (uid 10001), so they are removed from inside the image
+  docker run --rm --entrypoint find -v "$TMP:/t" "$TAG" /t/data -mindepth 1 -delete >/dev/null 2>&1 || true
   docker image rm "$TAG" >/dev/null 2>&1 || true
-  rm -r "$TMP" >/dev/null 2>&1 || true
+  rmdir "$TMP/data" "$TMP" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
 avail_kb=$(df --output=avail / | tail -1 | tr -d ' ')
 if [ "$avail_kb" -lt 3145728 ]; then log "less than 3 GB free: not building"; exit 1; fi
-log "free before: $(df -h / | tail -1 | awk '{print $4}')"
+log "free before: $(df -h / | tail -1 | awk '{print $4}') ($avail_kb KB)"
 
 docker build -f services/signal-bridge/Dockerfile -t "$TAG" .
 docker image inspect "$TAG" --format 'image size: {{.Size}} bytes'
@@ -41,9 +43,15 @@ start() { # $1 = SIGNAL_LANES
 log "--- start with company AA"
 start AA
 wait_health && log "healthz: $(health)"
-docker top "$NAME" -eo user,pid,args
-ls -ln "$TMP/data" | tail -n +2
-t0=$(date +%s); docker stop "$NAME" >/dev/null; log "stop took $(( $(date +%s) - t0 )) s"
+docker top "$NAME" -eo user,pid,args | cut -c1-110
+sleep 30 # signal-cli must stay up: a refused flag makes it exit at once and the relay then gives up after 5 restarts
+docker top "$NAME" -eo user,pid,args | cut -c1-110
+log "signal-cli check: $(docker exec "$NAME" node -e "fetch('http://127.0.0.1:7583/api/v1/check').then(r=>console.log(r.status)).catch(e=>console.log('no answer'))")"
+log "files under /data (owner uid:gid mode name):"
+docker exec "$NAME" find /data -maxdepth 2 -printf '%U:%G %m %p\n'
+log "container log lines: $(docker logs "$NAME" 2>&1 | wc -l); signal-cli lines or errors:"
+docker logs "$NAME" 2>&1 | cut -c1-200 | head -20
+t0=$(date +%s%N); docker stop "$NAME" >/dev/null; log "stop took $(( ($(date +%s%N) - t0) / 1000000 )) ms; exit code $(docker inspect "$NAME" --format '{{.State.ExitCode}}')"
 docker rm "$NAME" >/dev/null
 
 log "--- second start on the same directory"
@@ -60,4 +68,4 @@ docker rm -f "$NAME" >/dev/null
 cleanup
 trap - EXIT
 docker builder prune -f >/dev/null
-log "free after: $(df -h / | tail -1 | awk '{print $4}')"
+log "free after: $(df -h / | tail -1 | awk '{print $4}') ($(df --output=avail / | tail -1 | tr -d ' ') KB)"

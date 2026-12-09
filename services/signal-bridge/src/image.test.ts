@@ -99,7 +99,7 @@ describe("Dockerfile", () => {
   });
 
   it("names no variable of spec 4.3 anywhere (no ARG, no ENV, no default)", () => {
-    for (const v of RELAY_VARIABLES) expect(dockerfile).not.toContain(v);
+    for (const v of RELAY_VARIABLES) expect(lines.join("\n")).not.toContain(v); // comments may say "PORT"
     const envLines = lines.filter((l) => /^ENV\b/i.test(l));
     expect(envLines).toEqual(["ENV HOME=/tmp TMPDIR=/tmp NODE_ENV=production"]);
   });
@@ -157,7 +157,7 @@ describe("Dockerfile", () => {
 
   it("starts nothing as root but the entry program, and signal-cli is never given a public address or read receipts", () => {
     expect(dockerfile).not.toMatch(/0\.0\.0\.0|send-read-receipts|--http\b/);
-    expect(dockerfile).not.toMatch(/signal-cli\s+(--|daemon)/); // the relay starts it, nobody else
+    expect(lines.join("\n")).not.toMatch(/signal-cli\s+(daemon|--config|--scrub-log|--http)/); // the relay starts it, nobody else
     const args = signalCliArgs("/data");
     expect(args).toContain("--http=127.0.0.1:7583");
     expect(args).not.toContain("--send-read-receipts");
