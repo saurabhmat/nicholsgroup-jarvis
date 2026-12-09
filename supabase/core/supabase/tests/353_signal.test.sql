@@ -297,7 +297,8 @@ reset role;
 -- ---------------------------------------------------------------- the record-sent stub, the health writer
 select pg_temp.svc();
 set local role service_role;
-select throws_ok($$select core.signal_record_sent('AA', '00000000-0000-4000-8000-000000000001')$$, '0A000', null, 'comms.signal_record_sent refuses everything until T-397');
+-- T-397 (changed on purpose): comms.signal_record_sent has its body now (357 tests it); the stub's 0A000 refusal is gone, an unknown action is the one answer P0002
+select throws_ok($$select core.signal_record_sent('AA', '00000000-0000-4000-8000-000000000001')$$, 'P0002', null, 'comms.signal_record_sent refuses an unknown action (it was a stub that refused everything before T-397)');
 select lives_ok($$select core.signal_bridge_health_put('AA', true, '0.13.9', '2026-12-01', 3, 0, null)$$, 'the service writes the company''s bridge health');
 select throws_ok($$select core.signal_bridge_health_put('AA', true, '0.13.9', '2026-12-01', -1, 0, null)$$, '23514', null, 'a negative queue is refused');
 select throws_ok($$select core.signal_bridge_health_put('ZZ', true, null, null, null, null, null)$$, '42501', null, 'an unknown company is refused');

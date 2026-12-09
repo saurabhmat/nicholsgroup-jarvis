@@ -1,3 +1,5 @@
+-- T-397 (changed on purpose, Dec 2026): the one action type signal.message.send is allowed now, policy class `signal_send`, roles owner and admin_technical (as Teams: the owner check on the Signal connection is the gate); it
+-- joins the reviewed list, `signal_send` leaves the inert classes (it gates a type now: the stale-entry assertion would fail otherwise), and the names a Signal edit, delete, attachment or group action would have are refused as unbuilt.
 -- T-381 (changed on purpose, Dec 2026): the six monday.* action types (monday.item.update, .move, .archive, .create, monday.subitem.create, monday.comment.create) are allowed now, policy
 -- class `monday`, owner only; so they are on the reviewed list below, `monday` leaves the inert classes, and the names refused as unbuilt no longer include monday.item.create / .update.
 -- T-170 (security suite), area 6, database side. Catalog-driven: the set of action types is READ from the definition of act.is_allowed_type and
@@ -24,13 +26,14 @@ insert into reviewed_types values
   ('monday.item.archive', 'monday', array['owner'], 'monday'),
   ('monday.item.create', 'monday', array['owner'], 'monday'),
   ('monday.subitem.create', 'monday', array['owner'], 'monday'),
-  ('monday.comment.create', 'monday', array['owner'], 'monday');
+  ('monday.comment.create', 'monday', array['owner'], 'monday'),
+  -- T-397: Signal sends, owner or admin_technical (act.write_roles, as Teams), class signal_send
+  ('signal.message.send', 'signal_send', array['owner','admin_technical'], 'signal');
 -- Classes the lane policy accepts that no type uses: inert by construction (finding F-03); an entry here that becomes gated fails.
 create temp table inert_classes (c text primary key, why text not null) on commit drop;
 insert into inert_classes values
   ('calendar', 'no calendar action type or executor'),
-  ('notion', 'no notion action type or executor'),
-  ('signal_send', 'T-393: the class is accepted by the lane policy so a human can list it; no signal.* action type is allowed until T-397, so it gates nothing yet');
+  ('notion', 'no notion action type or executor');
 
 -- Types as the database defines them: the function is CALLED over every `<prefix>.<verb>` a pattern could admit (prefixes: every class and its words, every
 -- known provider and area; verbs: every action word), so an `in (...)` list, a `like 'calendar.%'` pattern or a regex is all found by behaviour.
@@ -95,7 +98,7 @@ set local role service_role;
 select is(pg_temp.refusal('email.save_draft'), 'accepted', 'control: an allowed type on this real connection is accepted');
 select is((select coalesce(array_agg(t || ' => ' || pg_temp.refusal(t) order by t), '{}') from unnest(array[
     'monday.item.set_status', 'monday.item.delete', 'monday.board.create', 'monday.comment.delete', 'notion.page.update', 'calendar.event.create', 'calendar.event.update',
-    'google.revoke_grant', 'qbo.post', 'qbo.delete', 'email.delete', 'email.forward', 'teams.chat.delete', 'teams.message.edit', 'payment.create', 'transfer.create']) t
+    'google.revoke_grant', 'qbo.post', 'qbo.delete', 'email.delete', 'email.forward', 'teams.chat.delete', 'teams.message.edit', 'signal.message.edit', 'signal.message.delete', 'signal.attachment.send', 'signal.group.create', 'signal.chat.send', 'payment.create', 'transfer.create']) t
   where pg_temp.refusal(t) is distinct from '42501 act: this action type is not allowed'), '{}'::text[],
   'types of unbuilt or forbidden writes are refused with exactly 42501 "act: this action type is not allowed" on a real connection (not by a later or unrelated error)');
 reset role;
