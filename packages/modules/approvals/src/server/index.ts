@@ -24,7 +24,7 @@ export { proposeQboDisconnect, qboExternalId } from "./qbo";
 // T-286: propose a Teams message (the one-step send of T-288 builds on it). Execution is `approveAndExecuteTeamsAction` in `@nichols/approvals/wire`.
 export { buildTeamsSend, proposeTeamsAction } from "./teams";
 // T-288: the pure helpers the page and the route share (the gates by name, the text hash). `sendTeamsMessage` itself is in `@nichols/approvals/wire`.
-export { teamsChatSendGate, TEAMS_SEND_GATES, teamsStepUpFromConfig, mondayEditingGate, MONDAY_EDITING_GATES, mondayStepUpFromConfig } from "./capability";
+export { teamsChatSendGate, TEAMS_SEND_GATES, teamsStepUpFromConfig, signalStepUpFromConfig, mondayEditingGate, MONDAY_EDITING_GATES, mondayStepUpFromConfig } from "./capability";
 export type { TeamsSendGate, MondayEditingFacts, MondayEditingGate } from "./capability";
 export { TeamsSendRefusal, teamsSendFailureText, teamsTextHash } from "./teams-send";
 export type { SendTeamsInput, TeamsSendOutcome } from "./teams-send";

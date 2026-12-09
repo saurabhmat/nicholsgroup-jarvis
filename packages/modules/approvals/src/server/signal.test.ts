@@ -407,3 +407,10 @@ describe("the generic approvals list never shows a Signal send", () => {
     expect(rowsOf([raw])).toEqual([]);
   });
 });
+
+describe("the Signal step-up window (the route's requireStepUp)", () => {
+  it("is the database's rule: 1 to 5 digits, clamped 300..43,200, anything else 300", async () => {
+    const { signalStepUpFromConfig } = await import("./capability");
+    expect([signalStepUpFromConfig(28800), signalStepUpFromConfig("28800"), signalStepUpFromConfig(10), signalStepUpFromConfig(100000), signalStepUpFromConfig(-5), signalStepUpFromConfig(undefined), signalStepUpFromConfig(43201)]).toEqual([28800, 28800, 300, 300, 300, 300, 43200]);
+  });
+});

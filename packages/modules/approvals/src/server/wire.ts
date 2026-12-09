@@ -10,7 +10,7 @@ import type { LaneId } from "@nichols/core";
 import { getAudit, getLaneJobClient } from "@nichols/core/lane-router";
 import { createEmailWriteDispatch, type EmailWriteEntry } from "./email-dispatch";
 import { approveAndExecute, executeApproved, proposeEmailAction, type ProposeEmailInput } from "./email";
-import { isQboDisconnectable, mondayStepUpFromConfig, teamsStepUpFromConfig, type MondayEditingFacts } from "./capability";
+import { isQboDisconnectable, mondayStepUpFromConfig, signalStepUpFromConfig, teamsStepUpFromConfig, type MondayEditingFacts } from "./capability";
 import { approveAndExecuteQbo, executeApprovedQbo, type QboExecDeps } from "./qbo";
 import { reconcileStuckActions, type ReconcileDeps, type ReconcileSummary } from "./reconcile";
 import { createBriefingReplyGate } from "./briefing-gate";
@@ -274,6 +274,21 @@ const signalDeps: SignalSendDeps = Object.freeze({
  */
 export function sendSignalMessage(ctx: UserCtx, input: unknown): Promise<SignalSendOutcome> {
   return sendSignalMessageWith(signalDeps, ctx, input);
+}
+
+/**
+ * The Signal step-up window of a company (T-397), for the send route's step-up check: `lane_config.approvals.signal_step_up_max_age_s` clamped 300..43,200 exactly like `act.approve` (default 300). Read for the
+ * COMPANY from the service-role client scoped by the lane id; never a request value. An unreadable config fails closed to the strictest window (300).
+ */
+export async function signalStepUpWindow(laneId: LaneId): Promise<number> {
+  try {
+    const client = await getLaneJobClient(laneId);
+    const { data, error } = await client.schema("core").from("lane_config_current").select("config").eq("lane_id", laneId).maybeSingle();
+    if (error) return 300;
+    return signalStepUpFromConfig(((data?.config as { approvals?: Record<string, unknown> } | null | undefined)?.approvals ?? {}).signal_step_up_max_age_s);
+  } catch {
+    return 300;
+  }
 }
 
 /** Carries out a QuickBooks disconnect already approved in the database (a resume); the approver is read from the row. */
