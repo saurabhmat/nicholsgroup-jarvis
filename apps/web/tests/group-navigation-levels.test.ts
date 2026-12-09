@@ -105,6 +105,8 @@ function makeGuards() {
 }
 let guardsObj = makeGuards();
 vi.mock("@/lib/guards", () => ({ guards: async () => guardsObj }));
+// T-396: the group Messages page reads each company's Signal settings (a connector): here no company has a `signal` section, so the placeholder stays and no connector is loaded.
+vi.mock("@/lib/signal-wiring", () => ({ signalSettingsLite: async () => null }));
 
 type El = ReactElement<{ children?: ReactNode }>;
 /** Resolves a server component tree the way a render does: a parent before its children, siblings together, Suspense children included. */
@@ -303,7 +305,7 @@ describe("group pages: the heading and the skeleton come before any company's da
     await resolve(await Contacts());
     expect(t.calls.map((c) => c.name)).toEqual(["lane.list"]);
     expect(maxLevel()).toBe(1);
-    // T-346: the Messages placeholder (texts) reads nothing either, like Contacts
+    // T-346: the Messages placeholder (texts) reads nothing either, like Contacts. T-396: it asks each company for its `signal` settings (a connector, here a fake that answers none), so no company is opened and the database is not read: only the lane list
     t.calls = [];
     t.done = 0;
     for (const r of t.roots) r.clear();

@@ -109,6 +109,8 @@ function makeGuards() {
 }
 let guardsObj = makeGuards();
 vi.mock("@/lib/guards", () => ({ guards: async () => guardsObj }));
+// T-396: the Messages page reads the company's Signal settings (a connector); a company without a `signal` section is the placeholder, and no connector is loaded here.
+vi.mock("@/lib/signal-wiring", () => ({ signalSettingsLite: async () => null }));
 // T-283: the Teams reader and the browser-only parts are stubs here (their own tests are in packages/connectors and components/messages-client.test.tsx). The reader records WHEN each call started.
 vi.mock("@nichols/connectors/teams-reader", () => {
   const self = { tenantId: "t", entraObjectId: "00000000-0000-4000-8000-0000000000a1" };

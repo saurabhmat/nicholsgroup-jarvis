@@ -420,3 +420,38 @@ describe("the page never calls the bridge to read (rule: database only)", () => 
     expect(s).not.toMatch(/https?:\/\//);
   });
 });
+
+describe("the page's reads fit the levels rule (one company check, the settings, then every read of the page together)", () => {
+  it("lane check -> settings -> the five reads start together: three levels, never more", async () => {
+    const order: { name: string; level: number }[] = [];
+    let done = 0;
+    const hit = async (name: string) => {
+      const level = done + 1;
+      order.push({ name, level });
+      await new Promise((r) => setTimeout(r, 15));
+      done = Math.max(done, level);
+    };
+    const base = deps(U_OWNER);
+    const slow: SignalTextsDeps = {
+      now: () => NOW,
+      settings: async () => (await hit("settings"), SETTINGS),
+      guards: async () => ({
+        requireLane: async (l: string) => {
+          await hit("lane.check");
+          const g = (await base.guards()) as unknown as { requireLane: (l: string) => Promise<{ client: { schema: () => { rpc: (f: string, a: Record<string, unknown>) => unknown; from: (t: string) => unknown } }; session: unknown }> };
+          const ctx = await g.requireLane(l);
+          const core = ctx.client.schema();
+          // a read is recorded when it STARTS (the level is the number of finished reads before it), and answers a little later
+          return { session: ctx.session, client: { schema: () => ({ rpc: (f: string, a: Record<string, unknown>) => { const p = hit(`rpc:${f}`); return { then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => p.then(() => res(core.rpc(f, a)), rej) }; }, from: (t: string) => { void hit(`from:${t}`); return core.from(t); } }) } } as never;
+        },
+        requireRole: async () => (await hit("role"), {} as never),
+      }),
+    };
+    const v = await signalPageWith("AA", { conv: K1 }, slow);
+    expect(v.kind).toBe("linked");
+    expect(Math.max(...order.map((o) => o.level))).toBeLessThanOrEqual(3);
+    expect(order.filter((o) => o.level === 1).map((o) => o.name)).toEqual(["lane.check"]);
+    expect(order.filter((o) => o.level === 2).map((o) => o.name)).toEqual(["settings"]);
+    expect(order.filter((o) => o.level === 3).map((o) => o.name).sort()).toEqual(["from:connections", "role", "rpc:signal_conversation_list", "rpc:signal_message_page", "rpc:signal_page_state"]);
+  });
+});
