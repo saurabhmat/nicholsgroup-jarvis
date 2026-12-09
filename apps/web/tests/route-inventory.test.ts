@@ -77,6 +77,7 @@ const ROUTES: Record<string, Needs> = {
   "api/session/step-up/route.ts": R({ via: [], methods: ["GET"], lane: false, role: false, stepUp: true }),
   "api/webhooks/[provider]/route.ts": R({ via: [`${CONN}/webhooks/handler.ts`], methods: ["POST"], session: false, aal2: false, lane: false, role: false, publicBecause: "provider signature (HMAC) is the credential; lane comes from the stored connection" }),
   "api/webhooks/microsoft/route.ts": R({ via: [`${CONN}/webhooks/microsoft.ts`], methods: ["POST"], session: false, aal2: false, lane: false, role: false, publicBecause: "per-subscription clientState; lane comes from the stored subscription" }),
+  "api/webhooks/signal/route.ts": R({ via: [`${CONN}/signal/webhook.ts`], methods: ["POST"], session: false, aal2: false, lane: false, role: false, publicBecause: "the bridge signs each request with the company's from_bridge secret (HMAC, time window, nonce); the company comes from the signed header and the stored connections" }),
   "auth/confirm/route.ts": R({ via: [], methods: ["GET"], session: false, aal2: false, lane: false, role: false, publicBecause: "e-mail link token hash (creates an AAL1 session only; MFA follows)" }),
 };
 
@@ -155,6 +156,7 @@ const PROOF: Record<string, string[]> = {
   "api/session/step-up/route.ts": [`${W}/tests/guards.test.ts`, "packages/core/src/auth/auth.test.ts"],
   "api/webhooks/[provider]/route.ts": [`${W}/tests/webhook-route.test.ts`, `${CONN}/webhooks/spoofing-catalog.test.ts`],
   "api/webhooks/microsoft/route.ts": [`${W}/tests/microsoft-webhook-route.test.ts`, `${CONN}/webhooks/spoofing-catalog.test.ts`],
+  "api/webhooks/signal/route.ts": [`${W}/tests/signal-webhook-route.test.ts`, `${CONN}/signal/webhook.test.ts`, `${CONN}/webhooks/spoofing-catalog.test.ts`],
   "auth/confirm/route.ts": ["packages/core/src/auth/actions.test.ts", `${W}/tests/proxy.test.ts`],
 };
 // Each claimed guard needs a test whose TITLE names that guard specifically (a title that merely says "403" or "forbidden" proves nothing about which guard).
