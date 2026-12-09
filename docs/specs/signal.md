@@ -102,7 +102,7 @@ The lead's answer, in plain words:
 | Variable | Value |
 |---|---|
 | `SIGNAL_LANES` | the company codes this bridge serves, comma-separated, for example `PKG` or `PKG,NC` |
-| `SIGNAL_LANE_<CODE>_TO_BRIDGE` | that company's `to_bridge` secret (64 hex characters), one variable per company in `SIGNAL_LANES` |
+| `SIGNAL_LANE_<CODE>_TO_BRIDGE` | that company's `to_bridge` secret (43 characters of letters, digits, `-` and `_`: 32 random bytes as `generateSecret` of `packages/signal-wire` writes them; the relay accepts 43 to 128 such characters), one variable per company in `SIGNAL_LANES` |
 | `SIGNAL_LANE_<CODE>_FROM_BRIDGE` | that company's `from_bridge` secret |
 | `SIGNAL_BRIDGE_ID` | the bridge id that is also in `lane_config.signal.bridge.id` (a short slug, for example `bridge-1`) |
 | `PORTAL_ORIGIN` | the portal's own https address (where `/api/webhooks/signal` is) |
