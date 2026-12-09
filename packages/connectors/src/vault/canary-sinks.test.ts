@@ -22,7 +22,7 @@ const folders = new Set(readdirSync(connectorsDir, { withFileTypes: true }).filt
 /** Connector folder per provider (providers with no folder have no connector yet and are listed with the reason). */
 const FOLDER: Record<string, string | null> = {
   quickbooks: "quickbooks", google: "google", microsoft: "microsoft", microsoft_teams: "teams",
-  stripe: null, gohighlevel: null, monday: "monday", notion: null, timesolv: null,
+  stripe: null, gohighlevel: null, monday: "monday", signal: "signal", notion: null, timesolv: null,
 };
 // A realistic echo per provider; the credential is a fresh synthetic value, distinct per provider.
 const jwt = (tag: string) => `eyJ${tag}header.eyJ${tag}payload.${tag}signature0123456789`;
@@ -32,6 +32,8 @@ const ECHO: Record<string, { token: string; echo: (t: string) => string[] }> = {
   microsoft: { token: jwt("CANARYms"), echo: (t) => [`Authorization: Bearer ${t}`, `{"error":{"message":"token ${t} expired"}}`, `https://graph.example.test/v1.0/me/messages?$select=id&token=${t}`] },
   // T-378: Monday sends the personal token as a raw `Authorization` header (no Bearer), so an echo can quote it bare.
   monday: { token: jwt("CANARYmonday"), echo: (t) => [`Authorization: ${t}`, `{"errors":[{"message":"Not Authenticated for token ${t}","extensions":{"code":"UserUnauthorizedException"}}]}`, `https://api.monday.example.test/v2?token=${t}`] },
+  // T-394: the Signal bridge secret signs requests (X-Signal-Signature carries a MAC, never the secret), but a misconfigured relay could still echo a shared secret back.
+  signal: { token: `CANARYsignal${"A1b2C3d4E5".repeat(4)}0123456789`, echo: (t) => [`Authorization: Bearer ${t}`, `{"error":"bad_signature","secret":"${t}"}`, `https://bridge.example.test/v1/health?secret=${t}`] },
   microsoft_teams: { token: jwt("CANARYteams"), echo: (t) => [`Authorization: Bearer ${t}`, `{"id_token":"${t}"}`, `https://graph.example.test/v1.0/chats/19:x@thread.v2/messages?code=${t}`] },
 };
 
