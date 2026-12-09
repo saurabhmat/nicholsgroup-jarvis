@@ -65,6 +65,9 @@ const ROUTES: Record<string, Needs> = {
   "api/lanes/[laneId]/route.ts": R({ via: [], methods: ["GET"], role: false }),
   "api/lanes/[laneId]/texts/bridge/route.ts": R({ via: [`${WEB_LIB}/signal-bridge-api.ts`], methods: ["POST"], origin: true, stepUp: true }),
   "api/lanes/[laneId]/texts/link/route.ts": R({ via: [`${WEB_LIB}/signal-link-api.ts`], methods: ["GET", "POST"], origin: true, stepUp: true }),
+  // T-396: database only, the person's OWN Signal rows (row security); the company check is `requireLane` (AAL2 and membership); no role: every member of the company may open their own Messages.
+  "api/lanes/[laneId]/texts/read/route.ts": R({ via: [`${WEB_LIB}/signal-texts-api.ts`], methods: ["POST"], origin: true, role: false }),
+  "api/lanes/[laneId]/texts/updates/route.ts": R({ via: [`${WEB_LIB}/signal-texts-api.ts`], methods: ["GET"], origin: true, role: false }),
   "api/lanes/[laneId]/sync-now/route.ts": R({ via: [`${WEB_LIB}/sync-now.ts`], methods: ["POST"], origin: true }),
   // T-378: the two read routes of the Tasks page. Session at AAL2 + membership by requireLane, the `projects` module and view and the owners-only dashboards inside lib/tasks-api.ts; no role guard (a view, not a role).
   // T-380: the portal route (ranks, task priorities, completed projects: the portal's own tables, not Monday). Same guards as the reads, then an owner of THAT company decided in `begin` from the database.
@@ -149,6 +152,8 @@ const PROOF: Record<string, string[]> = {
   "api/lanes/[laneId]/sync-now/route.ts": [`${W}/tests/sync-now.test.ts`],
   "api/lanes/[laneId]/texts/bridge/route.ts": [`${W}/tests/signal-bridge-route.test.ts`],
   "api/lanes/[laneId]/texts/link/route.ts": [`${W}/tests/signal-link-route.test.ts`],
+  "api/lanes/[laneId]/texts/read/route.ts": [`${W}/tests/signal-texts-route.test.ts`],
+  "api/lanes/[laneId]/texts/updates/route.ts": [`${W}/tests/signal-texts-route.test.ts`],
   "api/lanes/[laneId]/tasks/edit/route.ts": [`${W}/tests/tasks-edit-route.test.ts`, `${W}/tests/tasks-edit-e2e.test.ts`],
   "api/lanes/[laneId]/tasks/portal/route.ts": [`${W}/tests/tasks-portal-route.test.ts`],
   "api/lanes/[laneId]/tasks/snapshot/route.ts": [`${W}/tests/tasks-routes.test.ts`],
@@ -278,7 +283,7 @@ describe("page.tsx inventory", () => {
       seen.add(file);
       const code = strip(readFileSync(file, "utf8"));
       if (/\bloadLane\s*\(/.test(code)) return true;
-      return [...code.matchAll(/from "@\/components\/([\w-]+)"/g)].some((m) => existsSync(join(COMPONENTS, `${m[1] ?? ""}.tsx`)) && reaches(join(COMPONENTS, `${m[1] ?? ""}.tsx`), seen));
+      return [...code.matchAll(/from "@\/components\/([\w\/-]+)"/g)].some((m) => existsSync(join(COMPONENTS, `${m[1] ?? ""}.tsx`)) && reaches(join(COMPONENTS, `${m[1] ?? ""}.tsx`), seen)); // T-396: a component in a folder (components/signal/...) is followed too
     };
     for (const f of lanePages) expect(reaches(join(APP, f)), f).toBe(true);
     expect(reaches(join(COMPONENTS, "module-page.tsx"))).toBe(true);

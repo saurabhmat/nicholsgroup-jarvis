@@ -96,7 +96,7 @@ describe("GET updates", () => {
     }
   });
 
-  it("another company: refused as an unknown company (404) before any read", async () => {
+  it("another lane (a company the person is not a member of): refused as an unknown lane (404) before any read", async () => {
     const t = build();
     const res = await t.routes.updates(get("/api/lanes/BB/texts/updates"), "BB");
     expect(res.status).toBe(404);
@@ -114,7 +114,7 @@ describe("GET updates", () => {
     }
   });
 
-  it("a request from another site is refused first (403), with no session read", async () => {
+  it("a cross-site request is refused first (403), with no session read", async () => {
     const t = build();
     const res = await t.routes.updates(get(U(), { "sec-fetch-site": "cross-site" }), "AA");
     expect(res.status).toBe(403);
@@ -178,7 +178,7 @@ describe("POST read", () => {
     expect((await build({ markError: "XX000" }).routes.read(post(ok), "AA")).status).toBe(503);
   });
 
-  it("another company: 404 before any write; no session: 401", async () => {
+  it("another lane: 404 before any write; no session: 401", async () => {
     const t = build({ member: ["AA"] });
     const res = await t.routes.read(new Request(`${ORIGIN}/api/lanes/BB/texts/read`, { method: "POST", headers: { origin: ORIGIN }, body: JSON.stringify(ok) }), "BB");
     expect(res.status).toBe(404);

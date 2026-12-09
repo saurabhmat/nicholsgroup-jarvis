@@ -85,6 +85,8 @@ const REVIEWED = new Set([
   "apps/web/lib/server-timing.ts",
   "apps/web/lib/signal-bridge-api.ts", // T-394: the class of an error only, never a message (a message could hold a secret)
   "apps/web/lib/signal-link-api.ts", // T-394: the class of an error only, never a message (a message could hold the link address)
+  "apps/web/lib/signal-texts-api.ts", // T-396: the class of an error only, never a message (a message could hold a name or the text of a conversation)
+  "apps/web/lib/signal-texts.ts", // T-396: the class of an error only, never a message
   "apps/web/lib/sync-now.ts",
   "apps/web/lib/tasks-api.ts", // T-378: the class of an error only
   "apps/web/lib/teams-api.ts",

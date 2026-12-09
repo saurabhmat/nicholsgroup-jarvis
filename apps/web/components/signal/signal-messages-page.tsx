@@ -5,8 +5,8 @@
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { Alert, AlertDescription, cn, EmptyState, laneHref, navItem, PageHeader } from "@nichols/ui";
-import { LaneEyebrow, ModulePlaceholder } from "../module-page";
-import { CardSkeleton } from "../page-skeleton";
+import { LaneEyebrow, ModulePlaceholder } from "@/components/module-page";
+import { CardSkeleton } from "@/components/page-skeleton";
 import { signalPageFor } from "@/lib/signal-texts-real";
 import type { SignalBand, SignalPageView } from "@/lib/signal-texts";
 import { dayLabel } from "@/lib/teams-format";
