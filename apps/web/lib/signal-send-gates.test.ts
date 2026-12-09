@@ -1,6 +1,6 @@
 // T-398: which gate replaces the composer (docs/specs/signal.md 10.3, 10.5): every gate, their order and the one ready case, over plain data.
-import { describe, expect, it } from "vitest";
-import { bridgeTooOld, signalSendViewOf, type SignalSendInput } from "./signal-send-gates";
+import { describe, expect, it, vi } from "vitest";
+import { bridgeTooOld, signalSendViewOf, signalSendViewsWith, type SignalSendInput } from "./signal-send-gates";
 import type { OwnConnection, SignalSendInputs } from "./signal-texts";
 
 const NOW = Date.parse("2026-12-09T15:00:00Z");
@@ -57,5 +57,33 @@ describe("signalSendViewOf", () => {
     expect(bridgeTooOld("2026-09-09", NOW)).toBe(true);
     expect(bridgeTooOld(null, NOW)).toBe(false);
     expect(bridgeTooOld("not a date", NOW)).toBe(false);
+  });
+});
+
+describe("signalSendViewsWith: one view per own connection", () => {
+  const two = inputs({ connections: [conn({ id: "c1" }), conn({ id: "c2", sendGranted: false })] });
+  it("reads the facts of each connection and asks for the code once, only when every other gate is open", async () => {
+    const readFacts = vi.fn(async () => ok);
+    const stepUpFresh = vi.fn(async () => true);
+    const v = await signalSendViewsWith({ readFacts, stepUpFresh, now: () => NOW }, "AA", two);
+    expect(v).toEqual({ c1: { kind: "ready" }, c2: { kind: "off", reason: "not_on" } });
+    expect(readFacts.mock.calls.map((c) => c as unknown[])).toEqual([["AA", "c1"], ["AA", "c2"]]);
+    expect(stepUpFresh).toHaveBeenCalledTimes(1);
+    const off = vi.fn(async () => ({ ...ok, approvalsLive: false }));
+    const none = vi.fn(async () => true);
+    await signalSendViewsWith({ readFacts: off, stepUpFresh: none, now: () => NOW }, "AA", two);
+    expect(none).not.toHaveBeenCalled();
+  });
+  it("a stale code is the one gate that says 'step_up'; a code check that fails is stale", async () => {
+    expect(await signalSendViewsWith({ readFacts: async () => ok, stepUpFresh: async () => false, now: () => NOW }, "AA", inputs())).toEqual({ c1: { kind: "off", reason: "step_up" } });
+    expect(await signalSendViewsWith({ readFacts: async () => ok, stepUpFresh: async () => Promise.reject(new Error("x")), now: () => NOW }, "AA", inputs())).toEqual({ c1: { kind: "off", reason: "step_up" } });
+  });
+  it("facts that cannot be read make THAT connection 'unavailable' and never throw into the page", async () => {
+    const readFacts = vi.fn(async (_l: string, id: string) => {
+      if (id === "c2") throw new Error("down");
+      return ok;
+    });
+    const v = await signalSendViewsWith({ readFacts, stepUpFresh: async () => true, now: () => NOW }, "AA", inputs({ connections: [conn({ id: "c1" }), conn({ id: "c2" })] }));
+    expect(v).toEqual({ c1: { kind: "ready" }, c2: { kind: "off", reason: "unavailable" } });
   });
 });

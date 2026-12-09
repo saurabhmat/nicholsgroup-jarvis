@@ -111,7 +111,7 @@ function clientFor(user: string, lanesOf: readonly string[]) {
       q.order = () => q;
       q.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => {
         world.calls.push(`from:${table}`);
-        const rows = world.conns.filter((c) => c.owner === user && c.lane === filters.lane_id && c.owner === filters.owner_user_id).map((c) => ({ id: c.id, status: c.status, created_at: c.created }));
+        const rows = world.conns.filter((c) => c.owner === user && c.lane === filters.lane_id && c.owner === filters.owner_user_id).map((c) => ({ id: c.id, status: c.status, created_at: c.created, features: { signal_read: true, signal_send: true } }));
         return Promise.resolve(answer(rows)).then(res, rej);
       };
       return q;
@@ -191,6 +191,20 @@ describe("the states of the company page (spec 9.1)", () => {
     expect(v.bands).toEqual([]);
     expect(JSON.stringify(v)).not.toContain("CANARY-VIEWER");
     expect(JSON.stringify(v)).not.toContain("CANARY-BB");
+  });
+
+  it("T-398: each conversation row names the connection that holds it, and the view carries what the composer's gates need (the person's connections with their send grant, the company's send feature, the reading, the policy flag)", async () => {
+    const v = await signalPageWith("AA", {}, { ...deps(U_OWNER), settings: async () => ({ ...SETTINGS, features: ["read", "send"] }) });
+    if (v.kind !== "linked") throw new Error(v.kind);
+    expect(v.conversations.every((c) => /^[0-9a-f-]{36}$/.test(c.connectionId))).toBe(true);
+    expect(v.send.laneSendFeature).toBe(true);
+    expect(v.send.keepsText).toBe(true);
+    expect(v.send.connections.length).toBeGreaterThan(0);
+    expect(v.send.connections.every((c) => c.sendGranted && v.conversations.some((r) => r.connectionId === c.id))).toBe(true);
+    const off = await signalPageWith("AA", {}, deps(U_OWNER)); // SETTINGS lists only "signal_read": no send feature
+    if (off.kind !== "linked") throw new Error(off.kind);
+    expect(off.send.laneSendFeature).toBe(false);
+    expect(JSON.stringify(v.send)).not.toMatch(/CANARY|example\.test|@/); // no name, no address, no text in what the gates read
   });
 
   it("linked with no conversation yet: an empty list (the page says 'Messages appear here from the day you linked')", async () => {
