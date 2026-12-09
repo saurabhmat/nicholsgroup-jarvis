@@ -394,7 +394,7 @@ describe("rule 6: the text is nowhere but the proposal and the one request", () 
     await send(w);
     expect(w.audits.map((a) => a.action)).toEqual(["action.proposed", "action.approved", "action.execute_started", "action.verified"]);
     expect(w.audits[0]!.metadata).toMatchObject({ action_type: "signal.message.send", proposer_kind: "user", derived_from_retrieved: false });
-    expect(Object.keys(w.audits[0]!.metadata).sort()).toEqual(["action_type", "connection_id", "derived_from_retrieved", "hash", "proposer_kind"]);
+    expect(Object.keys(w.audits[0]!.metadata ?? {}).sort()).toEqual(["action_type", "connection_id", "derived_from_retrieved", "hash", "proposer_kind"]);
   });
 });
 
