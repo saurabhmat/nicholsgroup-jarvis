@@ -1095,6 +1095,9 @@ isOneToOne: false
               "created_at": string,"features": Json,"features_checked_at": string,"id": string,"lane_id": string,"last_error": Json,"last_sync_at": string,"owner_user_id": string,"status": string,"updated_at": string
             }[]
                            },
+"signal_conversation_ensure":
+{ Args: { "p_connection": string,"p_lane": string,"p_peer": string,"p_title": string }; Returns: string
+                           },
 "signal_conversation_list":
 { Args: { "p_lane": string,"p_limit"?: number }; Returns: {
               "connection_id": string,"id": string,"kind": string,"last_message_at": string,"preview_from_self": boolean,"preview_kind": string,"preview_text": string,"preview_timed": boolean,"read_through": string,"title": string,"unread": boolean
