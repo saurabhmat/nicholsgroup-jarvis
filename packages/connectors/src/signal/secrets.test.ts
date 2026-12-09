@@ -109,9 +109,9 @@ describe("only this folder reads the bridge secrets", () => {
     const hits = [...walk(join(root, "packages")), ...walk(join(root, "apps")), ...walk(join(root, "services"))].filter((f) => !f.endsWith(".test.ts") && !f.endsWith(".test.tsx") && readFileSync(f, "utf8").includes("signal_bridge_secrets_read") && !f.includes("types.ts"));
     expect(hits.map((f) => f.replace(root, ""))).toEqual(["/packages/connectors/src/signal/secrets.ts"]);
   });
-  it("`.reveal()` of a bridge secret appears only in the client", () => {
+  it("`.reveal()` of a bridge secret appears only in the client (to_bridge, signing) and the inbound webhook (from_bridge, checking; T-395)", () => {
     const hits = walk(join(root, "packages", "connectors", "src", "signal")).filter((f) => !f.endsWith(".test.ts") && readFileSync(f, "utf8").includes(".reveal()"));
-    expect(hits.map((f) => f.split("/").pop())).toEqual(["client.ts"]);
+    expect(hits.map((f) => f.split("/").pop()).sort()).toEqual(["client.ts", "webhook.ts"]);
   });
 });
 
