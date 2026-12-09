@@ -8,7 +8,8 @@ const refresh = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }), usePathname: () => "/AA/settings" }));
 import { SignalBridgeRow, bridgeStateOf } from "./signal-bridge-row";
 import { SignalQr, qrPath } from "./signal-qr";
-import { YourSignalRow, POLL_MAX_MS, POLL_MS } from "./signal-your-row";
+import { YourSignalRow } from "./signal-your-row";
+import { POLL_MAX_MS, POLL_MS } from "@/lib/signal-action-text";
 import { SignalRows } from "./signal-connection-section";
 import type { SignalBridgeView, YourSignalView } from "@/lib/signal-connection";
 

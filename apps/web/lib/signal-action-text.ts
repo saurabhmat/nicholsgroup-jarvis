@@ -57,3 +57,7 @@ export const SIGNAL_BRIDGE_STATE_TEXT = {
   program_check_failed: "The bridge's own program check failed.",
   dropped: "The bridge could not deliver some messages to the portal.",
 } as const;
+
+/** The link page polls every POLL_MS for at most POLL_MAX_MS (spec 9.3). */
+export const POLL_MS = 2_000;
+export const POLL_MAX_MS = 180_000;

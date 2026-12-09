@@ -8,12 +8,10 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, AlertDescription, Badge, Button } from "@nichols/ui";
 import type { YourSignalView } from "@/lib/signal-connection";
-import { SIGNAL_LINK_TEXT, SIGNAL_POLL_TEXT, type SignalLinkCode } from "@/lib/signal-action-text";
+import { POLL_MAX_MS, POLL_MS, SIGNAL_LINK_TEXT, SIGNAL_POLL_TEXT, type SignalLinkCode } from "@/lib/signal-action-text";
 import { ConnectionRow, when } from "./connection-rows";
 import { SignalQr } from "./signal-qr";
 
-export const POLL_MS = 2_000;
-export const POLL_MAX_MS = 180_000;
 type Message = { tone: "ok" | "error"; text: string } | null;
 type Flow = { phase: "idle" } | { phase: "scanning"; connectionId: string; attemptId: string; uri: string; startedAt: number };
 const linkText = (code: unknown): string => (typeof code === "string" && code in SIGNAL_LINK_TEXT ? SIGNAL_LINK_TEXT[code as SignalLinkCode] : SIGNAL_LINK_TEXT.unavailable);
