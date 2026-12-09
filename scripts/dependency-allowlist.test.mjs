@@ -23,6 +23,7 @@ const ALLOWED = {
     "@nichols/eslint-plugin",
     "@nichols/ui", // T-022
     "zod", // T-232: request body schema in the approvals route (no network or DB access; same major as core)
+    "qrcode-generator", // T-394: draws the Signal link code (sgnl://...) as a QR picture IN THE BROWSER, so the link address never goes to a server or a third party; pinned exactly (2.0.4, released Aug 7, 2025), MIT, no dependencies, no install scripts, no network code
     "fflate", // T-220: reads a brain-folder .zip in the browser (D-39: never uploaded); pinned exactly, no dependencies
     "recharts", // T-301: the weekly invoices-and-payments bar chart (client component only; in the CLAUDE.md stack); pinned exactly (3.11.1), no install scripts in its tree (security review, Nov 27, 2026)
     "sanitize-html", // T-361: cleans a mail's HTML on the server (allow-list of tags, attributes and addresses) before it is drawn in a sandboxed frame; pinned exactly (2.18.2, released Nov 11, 2026), no install scripts in its tree; no DOM, no network
@@ -51,7 +52,7 @@ const ALLOWED = {
   ],
   "packages/ai": [...CORE_ONLY, "@anthropic-ai/sdk", "server-only", "zod"], // T-100; server-only: keeps the SDK out of client bundles; zod: strict tool argument schemas (T-101)
   // vendor SDKs join this list with their connectors (T-04x...); zod for the contract schemas, vitest for the kit (T-030)
-  "packages/connectors": [...CORE_ONLY, "@composio/core", "msw", "server-only", "vitest", "zod"], // server-only: keeps the comms facade out of client bundles (T-255); msw: provider mocks for tests (T-034); @composio/core: pinned exactly, imported only in src/composio (T-219)
+  "packages/connectors": [...CORE_ONLY, "@nichols/signal-wire", "@composio/core", "msw", "server-only", "vitest", "zod"], // server-only: keeps the comms facade out of client bundles (T-255); msw: provider mocks for tests (T-034); @composio/core: pinned exactly, imported only in src/composio (T-219)
   // T-016/T-017: Supabase clients, only importable from the lane router and packages/core/src/auth (lint)
   "packages/core": ["@supabase/ssr", "@supabase/supabase-js", "inngest", "server-only", "zod"], // inngest: T-037
   // T-389: the Signal wire contract (strict schemas, request signing, the envelope normaliser). Its only dependency is zod (same pinned version as packages/ai and packages/connectors); node:crypto is built in.

@@ -3,6 +3,10 @@
 import { getLaneJobClient } from "@nichols/core/lane-router";
 import { createMondayCallStore } from "../monday/calls-store";
 import { createMondaySettingsReader } from "../monday/settings";
+import { createSignalSettingsReader } from "../signal/settings";
+import { createSignalSecretStore } from "../signal/secrets";
+import { createSignalLinkStore } from "../signal/link-store";
+import { createSignalHealthStore } from "../signal/health-store";
 import { createConnectionStore } from "./connections";
 import { createLaneConfigReader } from "./lane-config";
 import { createActionClaimReader, createWritePolicyReader } from "./write-policy";
@@ -40,6 +44,12 @@ export const mondaySettingsReader = createMondaySettingsReader(getLaneJobClient)
 export const mondayCallStore = createMondayCallStore(getLaneJobClient);
 /** Closes a Monday connection's open write actions (content purged) on disconnect, and lists the ids another action recorded (T-381). */
 export const mondayActionsStore = createMondayActionsStore(getLaneJobClient);
+
+/** The Signal settings reader, the bridge secret reader (the ONLY reader of the bridge secrets, T-394), the link rows and the bridge health record, built here with the lane's job client. */
+export const signalSettingsReader = createSignalSettingsReader(getLaneJobClient);
+export const signalSecretStore = createSignalSecretStore(getLaneJobClient);
+export const signalLinkStore = createSignalLinkStore(getLaneJobClient);
+export const signalHealthStore = createSignalHealthStore(getLaneJobClient);
 
 export const { getToken, storeToken, rotateToken, revokeToken } = vault;
 
