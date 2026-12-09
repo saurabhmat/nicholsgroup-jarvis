@@ -1096,7 +1096,7 @@ isOneToOne: false
             }[]
                            },
 "signal_conversation_ensure":
-{ Args: { "p_connection": string,"p_lane": string,"p_peer": string,"p_title": string }; Returns: string
+{ Args: { "p_connection": string,"p_kind": string,"p_lane": string,"p_peer": string,"p_title": string }; Returns: string
                            },
 "signal_conversation_list":
 { Args: { "p_lane": string,"p_limit"?: number }; Returns: {
