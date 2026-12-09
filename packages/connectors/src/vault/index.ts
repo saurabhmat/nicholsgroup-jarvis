@@ -7,6 +7,7 @@ import { createSignalSettingsReader } from "../signal/settings";
 import { createSignalSecretStore } from "../signal/secrets";
 import { createSignalLinkStore } from "../signal/link-store";
 import { createSignalIngestStore } from "../signal/ingest-store";
+import { createSignalActionsStore } from "../signal/actions-store";
 import { createSignalHealthStore } from "../signal/health-store";
 import { createConnectionStore } from "./connections";
 import { createLaneConfigReader } from "./lane-config";
@@ -53,6 +54,8 @@ export const signalLinkStore = createSignalLinkStore(getLaneJobClient);
 export const signalHealthStore = createSignalHealthStore(getLaneJobClient);
 /** The inbound webhook, the purge and the daily health job's database side (T-395). */
 export const signalIngestStore = createSignalIngestStore(getLaneJobClient);
+/** Closes a Signal connection's open send actions on Disconnect, and reads the recipient of an approved send for the approvals-only writer (T-397). */
+export const signalActionsStore = createSignalActionsStore(getLaneJobClient);
 
 export const { getToken, storeToken, rotateToken, revokeToken } = vault;
 

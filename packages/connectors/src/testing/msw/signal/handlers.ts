@@ -5,16 +5,23 @@
 // Switches (`bridge.switches`): `unreachable` (the connection fails), `unlinked` (health lists the account as unlinked), `programDays` (age of the program in days, default 10), `rateLimited` (429),
 // `linkOutcome` ("waiting" | "linked" | "expired" | "failed": what link status answers; "linked" gives the synthetic account), `instanceOk` (false = a second instance was refused),
 // `programCheckOk`, `badAnswer` (an answer that is not the contract), `dropped` (queue dropped_total), `pending` (queue pending).
+// Sending (T-397; the relay's `/v1/send` and `/v1/sent/lookup` as spec 6.4 and T-390 built them): a send record per action id (a second `/v1/send` with the id answers `already_sent` with the first results and
+// never "sends" again; a repeat of an unknown or in-flight id answers 409 `busy`), `sendResults` (the per-recipient result types the next send answers, default one SUCCESS), `sendRefusal` (a relay refusal
+// code: `refused/<code>`, no record), `sendBehavior` ("normal" | "timeout" = never answers, the record is `unknown` | "server_error" = 503, record `unknown` | "bad_answer" = not the contract, record `unknown` |
+// "unavailable" = signal-cli failed, `refused/unavailable`, record `failed`), `lookupState` (overrides what `/v1/sent/lookup` answers: "unknown").
 // What it records (`bridge.calls`): path, company header, the connection id named, which secret signed it ("to" current or previous), never a body.
 import { randomUUID } from "node:crypto";
-import { HttpResponse, http, type RequestHandler } from "msw";
+import { HttpResponse, delay, http, type RequestHandler } from "msw";
 import {
   NonceCache,
   connectionOnlyRequestSchema,
   linkStartRequestSchema,
   linkStatusRequestSchema,
+  sendRequestSchema,
+  sentLookupRequestSchema,
   verifyRequest,
   type RelayErrorCode,
+  type SendRequest,
 } from "@nichols/signal-wire";
 
 export const FAKE_BRIDGE_URL = "https://bridge.example.test";
@@ -35,7 +42,16 @@ export type FakeBridgeSwitches = {
   badAnswer: boolean;
   dropped: number;
   pending: number;
+  sendResults: SendResultType[];
+  sendRefusal: "rate_limited" | "unlinked" | "bad_recipient" | "too_long" | "unavailable" | null;
+  sendBehavior: "normal" | "timeout" | "server_error" | "bad_answer" | "unavailable";
+  lookupState: "record" | "unknown";
 };
+export type SendResultType = "SUCCESS" | "NETWORK_FAILURE" | "UNREGISTERED_FAILURE" | "IDENTITY_FAILURE" | "RATE_LIMIT_FAILURE" | "INVALID_PRE_KEY_FAILURE";
+/** What the fake relay holds per action id: `sent` with its timestamp and results, `failed` (signal-cli refused), or `unknown` (a timeout or a broken answer). */
+export type FakeSendRecord = { state: "sent"; timestamp: number; results: SendResultType[] } | { state: "failed" } | { state: "unknown" };
+/** One `/v1/send` the fake relay accepted past its gates (a test reads the text from here; it is synthetic). */
+export type FakeSend = SendRequest;
 export type FakeBridgeCall = { method: string; path: string; lane: string | null; connectionId: string | null; ok: boolean; code: RelayErrorCode | null };
 
 export type FakeBridge = {
@@ -48,6 +64,10 @@ export type FakeBridge = {
   connections: Map<string, string>;
   accountsLinked: Set<string>;
   localUnlinks: string[];
+  /** Every `/v1/send` that passed the signature, company and schema gates and was handled (a repeat of an action id is listed again, flagged by its answer in `calls`). */
+  sends: FakeSend[];
+  /** The relay's send record per action id. */
+  sendRecords: Map<string, FakeSendRecord>;
   reset(): void;
 };
 
@@ -73,7 +93,7 @@ export function createFakeBridge(options: { now?: () => number; baseUrl?: string
   const now = options.now ?? Date.now;
   const base = options.baseUrl ?? FAKE_BRIDGE_URL;
   const nonces = new NonceCache();
-  const defaults = (): FakeBridgeSwitches => ({ unreachable: false, unlinked: false, programDays: 10, rateLimited: false, linkOutcome: "waiting", instanceOk: true, programCheckOk: true, badAnswer: false, dropped: 0, pending: 0 });
+  const defaults = (): FakeBridgeSwitches => ({ unreachable: false, unlinked: false, programDays: 10, rateLimited: false, linkOutcome: "waiting", instanceOk: true, programCheckOk: true, badAnswer: false, dropped: 0, pending: 0, sendResults: ["SUCCESS"], sendRefusal: null, sendBehavior: "normal", lookupState: "record" });
   const bridge: FakeBridge = {
     handlers: [],
     switches: defaults(),
@@ -82,6 +102,8 @@ export function createFakeBridge(options: { now?: () => number; baseUrl?: string
     connections: new Map(),
     accountsLinked: new Set(),
     localUnlinks: [],
+    sends: [],
+    sendRecords: new Map(),
     reset() {
       Object.assign(bridge.switches, defaults());
       bridge.calls.length = 0;
@@ -89,9 +111,13 @@ export function createFakeBridge(options: { now?: () => number; baseUrl?: string
       bridge.connections.clear();
       bridge.accountsLinked.clear();
       bridge.localUnlinks.length = 0;
+      bridge.sends.length = 0;
+      bridge.sendRecords.clear();
+      sentAt = 1_800_000_000_000;
     },
   };
   const attempts = new Map<string, { connection: string; lane: string }>();
+  let sentAt = 1_800_000_000_000;
   const err = (code: RelayErrorCode) => HttpResponse.json({ error: code }, { status: STATUS[code] });
 
   /** Common front: unreachable, rate limit, signature, then the body. Returns the parsed lane or a response. */
@@ -185,6 +211,47 @@ export function createFakeBridge(options: { now?: () => number; baseUrl?: string
       bridge.localUnlinks.push(parsed.data.connection_id);
       bridge.accountsLinked.delete(parsed.data.connection_id);
       return json({ state: "removed" });
+    }),
+    post("/v1/send", async ({ lane, text }) => {
+      const g = gate(lane, sendRequestSchema.safeParse(JSON.parse(text)));
+      if (g instanceof Response) return g;
+      const record = bridge.sendRecords.get(g.action_id);
+      // a repeat of an action id never "sends" again (spec 6.4, T-390): the first answer, or `busy` when the first attempt ended unknown
+      if (record?.state === "sent") return json({ state: "already_sent", timestamp: record.timestamp, results: record.results.map((type) => ({ type })) });
+      if (record?.state === "unknown") return err("busy");
+      if (record?.state === "failed") return json({ state: "refused", code: "unavailable" });
+      const refusal = bridge.switches.sendRefusal;
+      if (refusal !== null) return json({ state: "refused", code: refusal }); // refused by a relay gate: no record
+      bridge.sends.push(g);
+      switch (bridge.switches.sendBehavior) {
+        case "timeout":
+          bridge.sendRecords.set(g.action_id, { state: "unknown" });
+          await delay("infinite");
+          return err("internal");
+        case "server_error":
+          bridge.sendRecords.set(g.action_id, { state: "unknown" });
+          return err("unavailable");
+        case "bad_answer":
+          bridge.sendRecords.set(g.action_id, { state: "unknown" });
+          return HttpResponse.json({ nope: true });
+        case "unavailable":
+          bridge.sendRecords.set(g.action_id, { state: "failed" });
+          return json({ state: "refused", code: "unavailable" });
+        default: {
+          sentAt += 1000;
+          const results = [...bridge.switches.sendResults];
+          bridge.sendRecords.set(g.action_id, { state: "sent", timestamp: sentAt, results });
+          return json({ state: "sent", timestamp: sentAt, results: results.map((type) => ({ type })) });
+        }
+      }
+    }),
+    post("/v1/sent/lookup", ({ lane, text }) => {
+      const g = gate(lane, sentLookupRequestSchema.safeParse(JSON.parse(text)));
+      if (g instanceof Response) return g;
+      const record = bridge.sendRecords.get(g.action_id);
+      if (bridge.switches.lookupState === "unknown" || record?.state === "unknown") return json({ state: "unknown" });
+      if (record?.state === "sent") return json({ state: "sent", timestamp: record.timestamp, results: record.results.map((type) => ({ type })) });
+      return json({ state: "not_sent" });
     }),
     http.get(`${base}/v1/health`, async ({ request }) => {
       if (bridge.switches.unreachable) return unreachable();

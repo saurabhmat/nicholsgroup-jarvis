@@ -41,6 +41,7 @@ import { createProviderGate as makeProviderGate } from "../facade/gate";
 import { ConnectorError } from "../contract/errors";
 import { assertTeamsConnection } from "../teams/guard";
 import { assertMondayConnection } from "../monday/guard";
+import { assertSignalConnection } from "../signal/guard";
 import type { LaneBoundConnection } from "../contract/lane-bound";
 import { connectionLoader as writeConnectionLoader, laneConfigReader as writeLaneConfig } from "../vault/index";
 export const emailWriteGate = makeProviderGate({ laneConfig: writeLaneConfig });
@@ -108,5 +109,17 @@ export async function loadMondayWriteConnection(laneId: Parameters<typeof writeC
   const conn = await writeConnectionLoader.loadConnection(laneId, connectionId);
   if (conn.provider !== "monday") throw new ConnectorError({ kind: "not_found", message: "Connection not found" });
   assertMondayConnection(conn);
+  return conn;
+}
+
+// T-397: the Signal writer (one `/v1/send` per approved message) and its reconciler read side (the relay's send record by action id). The relay call itself is not exported: only the writer holds it.
+// `loadSignalWriteConnection` is the authoritative, lane-bound connection row and refuses a row that is not a Signal connection. The pure parts (texts, codes, sentences) are `@nichols/connectors/signal-write-pure`.
+export { signalReconciler, signalWriter } from "../signal/writer-entry";
+export { prepareSignalWrite, type PreparedSignalWrite, type SignalApprovedAction, type SignalLookupResult, type SignalReadback, type SignalSendResult, type SignalWriter } from "../signal/writer";
+export type { SignalReconciler } from "../signal/reconciler";
+export async function loadSignalWriteConnection(laneId: Parameters<typeof writeConnectionLoader.loadConnection>[0], connectionId: string): Promise<LaneBoundConnection<"signal">> {
+  const conn = await writeConnectionLoader.loadConnection(laneId, connectionId);
+  if (conn.provider !== "signal") throw new ConnectorError({ kind: "not_found", message: "Connection not found" });
+  assertSignalConnection(conn);
   return conn;
 }

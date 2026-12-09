@@ -15,17 +15,15 @@ import {
   linkStartRequestSchema,
   linkStatusAnswerSchema,
   linkStatusRequestSchema,
-  relayErrorSchema,
-  signRequest,
   unlinkLocalAnswerSchema,
   type HealthAnswer,
 } from "@nichols/signal-wire";
-import type { z } from "zod";
-import { ConnectorError, isConnectorError } from "../contract/errors";
-import { createHttpClient, type HttpClient, type HttpClientOptions } from "../http/client";
-import { SIGNAL_BAD_ANSWER_MESSAGE, SIGNAL_MAX_RESPONSE_BYTES, SIGNAL_NO_SECRETS_MESSAGE, SIGNAL_PATHS, SIGNAL_PROVIDER, SIGNAL_TIMEOUT_MS } from "./constants";
+import { ConnectorError } from "../contract/errors";
+import type { HttpClientOptions } from "../http/client";
+import { SIGNAL_PATHS } from "./constants";
 import type { GuardedSignalConnection, GuardedSignalLane, SignalGuard, SignalLaneGuard } from "./guard";
 import type { SignalSecretStore } from "./secrets";
+import { createSignalCall } from "./signed-call";
 
 export type LinkStart = { attemptId: string; linkUri: string; expiresAt: string };
 export type LinkStatus = { state: "waiting" | "linked" | "expired" | "failed"; aci?: string; numberHint?: string };
@@ -58,47 +56,9 @@ export type SignalClientDeps = {
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const relayCode = (body: unknown): string | null => {
-  const r = relayErrorSchema.safeParse(body);
-  return r.success ? r.data.error : null;
-};
 
 export function createSignalClient(deps: SignalClientDeps): SignalClient {
-  const now = deps.now ?? Date.now;
-
-  async function call<S extends z.ZodType>(target: { laneId: LaneId; bridge: { url: string }; connectionId?: string }, method: "GET" | "POST", path: string, payload: unknown, schema: S): Promise<z.infer<S>> {
-    const secrets = await deps.secrets.read(target.laneId);
-    if (secrets === null) throw new ConnectorError({ kind: "connection_unavailable", message: SIGNAL_NO_SECRETS_MESSAGE });
-    const http: HttpClient = createHttpClient({
-      ...deps.http,
-      provider: SIGNAL_PROVIDER,
-      baseUrl: target.bridge.url,
-      laneId: target.laneId,
-      ...(target.connectionId ? { connectionId: target.connectionId } : {}),
-      maxRetries: 0,
-      timeoutMs: deps.timeoutMs ?? SIGNAL_TIMEOUT_MS,
-      maxResponseBytes: SIGNAL_MAX_RESPONSE_BYTES,
-      errorCode: relayCode,
-      ...(deps.fetch ? { fetch: deps.fetch } : {}),
-      now,
-    });
-    const body = payload === null ? "" : JSON.stringify(payload);
-    const candidates = secrets.previous ? [secrets.current.to, secrets.previous.to] : [secrets.current.to];
-    for (const [i, secret] of candidates.entries()) {
-      try {
-        const headers: Record<string, string> = { ...signRequest({ secret: secret.reveal(), method, path, lane: target.laneId, body, now: now() }) };
-        if (payload !== null) headers["content-type"] = "application/json";
-        const res = await http.request({ method, path, ...(payload === null ? {} : { body }), headers, retry: false });
-        const parsed = schema.safeParse(res.data);
-        if (!parsed.success) throw new ConnectorError({ kind: "provider_error", message: SIGNAL_BAD_ANSWER_MESSAGE, endpoint: path });
-        return parsed.data;
-      } catch (e) {
-        if (i < candidates.length - 1 && isConnectorError(e) && e.info.provider_error_code === "bad_signature") continue; // the bridge may still hold the old pair
-        throw e;
-      }
-    }
-    throw new ConnectorError({ kind: "provider_error", message: SIGNAL_BAD_ANSWER_MESSAGE });
-  }
+  const call = createSignalCall({ secrets: deps.secrets, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.now ? { now: deps.now } : {}), ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}), ...(deps.http ? { http: deps.http } : {}) });
 
   const forConnection = async (laneId: LaneId, conn: unknown, req: Parameters<SignalGuard>[2]): Promise<{ g: GuardedSignalConnection; t: { laneId: LaneId; bridge: { url: string }; connectionId: string } }> => {
     const g = await deps.guard(laneId, conn, req);

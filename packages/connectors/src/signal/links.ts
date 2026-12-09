@@ -3,7 +3,7 @@
 //               for a link. The link URI is handed to the caller that draws the QR code and is not kept, logged or put in an error.
 //   pollLink    asks the relay; `linked` makes the row `active` with the account id and the two-digit hint; `expired` or `failed` deletes the pending row. A second poll of a finished link answers from the row.
 //   cancelLink  deletes the person's own pending row (the page was closed).
-//   disconnect  the relay forgets the account's keys (`/v1/unlink-local`), then `comms.signal_disconnect` (kept messages deleted, open actions closed, the row disconnected). The phone must still remove
+//   disconnect  the open send actions of the connection are closed (`core.signal_actions_purge_connection`), the relay forgets the account's keys (`/v1/unlink-local`), then `comms.signal_disconnect` (kept messages deleted, open actions closed, the row disconnected). The phone must still remove
 //               the device; the page says so. If the relay cannot be reached nothing is changed.
 // Every function takes the company code; a connection of another company or another person is `not_found`.
 import type { LaneId } from "@nichols/core";
@@ -86,6 +86,9 @@ export function createSignalLinks(deps: SignalLinksDeps) {
         await deps.store.deletePending(laneId, connectionId, actorUserId);
         return;
       }
+      // T-397: the open sends of this connection are closed FIRST (their text purged; one that was executing ends failed / unknown outcome), so nothing can be claimed or sent through a connection whose keys are about to be
+      // removed. If this fails nothing has changed and the person tries again.
+      await deps.store.purgeActions(laneId, connectionId);
       await deps.client.unlinkLocal(laneId, row, actorUserId); // the bridge could not be reached or refused: it throws and nothing is changed
       await deps.store.disconnect(laneId, connectionId);
     },

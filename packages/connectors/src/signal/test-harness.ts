@@ -9,10 +9,14 @@ import { mintLaneBoundConnection, type LaneBoundConnection } from "../contract/l
 import type { Connection } from "../contract/schemas";
 import { createConnectorLogger, type LogEntry } from "../log/index";
 import { SecretValue } from "../vault/secret";
+import type { SignalRecipient } from "./actions-store";
 import { createSignalClient } from "./client";
 import { SIGNAL_LIMIT_MESSAGE } from "./constants";
 import { createSignalGuard, createSignalLaneGuard } from "./guard";
 import { createSignalBridgeCheck, createSignalHealth } from "./health";
+import { createSignalReconciler } from "./reconciler";
+import { createSignalCall } from "./signed-call";
+import { createSignalWriter } from "./writer";
 import type { BridgeHealthRecord } from "./health-store";
 import { createSignalLinks } from "./links";
 import type { SignalLinkStore } from "./link-store";
@@ -50,6 +54,12 @@ export function createSignalHarness(options: { bridge: FakeBridge; /** a company
   const secrets = new Map<string, { current: { to: string; from: string }; previous: { to: string; from: string } | null }>();
   const healthRecords = new Map<string, BridgeHealthRecord>();
   const disconnected: string[] = [];
+  /** Disconnect's purge of the open send actions, with how many local unlinks the bridge had seen when it ran (T-397: the purge comes first). */
+  const purged: { connectionId: string; unlinksSeen: number }[] = [];
+  const flags = { purgeFails: false };
+  /** The recipient the database would read for an approved send (by action id), and the claims it would hold open (action id -> hash and approver). */
+  const recipients = new Map<string, SignalRecipient>();
+  const openClaims = new Map<string, { hash: string; approvedBy: string }>();
 
   const settingsReader: SignalSettingsReader = {
     async read(laneId) {
@@ -138,6 +148,11 @@ export function createSignalHarness(options: { bridge: FakeBridge; /** a company
       const r = rows.get(id);
       if (r && r.lane_id === laneId && r.owner_user_id === owner && r.status === "pending") rows.delete(id);
     },
+    async purgeActions(laneId, id) {
+      if (flags.purgeFails) throw new ConnectorError({ kind: "transient", message: "Connection store unavailable" });
+      purged.push({ connectionId: id, unlinksSeen: bridgeOf(laneId).localUnlinks.length });
+      return 0;
+    },
     async disconnect(laneId, id) {
       const r = rows.get(id);
       if (!r || r.lane_id !== laneId) throw new ConnectorError({ kind: "transient", message: "Connection store unavailable" });
@@ -149,9 +164,13 @@ export function createSignalHarness(options: { bridge: FakeBridge; /** a company
   const guard = createSignalGuard({ connections: { load: (laneId, id) => loader.loadConnection(laneId, id) }, settings: settingsReader });
   const laneGuard = createSignalLaneGuard({ settings: settingsReader });
   const client = createSignalClient({ guard, laneGuard, secrets: secretStore, now, timeoutMs: 400, http: { logger } });
+  const call = createSignalCall({ secrets: secretStore, now, timeoutMs: 400, http: { logger } });
+  const claims = { claimOpen: async (_laneId: string, id: string, hash: string, approvedBy: string) => openClaims.get(id)?.hash === hash && openClaims.get(id)?.approvedBy === approvedBy };
+  const writer = createSignalWriter({ guard, call, claims, recipients: { recipient: async (_laneId, id) => recipients.get(id) ?? null }, logger });
+  const reconciler = createSignalReconciler({ guard, call, logger });
   const links = createSignalLinks({ client, store: linkStore, settings: settingsReader, loader });
   const bridgeCheck = createSignalBridgeCheck({ client, store: { put: async (laneId, r) => void healthRecords.set(laneId, r) }, now });
   const health = createSignalHealth({ client, guard: (laneId, conn) => guard(laneId, conn), now });
 
-  return { settings, hints, counters, logs, rows, secrets, healthRecords, disconnected, secretStore, storeSecrets, loader, seed, linkStore, guard, laneGuard, client, links, bridgeCheck, health, logger };
+  return { settings, hints, counters, logs, rows, secrets, healthRecords, disconnected, purged, flags, recipients, openClaims, writer, reconciler, secretStore, storeSecrets, loader, seed, linkStore, guard, laneGuard, client, links, bridgeCheck, health, logger };
 }

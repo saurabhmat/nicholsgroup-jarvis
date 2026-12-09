@@ -16,6 +16,8 @@ export interface SignalLinkStore {
   activate(laneId: LaneId, connectionId: string, ownerUserId: string, aci: string, numberHint: string): Promise<void>;
   /** Deletes the person's own pending row (only a `pending` Signal row of that person in that company). */
   deletePending(laneId: LaneId, connectionId: string, ownerUserId: string): Promise<void>;
+  /** `core.signal_actions_purge_connection` (T-397): closes the connection's open send actions (proposed and approved ones become invalidated with their text purged; an executing one ends failed, unknown outcome). How many. */
+  purgeActions(laneId: LaneId, connectionId: string): Promise<number>;
   /** `comms.signal_disconnect`: deletes what was kept for the connection, closes its open actions, marks it disconnected. */
   disconnect(laneId: LaneId, connectionId: string): Promise<void>;
 }
@@ -109,6 +111,17 @@ export function createSignalLinkStore(clientFor: JobClientFor): SignalLinkStore 
       try {
         const { error } = await c.schema("core").from("connections").delete().eq("lane_id", laneId).eq("id", connectionId).eq("provider", SIGNAL_PROVIDER).eq("owner_user_id", ownerUserId).eq("status", "pending");
         if (error) throw error;
+      } catch {
+        throw unavailable();
+      }
+    },
+    async purgeActions(laneId, connectionId) {
+      const c = await client(laneId, undefined, connectionId);
+      try {
+        const core = c.schema("core");
+        const { data, error } = await (core.rpc.bind(core) as unknown as Rpc)("signal_actions_purge_connection", { p_lane: laneId, p_connection: connectionId });
+        if (error || typeof data !== "number" || !Number.isInteger(data) || data < 0) throw new Error("unavailable");
+        return data;
       } catch {
         throw unavailable();
       }
