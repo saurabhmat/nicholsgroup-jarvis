@@ -95,7 +95,7 @@ For another Railway account, another project or another hosting company. Never c
 - Never add a replica or raise the number of instances. Two copies with the same keys would fight and break the link.
 - Never switch on volume backups. An old copy of the keys is one more place they can leak from.
 - Never attach the volume to another service.
-- Never paste a secret anywhere except the Variables page of `signal-bridge`: not in the chat, an email, a note, a file or the portal's other pages.
+- Never paste a secret anywhere except the Variables page of `signal-bridge`: not in the chat, an email, a note, a file or the portal's other pages. Railway's own assistant may do the other steps for you (the volume, the plain variables, Deploy), but never give it a secret: type the two secrets into the Variables form yourself.
 - Never turn on a setting that makes the service reachable from other services or from outside beyond its one generated address.
 - Never delete the volume casually. Deleting it breaks the link; Robert would link again. If it was deleted by mistake, Railway's email link can restore it for 48 hours.
 
