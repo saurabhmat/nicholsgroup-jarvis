@@ -65,13 +65,15 @@ describe("link, send, lookup, contacts, groups, health answers", () => {
   it("send answers", () => {
     expect(sendAnswerSchema.safeParse({ state: "sent", timestamp: 1_800_000_000_000, results: [{ type: "SUCCESS" }] }).success).toBe(true);
     expect(sendAnswerSchema.safeParse({ state: "sent", timestamp: 1, results: [{ type: "SUCCESS", recipientAddress: { number: "+15550100" } }] }).success).toBe(false);
-    expect(sendAnswerSchema.safeParse({ state: "already_sent", timestamp: 5 }).success).toBe(true);
+    expect(sendAnswerSchema.safeParse({ state: "already_sent", timestamp: 5, results: [{ type: "SUCCESS" }] }).success).toBe(true);
+    expect(sendAnswerSchema.safeParse({ state: "already_sent", timestamp: 5 }).success).toBe(false); // spec 6.1: the first answer's results come with it
     for (const code of ["rate_limited", "unlinked", "bad_recipient", "too_long"]) expect(sendAnswerSchema.safeParse({ state: "refused", code }).success).toBe(true);
     expect(sendAnswerSchema.safeParse({ state: "refused", code: "free text with +15550100" }).success).toBe(false);
   });
   it("lookup answers", () => {
-    for (const a of [{ state: "sent", timestamp: 5 }, { state: "not_sent" }, { state: "unknown" }]) expect(sentLookupAnswerSchema.safeParse(a).success).toBe(true);
+    for (const a of [{ state: "sent", timestamp: 5, results: [{ type: "SUCCESS" }] }, { state: "not_sent" }, { state: "unknown" }]) expect(sentLookupAnswerSchema.safeParse(a).success).toBe(true);
     expect(sentLookupAnswerSchema.safeParse({ state: "sent" }).success).toBe(false);
+    expect(sentLookupAnswerSchema.safeParse({ state: "sent", timestamp: 5 }).success).toBe(false);
   });
   it("contacts: account id and name only, at most 2,000; groups at most 500", () => {
     expect(contactsAnswerSchema.safeParse([{ aci: ACI, name: "Test Person" }, { aci: ACI, name: null }]).success).toBe(true);
@@ -89,12 +91,15 @@ describe("link, send, lookup, contacts, groups, health answers", () => {
       program_version: "0.14.11",
       program_released_on: "2026-12-07",
       program_check_ok: true,
+      instance_ok: true,
       accounts: [{ connection_id: CONN, state: "ok", last_event_at: null }],
       queue: { pending: 0, oldest_at: null, dropped_total: 0 },
     };
     expect(healthAnswerSchema.safeParse(health).success).toBe(true);
     expect(healthAnswerSchema.safeParse({ ...health, accounts: [{ connection_id: CONN, state: "ok", last_event_at: null, number: "+15550100" }] }).success).toBe(false);
     expect(healthAnswerSchema.safeParse({ ...health, program_released_on: "yesterday" }).success).toBe(false);
+    const { instance_ok: _omit, ...without } = health;
+    expect(healthAnswerSchema.safeParse(without).success).toBe(false); // spec 6.1: instance_ok is part of the answer
   });
 });
 

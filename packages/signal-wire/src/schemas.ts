@@ -104,17 +104,17 @@ export const sendResultTypeSchema = z.enum([
   "INVALID_PRE_KEY_FAILURE",
 ]);
 export const sendRefusalCodeSchema = z.enum(["rate_limited", "unlinked", "bad_recipient", "too_long", "unavailable"]);
+const sendResultsSchema = z.array(z.object({ type: sendResultTypeSchema }).strict()).max(1_000);
 export const sendAnswerSchema = z.discriminatedUnion("state", [
-  z
-    .object({ state: z.literal("sent"), timestamp: msSchema, results: z.array(z.object({ type: sendResultTypeSchema }).strict()).max(1_000) })
-    .strict(),
-  z.object({ state: z.literal("already_sent"), timestamp: msSchema }).strict(),
+  z.object({ state: z.literal("sent"), timestamp: msSchema, results: sendResultsSchema }).strict(),
+  // spec 6.1: the first answer again, with its results (T-390 added `results`: the writer needs them to decide the state)
+  z.object({ state: z.literal("already_sent"), timestamp: msSchema, results: sendResultsSchema }).strict(),
   z.object({ state: z.literal("refused"), code: sendRefusalCodeSchema }).strict(),
 ]);
 
 export const sentLookupRequestSchema = z.object({ connection_id: connectionIdSchema, action_id: actionIdSchema }).strict();
 export const sentLookupAnswerSchema = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("sent"), timestamp: msSchema }).strict(),
+  z.object({ state: z.literal("sent"), timestamp: msSchema, results: sendResultsSchema }).strict(),
   z.object({ state: z.literal("not_sent") }).strict(),
   z.object({ state: z.literal("unknown") }).strict(),
 ]);
@@ -134,6 +134,8 @@ export const healthAnswerSchema = z
     program_version: z.string().min(1).max(32),
     program_released_on: z.iso.date(),
     program_check_ok: z.boolean(),
+    /** spec 6.1 and 4.5: this relay holds the instance lock (false: a second instance was refused or the lock was lost) */
+    instance_ok: z.boolean(),
     accounts: z
       .array(
         z

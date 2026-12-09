@@ -95,6 +95,7 @@ export const PROCESS_ENV_ALLOWED = [
   "apps/web/instrumentation.ts",
   "apps/web/app/env-check.ts",
   ...SCRIPTS,
+  "services/signal-bridge/src/main.ts", // T-390: the relay's one entry reads the variables of spec 4.3 and passes them on as a value
 ];
 
 const DB_PATHS = [...LANE_ROUTER, ...AUTH_SESSION];
@@ -148,7 +149,7 @@ export const CONNECTOR_ONLY = [
 /** Pattern -> path prefixes that may import it (a deny list, second layer behind the dependency allow-list test). */
 export const VENDORS = {
   ...Object.fromEntries(CONNECTOR_ONLY.map((pattern) => [pattern, ["http", "https"].includes(pattern) ? [...CONNECTORS, ...SIGNAL_BRIDGE] : CONNECTORS])),
-  child_process: [...CONNECTORS, ...SCRIPTS],
+  child_process: [...CONNECTORS, ...SCRIPTS, ...SIGNAL_BRIDGE], // T-390: the relay starts signal-cli as its child process (spec 4.2)
   "@anthropic-ai/*": AI,
   "@composio/*": ["packages/connectors/src/composio"], // T-219: the Composio SDK, imported only by the Composio connector folder
   "@nichols/connectors/internal": CONNECTORS, // mint + schema builder: connector implementations and the loader (T-033)
