@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "incremental": false, "plugins": [] },
+  "include": ["next-env.d.ts", "lib/signal-texts.ts", "lib/signal-texts-real.ts", "lib/signal-texts-api.ts", "lib/signal-texts-text.ts", "lib/group-home.ts", "components/signal/*.tsx", "components/group-signal-page.tsx", "app/[laneId]/texts/page.tsx", "app/group/texts/page.tsx", "app/api/lanes/[laneId]/texts/updates/route.ts", "app/api/lanes/[laneId]/texts/read/route.ts"]
+}

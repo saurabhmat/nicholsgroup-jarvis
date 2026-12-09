@@ -185,7 +185,7 @@ export function bandsFor(connections: readonly OwnConnection[], bridge: SignalBr
   if (connections.some((c) => c.status === "reconnect_required")) bands.push({ kind: "unlinked" });
   if (bridge !== null) {
     const released = bridge.programReleasedOn === null ? Number.NaN : Date.parse(`${bridge.programReleasedOn}T00:00:00Z`);
-    const tooOld = !Number.isNaN(released) && (nowMs - released) / 86_400_000 > 90;
+    const tooOld = !Number.isNaN(released) && Math.floor((nowMs - released) / 86_400_000) > 90;
     if (!bridge.reachable) bands.push({ kind: "unreachable" });
     else if (tooOld) bands.push({ kind: "too_old" });
     else if (connections.some((c) => c.status === "degraded")) bands.push({ kind: "attention" });
