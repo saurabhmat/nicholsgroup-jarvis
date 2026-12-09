@@ -248,7 +248,7 @@ describe("who sees whose conversations (row security, as the page uses it)", () 
   });
 
   it("the readers answer only for the asked company", async () => {
-    const c = clientFor(U_OWNER, ["AA", "BB"]);
+    const c = clientFor(U_OWNER, ["AA", "BB"]) as never;
     expect(await readConversations(c, "BB", NOW)).toEqual([]);
     expect((await readConversations(c, "AA", NOW)).length).toBe(2);
     expect((await readMessages(c, "BB", K1, 50)).messages).toEqual([]);
