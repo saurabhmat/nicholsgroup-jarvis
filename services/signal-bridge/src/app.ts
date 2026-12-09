@@ -118,6 +118,7 @@ export async function startRelay(o: AppOptions): Promise<RelayApp> {
     server.once("error", reject);
     server.listen(o.listenPort ?? o.config.port, () => resolve());
   });
+  server.on("error", () => fatal("server_error")); // a listener that failed after the start: end the process, do not idle
   const address = server.address();
   const port = typeof address === "object" && address !== null ? address.port : o.config.port;
   log.info("relay_listening", { lanes: o.config.lanes.size, port });

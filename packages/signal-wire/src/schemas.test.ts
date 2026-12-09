@@ -98,7 +98,8 @@ describe("link, send, lookup, contacts, groups, health answers", () => {
     expect(healthAnswerSchema.safeParse(health).success).toBe(true);
     expect(healthAnswerSchema.safeParse({ ...health, accounts: [{ connection_id: CONN, state: "ok", last_event_at: null, number: "+15550100" }] }).success).toBe(false);
     expect(healthAnswerSchema.safeParse({ ...health, program_released_on: "yesterday" }).success).toBe(false);
-    const { instance_ok: _omit, ...without } = health;
+    const without: Record<string, unknown> = { ...health };
+    delete without["instance_ok"];
     expect(healthAnswerSchema.safeParse(without).success).toBe(false); // spec 6.1: instance_ok is part of the answer
   });
 });

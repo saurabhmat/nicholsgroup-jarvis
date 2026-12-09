@@ -26,7 +26,6 @@ const LINE_MAX = 300;
 
 /** A line of signal-cli's output, or the fixed replacement when it holds something shaped like a number, a UUID, a base64 id or a link. */
 export function scrubSignalCliLine(line: string): string {
-  // eslint-disable-next-line no-control-regex
   const cleaned = line.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
   if (cleaned === "") return "";
   if (NUMBER_SHAPED.test(cleaned) || UUID_SHAPED.test(cleaned) || BASE64_SHAPED.test(cleaned) || URI_SHAPED.test(cleaned)) return SCRUBBED_LINE;

@@ -87,9 +87,9 @@ describe("loadConfig (spec 4.3)", () => {
   });
 
   it("signal-cli gets no relay secret in its environment", () => {
-    const env = { ...base(), PATH: "/usr/bin", JAVA_HOME: "/jdk", SOMETHING_ELSE: "x" };
+    const env: Record<string, string> = { ...base(), PATH: "/usr/bin", JAVA_HOME: "/jdk", SOMETHING_ELSE: "x" };
     const child = childEnv(env);
     expect(Object.keys(child).sort()).toEqual(["JAVA_HOME", "PATH"]);
-    expect(JSON.stringify(child)).not.toContain(env["SIGNAL_LANE_PKG_TO_BRIDGE"]);
+    expect(JSON.stringify(child)).not.toContain(env["SIGNAL_LANE_PKG_TO_BRIDGE"] ?? "?");
   });
 });
