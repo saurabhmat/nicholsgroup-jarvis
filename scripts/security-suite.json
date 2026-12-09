@@ -32,6 +32,8 @@
       "tests/teams-activity-routes.test.ts",
       "tests/teams-image-route.test.ts",
       "tests/teams-messages-routes.test.ts",
+      "tests/signal-bridge-route.test.ts",
+      "tests/signal-link-route.test.ts",
       "tests/teams-send-route.test.ts",
       "tests/webhook-route.test.ts"
     ],
@@ -42,6 +44,8 @@
       "src/oauth/handlers-consent.test.ts",
       "src/oauth/handlers-env.test.ts",
       "src/vault/canary-sinks.test.ts",
+      "src/signal/connector.test.ts",
+      "src/signal/secrets.test.ts",
       "src/monday/connect.test.ts",
       "src/monday/writer.test.ts",
       "src/monday/write-boundary.test.ts",

@@ -63,6 +63,8 @@ const ROUTES: Record<string, Needs> = {
   "api/lanes/[laneId]/messages/read/route.ts": R({ via: [`${WEB_LIB}/teams-api.ts`], methods: ["POST"], origin: true }),
   "api/lanes/[laneId]/messages/send/route.ts": R({ via: [`${WEB_LIB}/teams-api.ts`], methods: ["POST"], origin: true, stepUp: true }),
   "api/lanes/[laneId]/route.ts": R({ via: [], methods: ["GET"], role: false }),
+  "api/lanes/[laneId]/texts/bridge/route.ts": R({ via: [`${WEB_LIB}/signal-bridge-api.ts`], methods: ["POST"], origin: true, stepUp: true }),
+  "api/lanes/[laneId]/texts/link/route.ts": R({ via: [`${WEB_LIB}/signal-link-api.ts`], methods: ["GET", "POST"], origin: true, stepUp: true }),
   "api/lanes/[laneId]/sync-now/route.ts": R({ via: [`${WEB_LIB}/sync-now.ts`], methods: ["POST"], origin: true }),
   // T-378: the two read routes of the Tasks page. Session at AAL2 + membership by requireLane, the `projects` module and view and the owners-only dashboards inside lib/tasks-api.ts; no role guard (a view, not a role).
   // T-380: the portal route (ranks, task priorities, completed projects: the portal's own tables, not Monday). Same guards as the reads, then an owner of THAT company decided in `begin` from the database.
@@ -144,6 +146,8 @@ const PROOF: Record<string, string[]> = {
   "api/lanes/[laneId]/messages/send/route.ts": [`${W}/tests/teams-send-route.test.ts`],
   "api/lanes/[laneId]/route.ts": [`${W}/tests/guards.test.ts`, `${W}/tests/lane-page.test.ts`],
   "api/lanes/[laneId]/sync-now/route.ts": [`${W}/tests/sync-now.test.ts`],
+  "api/lanes/[laneId]/texts/bridge/route.ts": [`${W}/tests/signal-bridge-route.test.ts`],
+  "api/lanes/[laneId]/texts/link/route.ts": [`${W}/tests/signal-link-route.test.ts`],
   "api/lanes/[laneId]/tasks/edit/route.ts": [`${W}/tests/tasks-edit-route.test.ts`, `${W}/tests/tasks-edit-e2e.test.ts`],
   "api/lanes/[laneId]/tasks/portal/route.ts": [`${W}/tests/tasks-portal-route.test.ts`],
   "api/lanes/[laneId]/tasks/snapshot/route.ts": [`${W}/tests/tasks-routes.test.ts`],
