@@ -75,7 +75,8 @@ describe("Signal bridge card: every state", () => {
 
 describe("Signal bridge card: the secrets are shown once", () => {
   it("Create shows both values beside the variable names and the reminders; they are in no storage; a re-render of the server's view shows none", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => json(200, { state: "created", to: TO, from: FROM })));
+    const created = vi.fn<(u: string, init?: RequestInit) => Promise<Response>>(async () => json(200, { state: "created", to: TO, from: FROM }));
+    vi.stubGlobal("fetch", created);
     const view = bridge({ phase: "no_secrets", createdAt: null });
     const { rerender } = render(<SignalBridgeRow laneId="AA" view={view} />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create secrets" })));
@@ -87,9 +88,9 @@ describe("Signal bridge card: the secrets are shown once", () => {
     expect(JSON.stringify({ ...window.localStorage })).not.toContain("CANARY");
     expect(JSON.stringify({ ...window.sessionStorage })).not.toContain("CANARY");
     expect(document.cookie).not.toContain("CANARY");
-    const init = (fetch as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as RequestInit;
+    const init = created.mock.calls[0]?.[1] as RequestInit;
     expect(init.cache).toBe("no-store");
-    expect(String((fetch as ReturnType<typeof vi.fn>).mock.calls[0]?.[0])).not.toContain("CANARY");
+    expect(String(created.mock.calls[0]?.[0])).not.toContain("CANARY");
     // a fresh mount (a reload) has only "Secrets created"
     cleanup();
     render(<SignalBridgeRow laneId="AA" view={bridge()} />);
@@ -111,7 +112,7 @@ describe("Signal bridge card: the secrets are shown once", () => {
     expect(screen.getByTestId("signal-bridge-reading").textContent).toContain("Program 1.0.0, 10 days old");
   });
   it("Remove asks first, then posts remove", async () => {
-    const f = vi.fn(async () => json(200, { state: "removed" }));
+    const f = vi.fn<(u: string, init?: RequestInit) => Promise<Response>>(async () => json(200, { state: "removed" }));
     vi.stubGlobal("fetch", f);
     render(<SignalBridgeRow laneId="AA" view={bridge()} />);
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -159,7 +160,7 @@ describe("Your Signal card: every state", () => {
     expect(screen.queryByRole("button", { name: "Link your Signal" })).toBeNull();
   });
   it("Disconnect asks first, then posts disconnect with the connection id", async () => {
-    const f = vi.fn(async () => json(200, { state: "disconnected" }));
+    const f = vi.fn<(u: string, init?: RequestInit) => Promise<Response>>(async () => json(200, { state: "disconnected" }));
     vi.stubGlobal("fetch", f);
     render(<YourSignalRow laneId="AA" view={yours({ mine: [{ id: "c1", state: "linked", numberHint: "42", linkedAt: null }], atLimit: true })} />);
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));

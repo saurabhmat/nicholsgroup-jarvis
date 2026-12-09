@@ -28,9 +28,18 @@ export function bridgeStateOf(view: Pick<SignalBridgeView, "phase" | "reading">)
   }
   const lines: string[] = [];
   let bad = false;
-  if (r.instanceOk === false) (bad = true), lines.push(SIGNAL_BRIDGE_STATE_TEXT.instance_refused);
-  if (r.programCheckOk === false) (bad = true), lines.push(SIGNAL_BRIDGE_STATE_TEXT.program_check_failed);
-  if (r.programState === "too_old") (bad = true), lines.push(SIGNAL_BRIDGE_STATE_TEXT.program_too_old);
+  if (r.instanceOk === false) {
+    bad = true;
+    lines.push(SIGNAL_BRIDGE_STATE_TEXT.instance_refused);
+  }
+  if (r.programCheckOk === false) {
+    bad = true;
+    lines.push(SIGNAL_BRIDGE_STATE_TEXT.program_check_failed);
+  }
+  if (r.programState === "too_old") {
+    bad = true;
+    lines.push(SIGNAL_BRIDGE_STATE_TEXT.program_too_old);
+  }
   else if (r.programState === "warn") lines.push(SIGNAL_BRIDGE_STATE_TEXT.program_warn);
   if (r.droppedTotal !== null && r.droppedTotal > 0) lines.push(SIGNAL_BRIDGE_STATE_TEXT.dropped);
   if (lines.length === 0) lines.push(SIGNAL_BRIDGE_STATE_TEXT.reachable);

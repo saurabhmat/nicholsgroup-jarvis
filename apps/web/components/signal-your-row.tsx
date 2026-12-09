@@ -24,6 +24,7 @@ export function SignalLinkFlow({ laneId, onLinked, onEnded }: { laneId: string; 
   const url = `/api/lanes/${encodeURIComponent(laneId)}/texts/link`;
   useEffect(() => {
     alive.current = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the device (touch, width) once after mount, never during render
     setPhoneHint(typeof navigator !== "undefined" && navigator.maxTouchPoints > 0 && typeof window !== "undefined" && window.innerWidth < 768);
     return () => {
       alive.current = false;

@@ -1,3 +1,4 @@
+// T-170 (security suite): listed in scripts/security-suite.json.
 // T-394 (docs/specs/signal.md 4.3, 9.3): `POST /api/lanes/<lane>/texts/bridge`. The secrets are made by a fake here; what the ROUTE owns is pinned: the order of the checks, that the two values
 // appear in exactly ONE answer (no-store) and in no other, that a later status says only whether secrets exist, role, step-up and origin refusals, and cross-company denial.
 import { describe, expect, it, vi } from "vitest";

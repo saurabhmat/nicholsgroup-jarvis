@@ -1,3 +1,4 @@
+// T-170 (security suite): listed in scripts/security-suite.json.
 // The Signal bridge secrets and the small stores (T-394): what is asked of the database, what is refused, and that a secret is shown once (create) and never read back as a value (status).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";

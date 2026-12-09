@@ -1,3 +1,4 @@
+// T-170 (security suite): listed in scripts/security-suite.json.
 // The Signal connector over the fake bridge (T-394): the guard, the signed client, the link flow, the health checks, and the canary (the link address, the account id and the secrets reach nothing but
 // the one place meant for them). Companies AA and BB, example.test, made-up ids only.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

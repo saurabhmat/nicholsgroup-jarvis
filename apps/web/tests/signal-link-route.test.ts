@@ -1,3 +1,4 @@
+// T-170 (security suite): listed in scripts/security-suite.json.
 // T-394 (docs/specs/signal.md 9.3): `POST` and `GET /api/lanes/<lane>/texts/link`. The connector is a fake here (its own tests pin the link flow against the fake bridge); what the ROUTE owns is pinned:
 // the order of the checks, that each refusal happens before the connector is called, the company's link roles and step-up window (from the server, never the request), cross-company and cross-person
 // denials, the fixed codes, and where the link address may appear (the `start` answer only).
