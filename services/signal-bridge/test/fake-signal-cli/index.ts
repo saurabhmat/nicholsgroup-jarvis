@@ -12,7 +12,8 @@
 // Not real: the JSON-RPC error codes and texts the fake uses for an unlinked account and for faults are made up (the
 // documentation does not list them); the relay must not depend on their exact values.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo, Socket } from "node:net";
+
+type Socket = IncomingMessage["socket"];
 
 export type FakeContact = { number: string | null; uuid: string | null; name: string; unregistered?: boolean };
 export type FakeGroup = { id: string; name: string; members: { number: string | null; uuid: string | null }[] };
@@ -76,8 +77,8 @@ export class FakeSignalCli {
 
   /** `http://127.0.0.1:<port>` */
   get url(): string {
-    const addr = this.server?.address() as AddressInfo | null | undefined;
-    if (!addr) throw new Error("fake signal-cli is not started");
+    const addr = this.server?.address();
+    if (!addr || typeof addr === "string") throw new Error("fake signal-cli is not started");
     return `http://127.0.0.1:${addr.port}`;
   }
 
@@ -365,14 +366,14 @@ export class FakeSignalCli {
     const recipient = Array.isArray(params["recipient"]) ? (params["recipient"] as unknown[]).filter((r): r is string => typeof r === "string") : null;
     const groupId = typeof params["groupId"] === "string" ? params["groupId"] : null;
     if ((recipient === null || recipient.length === 0) === (groupId === null)) return { error: { code: -32602, message: "Specify exactly one of recipient or groupId", data: null } };
+    const group = groupId === null ? null : acc.account.groups.find((x) => x.id === groupId);
+    if (groupId !== null && !group) return { error: { code: -1, message: "Group not found", data: null } };
     this.clock += 1;
     const timestamp = this.clock;
     this.sent.push({ account: acc.account.aci, recipient, groupId, message, timestamp });
     const type = this.switches.sendResult;
-    if (groupId !== null) {
-      const g = acc.account.groups.find((x) => x.id === groupId);
-      if (!g) return { error: { code: -1, message: "Group not found", data: null } };
-      return { result: { timestamp, results: g.members.map((m) => ({ recipientAddress: { uuid: m.uuid, number: m.number, username: null }, groupId, type })) } };
+    if (groupId !== null && group) {
+      return { result: { timestamp, results: group.members.map((m) => ({ recipientAddress: { uuid: m.uuid, number: m.number, username: null }, groupId, type })) } };
     }
     return { result: { timestamp, results: (recipient ?? []).map((r) => ({ recipientAddress: { uuid: /^[0-9a-f-]{36}$/i.test(r) ? r : null, number: r.startsWith("+") ? r : null, username: null }, type })) } };
   }

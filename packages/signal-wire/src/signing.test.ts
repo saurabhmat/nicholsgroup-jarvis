@@ -44,8 +44,8 @@ describe("signing", () => {
   it("refuses a request without one of the four headers (missing_header)", () => {
     for (const name of Object.values(HEADERS)) {
       const req = signed();
-      delete req.headers[name];
-      expect(verify(req)).toEqual({ ok: false, code: "missing_header" });
+      const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k !== name));
+      expect(verify({ ...req, headers })).toEqual({ ok: false, code: "missing_header" });
     }
   });
 
