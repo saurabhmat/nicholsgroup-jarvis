@@ -1,4 +1,5 @@
 // T-170 (security suite): Signal sending (T-397), rule 5, 6 and 9 proof.
+/* eslint-disable @typescript-eslint/no-non-null-assertion -- tests index into data they just built */
 // The one user step of a Signal message (docs/specs/signal.md 10.3, 10.4, 10.6) over the in-memory twin of the database's act functions and a fake writer: the order of the database calls, one action and one
 // send for a double click, every gate refused with its own reason (at propose, at approve and at claim), each row of the writer's table, the recording failures, and "no text anywhere". Synthetic data only.
 import { createHash } from "node:crypto";

@@ -1,4 +1,5 @@
 // T-170 (security suite): Signal sending (T-397), rule 5 proof for recovery.
+/* eslint-disable @typescript-eslint/no-non-null-assertion -- tests index into data they just built */
 // The Signal handler of action.reconcile_stuck (docs/specs/signal.md 10.4) over the in-memory twin of the database's act functions and a fake relay record: it looks, it records, it ends the action, and it can
 // NEVER send (it holds a lookup and nothing else). Synthetic data only.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
