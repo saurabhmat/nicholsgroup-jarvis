@@ -1,5 +1,6 @@
 // T-391: incoming events, the queue on the volume, delivery to the portal. Everything runs against the fake signal-cli, a fake
 // portal in process and a fake clock: nothing waits for real time. Synthetic data only.
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import { normalizeReceive, type SignalEvent } from "@nichols/signal-wire";
 import { afterEach, describe, expect, it } from "vitest";
 import { SYNTHETIC, startFakeSignalCli } from "../test/fake-signal-cli";
 import { FakePortal } from "../test/fake-portal";
-import { harness, ids, link, until, type Harness } from "../test/helpers";
+import { FakeClock, harness, ids, link, until, type Harness, type Secrets } from "../test/helpers";
 import { BACKOFF_MAX_MS } from "./delivery";
 import { EventQueue } from "./queue";
 
@@ -29,24 +30,23 @@ afterEach(async () => {
 });
 
 async function setup(o: { lanes?: string[]; dir?: string; fake?: Harness["fake"]; clock?: Harness["clock"]; linked?: boolean; connection?: string } = {}): Promise<Setup> {
-  const ref: { portal: FakePortal | null } = { portal: null };
+  const lanes = o.lanes ?? ["PKG"];
+  const clock = o.clock ?? new FakeClock();
+  // the secrets exist before the relay starts: its first delivery pass runs inside the start
+  const secrets: Secrets = Object.fromEntries(lanes.map((l) => [l, { to: randomBytes(32).toString("hex"), from: randomBytes(32).toString("hex") }]));
+  const portal = new FakePortal(Object.fromEntries(Object.entries(secrets).map(([lane, s]) => [lane, s.from])), clock);
   const h = await harness({
-    lanes: o.lanes ?? ["PKG"],
+    lanes,
     accounts: false,
+    clock,
+    secrets,
     ...(o.dir === undefined ? {} : { dir: o.dir }),
     ...(o.fake === undefined ? {} : { fake: o.fake }),
-    ...(o.clock === undefined ? {} : { clock: o.clock }),
-    app: {
-      fetch: (url, init) => {
-        if (ref.portal === null) throw new Error("portal not ready");
-        return ref.portal.fetch(url, init);
-      },
-    },
+    app: { fetch: (url, init) => portal.fetch(url, init) },
   });
   open.push(h);
-  ref.portal = new FakePortal(Object.fromEntries(Object.entries(h.secrets).map(([lane, s]) => [lane, s.from])), h.clock);
   if (o.linked !== false) await link(h, "PKG", o.connection ?? ids.conn1, ACCOUNT);
-  return { h, portal: ref.portal };
+  return { h, portal };
 }
 
 /** advances the fake clock in small steps while a condition is not yet true (the stream may be waiting for a fake timer) */
@@ -106,8 +106,11 @@ describe("reading the stream and delivering in order", () => {
     const sizes = s.portal.requests.filter((r) => r.status === 200).map((r) => r.events.length);
     expect(sizes).toEqual([50, 50, 20]);
 
+    s.portal.mode = "down";
     for (let i = 0; i < 50; i += 1) emit(s, msg("a".repeat(9_000)));
-    await until(() => s.portal.acceptedIds.length === 170);
+    await until(() => queued(s) === 50);
+    s.portal.mode = "ok";
+    await pollAdvance(s.h, () => s.portal.acceptedIds.length === 170, 5_000);
     const big = s.portal.requests.filter((r) => r.status === 200 && r.bytes > 100_000);
     expect(big.length).toBeGreaterThan(1);
     expect(s.portal.requests.every((r) => r.bytes <= 256 * 1024)).toBe(true);
@@ -248,7 +251,9 @@ describe("restarts", () => {
     await s.h.app.close();
     // while the relay is down signal-cli keeps receiving
     emit(s, msg("while down"));
+    const requestsBefore = s.h.fake.eventRequests.length;
     const s2 = await setup({ dir: s.h.dir, fake: s.h.fake, clock: s.h.clock, linked: false });
+    await until(() => s2.h.fake.eventRequests.length > requestsBefore);
     expect(s2.h.fake.eventRequests.at(-1)?.lastEventId).toBe(idAtStop.last_event_id);
     await until(() => s2.portal.acceptedIds.length === 3);
     expect(s2.portal.accepted.map((e) => (e.kind === "message" ? e.text : null))).toEqual(["before 1", "before 2", "while down"]);
@@ -312,7 +317,7 @@ describe("restarts", () => {
     const t0 = Date.now();
     await s.h.app.close();
     expect(Date.now() - t0).toBeLessThan(3_000);
-    expect(s.h.fake.streamCount).toBe(0);
+    await until(() => s.h.fake.streamCount === 0);
     expect(s.h.clock.pending).toBe(0); // no timer of the relay is left
     const s2 = await setup({ dir: s.h.dir, fake: s.h.fake, clock: s.h.clock, linked: false });
     await until(() => s2.portal.acceptedIds.length === 1);

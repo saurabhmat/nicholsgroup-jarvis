@@ -134,14 +134,14 @@ export function makeEnv(lanes: string[], secrets: Secrets, extra: Record<string,
 }
 
 export async function harness(
-  o: { lanes?: string[]; dir?: string; clock?: FakeClock; fake?: FakeSignalCli; app?: Partial<AppOptions>; accounts?: boolean } = {},
+  o: { lanes?: string[]; dir?: string; clock?: FakeClock; fake?: FakeSignalCli; app?: Partial<AppOptions>; accounts?: boolean; secrets?: Secrets } = {},
 ): Promise<Harness> {
   const lanes = o.lanes ?? ["PKG", "NC"];
   const clock = o.clock ?? new FakeClock();
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "signal-bridge-test-"));
   const fake = o.fake ?? (await startFakeSignalCli({ accounts: o.accounts === false ? [] : [{ ...SYNTHETIC.accountA }] }));
-  const secrets: Secrets = {};
-  for (const l of lanes) secrets[l] = { to: randomBytes(32).toString("hex"), from: randomBytes(32).toString("hex") };
+  const secrets: Secrets = o.secrets ?? {};
+  for (const l of lanes) if (secrets[l] === undefined) secrets[l] = { to: randomBytes(32).toString("hex"), from: randomBytes(32).toString("hex") };
   const config = loadConfig(makeEnv(lanes, secrets));
   const logs: string[] = [];
   const fatals: string[] = [];
