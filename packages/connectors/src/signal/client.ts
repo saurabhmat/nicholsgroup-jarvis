@@ -84,8 +84,7 @@ export function createSignalClient(deps: SignalClientDeps): SignalClient {
     });
     const body = payload === null ? "" : JSON.stringify(payload);
     const candidates = secrets.previous ? [secrets.current.to, secrets.previous.to] : [secrets.current.to];
-    for (let i = 0; i < candidates.length; i += 1) {
-      const secret = candidates[i]!;
+    for (const [i, secret] of candidates.entries()) {
       try {
         const headers: Record<string, string> = { ...signRequest({ secret: secret.reveal(), method, path, lane: target.laneId, body, now: now() }) };
         if (payload !== null) headers["content-type"] = "application/json";

@@ -17,6 +17,7 @@ export * as microsoft from "./microsoft/handlers";
 export * as teams from "./teams/handlers";
 export * as monday from "./monday/handlers";
 export * as notion from "./notion/handlers";
+export * as signal from "./signal/handlers";
 
 /** A mock server for one test file: listens before all tests, resets handlers after each, closes after all. */
 export function useMockServer(...handlers: RequestHandler[]) {
