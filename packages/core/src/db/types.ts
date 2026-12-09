@@ -1061,6 +1061,22 @@ isOneToOne: false
 "signal_bridge_secret_store":
 { Args: { "p_bridge_id": string,"p_from": string,"p_lane": string,"p_to": string }; Returns: undefined
                            },
+"signal_bridge_secrets_forget_previous":
+{ Args: { "p_lane": string }; Returns: number
+                           },
+"signal_bridge_secrets_read":
+{ Args: { "p_lane": string }; Returns: {
+              "direction": string,"generation": string,"secret": string
+            }[]
+                           },
+"signal_bridge_secrets_remove":
+{ Args: { "p_lane": string }; Returns: number
+                           },
+"signal_bridge_secrets_status":
+{ Args: { "p_lane": string }; Returns: {
+              "bridge_id": string,"created_at": string,"has_secrets": boolean,"previous_valid_until": string
+            }[]
+                           },
 "signal_connection_ids":
 { Args: { "p_lane"?: string,"p_uid": string }; Returns: (string)[]
                            },
