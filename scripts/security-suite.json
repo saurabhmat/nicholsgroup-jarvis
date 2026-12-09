@@ -34,6 +34,7 @@
       "tests/teams-messages-routes.test.ts",
       "tests/signal-bridge-route.test.ts",
       "tests/signal-link-route.test.ts",
+      "tests/signal-texts-route.test.ts",
       "tests/signal-webhook-route.test.ts",
       "tests/teams-send-route.test.ts",
       "tests/webhook-route.test.ts"
