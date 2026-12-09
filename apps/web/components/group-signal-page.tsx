@@ -7,9 +7,18 @@ import { Badge, EmptyState, laneHref, navItem } from "@nichols/ui";
 import { settled, type LaneResult, type SignalRead } from "@/lib/group-home";
 import { chipLabel, type Company } from "@/lib/group-merge";
 import { initialsOf } from "@/lib/chat-memory";
-import { SIGNAL_PAGE_TEXT } from "@/lib/signal-texts-text";
 import { LaneNotice } from "./group-lane-notice";
 
+// The group page's own fixed sentences (a group file imports no other lib file; tests pin these to the company page's words).
+export const GROUP_SIGNAL_TEXT = {
+  unknownContact: "Unknown contact",
+  unknownGroup: "Unknown group",
+  unread: "Unread",
+  unavailable: "Signal could not be reached. Reload in a minute.",
+  bridge: "The Signal bridge cannot be reached for this company.",
+  open: "Open its Messages",
+  none: "No Signal conversations yet.",
+} as const;
 const LINK = "text-primary underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center";
 
 export async function GroupSignal({ results }: { results: readonly Promise<LaneResult<SignalRead>>[] }) {
@@ -29,14 +38,14 @@ export async function GroupSignal({ results }: { results: readonly Promise<LaneR
         {all.map((r) =>
           r.state === "unavailable" ? (
             <LaneNotice key={r.laneId} company={chipLabel(r, companies)} testId="group-lane-notice">
-              {SIGNAL_PAGE_TEXT.groupUnavailable}{" "}
+              {GROUP_SIGNAL_TEXT.unavailable}{" "}
               <Link href={laneHref(r.laneId, "texts")} className={LINK}>
-                {SIGNAL_PAGE_TEXT.groupOpen}
+                {GROUP_SIGNAL_TEXT.open}
               </Link>
             </LaneNotice>
           ) : r.state === "ok" && r.value.unreachable ? (
             <LaneNotice key={r.laneId} company={chipLabel(r, companies)} testId="group-lane-notice">
-              {SIGNAL_PAGE_TEXT.groupBridge}
+              {GROUP_SIGNAL_TEXT.bridge}
             </LaneNotice>
           ) : null,
         )}
@@ -44,7 +53,7 @@ export async function GroupSignal({ results }: { results: readonly Promise<LaneR
       {rows.length > 0 ? (
         <ul data-testid="group-signal-list" className="divide-y divide-border overflow-hidden rounded-card border border-border bg-card">
           {rows.map(({ company, row }) => {
-            const title = row.title !== "" ? row.title : row.group ? SIGNAL_PAGE_TEXT.unknownGroup : SIGNAL_PAGE_TEXT.unknownContact;
+            const title = row.title !== "" ? row.title : row.group ? GROUP_SIGNAL_TEXT.unknownGroup : GROUP_SIGNAL_TEXT.unknownContact;
             return (
               <li key={`${company.laneId}:${row.id}`}>
                 <Link href={`${laneHref(company.laneId, "texts")}?conv=${row.id}`} prefetch={false} data-testid="group-signal-row" data-lane={company.laneId} className="flex min-h-14 items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/70 focus-visible:bg-muted">
@@ -65,7 +74,7 @@ export async function GroupSignal({ results }: { results: readonly Promise<LaneR
                       <Badge variant="outline" data-testid="signal-company-chip" className="max-w-full whitespace-normal text-left">
                         {chipLabel(company, companies)}
                       </Badge>
-                      {row.unread ? <span role="img" aria-label={SIGNAL_PAGE_TEXT.unreadDot} data-testid="group-signal-unread" className="size-2.5 shrink-0 rounded-full bg-primary" /> : null}
+                      {row.unread ? <span role="img" aria-label={GROUP_SIGNAL_TEXT.unread} data-testid="group-signal-unread" className="size-2.5 shrink-0 rounded-full bg-primary" /> : null}
                     </span>
                   </span>
                 </Link>
@@ -74,7 +83,7 @@ export async function GroupSignal({ results }: { results: readonly Promise<LaneR
           })}
         </ul>
       ) : (
-        <EmptyState title={SIGNAL_PAGE_TEXT.groupNone} />
+        <EmptyState title={GROUP_SIGNAL_TEXT.none} />
       )}
     </div>
   );

@@ -105,8 +105,6 @@ function makeGuards() {
 }
 let guardsObj = makeGuards();
 vi.mock("@/lib/guards", () => ({ guards: async () => guardsObj }));
-// T-396: the group Messages page reads each company's Signal settings (a connector): here no company has a `signal` section, so the placeholder stays and no connector is loaded.
-vi.mock("@/lib/signal-wiring", () => ({ signalSettingsLite: async () => null }));
 
 type El = ReactElement<{ children?: ReactNode }>;
 /** Resolves a server component tree the way a render does: a parent before its children, siblings together, Suspense children included. */
@@ -296,7 +294,7 @@ describe("group pages: the heading and the skeleton come before any company's da
     expect(JSON.stringify(tree, (_k, v) => (typeof v === "function" ? undefined : v))).toMatch(/PageHeader|page-header|"title"/);
   });
 
-  it("every group page has a loading.tsx (the skeleton a click shows at once), and Contacts, Messages (texts) and More read nothing", async () => {
+  it("every group page has a loading.tsx (the skeleton a click shows at once), and Contacts and More read nothing (Messages (texts) reads each company's check and settings only, T-396)", async () => {
     const { existsSync } = await import("node:fs");
     const { join } = await import("node:path");
     for (const dir of ["", "calendar", "inbox", "finance", "messages", "texts", "contacts", "more"]) expect(existsSync(join(__dirname, "..", "app/group", dir, "loading.tsx")) || dir === "", dir).toBe(true);
@@ -311,9 +309,12 @@ describe("group pages: the heading and the skeleton come before any company's da
     for (const r of t.roots) r.clear();
     guardsObj = makeGuards();
     const { default: Texts } = await import("@/app/group/texts/page");
-    await resolve(await Texts());
-    expect(t.calls.map((c) => c.name)).toEqual(["lane.list"]);
-    expect(maxLevel()).toBe(1);
+    // T-396: the page starts one read per member company right away (the company's own check, then its configuration row, the one the module gate also reads) and draws the heading without waiting for them; no company has
+    // a `signal` section here, so every company is silent, the placeholder stays, and nothing of any company's data is read (no connection, no conversation).
+    const tree = await Texts();
+    await resolve(tree);
+    expect(t.calls.map((c) => c.name).sort()).toEqual(["from:lane_config_current", "from:lane_config_current", "lane.check", "lane.check", "lane.list"]);
+    expect(maxLevel()).toBe(3);
   });
 });
 

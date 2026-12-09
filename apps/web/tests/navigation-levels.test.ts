@@ -109,8 +109,6 @@ function makeGuards() {
 }
 let guardsObj = makeGuards();
 vi.mock("@/lib/guards", () => ({ guards: async () => guardsObj }));
-// T-396: the Messages page reads the company's Signal settings (a connector); a company without a `signal` section is the placeholder, and no connector is loaded here.
-vi.mock("@/lib/signal-wiring", () => ({ signalSettingsLite: async () => null }));
 // T-283: the Teams reader and the browser-only parts are stubs here (their own tests are in packages/connectors and components/messages-client.test.tsx). The reader records WHEN each call started.
 vi.mock("@nichols/connectors/teams-reader", () => {
   const self = { tenantId: "t", entraObjectId: "00000000-0000-4000-8000-0000000000a1" };
@@ -315,7 +313,6 @@ describe("round trips and sequential levels per menu page (T-276)", () => {
     ["claude", "claude"],
     ["chatgpt", "chatgpt"],
     ["contacts", "contacts"],
-    ["texts", "texts"], // T-346: the Messages placeholder reads nothing beyond the lane check, like Contacts
   ])("%s: no gate, the lane check and the list in one level (audit: 2 reads in 1 level; unchanged), and the heading is drawn without any read", async (_n, dir) => {
     const { default: Page } = await (PAGES[dir] as NonNullable<(typeof PAGES)[string]>)();
     const tree = Page({ params: params() } as never) as ReactNode;
@@ -325,6 +322,19 @@ describe("round trips and sequential levels per menu page (T-276)", () => {
     await resolve(tree);
     expect(t.calls.map((c) => c.name).sort()).toEqual(["lane.check", "lane.list"]);
     expect(maxLevel()).toBe(1);
+  });
+
+  // T-346 made Messages (texts) a placeholder that read nothing beyond the lane check; T-396 makes it the Signal page: the heading is still drawn without any read (the page is synchronous), and the body
+  // (inside Suspense) asks the company's configuration row, the same one read the module gate makes (shared per request), after the one company check. A company with no `signal` section keeps the placeholder
+  // and nothing else is read; with Signal switched on the person's own reads start together after the settings (lib/signal-texts.test.ts pins the three levels).
+  it("texts: the heading needs no read; with no `signal` section the page reads the lane check, the list and the configuration row only (2 levels) and keeps the placeholder", async () => {
+    const { default: Page } = await (PAGES.texts as NonNullable<(typeof PAGES)[string]>)();
+    const tree = Page({ params: params(), searchParams: sp() } as never) as ReactNode;
+    expect(isValidElement(tree)).toBe(true);
+    expect(t.calls).toEqual([]);
+    await resolve(tree);
+    expect(t.calls.map((c) => c.name).sort()).toEqual(["from:lane_config_current", "lane.check", "lane.list"]);
+    expect(maxLevel()).toBe(2);
   });
 });
 

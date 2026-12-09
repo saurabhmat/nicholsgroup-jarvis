@@ -175,7 +175,8 @@ export type SignalPageView =
 
 export type SignalTextsDeps = {
   guards: () => Promise<Pick<Guards, "requireLane" | "requireRole">>;
-  settings: (laneId: LaneId) => Promise<SignalSettingsLite | null>;
+  /** The company's Signal settings through the person's own session (null: no `signal` section). */
+  settings: (client: Db, laneId: string) => Promise<SignalSettingsLite | null>;
   now?: () => number;
 };
 
@@ -222,11 +223,11 @@ export async function signalPageWith(laneId: string, query: { conv?: unknown; pa
   try {
     const g = await deps.guards();
     const ctx = await g.requireLane(laneId as LaneId);
-    const settings = await deps.settings(laneId as LaneId);
+    const client = ctx.client as Db;
+    const settings = await deps.settings(client, laneId);
     if (settings === null) return { kind: "not_set_up" };
     const conv = typeof query.conv === "string" && isConversationId(query.conv) ? query.conv : null;
     const pages = pagesOf(query.pages);
-    const client = ctx.client as Db;
     const [mine, state, mayLink, conversations, opened] = await Promise.all([
       readOwnConnections(client, laneId, ctx.session.userId),
       readPageState(client, laneId),
@@ -268,11 +269,11 @@ export type GroupSignalRead = { rows: GroupSignalRow[]; /** The company's bridge
  */
 export async function signalGroupWith(laneId: string, deps: SignalTextsDeps): Promise<GroupSignalRead | null> {
   const nowMs = (deps.now ?? Date.now)();
-  const settings = await deps.settings(laneId as LaneId);
-  if (settings === null || !settings.enabled || settings.showInGroup === false) return null;
   const g = await deps.guards();
-  const ctx = await g.requireLane(laneId as LaneId);
+  const ctx = await g.requireLane(laneId as LaneId); // the company's own check first: a company the person cannot open is never read
   const client = ctx.client as Db;
+  const settings = await deps.settings(client, laneId);
+  if (settings === null || !settings.enabled || settings.showInGroup === false) return null;
   const [state, rows] = await Promise.all([readPageState(client, laneId), readConversations(client, laneId, nowMs)]);
   if (state === null || !state.keepsText) return null;
   if (state.bridge === null && rows.length === 0) return null; // no connection of the person's own (the bridge reading is only given to an owner)

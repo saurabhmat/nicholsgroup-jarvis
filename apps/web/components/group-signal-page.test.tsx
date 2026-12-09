@@ -3,7 +3,8 @@
 // page at that conversation; the placeholder stays when no company has Signal; a company whose bridge cannot be reached has one line. Synthetic data only.
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { GroupSignal } from "./group-signal-page";
+import { GROUP_SIGNAL_TEXT, GroupSignal } from "./group-signal-page";
+import { SIGNAL_PAGE_TEXT } from "@/lib/signal-texts-text";
 import type { LaneResult, SignalRead } from "@/lib/group-home";
 
 afterEach(cleanup);
@@ -58,5 +59,13 @@ describe("the group Messages page (Signal)", () => {
     await draw([ok("AA", "Alpha Co", [row(ID(1), "<a href=https://evil.example.test>x</a>", "2026-12-09T14:00:00.000Z", { preview: "javascript:alert(1)" })])]);
     for (const a of Array.from(document.querySelectorAll("a"))) expect(a.getAttribute("href")).toMatch(/^\/AA\/texts\?conv=/);
     expect(document.querySelectorAll("img, script").length).toBe(0);
+  });
+});
+
+describe("the group page's own sentences", () => {
+  it("agree with the company page's words where they say the same thing", () => {
+    expect(GROUP_SIGNAL_TEXT.unknownContact).toBe(SIGNAL_PAGE_TEXT.unknownContact);
+    expect(GROUP_SIGNAL_TEXT.unknownGroup).toBe(SIGNAL_PAGE_TEXT.unknownGroup);
+    expect(GROUP_SIGNAL_TEXT.unread).toBe(SIGNAL_PAGE_TEXT.unreadDot);
   });
 });

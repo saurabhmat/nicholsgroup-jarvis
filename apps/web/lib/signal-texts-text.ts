@@ -33,10 +33,6 @@ export const SIGNAL_PAGE_TEXT = {
   conversationsLabel: "Signal conversations",
   messagesLabel: "Messages in this conversation",
   groupConversation: "Group conversation",
-  groupUnavailable: "Signal could not be reached. Reload in a minute.",
-  groupBridge: "The Signal bridge cannot be reached for this company.",
-  groupOpen: "Open its Messages",
-  groupNone: "No Signal conversations yet.",
 } as const;
 
 /** The count line of messages the bridge could not deliver (spec 9.1): the number comes from the bridge's health reading, never content. */

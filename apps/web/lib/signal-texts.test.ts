@@ -396,7 +396,7 @@ describe("the page never calls the bridge to read (rule: database only)", () => 
   const code = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 
   it("the loaders, the routes and every component import no connector, no bridge client and no fetch of their own", () => {
-    for (const f of ["signal-texts.ts", "signal-texts-api.ts", "signal-texts-text.ts"]) {
+    for (const f of ["signal-texts.ts", "signal-texts-api.ts", "signal-texts-text.ts", "signal-texts-real.ts", "signal-settings-read.ts"]) {
       const s = code(read(f));
       expect(s, f).not.toMatch(/@nichols\/connectors|signal-wiring|signal-bridge-api|signal-link-api|\bfetch\(/);
     }
@@ -405,10 +405,13 @@ describe("the page never calls the bridge to read (rule: database only)", () => 
     }
   });
 
-  it("the only wiring the page has is the settings reader (a read of the company's own configuration)", () => {
-    const s = code(read("signal-texts-real.ts"));
-    expect(s).toContain("signalSettingsLite");
-    expect(s).not.toMatch(/checkSignalBridge|startSignalLink|pollSignalLink|disconnectSignal|createSignalSecrets|getSignalClient|contacts|unlinkLocal/);
+  it("the page's settings come from the company's own configuration row through the person's session (the module gate's read), never from a connector or a job client", () => {
+    const real = code(read("signal-texts-real.ts"));
+    expect(real).toContain("readSignalSettings");
+    expect(real).not.toMatch(/checkSignalBridge|startSignalLink|pollSignalLink|disconnectSignal|createSignalSecrets|getSignalClient|contacts|unlinkLocal|signal-wiring/);
+    const settings = code(read("signal-settings-read.ts"));
+    expect(settings).toContain("laneConfigRow");
+    expect(settings).not.toMatch(/getLaneJobClient|getLaneClient|service_role/);
   });
 
   it("the client parts call only the portal's own two routes", () => {
