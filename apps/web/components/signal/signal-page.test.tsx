@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// T-396 (docs/specs/signal.md 9.1, 11): render tests of the Signal Messages page for every state, at desktop and phone width, with synthetic data only (Alpha Co, example.test, made-up names). The page is READ ONLY:
-// no composer, no send button, no "New message". Untrusted text (names, titles, message text) is drawn as plain text: a hostile corpus of 20 cases renders without a link, an image, a script or any element made
+// T-396 (docs/specs/signal.md 9.1, 11): render tests of the Signal Messages page for every state, at desktop and phone width, with synthetic data only (Alpha Co, example.test, made-up names). Drawn without the
+// composer's gates (`sends`, T-398) the page is READ ONLY: no composer, no send button, no "New message" (the composer's own tests are signal-composer.test.tsx). Untrusted text (names, titles, message text) is drawn as plain text: a hostile corpus of 20 cases renders without a link, an image, a script or any element made
 // from the text. No sample figures; nothing from a real account.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,10 +20,11 @@ import { droppedText, SIGNAL_KIND_TEXT, SIGNAL_PAGE_TEXT } from "@/lib/signal-te
 
 const K1 = "00000000-0000-4000-8000-0000000396a1";
 const K2 = "00000000-0000-4000-8000-0000000396a2";
-const conv = (over: Partial<SignalConversationRow> = {}): SignalConversationRow => ({ id: K1, group: false, title: "Direct Friend", at: "2026-12-09T14:50:00.000Z", time: "9:50 AM", unread: false, preview: "see you then", previewFromSelf: false, previewTimed: false, ...over });
+const C1 = "00000000-0000-4000-8000-0000000398c1";
+const conv = (over: Partial<SignalConversationRow> = {}): SignalConversationRow => ({ id: K1, connectionId: C1, group: false, title: "Direct Friend", at: "2026-12-09T14:50:00.000Z", time: "9:50 AM", unread: false, preview: "see you then", previewFromSelf: false, previewTimed: false, ...over });
 const msg = (over: Partial<SignalMessageRow> = {}): SignalMessageRow => ({ id: "m1", fromSelf: false, sender: "", at: "2026-12-09T14:40:00.000Z", kind: "text", body: "hello there", attachments: 0, edited: false, expiresAt: null, viaPortal: false, ...over });
 type Linked = Extract<SignalPageView, { kind: "linked" }>;
-const linked = (over: Partial<Linked> = {}): Linked => ({ kind: "linked", linkedAt: "2026-12-01T12:00:00.000Z", bands: [], conversations: [conv()], open: null, missing: false, stamp: "abc", ...over });
+const linked = (over: Partial<Linked> = {}): Linked => ({ kind: "linked", linkedAt: "2026-12-01T12:00:00.000Z", bands: [], conversations: [conv()], open: null, missing: false, stamp: "abc", send: { connections: [], laneSendFeature: false, bridge: null, keepsText: true }, ...over });
 const open = (messages: SignalMessageRow[], over: Partial<NonNullable<Linked["open"]>> = {}): NonNullable<Linked["open"]> => ({ id: K1, title: "Direct Friend", group: false, messages, more: false, pages: 1, ...over });
 const draw = (view: SignalPageView) => render(<>{SignalScreen({ laneId: "AA", view })}</>);
 
@@ -224,7 +225,7 @@ describe("phone (375 px) and desktop: one document, two arrangements", () => {
   });
 });
 
-describe("read only: no composer, no send, no new message", () => {
+describe("drawn without `sends` (T-398 adds them): no composer, no send, no new message", () => {
   it("nothing to type into, no form and no send or new-message control in any state", () => {
     const views: SignalPageView[] = [
       { kind: "not_set_up" }, { kind: "not_kept" }, { kind: "not_linked" }, { kind: "cannot_link" }, { kind: "paused" }, { kind: "unavailable" },
