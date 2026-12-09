@@ -29,7 +29,8 @@ insert into private_table_ok values
   ('core.oauth_states', 'OAuth connect state + PKCE verifier (T-035); only core.oauth_state_create / _consume'),
   ('raw.source_records', 'raw provider payloads (T-039); only core.source_records_upsert'),
   ('core.ai_tool_rate', 'assistant tool-call rate counter (T-101); only core.ai_tool_gate'),
-  ('core.ai_chat_rate', 'assistant chat-turn rate counter (T-105); only core.ai_chat_turn');
+  ('core.ai_chat_rate', 'assistant chat-turn rate counter (T-105); only core.ai_chat_turn'),
+  ('core.signal_bridge_secrets', 'company -> Vault secret ids of the Signal bridge secrets (T-393); only core.signal_bridge_secret_store; never returns a secret');
 
 -- Tables whose SELECT policy is not the exact standard expression (reviewed by hand; each still requires aal2).
 create temp table custom_policy_ok (name text primary key, why text not null) on commit drop;
@@ -53,6 +54,8 @@ insert into custom_policy_ok values
   ('cal.event_index', 'AAL2 + own_mail view + connection_id in the caller''s own mailboxes (core.mailbox_ids): events are readable only through mailbox ownership (T-247)'),
   ('comms.teams_chat_reads', 'AAL2 + connection_id in the caller''s own Teams connections (core.teams_connection_ids): a read marker is its connection owner''s alone; no admin, no other member (T-282)'),
   ('comms.teams_activity', 'AAL2 + connection_id in the caller''s own Teams connections (core.teams_connection_ids): the new-notice times of a connection are its owner''s alone; no admin, no other member (T-289)'),
+  ('comms.signal_conversations', 'AAL2 + connection_id in the caller''s own Signal connections (core.signal_connection_ids): a conversation is its connection owner''s alone; no admin, no owner of the company, no other member; no write grant (T-393)'),
+  ('comms.signal_messages', 'same as comms.signal_conversations: kept Signal text is its connection owner''s alone (T-393)'),
   ('act.status_history', 'AAL2 + act.action_rows_visible: an email action''s history only to its mailbox owner, other actions through the approvals view (T-247)'),
   ('act.execution_claims', 'AAL2 + act.action_rows_visible: an email action''s claim only to its mailbox owner, other actions through the approvals view (T-247)'),
   ('act.proposed_actions', 'standard expression for the approvals view (owner) OR (proposer_user_id = auth.uid() AND lane member): a proposer sees their own proposals (T-232, approvals spec §4)');
@@ -93,6 +96,19 @@ insert into security_definer_ok values
   ('core.teams_account_limit', 'the lane''s Teams accounts per person (lane_config teams.max_accounts_per_person, 1 - 5, else 1); an integer only; service_role only (T-294)'),
   ('core.connections_teams_account_limit', 'trigger: a Teams connection becoming usable is refused (D0024) when its owner would exceed the lane limit; advisory lock per lane and owner; reads core.connections, writes nothing (T-294)'),
   ('core.connection_set_teams_identity', 'sets a Teams connection''s Entra tenant id, cloud and object id once; service_role only, lane-checked, refuses non-Teams rows, a second set and a second usable Teams connection of the owner (T-278)'),
+  ('core.signal_connection_ids', 'the Signal connection ids a user owns (core.may_resolve: the caller at aal2, or service_role); reads core.connections; ids only (T-393)'),
+  ('core.signal_connections_health', 'the health columns (no account id, no number hint) of a company''s Signal connections for the connections view at aal2; no row for anyone else (T-393)'),
+  ('core.signal_account_limit', 'the company''s Signal accounts per person (lane_config signal.max_accounts_per_person, 1 - 2, else 1); an integer only; service_role only (T-393)'),
+  ('core.connections_signal_account_limit', 'trigger: a Signal connection becoming usable is refused (D0024) when its owner would exceed the company limit; advisory lock; no API execute (T-393)'),
+  ('comms.signal_conversation_provider_guard', 'trigger: a Signal conversation belongs to a signal connection of its own lane; reads core.connections, writes nothing (T-393)'),
+  ('comms.signal_ingest', 'the one service-only writer of Signal conversations and messages: active signal connection of an enabled lane, only when the policy keeps text, whole batch checked first; audit with counts only (T-393)'),
+  ('comms.signal_record_sent', 'stub that refuses every call; service_role only; T-397 writes the verified outgoing message (T-393)'),
+  ('comms.signal_mark_read', 'the owner-only forward-only read mark of a Signal conversation: the caller must own the connection (core.signal_connection_ids, AAL2) (T-393)'),
+  ('comms.signal_purge', 'retention: deletes Signal messages past their timer or retention, of disconnected connections and of a company that does not keep text; service_role only, enabled lanes only; counts only (T-393)'),
+  ('comms.signal_disconnect', 'deletes everything kept for one Signal connection and marks it disconnected; the connection owner at AAL2 or service_role; counts only (T-393)'),
+  ('core.signal_actions_purge_connection', 'closes the open signal.* actions of a disconnected Signal connection; service_role only, lane-checked; none can exist before T-397 (T-393)'),
+  ('core.signal_bridge_health_put', 'the one service-only writer of the company''s Signal bridge health row: numbers, a version and an error code; enabled lanes only (T-393)'),
+  ('core.signal_bridge_secret_store', 'owner or admin_technical of the company at AAL2 stores the bridge secret pair in the Vault; never returns a secret; the bridge id must be the company''s setting (T-393)'),
   ('act.action_rows_visible', 'policy helper: may the caller read an action''s history/claim rows (email: connection owner with own_mail; others: approvals view); a boolean (T-247)'),
   ('brief.briefings_guard', 'insert trigger: reply drafts only with store_outbound_drafts; lane enabled; owner holds the owner role and the briefing view (T-231c)'),
   ('core.briefing_coverage', 'Home coverage strip: answers only the caller''s comms/calendar views at aal2; connection facts, no tokens (T-231a)'),
@@ -230,6 +246,13 @@ insert into authenticated_exec_ok values
   ('comms.teams_activity_seen', 'the Teams activity "seen" writer (definer): the caller must own the Teams connection at aal2 (T-289)'),
   ('core.teams_activity_seen', 'invoker wrapper of comms.teams_activity_seen (comms is not exposed to the API) (T-289)'),
   ('core.teams_activity_get', 'the owner''s read of a Teams connection''s notice state (definer): owner of a usable connection at aal2 only (T-289)'),
+  ('core.signal_connection_ids', 'RLS and reader helper; answers only for the caller''s own uid at aal2 (T-393)'),
+  ('core.signal_connections_health', 'health columns of the company''s Signal connections for the connections view (definer); no account id (T-393)'),
+  ('comms.signal_mark_read', 'the Signal read-mark writer (definer): the caller must own the connection at aal2 (T-393)'),
+  ('core.signal_mark_read', 'invoker wrapper of comms.signal_mark_read (comms is not exposed to the API) (T-393)'),
+  ('comms.signal_disconnect', 'the Signal disconnect (definer): the connection owner at aal2 checked inside (T-393)'),
+  ('core.signal_disconnect', 'invoker wrapper of comms.signal_disconnect (T-393)'),
+  ('core.signal_bridge_secret_store', 'stores the Signal bridge secrets in the Vault (definer): owner or admin_technical at aal2 checked inside; returns nothing (T-393)'),
   ('core.mail_reader', 'whose mailboxes a read covers: auth.uid(), or the named owner for service_role only (T-247)'),
   ('act.action_rows_visible', 'RLS helper of act.status_history / act.execution_claims (T-247)'),
   ('act.is_email_type', 'pure: p_type is an email.* action type (T-247)'),

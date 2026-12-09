@@ -18,7 +18,7 @@
 --     account id (lower-case UUID) is allowed by the immutability trigger only for a pending Signal row and only once. A non-pending Signal row must carry the account id (check).
 --   * features: a Signal row always carries both `signal_read` and `signal_send` (check), as the spec says "always written".
 --   * the account limit reads `signal.max_accounts_per_person` of the newest lane_config (1..2; anything else is 1) and raises D0024, as Teams does.
---   * admins: the lane-wide branch of the connections policy leaves out Signal rows; core.signal_connections_health is the one view of a Signal row's health columns (no account id, no hint).
+--   * admins: the lane-wide branch of the connections policy leaves out Signal rows; core.signal_connections_health(lane) is the one reader of a Signal row's health columns (no account id, no hint).
 --   * core.signal_bridge_secrets (private, RLS on, no policy, no grant) maps (company, direction, current|previous) to a Vault secret id, as core.connection_secrets does.
 --   * core.signal_bridge_health_put is the one service-only writer of comms.signal_bridge_health (`comms` is not exposed to the API, so the table needs a function to be written).
 --   * comms.signal_ingest returns {"status": "ok"|"not_kept", "accepted": [event ids]}; a refused connection or a malformed event RAISES (nothing written, the whole batch).
@@ -114,16 +114,26 @@ create policy connections_select on core.connections
     )
   );
 
--- The health columns of the company's Signal rows for owner and admin_technical (the `connections` view): never the account id, never the number hint.
-create view core.signal_connections_health as
+-- The health columns of the company's Signal rows for owner and admin_technical (the `connections` view): never the account id, never the number hint. A function (definer) and not a view:
+-- the table's own policy hides Signal rows from the lane-wide branch, and the catalog test (050) wants every view to be security_invoker.
+create function core.signal_connections_health(p_lane text)
+returns table (id uuid, lane_id text, status text, features jsonb, owner_user_id uuid, features_checked_at timestamptz, last_sync_at timestamptz, last_error jsonb, created_at timestamptz, updated_at timestamptz)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
   select c.id, c.lane_id, c.status, c.features, c.owner_user_id, c.features_checked_at, c.last_sync_at, c.last_error, c.created_at, c.updated_at
   from core.connections c
   where c.provider = 'signal'
+    and c.lane_id = p_lane
     and (select auth.jwt() ->> 'aal') = 'aal2'
-    and c.lane_id = any ((select core.allowed_lanes((select auth.uid()), 'connections'))::text[]);
-comment on view core.signal_connections_health is 'T-393: the health columns of a company''s Signal connections for the roles holding the `connections` view, at AAL2. No account id, no number hint.';
-revoke all on core.signal_connections_health from public, anon, authenticated;
-grant select on core.signal_connections_health to authenticated;
+    and c.lane_id = any (core.allowed_lanes((select auth.uid()), 'connections'))
+  order by c.created_at, c.id;
+$$;
+comment on function core.signal_connections_health(text) is 'T-393: the health columns of a company''s Signal connections for the roles holding the `connections` view, at AAL2. No account id, no number hint. No row for anyone else.';
+revoke all on function core.signal_connections_health(text) from public, anon, service_role;
+grant execute on function core.signal_connections_health(text) to authenticated;
 
 -- ---------------------------------------------------------------- 4. my Signal connections (one definition)
 create function core.signal_connection_ids(p_uid uuid, p_lane text default null) returns uuid[]
@@ -680,6 +690,33 @@ comment on function comms.signal_purge(text) is 'T-393: retention: deletes Signa
 revoke all on function comms.signal_purge(text) from public, anon, authenticated;
 grant execute on function comms.signal_purge(text) to service_role;
 
+-- As core.teams_actions_purge_connection / core.monday_actions_purge_connection: open actions (proposed, approved) were never claimed, so nothing was written: they end invalidated (the action guard purges
+-- their content). The type is allowed by T-397; until then no signal.* row can exist and this changes nothing. service_role only (comms.signal_disconnect, the definer, calls it for the owner).
+create function core.signal_actions_purge_connection(p_lane text, p_connection uuid) returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_open integer;
+begin
+  if p_lane is null or p_connection is null then
+    raise exception 'signal actions purge: lane and connection are required' using errcode = '22004';
+  end if;
+  if not exists (select 1 from core.connections c where c.id = p_connection and c.lane_id = p_lane and c.provider = 'signal') then
+    raise exception 'signal actions purge: no such Signal connection in this lane' using errcode = 'P0002';
+  end if;
+  perform pg_catalog.set_config('act.reason', 'the Signal connection was disconnected', true);
+  update act.proposed_actions set status = 'invalidated'
+  where lane_id = p_lane and connection_id = p_connection and action_type like 'signal.%' and status in ('proposed', 'approved');
+  get diagnostics v_open = row_count;
+  return v_open;
+end;
+$$;
+comment on function core.signal_actions_purge_connection(text, uuid) is 'T-393: closes the open signal.* actions of a disconnected Signal connection of the lane (content purged by the guard). service_role only, lane-checked; none can exist before T-397.';
+revoke all on function core.signal_actions_purge_connection(text, uuid) from public, anon, authenticated;
+grant execute on function core.signal_actions_purge_connection(text, uuid) to service_role;
+
 -- comms.signal_disconnect: the OWNER of the connection (or service_role) deletes everything kept for it, closes its open signal.* actions (content purged by the action guard) and marks the
 -- connection disconnected. The account id stays on the row (the row is the audit trail of what was linked); the row no longer holds the account (D-23). Returns the counts.
 create function comms.signal_disconnect(p_lane text, p_connection uuid)
@@ -710,10 +747,7 @@ begin
   delete from comms.signal_conversations sc where sc.lane_id = p_lane and sc.connection_id = p_connection;
   get diagnostics v_convs = row_count;
   -- open signal.* actions: nothing was sent, so they end invalidated (the type is allowed by T-397; until then no such row can exist)
-  perform pg_catalog.set_config('act.reason', 'the Signal connection was disconnected', true);
-  update act.proposed_actions a set status = 'invalidated'
-   where a.lane_id = p_lane and a.connection_id = p_connection and a.action_type like 'signal.%' and a.status in ('proposed', 'approved');
-  get diagnostics v_actions = row_count;
+  v_actions := core.signal_actions_purge_connection(p_lane, p_connection);
   update core.connections c set status = 'disconnected', token_expires_at = null
    where c.id = p_connection and c.lane_id = p_lane and c.provider = 'signal';
   perform audit.log(p_lane, case when v_uid is null then 'service' else 'user' end, v_uid, 'signal.disconnected', 'connection:' || p_connection::text,

@@ -29,14 +29,15 @@ insert into reviewed_types values
 create temp table inert_classes (c text primary key, why text not null) on commit drop;
 insert into inert_classes values
   ('calendar', 'no calendar action type or executor'),
-  ('notion', 'no notion action type or executor');
+  ('notion', 'no notion action type or executor'),
+  ('signal_send', 'T-393: the class is accepted by the lane policy so a human can list it; no signal.* action type is allowed until T-397, so it gates nothing yet');
 
 -- Types as the database defines them: the function is CALLED over every `<prefix>.<verb>` a pattern could admit (prefixes: every class and its words, every
 -- known provider and area; verbs: every action word), so an `in (...)` list, a `like 'calendar.%'` pattern or a regex is all found by behaviour.
 create temp table cand on commit drop as
 select p || '.' || v as t from unnest(array['email','qbo','teams','calendar','monday','notion','google','microsoft','quickbooks','stripe','gohighlevel','payment','transfer','file','doc','slack','task','project','contact','memory','brain','lane','user','approval','audit','secret']
   || array(select distinct unnest(string_to_array(m[1], '_')) from regexp_matches((select pg_get_constraintdef(oid) from pg_constraint where conname = 'lane_policies_write_actions_allowed_check'), '''([a-z_]+)''', 'g') m)) p
-cross join unnest(array['send','save_draft','create','update','delete','post','reply','set_status','disconnect','revoke_grant','chat.send','channel.post','channel.reply','item.create','item.update','item.move','item.archive','subitem.create','comment.create','item.set_status','event.create','event.update','page.update','page.create','edit','forward','archive','draft','approve','execute','read','write','move','share','invite','remove','grant']) v;
+cross join unnest(array['send','save_draft','create','update','delete','post','reply','set_status','disconnect','revoke_grant','chat.send','message.send','channel.post','channel.reply','item.create','item.update','item.move','item.archive','subitem.create','comment.create','item.set_status','event.create','event.update','page.update','page.create','edit','forward','archive','draft','approve','execute','read','write','move','share','invite','remove','grant']) v;
 create temp table db_types on commit drop as select t from cand where act.is_allowed_type(t);
 create temp table db_classes on commit drop as
   select m[1] as c from regexp_matches(

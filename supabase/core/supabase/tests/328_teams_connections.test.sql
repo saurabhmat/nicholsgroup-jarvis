@@ -183,8 +183,8 @@ select ok(not exists (select 1 from core.connection_secrets where connection_id 
 
 -- S8: exactly these columns of core.connections can be read by authenticated (so what an admin reads of someone else''s Teams row through the connections view is known and a later change is noticed)
 select is((select array_agg(column_name::text order by column_name) from information_schema.column_privileges where table_schema = 'core' and table_name = 'connections' and grantee = 'authenticated' and privilege_type = 'SELECT'),
-          array['account_identity', 'cloud', 'created_at', 'external_account_id', 'features', 'features_checked_at', 'id', 'lane_id', 'last_error', 'last_sync_at', 'owner_user_id', 'provider', 'status', 'tenant_id', 'token_expires_at', 'toolkit', 'transport', 'updated_at'],
-          'authenticated can read exactly these columns of core.connections (not created_by, reconnect_notified_at, last_error_stream or entra_object_id)');
+          array['account_identity', 'cloud', 'created_at', 'external_account_id', 'features', 'features_checked_at', 'id', 'lane_id', 'last_error', 'last_sync_at', 'owner_user_id', 'provider', 'signal_number_hint', 'status', 'tenant_id', 'token_expires_at', 'toolkit', 'transport', 'updated_at'],
+          'authenticated can read exactly these columns of core.connections (not created_by, reconnect_notified_at, last_error_stream or entra_object_id; T-393 added signal_number_hint, two digits of a Signal row, own rows only)');
 
 -- ---------------------------------------------------------------- connect gate: microsoft_teams like google and microsoft
 select pg_temp.claims('viewer@example.test', 'aal2');

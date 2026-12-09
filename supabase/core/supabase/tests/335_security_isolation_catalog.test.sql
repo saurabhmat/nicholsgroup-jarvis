@@ -50,6 +50,7 @@ insert into pin values
   ('fin.accounts','finance'), ('fin.cash_book_balances','finance'), ('fin.bills','finance'), ('fin.invoices','finance'), ('fin.normalize_runs','health'), ('fin.payments','finance'),
   ('fin.report_cache','finance'), ('fin.transactions','finance'), ('act.proposed_actions','own_mail'),
   ('act.status_history','action'), ('act.execution_claims','action'), ('comms.teams_activity','own_mail'), ('comms.teams_chat_reads','own_mail'),
+  ('comms.signal_bridge_health','connections'), ('comms.signal_conversations','own_mail'), ('comms.signal_messages','own_mail'),
   ('core.lane_config_current','config');
 grant all on pin to public;
 -- private tables: no column of them is readable by authenticated (reached only by definer code or the service role)
@@ -57,7 +58,8 @@ create temp table private_ok (name text primary key, why text not null) on commi
 insert into private_ok values
   ('core.ai_chat_rate', 'rate counter, definer code only'), ('core.ai_tool_rate', 'rate counter, definer code only'),
   ('core.connection_secrets', 'Vault references'), ('core.mfa_enrolment_state', 'MFA guard'), ('core.mfa_verification_attempts', 'MFA guard'),
-  ('core.oauth_states', 'one-time OAuth state'), ('raw.source_records', 'provider payloads, service role only');
+  ('core.oauth_states', 'one-time OAuth state'), ('raw.source_records', 'provider payloads, service role only'),
+  ('core.signal_bridge_secrets', 'Vault references of the Signal bridge secrets (T-393), definer code only');
 grant all on private_ok to public;
 
 select is((select coalesce(array_agg(name order by name), '{}') from subject where not readable and name not in (select name from private_ok)), '{}'::text[],
@@ -67,8 +69,8 @@ select is((select coalesce(array_agg(name order by name), '{}') from subject whe
 select is((select coalesce(array_agg(name order by name), '{}') from ((select name from pin) union all (select name from private_ok)) x where name not in (select name from subject))
           || (select coalesce(array_agg(name order by name), '{}') from private_ok where name in (select name from subject where readable)), '{}'::text[],
   'no stale pin or private entry, and no private entry became readable');
-select is((select count(*) filter (where readable) || '+' || count(*) filter (where not readable) || '=' || count(*) from subject), '41+7=48',
-  'catalog count: 41 readable (40 tables and the view) + 7 private = 48 relations in the app schemas (a change must be classified on purpose)');
+select is((select count(*) filter (where readable) || '+' || count(*) filter (where not readable) || '=' || count(*) from subject), '44+8=52',
+  'catalog count: 44 readable (43 tables and the view) + 8 private = 52 relations (T-393: three Signal tables readable, one private) in the app schemas (a change must be classified on purpose)');
 
 -- ---------------------------------------------------------------- the oracle
 create function pg_temp.lanes_with(p_uid uuid, p_view text) returns text[] language sql as $$
@@ -87,11 +89,14 @@ begin
     when 'core.lanes' then format('code = any (pg_temp.lanes_with(%s, ''lanes''))', u)
     when 'core.users' then format('id = %1$s or exists (select 1 from core.memberships m where m.user_id = users.id and m.lane_id = any (pg_temp.lanes_with(%1$s, ''memberships'')))', u)
     when 'core.memberships' then format('user_id = %1$s or lane_id = any (pg_temp.lanes_with(%1$s, ''memberships''))', u)
-    when 'core.connections' then format('lane_id = any (pg_temp.lanes_with(%1$s, ''connections'')) or (owner_user_id = %1$s and lane_id = any (pg_temp.lanes_with(%1$s, ''own_mail'')))', u)
+    when 'core.connections' then format('(provider <> ''signal'' and lane_id = any (pg_temp.lanes_with(%1$s, ''connections''))) or (owner_user_id = %1$s and lane_id = any (pg_temp.lanes_with(%1$s, ''own_mail'')))', u)
     when 'comms.message_index' then format('lane_id = any (pg_temp.lanes_with(%1$s, ''own_mail'')) and connection_id = any (pg_temp.mail_conns(%1$s, array[''google'', ''microsoft'']))', u)
     when 'cal.event_index' then format('lane_id = any (pg_temp.lanes_with(%1$s, ''own_mail'')) and connection_id = any (pg_temp.mail_conns(%1$s, array[''google'', ''microsoft'']))', u)
     when 'comms.teams_chat_reads' then format('connection_id = any (pg_temp.mail_conns(%s, array[''microsoft_teams'']))', u)
     when 'comms.teams_activity' then format('connection_id = any (pg_temp.mail_conns(%s, array[''microsoft_teams'']))', u)
+    -- T-393: kept Signal text is its connection owner's alone (own_mail in the lane), whatever the role; the company's bridge health follows the connections view (the standard branch below)
+    when 'comms.signal_conversations' then format('connection_id = any (pg_temp.mail_conns(%s, array[''signal'']))', u)
+    when 'comms.signal_messages' then format('connection_id = any (pg_temp.mail_conns(%s, array[''signal'']))', u)
     when 'act.proposed_actions' then format($f$(action_type like 'email.%%' and lane_id = any (pg_temp.lanes_with(%1$s, 'own_mail')) and connection_id = any (pg_temp.mail_conns(%1$s, array['google','microsoft'])))
        or (action_type like 'teams.%%' and lane_id = any (pg_temp.lanes_with(%1$s, 'own_mail')) and connection_id = any (pg_temp.mail_conns(%1$s, array['microsoft_teams'])))
        or (action_type not like 'email.%%' and action_type not like 'teams.%%' and (lane_id = any (pg_temp.lanes_with(%1$s, 'approvals'))
