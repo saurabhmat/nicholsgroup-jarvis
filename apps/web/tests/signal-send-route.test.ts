@@ -82,7 +82,7 @@ const post = (b: unknown, headers: Record<string, string> = { origin: ORIGIN }, 
 afterEach(() => vi.restoreAllMocks());
 
 describe("POST send: order of checks", () => {
-  it("a request from another site is refused before anything else", async () => {
+  it("a cross-site request (another site, another origin, no origin) is refused before anything else", async () => {
     const t = build();
     for (const headers of [{ "sec-fetch-site": "cross-site", origin: ORIGIN }, { origin: "https://evil.example.test" }, {}]) {
       const res = await t.routes.send(post(body(), headers), "AA");
@@ -95,7 +95,7 @@ describe("POST send: order of checks", () => {
     expect((await t.routes.send(post(body()), "../x")).status).toBe(404);
     expect(t.calls).toEqual([]);
   });
-  it("no session is 401 and the second factor missing is 403 mfa_required; another company is 404 (the same as unknown)", async () => {
+  it("no session is 401, the second factor missing is 403 mfa_required, and a company the person is not a member of is 404 (the same as unknown)", async () => {
     expect((await build({ aal: "none" }).routes.send(post(body()), "AA")).status).toBe(401);
     expect((await build({ aal: "aal1" }).routes.send(post(body()), "AA")).status).toBe(403);
     const res = await build({ member: false }).routes.send(post(body()), "AA");
@@ -291,7 +291,7 @@ const peersRead: SignalPeersRead = {
   ],
   groups: [{ groupId: "Z3JvdXAtb25l", name: "Team Chat" }, { groupId: "bad group id", name: "Bad" }],
 };
-type PeerOver = { member?: boolean; settings?: SignalSettingsLite | null; own?: { id: string; status: string }[]; read?: SignalPeersRead; peersThrows?: boolean; ensure?: { data?: unknown; error?: { code: string } | null }; limited?: boolean };
+type PeerOver = { member?: boolean; aal?: "none" | "aal1"; settings?: SignalSettingsLite | null; own?: { id: string; status: string }[]; read?: SignalPeersRead; peersThrows?: boolean; ensure?: { data?: unknown; error?: { code: string } | null }; limited?: boolean };
 function buildPeers(over: PeerOver = {}) {
   const rpcCalls: { fn: string; args: Record<string, unknown> }[] = [];
   const peers = vi.fn(async (_lane: string, _conn: string, _user: string): Promise<SignalPeersRead> => {
@@ -309,6 +309,8 @@ function buildPeers(over: PeerOver = {}) {
   const routes = createSignalPeersRoutes({
     guards: async () => ({
       requireLane: async () => {
+        if (over.aal === "none") throw new AuthError("no_session");
+        if (over.aal === "aal1") throw new AuthError("mfa_required");
         if (over.member === false) throw new AuthError("forbidden");
         return { client, session: { userId: ME } } as never;
       },
@@ -343,7 +345,15 @@ describe("GET contacts", () => {
     expect(b.items).toHaveLength(SIGNAL_PEERS_MAX);
     expect(b.capped).toBe(true);
   });
-  it("another site, a bad company, no membership: 403 / 404 / 404; the limit is 429", async () => {
+  it("no session is 401 and the second factor missing is 403 mfa_required; the bridge is not asked", async () => {
+    for (const [aal, status] of [["none", 401], ["aal1", 403]] as const) {
+      const t = buildPeers({ aal });
+      expect((await t.routes.contacts(getC(), "AA")).status).toBe(status);
+      expect((await t.routes.start(postS(startBody()), "AA")).status).toBe(status);
+      expect(t.peers).not.toHaveBeenCalled();
+    }
+  });
+  it("a cross-site request is 403, a bad company code and a company the person is not a member of are 404; the limit is 429", async () => {
     expect((await buildPeers().routes.contacts(getC(undefined, { "sec-fetch-site": "cross-site" }), "AA")).status).toBe(403);
     expect((await buildPeers().routes.contacts(getC(), "a/b")).status).toBe(404);
     expect((await buildPeers({ member: false }).routes.contacts(getC(), "AA")).status).toBe(404);
@@ -411,7 +421,7 @@ describe("POST start", () => {
     expect(t.peers).not.toHaveBeenCalled();
     expect(t.rpcCalls).toEqual([]);
   });
-  it("another site 403; the limit 429; no membership 404; sending off 409; another person's connection 404 with no bridge call", async () => {
+  it("a cross-site request 403; the limit 429; a company the person is not a member of 404; sending off 409; another person's connection 404 with no bridge call", async () => {
     expect((await buildPeers().routes.start(postS(startBody(), {}), "AA")).status).toBe(403);
     expect((await buildPeers({ limited: true }).routes.start(postS(startBody()), "AA")).status).toBe(429);
     expect((await buildPeers({ member: false }).routes.start(postS(startBody()), "AA")).status).toBe(404);
