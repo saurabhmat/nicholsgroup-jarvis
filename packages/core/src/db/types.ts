@@ -1052,6 +1052,11 @@ isOneToOne: false
 "signal_account_limit":
 { Args: { "p_lane": string }; Returns: number
                            },
+"signal_action_recipient":
+{ Args: { "p_action": string,"p_lane": string }; Returns: {
+              "kind": string,"peer_ref": string,"title": string
+            }[]
+                           },
 "signal_actions_purge_connection":
 { Args: { "p_connection": string,"p_lane": string }; Returns: number
                            },
