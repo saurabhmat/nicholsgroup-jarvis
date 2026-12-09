@@ -54,6 +54,10 @@ const ALLOWED = {
   "packages/connectors": [...CORE_ONLY, "@composio/core", "msw", "server-only", "vitest", "zod"], // server-only: keeps the comms facade out of client bundles (T-255); msw: provider mocks for tests (T-034); @composio/core: pinned exactly, imported only in src/composio (T-219)
   // T-016/T-017: Supabase clients, only importable from the lane router and packages/core/src/auth (lint)
   "packages/core": ["@supabase/ssr", "@supabase/supabase-js", "inngest", "server-only", "zod"], // inngest: T-037
+  // T-389: the Signal wire contract (strict schemas, request signing, the envelope normaliser). Its only dependency is zod (same pinned version as packages/ai and packages/connectors); node:crypto is built in.
+  "packages/signal-wire": ["zod"],
+  // T-389: the Signal bridge relay (an always-on service outside Vercel, spec docs/specs/signal.md 4.2). Only the wire package; node:http and fetch are built in and allowed in this folder by lint (SIGNAL_BRIDGE).
+  "services/signal-bridge": ["@nichols/signal-wire"],
   "packages/eslint-plugin": ["@eslint-community/eslint-plugin-eslint-comments", "@nichols/core", "eslint", "typescript-eslint"],
   // T-022: shadcn/ui primitives and their test setup
   "packages/ui": [

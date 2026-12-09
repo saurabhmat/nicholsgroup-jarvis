@@ -653,7 +653,10 @@ describe("the Messages dot adds no server read and no level (T-290)", () => {
     expect(dot.startsWith("\"use client\";")).toBe(true);
     expect(dot).not.toMatch(/@\/lib\/guards|server-only|@nichols\/connectors|@nichols\/core\/(?!lane-router)|Date\.now|new Date\(|setInterval|setTimeout/);
     expect(store).not.toMatch(/setInterval|setTimeout|server-only|graph\.microsoft/);
-    expect(shell).not.toMatch(/Date\.now|new Date\(|fetch\(|setInterval/);
+    // T-387: the shell reads the other Homes ahead with `router.prefetch(` inside an effect; that is not a fetch while rendering, so only a bare `fetch(` counts here.
+    expect(shell).not.toMatch(/Date\.now|new Date\(|(?<![A-Za-z.])fetch\(|setInterval/);
+    expect(shell.match(/prefetch\(/g)?.length).toBe(1);
+    expect(shell).toMatch(/useEffect\(\(\) => watchCompanyList\(/);
     // the fetch is only reachable from an effect or an event handler in the dot: `refreshDot` is called inside useEffect callbacks
     expect([...dot.matchAll(/refreshDot\(/g)].length).toBe(2);
     expect(dot.match(/useEffect\(/g)?.length).toBe(2);
