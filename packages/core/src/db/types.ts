@@ -1090,6 +1090,11 @@ isOneToOne: false
               "created_at": string,"features": Json,"features_checked_at": string,"id": string,"lane_id": string,"last_error": Json,"last_sync_at": string,"owner_user_id": string,"status": string,"updated_at": string
             }[]
                            },
+"signal_conversation_list":
+{ Args: { "p_lane": string,"p_limit"?: number }; Returns: {
+              "connection_id": string,"id": string,"kind": string,"last_message_at": string,"preview_from_self": boolean,"preview_kind": string,"preview_text": string,"preview_timed": boolean,"read_through": string,"title": string,"unread": boolean
+            }[]
+                           },
 "signal_disconnect":
 { Args: { "p_connection": string,"p_lane": string }; Returns: Json
                            },
@@ -1098,6 +1103,16 @@ isOneToOne: false
                            },
 "signal_mark_read":
 { Args: { "p_conversation": string,"p_lane": string,"p_read_through": string }; Returns: string
+                           },
+"signal_message_page":
+{ Args: { "p_conversation": string,"p_lane": string,"p_limit"?: number }; Returns: {
+              "attachment_count": number,"author_name": string,"body": string,"edited_at": string,"expires_at": string,"from_self": boolean,"id": string,"kind": string,"sent_at": string,"via": string
+            }[]
+                           },
+"signal_page_state":
+{ Args: { "p_lane": string }; Returns: {
+              "checked_at": string,"dropped_total": number,"keeps_text": boolean,"last_error_code": string,"program_released_on": string,"reachable": boolean
+            }[]
                            },
 "signal_purge":
 { Args: { "p_lane": string }; Returns: Json
