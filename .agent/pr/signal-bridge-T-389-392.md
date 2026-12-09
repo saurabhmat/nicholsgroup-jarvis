@@ -17,7 +17,14 @@ This is the first of two parts. It adds the always-on "bridge" that a hosting se
 
 - `@nichols/signal-bridge`: 155 pass in 11 files (typecheck and lint clean). `@nichols/signal-wire`: 68 pass. `@nichols/eslint-plugin`: 536 pass. `node --test scripts/*.test.mjs supabase/core/seed/*.test.mjs`: 232 pass. `@nichols/connectors`: 3,439 pass, 8 skipped (run after the last change under `packages/`).
 - `pnpm install --frozen-lockfile`: the lockfile is up to date.
-- No production build of the portal was run: nothing under `apps/web` changed.
+- The whole repository once at the end: `pnpm typecheck` and `pnpm lint` pass (20 of 20 tasks each). `pnpm test`: every package passes; in `apps/web` 4,733 passed and 2 failed, both left behind by T-387 (PR #119, already on `main`), not by this change. Both are fixed here (next section) and pass when rerun (50 of 50 in the two files).
+- No production build of the portal was run: no source file of the portal changed (two test files only).
+
+## Two portal tests left failing by T-387, fixed here
+
+The whole suite was not rerun before PR #119 (Saurabh's instruction of Dec 8), and two tests on `main` have failed since:
+- `apps/web/components/shell-snapshot.test.tsx`: the stored picture of a company page still had the company list's old addresses (`/<company>/finance`). Updated; the only difference is those addresses (now `/<company>`), checked.
+- `apps/web/tests/navigation-levels.test.ts`: a text check for "no `fetch(` in the shell" also matched `router.prefetch(`. It now looks for a bare `fetch(` and pins that the one `prefetch(` sits inside the effect.
 
 ## Verified how
 
