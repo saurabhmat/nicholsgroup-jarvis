@@ -108,6 +108,7 @@ insert into security_definer_ok values
   ('comms.signal_disconnect', 'deletes everything kept for one Signal connection and marks it disconnected; the connection owner at AAL2 or service_role; counts only (T-393)'),
   ('core.signal_actions_purge_connection', 'closes the open signal.* actions of a disconnected Signal connection; service_role only, lane-checked; none can exist before T-397 (T-393)'),
   ('core.signal_bridge_health_put', 'the one service-only writer of the company''s Signal bridge health row: numbers, a version and an error code; enabled lanes only (T-393)'),
+  ('core.signal_bridge_health_get', 'the company''s last Signal bridge health reading (numbers, a date, a fixed error code) for the daily job''s dropped_total comparison; service_role only, enabled lanes only (T-395)'),
   ('core.signal_bridge_secret_store', 'owner or admin_technical of the company at AAL2 stores the bridge secret pair in the Vault; never returns a secret; the bridge id must be the company''s setting (T-393)'),
   ('core.signal_bridge_secrets_read', 'the ONLY function that returns a bridge secret: the current pair and, for 30 minutes after a replace, the previous pair; service_role only (the lane job client), like core.connection_token_read (T-394)'),
   ('core.signal_bridge_secrets_forget_previous', 'forgets the previous bridge secret pair once its 30 minutes are over (rows and Vault secrets); service_role only (T-394)'),

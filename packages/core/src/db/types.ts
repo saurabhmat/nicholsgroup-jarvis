@@ -1055,6 +1055,11 @@ isOneToOne: false
 "signal_actions_purge_connection":
 { Args: { "p_connection": string,"p_lane": string }; Returns: number
                            },
+"signal_bridge_health_get":
+{ Args: { "p_lane": string }; Returns: {
+              "checked_at": string,"dropped_total": number,"last_error_code": string,"program_released_on": string,"queue_pending": number,"reachable": boolean
+            }[]
+                           },
 "signal_bridge_health_put":
 { Args: { "p_dropped_total": number,"p_lane": string,"p_last_error_code": string,"p_program_released_on": string,"p_program_version": string,"p_queue_pending": number,"p_reachable": boolean }; Returns: undefined
                            },
