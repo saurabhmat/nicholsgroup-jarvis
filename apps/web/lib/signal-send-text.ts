@@ -118,6 +118,8 @@ export const SIGNAL_GATE_TEXT: Readonly<Record<string, string>> = {
   hash_mismatch: "The text changed while it was being sent, so nothing was sent. Press Send again.",
   expired: "This message expired before it was sent, so nothing was sent. Press Send again.",
   not_found: "That conversation is not available, so nothing was sent.",
+  bridge_unreachable: "The Signal bridge cannot be reached, so nothing was sent. Try again in a minute.",
+  bridge_too_old: "The Signal bridge needs an update, so nothing was sent.",
   text_empty: "Write a message first. Nothing was sent.",
   text_too_long: "This message is too long for Signal, so nothing was sent.",
   text_invalid: "This message has characters Signal cannot take, so nothing was sent.",

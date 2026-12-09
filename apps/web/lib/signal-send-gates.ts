@@ -38,9 +38,9 @@ export function signalSendViewOf(i: SignalSendInput): SignalSendView {
   const f = i.facts;
   if (!i.inputs.laneSendFeature || !c.sendGranted || !f.writeActionsAllowed.includes("signal_send") || !f.approvalsLive) return { kind: "off", reason: "not_on" };
   if (f.storeOutboundDrafts !== true || !i.inputs.keepsText) return { kind: "off", reason: "not_kept" };
-  const b = i.inputs.bridge;
-  if (b === null || !b.reachable) return { kind: "off", reason: "unreachable" };
-  if (bridgeTooOld(b.programReleasedOn, i.nowMs)) return { kind: "off", reason: "too_old" };
+  const b = i.inputs.bridge; // null: no reading has been stored yet (not a gate: the writer fails closed with its own fixed reason if the bridge is not there)
+  if (b !== null && !b.reachable) return { kind: "off", reason: "unreachable" };
+  if (b !== null && bridgeTooOld(b.programReleasedOn, i.nowMs)) return { kind: "off", reason: "too_old" };
   if (c.status === "degraded") return { kind: "off", reason: "attention" };
   if (!i.stepUpFresh) return { kind: "off", reason: "step_up" };
   return { kind: "ready" };
