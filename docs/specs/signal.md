@@ -1,9 +1,9 @@
 # Spec — Messages: Signal in the portal (T-388)
 
-Status: proposed (planner output for T-388, Dec 9, 2026). Adds Phase B21 (T-389 – T-399), decisions D-122 – D-126 and human items H-126 – H-129 to `docs/backlog.md`, and three open conflicts to `docs/plan-review.md`. Nothing here is approved until Saurabh approves the tasks; nothing goes live until Robert's own yes (H-127).
+Status: proposed (planner output for T-388, Dec 9, 2026; revised the same day for a hosted bridge, D-128). Adds Phase B21 (T-389 – T-399), decisions D-122 – D-126 and D-128 and human items H-126 – H-129 to `docs/backlog.md`, and open conflicts to `docs/plan-review.md`. Nothing goes live until Robert's own yes (H-127).
 Brief: `.agent/tasks/T-388-plan-brief.md`. Read `CLAUDE.md` (rules 1 – 13), `docs/specs/messages.md` (Teams: the model for a per-person message connection and for sending), `docs/specs/approvals.md` and `docs/specs/interface-round-2.md` Part 2 (the `texts` page) first.
 
-**Vendor facts.** Every fact about Signal and signal-cli in this spec was checked on the web by the lead on Dec 9, 2026 (the brief, "Facts the lead checked"). The planner had no web access and adds no vendor fact from memory. Facts marked **(to be confirmed)** must be checked by the builder against the signal-cli documentation (its README, man page `signal-cli-jsonrpc(5)` and wiki) on the day of the build, and the PR says what was found. Facts marked **(not checked)** are unknown to everyone and are risks (section 17).
+**Vendor facts.** Facts about Signal and signal-cli come from two places: the lead's web check of Dec 9, 2026 (the brief, "Facts the lead checked") and the T-389 builder's reading of signal-cli's sources, version 0.14.11 (`.agent/pr/T-389.md`), marked **[src]**. Facts about the hosting services come from other sites' price pages seen by the lead on Dec 9, 2026, not from the services' own pages (D-128). The planner had no web access and adds no vendor fact from memory. **(to be confirmed)**: the builder checks it on the day of the build and the PR says what was found. **(the lead confirms)**: a label or setting of the hosting service the lead checks on the day Saurabh does the step. **(not checked)**: unknown to everyone; a risk (section 17).
 
 ## 1. Purpose
 
@@ -21,139 +21,181 @@ The third entry under Messages (key and segment `texts`, today "Messages are not
 - Attachments: a line "Attachment: open Signal on your phone" in place of the file. The portal never downloads, keeps or shows a file.
 - Disappearing messages honoured (text deleted when the timer ends); view-once never kept nor shown; "delete for everyone" deletes the kept copy; an edit replaces the text.
 - The company page (`/<CODE>/texts`) and the group page (`/group/texts`), the iPhone layout.
-- The Signal bridge (section 4): a small always-on service outside Vercel, its container files and runbook. Operating it is a human step (H-126, H-129).
+- The Signal bridge (section 4): one container built from this repository and run by a managed container hosting service that deploys from GitHub by itself (D-128). Creating the service and typing its settings is a human step with click-by-click instructions (H-126, H-129); nobody operates a Linux machine.
 
 **Out of scope (first version):**
 - Reactions (not shown; D-126), stickers shown as "Sticker: open Signal", polls, stories, payments, calls (the page offers no call button: Signal has no link that starts a call from a web page; not checked whether one exists).
-- Read receipts and typing signals: never sent by the portal. Delivery receipts are part of how every Signal device works; whether signal-cli sends them by itself is **(to be confirmed)** and is accepted either way.
+- Read receipts and typing signals: never sent by the portal (signal-cli is never started with `--send-read-receipts`). Delivery receipts are part of how every Signal device works; whether signal-cli sends them by itself is **(to be confirmed)** and is accepted either way.
 - Sending attachments, mentions, quotes ("reply to this message" in Signal's sense), edits or deletes of the person's own messages, reactions.
 - Registering a Signal account, changing the profile, PIN, blocking, joining or leaving groups, accepting message requests. The bridge refuses every such method (section 6.3).
 - Bulk or automatic sending of any kind. No AI-written text (section 11).
 - Signal content anywhere but this page: not on Home, not in the briefing, not in search, not to Claire or the assistant, not in notifications.
 - WhatsApp (T-348). The page keeps a place for it (section 9.1); nothing here builds it.
-- The portal registering or holding a "business" Signal number: Signal has none (brief).
 
 ## 3. Rules applied
 
 - **Rule 1:** every table has `lane_id`; every route, job, function and cache entry takes `laneId`; DB clients only from the lane router. The bridge serves several companies; each company has its own pair of secrets with the bridge and the bridge refuses a request of one company about another company's connection (section 4.3).
-- **Rule 2:** the bridge's address, which features are on, how many accounts per person, who may link, live in `lane_config.signal`; keeping text and how long live in `core.lane_policies`. No company name, number or id in code.
+- **Rule 2:** the bridge's address, which features are on, how many accounts per person, who may link, live in `lane_config.signal`; keeping text and how long live in `core.lane_policies`. No company name, number, address or id in code.
 - **Rule 3:** the new tables come with `lane_id`, RLS and pgTAP (cross-company denial; another member of the same company cannot read; an administrator cannot read) in the same task (T-393).
-- **Rule 4:** the portal calls the bridge only through `packages/connectors/src/signal`; the secrets between portal and bridge are in the Vault. **Conflict:** Signal's device keys cannot live in the Vault (section 5, D-122, `docs/plan-review.md`).
+- **Rule 4:** the portal calls the bridge only through `packages/connectors/src/signal`; the secrets between portal and bridge are in the Vault (and, on the bridge's side, in the hosting service's variables). **Conflict:** Signal's device keys cannot live in the Vault (section 5, D-122, `docs/plan-review.md`).
 - **Rule 5:** the only write to Signal is `signal.message.send` through the approvals module (section 10). Linking and local unlinking are connection management, like a mail sign-in, and send no message.
 - **Rule 6:** message text is kept only when the company's policy allows it, readable by the connection's owner alone, for the days the policy sets (section 7, D-123). Without that permission the page shows no conversation.
 - **Rule 9:** message text, sender names, group names and contact names are untrusted (section 11).
 - **Rule 10:** a fake signal-cli and a fake bridge, synthetic numbers (`+15550100` …) and names ("Alpha Co", "Test Person"). Never a real Signal account, number, account id or group id in code, tests or fixtures.
-- **Rule 12:** agents never install, start or change the production bridge; they write the files and the runbook, Saurabh runs them (H-129).
+- **Rule 12:** agents never create, deploy, configure or change the production bridge service; they write the files and the runbook, Saurabh clicks through them (H-126, H-129). A merge to `main` that touches the bridge's files redeploys it (section 4.4): that is the same human merge step as for the portal.
 - **Signal's Terms** (brief): they forbid unauthorized use, accounts created "through unauthorized or automated means", and "bulk messaging, auto-messaging, and auto-dialing". So: the portal never registers an account, never sends a word the person did not approve, never sends to more than one recipient or group per click, and rate-limits sends (section 10.6).
 
 ## 4. Architecture
 
-### 4.1 Why a bridge
+### 4.1 Why a bridge, and why not on Vercel or Supabase
 
-Signal has no interface for other programs. The one technical way is a program added as a linked device of the person's account, like Signal Desktop. The program is **signal-cli** (github.com/AsamK/signal-cli, "unofficial", GPL-3.0). It must run all the time: "The Signal protocol expects that incoming messages are regularly received", and its daemon delivers incoming messages as a stream (Server-Sent Events). The portal's hosting (Vercel functions, Inngest steps) runs only per request and cannot hold a process or a stream open. So a small always-on machine runs it: **the Signal bridge**.
+Saurabh, Dec 9, 2026 (verbatim): "See, I don't know how to get this bridge server set up and done. I don't have any technical knowledge about it, so you have to help me or find an alternate way to get this thing done using our Supabase, Vercel, or whatever we are using right now."
+
+The lead's answer, in plain words:
+- **Vercel and Supabase cannot hold it.** Signal has no interface for other programs; the one way is a program added as a linked device of Robert's account, like Signal Desktop. That program (signal-cli) has to stay connected to Signal all the time ("The Signal protocol expects that incoming messages are regularly received"), needs a Java runtime, and keeps key files on a disk that change with every message. Vercel and Supabase functions run for seconds, have no disk of their own and no Java. Inngest only starts those same functions. So one more service is unavoidable.
+- **The alternative that needs no technical knowledge:** a container hosting service that works the way Vercel does: sign in with GitHub, pick the repository, and it builds and deploys by itself on every merge to `main`. No SSH, no Linux administration, no DNS, no TLS setup: the service gives the HTTPS address. Which service is D-128 (default Railway; Render as the fixed-price option).
 
 ```
- Robert's phone (primary)            Signal servers
-          |  QR scan (link)                |
-          v                                v
- +-------------------------- bridge machine (H-126) ---------------------------+
- |  caddy (TLS, :443)  -->  relay (ours, services/signal-bridge, :8080)          |
- |                            |  127.0.0.1 only (shared network namespace)      |
- |                            v                                                 |
- |                          signal-cli daemon --http=127.0.0.1:7583 (unmodified)|
- |                          data dir on the encrypted disk (keys, contacts)     |
- +-----------------------------------------------------------------------------+
-          ^ signed requests (portal -> relay)      | signed POST (relay -> portal)
-          |                                        v
-   packages/connectors/src/signal          apps/web/app/api/webhooks/signal
-   (Vercel: pages, routes, approvals)      (Vercel: ingest into the company's tables)
+ Robert's phone (primary)                         Signal servers
+        |  QR scan (link)                               |
+        v                                               v
+ +----------------- hosting service (D-128), ONE container, ONE instance ---------------+
+ |  HTTPS address given by the service (TLS ends at the service)                        |
+ |        |                                                                              |
+ |        v                                                                              |
+ |  relay (ours, services/signal-bridge; listens on $PORT; also the supervisor)          |
+ |        |  127.0.0.1 only                                                              |
+ |        v                                                                              |
+ |  signal-cli daemon --http=127.0.0.1:7583 (unmodified; a child process of the relay)   |
+ |                                                                                       |
+ |  volume mounted at /data:  /data/signal-cli (keys, contacts)  /data/relay (queue,     |
+ |                            send record, account map, lock)                            |
+ +---------------------------------------------------------------------------------------+
+        ^ signed requests (portal -> relay)          | signed POST (relay -> portal)
+        |                                            v
+ packages/connectors/src/signal              apps/web/app/api/webhooks/signal
+ (Vercel: pages, routes, approvals)          (Vercel: ingest into the company's tables)
 ```
+
+**Why not the ready-made REST wrapper (D-127).** It is the same signal-cli in another box, without sign-in, without a way to push to the portal, and it offers every signal-cli command (registering and deleting an account included) to whoever reaches its port; our relay would be needed in front of it anyway. The relay hides what is behind it, so the portal side does not change if D-127 is ever answered (b).
 
 ### 4.2 The pieces
 
 | Piece | Where | What it does |
 |---|---|---|
-| signal-cli | upstream release, pinned version and SHA-256 in `services/signal-bridge/signal-cli.version`; run **unmodified** | `signal-cli --config /data daemon --http=127.0.0.1:7583` started without `-a` (several accounts; each request carries `account`). JSON-RPC at `POST /api/v1/rpc`, events at `GET /api/v1/events` (SSE, last 1000 events in memory, `Last-Event-ID` resumes), `GET /api/v1/check`. Java runtime 25 or later (brief); x86_64 Linux. Attachments: started with the option that skips downloading them (`--ignore-attachments`, **(to be confirmed)**; if it does not exist for the daemon, the relay deletes the attachment folder's files every minute and the runbook says so). |
-| relay | new code in this repository: `services/signal-bridge` (a pnpm workspace package; `pnpm-workspace.yaml` gains `services/*`), Node 22+, TypeScript, `node:http`, no web framework | (a) accepts only signed requests from the portal (4.3); (b) reads the event stream and hands each event to the portal (6.2); (c) link start and status, send (once per action id), contacts and groups, health, local unlink (6.1); (d) holds the map connection id → Signal account (the phone number), so the number never leaves the bridge. Talks to signal-cli only over HTTP on 127.0.0.1. |
-| shared wire contract | new package `packages/signal-wire` (Zod schemas of every relay request, answer and event; HMAC signing and checking; no other dependency) | imported by the relay and by the connector, so both sides check the same shapes |
-| caddy | upstream image, pinned digest | TLS on 443 with an automatic certificate for the bridge's DNS name (H-126); forwards only `/v1/*` to the relay; nothing else is reachable from outside |
+| signal-cli | upstream release, pinned version, SHA-256 and release date in `services/signal-bridge/signal-cli.version`; run **unmodified** | started by the relay as a child process: `signal-cli --config /data/signal-cli --scrub-log daemon --http=127.0.0.1:7583 --ignore-attachments` without `-a` (several accounts; each request carries `account`); never `--send-read-receipts`. JSON-RPC at `POST /api/v1/rpc`, events at `GET /api/v1/events` (Server-Sent Events, `event:receive` with ids, the last 1000 events in memory; an unknown `Last-Event-ID` resends every kept event [src]), `GET /api/v1/check`. Its HTTP interface answers `421` unless the `Host` header is local and `415` unless the content type is `application/json` [src]. Java runtime 25 or later; x86_64 Linux. The builder of T-392 confirms that `--scrub-log` and `--ignore-attachments` are accepted by `daemon` in the pinned version (if `--ignore-attachments` is not, the relay deletes the attachment folder's files every minute and the PR says so). |
+| relay | new code in this repository: `services/signal-bridge` (pnpm workspace package; `services/*` is in `pnpm-workspace.yaml` since T-389), Node 22+, TypeScript, `node:http`, no web framework | (a) **supervisor**: starts signal-cli, restarts it if it exits (at most 5 times in 10 minutes, then the relay exits so the platform restarts the whole container), passes stop signals on; (b) accepts only signed requests from the portal on `$PORT` (4.3); (c) reads the event stream and hands each event to the portal (6.2); (d) link start and status, send (once per action id), contacts and groups, health, local unlink (6.1); (e) holds the map connection id → Signal account (the phone number), so the number never leaves the bridge; (f) notices an unlinked device (6.2). Talks to signal-cli only over HTTP on 127.0.0.1. |
+| shared wire contract | `packages/signal-wire` (built in T-389: Zod schemas, HMAC signing and checking, the normaliser; no dependency but `zod`) | imported by the relay and by the connector |
+| container | `services/signal-bridge/Dockerfile` | ONE image, two processes: `tini` (or Node's own signal handling; the builder chooses) → the relay → signal-cli. Built with the **repository root as the build context**, so it can copy `packages/signal-wire` and the workspace files; the service is pointed at the Dockerfile through its Dockerfile Path setting (on Railway the service's Root Directory stays the repository root, because a Root Directory of `services/signal-bridge` would hide `packages/signal-wire` from the build; the exact label is **(the lead confirms)**). A per-Dockerfile ignore file `services/signal-bridge/Dockerfile.dockerignore` keeps everything else out of the build (if the platform's builder ignores that file, a note in the PR and a root `.dockerignore` that only affects Docker builds). Non-root user; the volume at `/data`. |
+| platform settings file | `services/signal-bridge/railway.json` (or `.toml`), only if the chosen service reads one and the lead confirms its keys on the day | Dockerfile path, health check path `/healthz`, restart on failure, one replica. If not used, the same values are clicks in H-126. |
 | connector | `packages/connectors/src/signal` | the portal's only way to the bridge (rule 4): guard, signed client, reader (link, contacts, groups, health), writer (send, only through approvals), reconciler |
 | inbound webhook | `apps/web/app/api/webhooks/signal/route.ts` | checks the signature, finds the company and the connection, keeps or drops each event per the policy (section 7) |
 
-**GPL-3.0.** signal-cli runs unmodified, as a separate process, from the upstream release. Our relay talks to it only over HTTP, does not link, import or ship its code, and is not a derivative of it. We do not distribute signal-cli (the container is built and run on our own machine). The runbook records the version and where it came from. State this in `services/signal-bridge/README.md`. Not legal advice: if the group ever distributes the image to others, ask a lawyer first.
+**GPL-3.0.** signal-cli runs unmodified, as a separate process, from the upstream release. Our relay talks to it only over HTTP, does not link, import or ship its code, and is not a derivative of it. The image is built and run by the hosting service for the group's own use; we do not distribute it to anyone. The runbook records the version and where it came from. State this in `services/signal-bridge/README.md`. Not legal advice: if the group ever gives the image to others, ask a lawyer first.
 
 ### 4.3 Portal ↔ relay authentication
 
-- **Two secrets per company per direction:** `to_bridge` (the portal signs, the relay checks) and `from_bridge` (the relay signs, the portal checks), 32 random bytes each, generated on the bridge by `relay pair --lane <CODE>` (prints them once, stores them in `/data/relay/lanes.json`, mode 0600). The operator pastes them into the portal: Settings → Connections → **Signal bridge** (owner or admin_technical, fresh step-up), stored in the Vault through a new definer function `core.signal_bridge_secret_store(p_lane, p_bridge_id, p_to, p_from)`; never shown again; Replace and Remove as for the Monday token (T-378). Never in a chat, a file in the repository or a Vercel variable.
+- **Two secrets per company, one per direction:** `to_bridge` (the portal signs, the relay checks) and `from_bridge` (the relay signs, the portal checks), 32 random bytes each, written as 64 hexadecimal characters.
+- **Created in the portal, typed into the hosting service.** Settings → Connections → **Signal bridge** (owner or admin_technical, fresh step-up) → "Create secrets": the portal creates the pair, stores it in the Vault through `core.signal_bridge_secret_store(p_lane, p_bridge_id, p_to, p_from)`, and shows each value **once**, each with its variable name and a Copy button, and the line "Paste each into the bridge service's Variables page. They are not shown again." Replace creates a new pair the same way; the portal accepts and signs with the old pair for 30 more minutes (while the service redeploys), then forgets it. Remove deletes both. The secrets never go into the chat, an email, a file or the repository.
+- **The relay reads them at start from environment variables:**
+
+| Variable | Value |
+|---|---|
+| `SIGNAL_LANES` | the company codes this bridge serves, comma-separated, for example `PKG` or `PKG,NC` |
+| `SIGNAL_LANE_<CODE>_TO_BRIDGE` | that company's `to_bridge` secret (64 hex characters), one variable per company in `SIGNAL_LANES` |
+| `SIGNAL_LANE_<CODE>_FROM_BRIDGE` | that company's `from_bridge` secret |
+| `SIGNAL_BRIDGE_ID` | the bridge id that is also in `lane_config.signal.bridge.id` (a short slug, for example `bridge-1`) |
+| `PORTAL_ORIGIN` | the portal's own https address (where `/api/webhooks/signal` is) |
+| `PORT` | given by the hosting service; the relay listens on it |
+
+  A missing or empty `SIGNAL_LANES` starts a relay that serves no company (only `/healthz` answers; every `/v1/*` request is refused): this is the state between H-126 and H-129. A missing or malformed variable for a listed company stops the relay at start with one log line naming the variable (never its value); the platform shows the deployment as failed. A change of a variable needs a redeploy, which the hosting service does by itself when a variable is saved **(the lead confirms for the chosen service)**.
 - **Signature:** `HMAC-SHA256(secret, method + "\n" + path + "\n" + lane + "\n" + timestamp + "\n" + nonce + "\n" + sha256(body))`, hex, in `X-Signal-Signature`, with `X-Signal-Lane`, `X-Signal-Timestamp` (ms), `X-Signal-Nonce` (16 random bytes, base64url). Accepted within ±60 s; each nonce once (kept 120 s). Compared in constant time. Bodies at most 256 KB.
 - **Per-company isolation in the relay:** each connection id is recorded with the company code it was linked for; a request signed by company A that names a connection of company B is refused (`403 wrong_lane`) before any signal-cli call. Test.
-- **The relay calls the portal** only at `POST <portal origin>/api/webhooks/signal` (the origin is in the relay's config file, https only), signed with the company's `from_bridge` secret.
-- Rotation: `relay pair --lane <CODE> --rotate` prints a new pair; the old pair works 10 minutes more; the operator replaces them in Settings (runbook).
+- **The relay calls the portal** only at `POST <PORTAL_ORIGIN>/api/webhooks/signal`, signed with the company's `from_bridge` secret.
 
-### 4.4 Where it runs (H-126)
+### 4.4 Where it runs (D-128, H-126)
 
-Default proposal: one small Linux x86_64 virtual machine with its own disk: 1 vCPU, at least 2 GB of memory (the Java runtime), 25 GB disk, Ubuntu 24.04 LTS, Docker with Compose, disk encryption at rest switched on (provider volume encryption, or LUKS on the data volume), a DNS name such as `signal-bridge.<one of the group's domains>`, the firewall open for 443 (and 80 for the certificate) from anywhere and 22 only from Saurabh's address, SSH by key only. Not Vercel; not the build server (1 core, 3.9 GB, restarts under memory pressure). Options, none chosen as a fact: Hetzner Cloud, DigitalOcean, AWS Lightsail, or any small virtual server the group already pays for; about 5 – 15 US dollars a month (not checked).
+A managed container hosting service that deploys from GitHub by itself. Default **Railway** (usage-billed; the lead's estimate for this mostly idle bridge: roughly 5 to 15 US dollars a month, to be confirmed on the first bill); option **Render** (fixed 25 US dollars a month for 1 CPU and 2 GB, disk extra). Prices and limits are in D-128 with their source. Settings of the service (H-126):
+- deploy from this repository's `main` branch; the Dockerfile path `services/signal-bridge/Dockerfile`; the build context the repository root;
+- only redeploy when the bridge's files change (Railway calls this "Watch Paths", **(the lead confirms)**): `services/signal-bridge/**` and `packages/signal-wire/**`, so a portal merge does not restart the bridge;
+- one volume, about 1 GB, mounted at `/data`;
+- memory: at least 1 GB, 2 GB preferred (the Java runtime);
+- health check path `/healthz`; restart on failure;
+- a generated public HTTPS address (`<something>.up.railway.app` or `<something>.onrender.com`), which goes into `lane_config.signal.bridge.url` through the operator file of T-399; nothing in code.
+
+The hosting company can technically reach the volume, and so Robert's Signal keys: one more supplier next to Vercel and Supabase (D-122, H-127).
+
+### 4.5 One instance, restarts, redeploys and the volume
+
+- **Exactly one instance, never two with the same keys.** Two copies of the same linked device would fight over the session state. Guards: (1) the service has one replica (on Railway a service with a volume cannot have replicas; on Render a service with a disk runs one instance **(the lead confirms)**); (2) a lock file `/data/relay/instance.lock` with the instance's random id and a heartbeat every 30 s: at start the relay waits while another id's heartbeat is younger than 90 s (up to 5 minutes, then it exits with `second_instance` and the deployment fails), and only then starts signal-cli; (3) the runbook says never to raise the replica count and never to attach the same volume to a second service.
+- **Health check:** `GET /healthz` (unsigned) answers `200 ok` when the relay runs and signal-cli answers `/api/v1/check`, else `503`; no details in it (the signed `/v1/health` has them). During the first start it answers `200` once the relay is up, so a deployment is not failed while signal-cli loads.
+- **Restart:** the platform restarts the container when it exits or fails the health check; the relay restarts signal-cli inside it (4.2).
+- **Redeploy** (a merge that touches the bridge's files, a changed variable): the old container stops, the new one starts with the same volume: keys, account map, queue, send record and stream position are kept. During the gap (about a minute, **(not checked)**) nothing is received; Signal's servers hold messages for an offline device for some time **(not checked how long)** and deliver them when it is back.
+- **If the volume is deleted** (or the service is deleted, or moved to another hosting company): the keys are gone, so the link is lost. Robert links again from his phone (the page shows "Signal was unlinked"); older messages are whatever the portal already kept; events that were in the bridge's queue and not yet delivered are lost; send records are lost, so the reconciler ends any open send as `outcome_unknown`. The old device stays listed on Robert's phone until he removes it there.
 
 ## 5. Keys (D-122; conflict with rule 4)
 
-The linked device's keys, its Signal session state and its contact and group lists are signal-cli's own files in its data directory (on the bridge: `/data/signal-cli`, the volume on the encrypted disk). They change as messages flow, so they cannot be read from the Supabase Vault on each call or written back after it. **Rule 4 says tokens are read only from the Vault. This spec does not decide it:** it is D-122 and an open conflict in `docs/plan-review.md`.
+The linked device's keys, its Signal session state and its contact and group lists are signal-cli's own files in its data directory (`/data/signal-cli` on the bridge's volume). They change as messages flow, so they cannot be read from the Supabase Vault on each call or written back after it. **Rule 4 says tokens are read only from the Vault. This spec does not decide it:** it is D-122 and an open conflict in `docs/plan-review.md`.
 
-Proposal (default of D-122): the Vault holds the secrets between portal and bridge (4.3); the Signal device keys stay on the bridge's encrypted disk. Consequences:
-- **Who can read them:** anyone with root on the bridge machine (Saurabh, and the hosting provider's staff with console access) and anyone who gets a copy of the unencrypted volume. With the keys, a person can read every new message to Robert and send as Robert until the device is unlinked.
-- **Backups: none.** The data volume is not backed up and not snapshotted (an old copy of Signal session state can break sessions, and a backup is one more copy of the keys). If the disk is lost: install again and link again from the phone; conversations kept in the portal (section 7) stay.
-- **A stolen disk or a broken-into machine:** Robert unlinks at once from his phone (Signal → Settings → Linked devices → the device named "Nichols Portal" → Unlink); that ends the device's access at Signal. Then the operator rotates both secrets of every company (4.3) and rebuilds the machine. The runbook has this as its first page.
-- **Moving the bridge:** never copy the data directory; on the new machine link again (runbook, section 14).
-- The relay's own files (`lanes.json`, the queue, the send record) live on the same encrypted volume, mode 0600, owned by the service user.
+Proposal (default of D-122): the Vault holds the secrets between portal and bridge (4.3); the Signal device keys stay on the bridge's volume at the hosting service. Consequences:
+- **Who can read them:** the hosting company (its staff and systems can technically reach the volume: one more supplier next to Vercel and Supabase); anyone who gets into the hosting account (so the account uses Sign in with GitHub, and GitHub has two-factor sign-in on); a person who can merge code to `main` that changes the bridge (so merges stay Saurabh's). With the keys, a person can read every new message to Robert and send as him until the device is unlinked. Whether the service encrypts volumes at rest is **(not checked)**; the lead checks the chosen service's statement on the day of H-126.
+- **Backups: none.** The volume is not backed up or snapshotted where the service lets this be chosen (an old copy of Signal session state can break sessions, and a backup is one more copy of the keys). If it is lost: link again (4.5).
+- **A broken-into hosting account or a leak at the hosting company:** Robert unlinks at once from his phone (Signal → Settings → Linked devices → the device named "Nichols Portal" → Unlink); that ends the device's access at Signal. Then the administrator removes and recreates the secrets in Settings, deletes the volume and creates a new one, and Robert links again. The runbook has this as its first page.
+- **Moving the bridge** (another service, another account): never copy the volume; create the new service, link again, then delete the old service and its volume (runbook).
+- The relay's own files (account map, queue, send record, lock, log key) live on the same volume, readable by the service user only.
 
 ## 6. The relay (`services/signal-bridge`)
 
-### 6.1 Endpoints (all signed, all `POST` with a JSON body except health; all under `/v1/`)
+### 6.1 Endpoints (all signed, all `POST` with a JSON body except the two health reads; all under `/v1/` except `/healthz`)
 
 | Endpoint | Body | Answer | Calls signal-cli |
 |---|---|---|---|
 | `/v1/link/start` | `{connection_id, device_name}` (device name fixed by the portal: "Nichols Portal") | `{attempt_id, link_uri, expires_at}` | `startLink` (no parameters) → `{deviceLinkUri}`; then, in the background, `finishLink {deviceLinkUri, deviceName}` → `{number, aci}` |
 | `/v1/link/status` | `{connection_id, attempt_id}` | `{state: "waiting" | "linked" | "expired" | "failed", aci?, number_hint?}` (`number_hint` = the last two digits only) | none (reads the attempt) |
-| `/v1/send` | `{connection_id, action_id, to: {kind: "direct", aci} | {kind: "group", group_id}, text}` | `{state: "sent", timestamp, results: [...]}`, or `{state: "already_sent", timestamp}` for an action id already sent, or `{state: "refused", code}` | `send {account, recipient: [aci]}` or `{account, groupId}`, `message`; result `{timestamp}` (brief); per-recipient results **(to be confirmed)** |
-| `/v1/sent/lookup` | `{connection_id, action_id}` | `{state: "sent", timestamp} | {state: "not_sent"} | {state: "unknown"}` | none (reads the send record) |
-| `/v1/contacts` | `{connection_id}` | `[{aci, name}]` (contacts with an account id only; at most 2,000; no numbers) | `listContacts` **(to be confirmed: field names)** |
-| `/v1/groups` | `{connection_id}` | `[{group_id, name, member_count}]` (at most 500) | `listGroups` **(to be confirmed)** |
-| `/v1/unlink-local` | `{connection_id}` | `{state: "removed"}` | removes the account's local data **(to be confirmed: the method; never `unregister`, never `deleteAccount`)**; the phone must still unlink the device |
-| `GET /v1/health` | none (signed, body empty) | `{relay_version, program_version, program_released_on, program_check_ok, accounts: [{connection_id, state: "ok" | "unlinked" | "unknown", last_event_at}], queue: {pending, oldest_at, dropped_total}}` for the signing company's connections only | `GET /api/v1/check`, `listAccounts`/`version` **(to be confirmed)** |
+| `/v1/send` | `{connection_id, action_id, to: {kind: "direct", aci} | {kind: "group", group_id}, text}` | `{state: "sent", timestamp, results: [{type}]}` (one entry per recipient, no addresses), or `{state: "already_sent", timestamp, results}` for an action id already sent, or `{state: "refused", code}` | `send {account, recipient: [aci]}` or `{account, groupId}`, `message`; answer `{timestamp, results: [{recipientAddress, groupId?, type}]}`, `type` one of `SUCCESS`, `NETWORK_FAILURE`, `UNREGISTERED_FAILURE`, `IDENTITY_FAILURE`, `RATE_LIMIT_FAILURE`, `INVALID_PRE_KEY_FAILURE` [src]; the relay drops `recipientAddress` before answering |
+| `/v1/sent/lookup` | `{connection_id, action_id}` | `{state: "sent", timestamp, results} | {state: "not_sent"} | {state: "unknown"}` | none (reads the send record) |
+| `/v1/contacts` | `{connection_id}` | `[{aci, name}]` (contacts with an account id only; at most 2,000; no numbers) | `listContacts` (field names **(to be confirmed)**) |
+| `/v1/groups` | `{connection_id}` | `[{group_id, name, member_count}]` (at most 500) | `listGroups` (field names **(to be confirmed)**) |
+| `/v1/unlink-local` | `{connection_id}` | `{state: "removed"}` | `deleteLocalAccountData` [src] (never `unregister`, never `deleteAccount`); the phone must still unlink the device |
+| `GET /v1/health` | none (signed, body empty) | `{relay_version, program_version, program_released_on, program_check_ok, instance_ok, accounts: [{connection_id, state: "ok" | "unlinked" | "unknown", last_event_at}], queue: {pending, oldest_at, dropped_total}}` for the signing company's connections only | `GET /api/v1/check`, `listAccounts`, `version` |
+| `GET /healthz` | unsigned | `200 ok` or `503` (4.5), nothing else | `GET /api/v1/check` |
 
-- `program_released_on` is the release date of the pinned signal-cli version, written into `signal-cli.version` with the version and checksum when the version is changed (runbook).
+- `program_released_on` is the release date written into `signal-cli.version` with the version and checksum (section 14).
 - The relay answers fixed codes, never signal-cli's own error text (it can echo numbers).
 
 ### 6.2 Incoming events
 
-- The relay holds one stream `GET /api/v1/events` to signal-cli with `Last-Event-ID` resume, reconnecting with backoff (1 s to 30 s).
-- **Normaliser** (in `packages/signal-wire`, so it is tested once): from each `receive` notification's `envelope` (`source`, `sourceNumber`, `sourceUuid`, `sourceName`, `sourceDevice`, `timestamp`; `dataMessage` with `timestamp`, `message`, `expiresInSeconds`, `viewOnce`, `mentions`, `attachments`, `contacts`; `syncMessage.sentMessage` with `destination`, `destinationNumber`, `destinationUuid`, `timestamp`, `message`, `expiresInSeconds`, `viewOnce`) it builds one of:
+- The relay holds one stream `GET /api/v1/events` to signal-cli and keeps the last delivered event id on the volume for `Last-Event-ID`. signal-cli resends every kept event when it does not know the id (for example after it restarted) [src], so the relay drops events whose `event_id` it already queued (a seen-list on the volume, 7 days); the portal dedupes too (7.3). Reconnect with backoff (1 s to 30 s).
+- **Normaliser** (`packages/signal-wire`, T-389): from each `receive` notification's `envelope` (`source`, `sourceNumber`, `sourceUuid`, `sourceName`, `sourceDevice`, `timestamp`; `dataMessage` with `timestamp`, `message`, `expiresInSeconds`, `viewOnce`, `mentions`, `attachments`, `contacts`, `groupInfo {groupId, groupName, revision, type}` [src], `remoteDelete {targetTimestamp, timestamp}` [src]; `editMessage {targetSentTimestamp, dataMessage}` [src]; `syncMessage.sentMessage` with `destination`, `destinationNumber`, `destinationUuid`, `timestamp`, `message`, `expiresInSeconds`, `viewOnce`, and its group info) it builds one of:
 
 | Event `kind` | From | Carries |
 |---|---|---|
-| `message` | `dataMessage` from another person | `conversation` (`{kind:"direct", aci: sourceUuid}` or `{kind:"group", group_id, group_name?}`; group fields **(to be confirmed against the program's documentation by the builder)**), `author_aci`, `author_name` (untrusted, cut at 80 characters), `sent_at` (ms), `text` (cut at 10,000 characters, then "(cut; open Signal)"), `expires_in_s`, `attachment_count`, `flags` (`view_once`, `sticker`, `unsupported`) |
+| `message` | `dataMessage` from another person | `conversation` (`{kind:"direct", aci: sourceUuid}` or `{kind:"group", group_id, group_name?}` from `groupInfo`), `author_aci`, `author_name` (untrusted, cut at 80 characters), `sent_at` (ms), `text` (cut at 10,000 characters, then "(cut; open Signal)"), `expires_in_s`, `attachment_count`, `flags` (`view_once`, `sticker`, `unsupported`) |
 | `sent_elsewhere` | `syncMessage.sentMessage` (the person wrote on the phone or Desktop) | as `message`, with the conversation from `destinationUuid` or the group, author = self |
-| `edit` | an edit of an earlier message **(to be confirmed: field names)** | `conversation`, `author_aci`, `target_sent_at`, new `text` |
-| `remote_delete` | "delete for everyone" **(to be confirmed: field names)** | `conversation`, `author_aci`, `target_sent_at` |
-| `unlinked` | the account can no longer receive (the device was removed on the phone) **(to be confirmed: how signal-cli reports it)** | `connection_id` only |
+| `edit` | `editMessage` | `conversation`, `author_aci`, `target_sent_at` (`targetSentTimestamp`), new `text` |
+| `remote_delete` | `dataMessage.remoteDelete` | `conversation`, `author_aci`, `target_sent_at` (`targetTimestamp`) |
+| `unlinked` | **made by the relay, not received** (below) | `connection_id` only |
 
-  Dropped in the relay, never forwarded: receipts, typing, reactions (D-126), stories, calls, profile and contact updates, `sourceNumber`, `destinationNumber`, `sourceDevice`, mentions' targets, contact cards, attachment names, ids and files. A view-once message is forwarded with `text: null` and the flag; its text never leaves the relay's memory.
-- **Queue on disk** (`/data/relay/queue`, encrypted volume): each normalised event is written (fsync) before the stream position is acknowledged, with an `event_id` (`<connection_id>:<author_aci or self>:<sent_at>:<kind>`). No new dependency unless allow-listed (a file per event or `node:sqlite` if the pinned Node runs it without a flag; the builder decides and says so).
-- **Delivery:** batches of at most 50 events per company, `POST /api/webhooks/signal`, signed. `200 {accepted: [event_id...]}` deletes those events from the queue. `4xx` other than 429: the batch is dropped with a count (`dropped_total`) and a log line with codes only. `429`, `5xx`, timeout, network error: retried with backoff (5 s doubling to 10 min), for at most 72 hours per event; after that the event is dropped and counted. The portal being down for less than 72 hours loses nothing; longer loses the oldest messages (shown on the page as "N Signal messages could not be delivered to the portal", from `dropped_total`).
-- If the relay itself is down, signal-cli keeps only the last 1000 events in memory; more are lost. `restart: always` and the daily health job (section 12) are the guards.
+  Dropped in the relay, never forwarded: receipts, typing, reactions (D-126), stories, calls, profile and contact updates, `sourceNumber`, `destinationNumber`, `sourceDevice`, mentions' targets, contact cards, attachment names, ids and files, group `revision` and `type`. A view-once message is forwarded with `text: null` and the flag; its text never leaves the relay's memory.
+- **Unlinked device.** Removing the device on the phone does not arrive as a message. signal-cli marks the account unregistered after Signal's server answers "Authorization failed"; requests for that account then fail, and `listAccounts` stops listing it [src]. So the relay (T-390) checks `listAccounts` every 5 minutes and after any failed request for an account; an account of the map that is no longer listed, or answers as unregistered, is marked `unlinked` in health, its sends are refused (`unlinked`), and one `unlinked` event goes to the portal (T-391). The relay never re-registers or re-links by itself.
+- **Queue on the volume** (`/data/relay/queue`): each normalised event is written (fsync) before its stream id is recorded, with an `event_id` (`<connection_id>:<author_aci or self>:<sent_at>:<kind>`).
+- **Delivery:** batches of at most 50 events per company, `POST <PORTAL_ORIGIN>/api/webhooks/signal`, signed. `200 {accepted: [event_id...]}` deletes those events from the queue. `4xx` other than 429: the batch is dropped with a count (`dropped_total`) and a log line with codes only. `429`, `5xx`, timeout, network error: retried with backoff (5 s doubling to 10 min), for at most 72 hours per event; after that the event is dropped and counted. The portal being down for less than 72 hours loses nothing; longer loses the oldest messages (shown on the page as "N Signal messages could not be delivered to the portal", from `dropped_total`).
+- If the relay's stream is down while signal-cli keeps running, signal-cli keeps only the last 1000 events in memory; more are lost. The relay supervises its own stream and the platform restarts the container (4.5); the daily health job (section 12) watches.
 
 ### 6.3 What the relay may call (allow-list)
 
-`startLink`, `finishLink`, `send` (with `recipient` of exactly one account id, or `groupId`; `message` only), `listContacts`, `listGroups`, `listAccounts`, `version`, the local data removal method of 6.1, and `GET /api/v1/check`, `GET /api/v1/events`. Anything else is refused by the relay's client before it is sent; a test enumerates `register`, `verify`, `unregister`, `deleteAccount`, `updateProfile`, `setPin`, `sendReceipt`, `sendTyping`, `sendReaction`, `remoteDelete`, `block`, `joinGroup`, `quitGroup`, `updateGroup`, `updateContact`, `addDevice`, `removeDevice`, `submitRateLimitChallenge` and refuses each. `send` with attachments, mentions, quotes, `editTimestamp` or more than one recipient is refused.
+`startLink`, `finishLink`, `send` (with `recipient` of exactly one account id, or `groupId`; `message` only), `listContacts`, `listGroups`, `listAccounts`, `version`, `deleteLocalAccountData`, and `GET /api/v1/check`, `GET /api/v1/events`. Every request to signal-cli carries `Host: 127.0.0.1:7583` and `Content-Type: application/json` (otherwise `421` or `415` [src]). Anything else is refused by the relay's client before it is sent; a test enumerates `register`, `verify`, `unregister`, `deleteAccount`, `updateProfile`, `setPin`, `sendReceipt`, `sendTyping`, `sendReaction`, `remoteDelete`, `block`, `joinGroup`, `quitGroup`, `updateGroup`, `updateContact`, `addDevice`, `removeDevice`, `submitRateLimitChallenge` and refuses each. `send` with attachments, mentions, quotes, `editTimestamp` or more than one recipient is refused.
 
 ### 6.4 Send once
 
-The relay keeps a send record per `action_id` on disk (14 days). A second `/v1/send` with the same `action_id` returns `already_sent` and the first timestamp, and never calls signal-cli again. A send whose signal-cli call timed out is recorded `unknown`; `/v1/sent/lookup` answers `unknown` and the portal's reconciler ends the action `failed` / `outcome_unknown` at its give-up time (section 10.4). Never a blind resend. Rate limits in the relay: one send per 2 seconds and 60 per hour per connection; above that `refused / rate_limited`.
+The relay keeps a send record per `action_id` on the volume (14 days). A second `/v1/send` with the same `action_id` returns `already_sent` with the first answer and never calls signal-cli again. A send whose signal-cli call timed out is recorded `unknown`; `/v1/sent/lookup` answers `unknown` and the portal's reconciler ends the action `failed` / `outcome_unknown` at its give-up time (section 10.4). Never a blind resend. Rate limits in the relay: one send per 2 seconds and 60 per hour per connection; above that `refused / rate_limited`.
 
-### 6.5 Logging on the bridge
+### 6.5 Logging
 
-- Never logged: message text, names, phone numbers, account ids (ACI), group ids, the link URI, secrets, signatures.
-- Logged: connection id, company code, event id hash, kind, counts, codes, durations, versions. Where a person must be told apart in a log, a keyed hash: `peer#` + the first 8 hex characters of `HMAC-SHA256(log_key, aci)` (`log_key` random per bridge, in `/data/relay`).
-- signal-cli's own output: run without `-v`; Docker's log driver `local` with 3 files of 10 MB. Whether signal-cli prints numbers at its default level is **(to be confirmed)**; if it does, the relay starts it with its output sent to `/dev/null` except errors, and the runbook says so.
+The hosting service keeps the container's logs and shows them in its dashboard to anyone with access to the account. So the rule "never text, never numbers, never secrets in logs" also protects against the service's log viewer.
+- Never logged: message text, names, phone numbers, account ids (ACI), group ids, the link URI, secrets, signatures, variable values.
+- Logged: connection id, company code, a hash of the event id, kind, counts, codes, durations, versions. Where a person must be told apart, a keyed hash: `peer#` + the first 8 hex characters of `HMAC-SHA256(log_key, aci)` (`log_key` random per bridge, created on first start in `/data/relay`).
+- signal-cli is started with `--scrub-log` (its own scrubbing of numbers and ids in its log) and without `-v`; the relay passes signal-cli's output to the container log only after its own scrub (a line holding something shaped like a number, a UUID or a base64 id is replaced by `[scrubbed signal-cli line]`). Canary test in T-390.
 
 ## 7. Data (rule 6; D-123)
 
@@ -161,18 +203,18 @@ The relay keeps a send record per `action_id` on disk (14 days). A second `/v1/s
 
 Because a message reaches the linked device once, a conversation can be shown again only if its text is kept somewhere.
 - **(a) default:** kept in the company's own database, readable only by the connection's owner (RLS, not by any administrator), only when the company's policy allows it (`core.lane_policies.store_messenger_text = true`), for the days the policy sets (`messenger_text_retention_days`, 1 – 365, default 90), then deleted by a job.
-- (b) kept only on the bridge (a second store holding text outside the database's rules, backups and RLS; the page would call the bridge on every view). Not proposed.
+- (b) kept only on the bridge (a second store holding text outside the database's rules, backups and RLS, at the hosting company; the page would call the bridge on every view). Not proposed.
 - (c) not kept: the page shows "Signal messages are not kept for this company" and nothing else; reading and sending are off. This is what the code does while the policy flag is false.
 
 Always, whatever the option: disappearing messages are deleted when the timer ends (`expires_at`; the page also hides a row whose `expires_at` has passed, before the job runs); view-once is never kept nor shown (a line "View-once message: open Signal on your phone"); "delete for everyone" deletes the kept text (the row stays as "This message was deleted"); an edit replaces the text (marked "Edited"); disconnecting deletes everything of the connection (7.4).
 
-Supabase encrypts the database disk; the text column is not encrypted separately (an option for later, D-123 (a2): a per-connection key in the Vault, decrypted only inside an owner-checked function; about a day more).
+Supabase encrypts the database disk; the text column is not encrypted separately (an option, D-123 (a2): a per-connection key in the Vault, decrypted only inside an owner-checked function; about a day more).
 
 ### 7.2 `core.connections` (changes, T-393)
 
 | Change | Notes |
 |---|---|
-| provider `signal` | added to the provider checks of `core.connections`, `core.oauth_states` (not used by Signal; only if the check is shared), `core.webhook_events` |
+| provider `signal` | added to the provider checks of `core.connections` and `core.webhook_events` (and `core.oauth_states` only if the check is shared) |
 | `external_account_id` | the account's ACI (lower-case UUID) from `finishLink`; never the phone number. The D-23 index (`provider, lower(external_account_id)`) keeps one Signal account in one company. |
 | `owner_user_id` | the person who linked; set once |
 | `features` | `signal_read`, `signal_send` (booleans, always written) |
@@ -220,7 +262,7 @@ At most `signal.max_accounts_per_person` counted Signal connections per person p
 
 - **Select** on `signal_conversations` and `signal_messages`: `connection_id = any (core.signal_connection_ids(auth.uid(), lane_id))` at AAL2. Nobody else: not an owner of the company, not admin_technical, not a member of another company. No insert, update or delete grant to `authenticated`.
 - **Writers** (definer, `search_path` fixed, revoke from public):
-  - `comms.signal_ingest(p_lane, p_connection, p_events jsonb)`: service role only; refuses when the company's `store_messenger_text` is false (returns `not_kept`, nothing written), when the connection is not an active `signal` row of that lane, or when an event is malformed; idempotent per event; applies `edit`, `remote_delete`; creates conversations; returns accepted ids.
+  - `comms.signal_ingest(p_lane, p_connection, p_events jsonb)`: service role only; refuses when the company's `store_messenger_text` is false (returns `not_kept`, nothing written), when the connection is not an active `signal` row of that lane, or when an event is malformed; idempotent per event; applies `edit`, `remote_delete`; creates conversations; an `unlinked` event sets the connection `reconnect_required`; returns accepted ids.
   - `comms.signal_record_sent(p_lane, p_action)`: service role only; writes the verified outgoing message from the action before its text is purged (section 10.4).
   - `comms.signal_mark_read(p_lane, p_conversation, p_read_through)`: owner only; forward only; not more than 5 minutes ahead of `now()`.
   - `comms.signal_purge(p_lane)`: service role; deletes rows past `expires_at` or `purge_after`, and every row of a company whose `store_messenger_text` turned false.
@@ -237,7 +279,7 @@ signal?: {
   features: ("read" | "send")[],          // default ["read"]; "send" needs "read"
   max_accounts_per_person: int,           // 1..2, default 1
   link_roles: ("owner" | "admin_technical" | "viewer")[], // default ["owner"]; who may link their own Signal here
-  bridge: { id: slug, url: httpsOrigin }, // the bridge this company uses; the secrets are in the Vault under the id
+  bridge: { id: slug, url: httpsOrigin }, // the bridge service's id and its HTTPS address given by the hosting service; the secrets are in the Vault under the id
   show_in_group: boolean,                 // default true: the group's Messages page lists these conversations
 }
 ```
@@ -273,7 +315,7 @@ The heading stays "Messages". A source bar at the top lists the sources the comp
 | Linked | the conversations | owner |
 | Bridge cannot be reached (health or a call failed) | the kept conversations, and a band "The Signal bridge cannot be reached. New messages will appear when it is back." Sending off with that reason. | owner |
 | Unlinked from the phone (`reconnect_required`) | band "Signal was unlinked from your phone. Link it again to receive new messages." with the button; kept conversations stay until retention or Disconnect | owner |
-| Program too old (`program_released_on` older than 90 days) | band "The Signal bridge needs an update. Messages may stop arriving." Sending off. From 60 days: the same band in amber for owner and admin_technical on Settings only. | owner; admins on Settings |
+| Program too old (`program_released_on` older than 90 days) | band "The Signal bridge needs an update. Messages may stop arriving." Sending off. From 75 days: an amber line for owner and admin_technical on Settings only ("Update the Signal bridge within two weeks"). | owner; admins on Settings |
 | Messages dropped (`dropped_total` grew) | "N Signal messages could not be delivered to the portal. Check Signal on your phone." | owner |
 | Paused (`enabled` false after linking) | "Signal is paused for this company." | owner |
 
@@ -291,7 +333,7 @@ Settings → Connections → **"Your Signal"** (shown when `signal.enabled` and 
 
 **Disconnect** (owner, AAL2): `/v1/unlink-local`, then `comms.signal_disconnect`, connection `disconnected`; the page then says: "Also remove 'Nichols Portal' on your phone: Signal → Settings → Linked devices." (only the phone really ends the link).
 
-**Signal bridge card** (Settings → Connections, owner and admin_technical, when `signal.enabled`): bridge id and address from settings, "Secrets stored" yes or no, Paste secrets / Replace / Remove (fresh step-up), Check now (health), last health result. No message data.
+**Signal bridge card** (Settings → Connections, owner and admin_technical, when `signal.enabled`): the bridge id and address from settings; "Secrets created" yes or no and when; **Create secrets** / **Replace secrets** (fresh step-up): the two values shown once, each beside its variable name (`SIGNAL_LANE_<CODE>_TO_BRIDGE`, `SIGNAL_LANE_<CODE>_FROM_BRIDGE`) with a Copy button, plus the reminder that `SIGNAL_LANES` must list `<CODE>`; Remove; **Check now** (health) and the last health result (reachable, program version and age, instance ok, queue). No message data.
 
 ## 10. Sending (rule 5)
 
@@ -322,17 +364,19 @@ Route `POST /api/lanes/<CODE>/texts/send` `{connectionId, conversationId, text, 
 
 | Bridge answer | Result |
 |---|---|
-| `sent` with `timestamp` and every recipient result a success **(to be confirmed: the result's shape for one recipient and for a group)** | `verified` (`result = {timestamp}`); `comms.signal_record_sent` writes the message (`via: portal`) before the text is purged |
-| `sent` with a recipient failure (for example an unregistered or blocked recipient) | `failed` / `recipient_failed`, "Signal did not deliver it to <title>. Check Signal on your phone." |
-| `already_sent` | `verified` (`already_applied`), recorded once (the unique key of 7.3) |
+| `sent`, every result `SUCCESS` | `verified` (`result = {timestamp}`); `comms.signal_record_sent` writes the message (`via: portal`) before the text is purged |
+| `sent`, a direct message whose one result is `UNREGISTERED_FAILURE`, `IDENTITY_FAILURE` or `INVALID_PRE_KEY_FAILURE` | `failed` / `recipient_failed`, "Signal did not deliver it to <title>. Check Signal on your phone." (an identity failure means the contact's safety number changed: the person confirms it on the phone) |
+| `sent`, a direct message with `NETWORK_FAILURE` or `RATE_LIMIT_FAILURE` | `failed` / `not_delivered` or `rate_limited`, "Not sent. Try again in a minute." (nothing reached the recipient) |
+| `sent`, a group with some `SUCCESS` and some failures | `failed` / `partial`, "Sent to some members of <title> only. Check Signal on your phone before sending again." Recorded as sent (the text reached the conversation). |
+| `already_sent` | as the first answer (`already_applied`), recorded once (the unique key of 7.3) |
 | `refused` (`rate_limited`, `unlinked`, `bad_recipient`, `too_long`) | `failed`, nothing sent; fixed text per code |
-| timeout, network error, 5xx | no retry; `executing`; the `SignalReconciler` (registered with `action.reconcile_stuck`) asks `/v1/sent/lookup`: `sent` → `verified`; `not_sent` → `failed` / `not_sent` (safe to send again); `unknown` or unreachable → stays, and at `reconcile_give_up_minutes` `failed` / `outcome_unknown`: "Outcome unknown: check Signal on your phone before sending again." |
+| timeout, network error, 5xx | no retry; `executing`; the `SignalReconciler` (registered with `action.reconcile_stuck`) asks `/v1/sent/lookup`: `sent` → as the rows above; `not_sent` → `failed` / `not_sent` (safe to send again); `unknown` or unreachable → stays, and at `reconcile_give_up_minutes` `failed` / `outcome_unknown`: "Outcome unknown: check Signal on your phone before sending again." |
 
-The sync copy of a portal send does not come back to the sending device (a linked device does not receive its own sent messages as sync; **(to be confirmed)**), so verification is the bridge's answer and its send record, not a read-back from Signal. Stated as a limit (section 17).
+A portal send's sync copy does not come back to the sending device (a linked device does not receive its own sent messages as sync; **(to be confirmed)**), so verification is signal-cli's answer and the relay's send record, not a read-back from Signal. Stated as a limit (section 17).
 
 ### 10.5 What the person sees
 
-Plain-text composer; "Send" and the line "Send posts this exact text to Signal as you (logged)." On desktop Ctrl/Cmd+Enter sends and Enter is a newline; on the phone only the button sends. States: Sending… → Sent / Not sent (reason; the text stays in the composer) / Outcome unknown. The composer is replaced by one line when a gate is off ("Sending is not switched on for Signal in this company", "Unlock sending with your authenticator code", "The Signal bridge cannot be reached"). "New message": a searchable list of contacts and groups from the bridge (names as untrusted text, no numbers), then the same composer. No AI draft button.
+Plain-text composer; "Send" and the line "Send posts this exact text to Signal as you (logged)." On desktop Ctrl/Cmd+Enter sends and Enter is a newline; on the phone only the button sends. States: Sending… → Sent / Not sent (reason; the text stays in the composer) / Sent to some members only / Outcome unknown. The composer is replaced by one line when a gate is off ("Sending is not switched on for Signal in this company", "Unlock sending with your authenticator code", "The Signal bridge cannot be reached"). "New message": a searchable list of contacts and groups from the bridge (names as untrusted text, no numbers), then the same composer. No AI draft button.
 
 ### 10.6 Limits
 
@@ -349,7 +393,7 @@ Per connection: one send per 2 seconds and 60 per hour (route and relay, both); 
 
 | Job | When | Does |
 |---|---|---|
-| `signal.health` | daily at 07:00 America/New_York, and on "Check now" | per company with `signal.enabled`: `GET /v1/health`; writes `comms.signal_bridge_health`; sets each connection `active` / `reconnect_required` (unlinked) / `degraded` (unreachable); notifies owner and admin_technical of the company through the existing notification path with content-free text when: unreachable, program older than 60 days ("update within 30 days") or 90 days ("too old"), a connection unlinked, `dropped_total` grew. No message content, no name, no number. |
+| `signal.health` | daily at 07:00 America/New_York, and on "Check now" | per company with `signal.enabled`: `GET /v1/health`; writes `comms.signal_bridge_health`; sets each connection `active` / `reconnect_required` (unlinked) / `degraded` (unreachable); notifies owner and admin_technical of the company through the existing notification path with content-free text when: unreachable, a second instance refused (`instance_ok` false), program older than 75 days ("Update the Signal bridge: open the update pull request the lead prepares, or ask the lead") or 90 days ("too old"), a connection unlinked, `dropped_total` grew. No message content, no name, no number. |
 | `signal.purge` | every 5 minutes | `comms.signal_purge` per company: disappearing past `expires_at`, retention past `purge_after`, everything when the policy no longer keeps text |
 | `action.reconcile_stuck` | existing | `SignalReconciler` for `signal.message.send` |
 | none | | no polling of the bridge for messages: the bridge pushes |
@@ -358,8 +402,9 @@ The inbound webhook is a route, not a job: it writes in the request (small batch
 
 ## 13. Security notes
 
-- Signal's end-to-end protection ends at the bridge for this device: the bridge decrypts Robert's messages. This is the sentence of H-127 and the reason for Robert's own yes.
-- The bridge is the most sensitive machine of the project: no other service on it; updates (section 14); SSH by key; the relay's port not exposed except through Caddy; signal-cli on 127.0.0.1 only.
+- Signal's end-to-end protection ends at the bridge for this device: the bridge decrypts Robert's messages, at a hosting company. This is the sentence of H-127 and the reason for Robert's own yes.
+- The bridge service holds nothing else: no other code in the image, no other service on its volume. The hosting account signs in with GitHub (two-factor on); only Saurabh is a member.
+- signal-cli is reachable on 127.0.0.1 only; the public address reaches only the relay, which refuses every unsigned request except `/healthz` (no details).
 - The webhook trusts nothing but the signature: company from `X-Signal-Lane` must equal the connection's lane; events for a connection in another company, a disconnected connection or a company without kept text are dropped and counted (codes only).
 - The connector's guard (every call): company brand, `signal.enabled`, feature, connection provider `signal` and owner = the session user for person requests, the bridge id and url from settings, the secrets from the Vault.
 - Canary test: a canary text, name, number and ACI in fake events appear in no log line, audit row, error, Inngest event or response other than the owner's page data.
@@ -367,14 +412,18 @@ The inbound webhook is a route, not a job: it writes in the request (small batch
 
 ## 14. Operations (runbook `docs/runbooks/signal-bridge.md`, T-392)
 
-- **Who:** Saurabh (or a person he names) runs every step on the machine; agents write files only.
-- **Install:** clone the repository's `services/signal-bridge` folder (or copy the release bundle), fill `bridge.env` (portal origin, bridge id, DNS name), `docker compose up -d`, `relay pair --lane <CODE>`, paste the two secrets in the portal's Settings, Check now.
-- **Update at least every month** (signal-cli: "releases older than three months may not work correctly"): change `signal-cli.version` (version, SHA-256 from the release page, release date), rebuild, restart; the stream resumes; Check now shows the new version. The daily job warns at 60 days and the page says "too old" at 90.
+Written as click-by-click steps for a person with no technical knowledge: which page, which button, what to type, what the page should show next. No command line anywhere.
+- **Who:** Saurabh clicks; agents write the files, the runbook and the update pull requests, and never change the service.
+- **First page: if something went wrong** (a broken-into hosting account, a leak, a lost phone): Robert unlinks on his phone; Remove the secrets in the portal; delete the service's volume; then the setup again.
+- **Setup:** H-126 (account and service), then H-129 (variables, settings, link).
+- **Update at least every three months** (signal-cli: "releases older than three months may not work correctly"): the lead prepares a pull request that changes `signal-cli.version` (version, SHA-256 from the release page, release date); Saurabh merges it; the service rebuilds and redeploys by itself; Settings → Signal bridge → Check now shows the new version. The daily job tells the administrator from 75 days on; the page says "too old" at 90.
+- **What to check after any deploy:** the service's page shows the deployment as active; the portal's Check now says reachable.
+- **Change a secret:** Settings → Signal bridge → Replace secrets → copy each value into the service's Variables page → save (the service redeploys) → Check now within 30 minutes.
 - **Unlink:** first from Robert's phone (Linked devices → Unlink), then Disconnect in the portal.
-- **Move the bridge:** new machine, install, pair (new secrets), relink from the phone; never copy `/data/signal-cli`; then destroy the old disk.
-- **Stolen or broken-into machine:** unlink on the phone at once; Remove the secrets in Settings; rebuild.
-- **Logs:** what 6.5 says; `docker compose logs relay` shows codes and counts only.
-- **Rotation:** `relay pair --rotate` each quarter and after any staff change.
+- **Move the bridge** (another account or service): create the new service as in H-126, new secrets, Robert links again; then delete the old service and its volume. Never copy the volume.
+- **Never:** raise the number of replicas; attach the volume to a second service; paste a secret anywhere but the Variables page; turn on a setting that exposes the service's private network.
+- **Logs:** the service's log page shows codes and counts only (6.5); a line with a number or a name in it is a bug to report to the lead without copying the line.
+- **Cost:** the service's billing page once a month; tell the lead if it is above the estimate of D-128.
 
 ## 15. Edge cases
 
@@ -383,72 +432,85 @@ The inbound webhook is a route, not a job: it writes in the request (small batch
 - The QR code is scanned after it expired → `expired`; start again.
 - A message arrives for a connection that was disconnected a minute ago → dropped (counted).
 - The policy flag turns false → the next purge deletes every kept row of the company; the page shows "not kept"; the bridge still receives (the protocol expects it) and the webhook drops.
-- A disappearing message with a timer of 5 seconds → stored with `expires_at`, hidden on the page after it, deleted by the next purge (at most 5 minutes later). Accepted: the database holds it at most 5 minutes after the timer; the option of not storing timers under N minutes is D-123's sub-question.
+- A disappearing message with a timer of 5 seconds → stored with `expires_at`, hidden on the page after it, deleted by the next purge (at most 5 minutes later). Accepted; D-123's sub-question.
 - An edit or a delete for a message the portal never kept → ignored.
-- The same event delivered twice → one row (unique key).
-- A group whose name changes → title updated on the next message with a name (to be confirmed which events carry it).
+- The same event delivered twice, or resent by signal-cli after a restart → one row (relay seen-list and the unique key).
+- A group whose name changes → title updated on the next message with a `groupName`.
 - A contact without an account id (number only) → not offered in "New message" ("Write to this contact in Signal on your phone").
 - A message request from an unknown sender → shown as any message (Signal may hold it until accepted on the phone; **(not checked)** what a linked device receives).
 - The portal is down for 3 days → the bridge queue holds up to 72 hours; older dropped with a count.
-- The bridge clock is wrong → signatures fail (±60 s); health says `clock_skew`; runbook: enable time sync.
+- The hosting service redeploys or restarts the container → a gap of about a minute; nothing lost that Signal's servers still hold (4.5).
+- Two instances start at once (a misclick, a platform fault) → the second waits for the lock and then fails; the health job reports it.
+- A variable is missing after a change → the deployment fails and the old one keeps running **(the lead confirms that the service keeps the old deployment when a new one fails)**; Check now shows the old state.
+- The volume is deleted → the link is lost (4.5); Robert links again.
 - Send pressed twice → one action, one bridge call.
 - Send times out → reconciler and send record decide; never a resend.
 - Two people in the same company each link their own Signal → each sees only their own.
-- Robert removes the device on the phone → `unlinked` → band and relink button.
+- Robert removes the device on the phone → the relay notices within 5 minutes → `unlinked` → band and relink button.
 
 ## 16. Acceptance tests (Given / When / Then)
 
-All synthetic: a fake signal-cli (JSON-RPC and SSE, `services/signal-bridge/test/fake-signal-cli`) for the relay, and a fake bridge (MSW, `packages/connectors/src/signal/fake-bridge.ts`) for the portal. Numbers `+15550100` – `+15550199`, ACIs from a fixed synthetic list, names "Alpha Co", "Test Person".
+All synthetic: a fake signal-cli (JSON-RPC and Server-Sent Events, `services/signal-bridge/test/fake-signal-cli`, T-389) for the relay, and a fake bridge (MSW, `packages/connectors/src/signal/fake-bridge.ts`) for the portal. Numbers `+15550100` – `+15550199`, ACIs from a fixed synthetic list, names "Alpha Co", "Test Person".
 
-1. **Signature.** Given a relay with company A's secrets, when a request is unsigned, signed with B's secret, older than 60 s, or repeats a nonce, then `401` and no signal-cli call.
+1. **Signature.** Given a relay with company A's secrets from its variables, when a request is unsigned, signed with B's secret, older than 60 s, or repeats a nonce, then `401` and no signal-cli call.
 2. **Per-company isolation.** Given connection X linked for company A, when company B signs a send for X, then `403 wrong_lane` and no signal-cli call.
-3. **Method allow-list.** When any method of 6.3's refused list is attempted through the relay's client, then it is refused before any request.
-4. **Link.** Given the fake answers `startLink` and then `finishLink` with a synthetic number and ACI, when the person links, then the page draws a QR code of the URI, the connection becomes `active` with the ACI and the last two digits, and no table, log or response holds the full number.
-5. **Link in a second company.** Given that ACI linked in company A, when it is linked in company C, then refused, nothing stored.
-6. **Inbound, kept.** Given `store_messenger_text` true, when the fake emits a direct message and a group message, then the relay delivers them, the portal stores two conversations and two messages, and the owner sees them.
-7. **Inbound, not kept.** Given the flag false, when the same arrives, then nothing is stored and the page says "not kept".
-8. **Privacy.** Given Robert and Saurabh (owner and admin_technical of company A) each with a Signal connection, then each sees only their own conversations; Saurabh's direct database read of Robert's rows returns none; a member of company B reads nothing of A; Saurabh's Settings shows Robert's row as health only, without the ACI.
-9. **View-once, attachment, sticker.** Then the rows have no text and the page shows the fixed lines; the relay's queue file holds no view-once text.
-10. **Disappearing.** Given `expiresInSeconds` 60, then the page hides it after 60 s and the purge deletes it.
-11. **Delete for everyone and edit.** Then the kept text is gone ("This message was deleted"); the edit replaces the text ("Edited").
-12. **Sync copy.** Given a `syncMessage.sentMessage`, then it is stored as the person's own message (`via: phone`).
-13. **Portal down.** Given the webhook answers 503 for 10 minutes, then the relay retries and delivers everything once afterwards; given 73 hours, then the oldest events are dropped and the page shows the count.
-14. **Send = approval.** Given `send` on, policy `signal_send`, `approvals_live`, a fresh step-up, when the person presses Send, then exactly one bridge `send`, the action `verified`, history proposed → approved → executing → verified by that person, `payload.text` empty, and the message in the conversation (`via: portal`).
-15. **Double click.** Two requests with the same `clientRequestId` → one action, one bridge call.
-16. **Unknown outcome.** Given the bridge times out after sending, when the reconciler runs, then `/v1/sent/lookup` says `sent` and the action is `verified` without a second send; given `unknown` until give-up, then `failed` / `outcome_unknown`.
-17. **Gates.** With `approvals_live` false, without `signal_send`, without `store_messenger_text`, without the feature, with a stale step-up, with the bridge unreachable or too old: refused before any bridge call; the composer names the gate.
-18. **Another member.** Another member of the same company cannot propose, approve or see a Signal action of Robert's connection (pgTAP and route).
-19. **No bulk.** A send with two recipients or with an attachment is refused by the schema, the route and the relay.
-20. **Untrusted text.** Given a message with HTML, a `javascript:` URL, bidi characters and 50,000 characters, then it is drawn as inert text, cut at 10,000, and no link is made.
-21. **No AI.** No assistant tool and no context builder reads `comms.signal_*` (static test).
-22. **Health.** Given the fake reports the device unlinked and a program released 95 days ago, when `signal.health` runs, then the connection is `reconnect_required`, the page shows both bands, sending is off, and the admins' notice holds no content.
-23. **Disconnect.** Then the conversations and messages of the connection are deleted, open actions invalidated with text purged, and the page tells the person to unlink on the phone.
-24. **Canary.** A canary text, name, number and ACI appear in no log, audit, error or event.
-25. **Group page.** Given two companies with linked Signal, then `/group/texts` lists both companies' conversations with the company names, and a click opens the company page.
-26. **Phone.** Render tests at 375 px: list, open conversation with back, sticky composer, QR page.
+3. **Variables.** Given `SIGNAL_LANES=PKG,NC` and no `SIGNAL_LANE_NC_FROM_BRIDGE`, then the relay stops at start with one line naming that variable and no value.
+4. **Method allow-list.** When any method of 6.3's refused list is attempted through the relay's client, then it is refused before any request; every allowed request carries the local `Host` and the JSON content type.
+5. **Link.** Given the fake answers `startLink` and then `finishLink` with a synthetic number and ACI, when the person links, then the page draws a QR code of the URI, the connection becomes `active` with the ACI and the last two digits, and no table, log or response holds the full number.
+6. **Link in a second company.** Given that ACI linked in company A, when it is linked in company C, then refused, nothing stored.
+7. **Inbound, kept.** Given `store_messenger_text` true, when the fake emits a direct message and a group message (`groupInfo`), then the relay delivers them, the portal stores two conversations and two messages, and the owner sees them.
+8. **Inbound, not kept.** Given the flag false, when the same arrives, then nothing is stored and the page says "not kept".
+9. **Resent events.** Given the fake restarts and resends every kept event for an unknown `Last-Event-ID`, then the portal receives each event once.
+10. **Privacy.** Given Robert and Saurabh (owner and admin_technical of company A) each with a Signal connection, then each sees only their own conversations; Saurabh's direct database read of Robert's rows returns none; a member of company B reads nothing of A; Saurabh's Settings shows Robert's row as health only, without the ACI.
+11. **View-once, attachment, sticker.** Then the rows have no text and the page shows the fixed lines; the relay's queue file holds no view-once text.
+12. **Disappearing.** Given `expiresInSeconds` 60, then the page hides it after 60 s and the purge deletes it.
+13. **Delete for everyone and edit.** Given `dataMessage.remoteDelete` and `editMessage`, then the kept text is gone ("This message was deleted") and the edit replaces the text ("Edited").
+14. **Sync copy.** Given a `syncMessage.sentMessage`, then it is stored as the person's own message (`via: phone`).
+15. **Unlinked.** Given the fake's `listAccounts` stops listing an account, then within one check the relay's health says `unlinked`, one `unlinked` event reaches the portal, the connection is `reconnect_required` and sends are refused.
+16. **Portal down.** Given the webhook answers 503 for 10 minutes, then the relay retries and delivers everything once afterwards; given 73 hours, then the oldest events are dropped and the page shows the count.
+17. **One instance.** Given a fresh lock of another instance id on the volume, then the relay does not start signal-cli, waits, and exits with `second_instance` after 5 minutes; given a stale lock, then it starts.
+18. **Send = approval.** Given `send` on, policy `signal_send`, `approvals_live`, a fresh step-up, when the person presses Send, then exactly one bridge `send`, the action `verified`, history proposed → approved → executing → verified by that person, `payload.text` empty, and the message in the conversation (`via: portal`).
+19. **Send results.** Each `type` of 10.4 for a direct message, and a group with mixed results, gives the state and text of the table.
+20. **Double click.** Two requests with the same `clientRequestId` → one action, one bridge call.
+21. **Unknown outcome.** Given the bridge times out after sending, when the reconciler runs, then `/v1/sent/lookup` says `sent` and the action is `verified` without a second send; given `unknown` until give-up, then `failed` / `outcome_unknown`.
+22. **Gates.** With `approvals_live` false, without `signal_send`, without `store_messenger_text`, without the feature, with a stale step-up, with the bridge unreachable or too old: refused before any bridge call; the composer names the gate.
+23. **Another member.** Another member of the same company cannot propose, approve or see a Signal action of Robert's connection (pgTAP and route).
+24. **No bulk.** A send with two recipients or with an attachment is refused by the schema, the route and the relay.
+25. **Untrusted text.** Given a message with HTML, a `javascript:` URL, bidi characters and 50,000 characters, then it is drawn as inert text, cut at 10,000, and no link is made.
+26. **No AI.** No assistant tool and no context builder reads `comms.signal_*` (static test).
+27. **Health.** Given the fake reports a program released 80 and then 95 days ago, when `signal.health` runs, then the admins get the 75-day notice, then the page shows "too old" and sending is off; no notice holds content.
+28. **Show-once secrets.** Given Create secrets, then the two values are in the response once and in the Vault; a reload of Settings shows only "Secrets created"; no log, audit row or later response holds them.
+29. **Disconnect.** Then the conversations and messages of the connection are deleted, open actions invalidated with text purged, and the page tells the person to unlink on the phone.
+30. **Canary.** A canary text, name, number, ACI and secret appear in no log line (relay and portal), audit row, error or event.
+31. **Group page.** Given two companies with linked Signal, then `/group/texts` lists both companies' conversations with the company names, and a click opens the company page.
+32. **Phone.** Render tests at 375 px: list, open conversation with back, sticky composer, QR page.
 
 ## 17. Risks and what is not known
 
 - **Unsupported by Signal.** signal-cli is unofficial; Signal promises nothing; a protocol change can stop it until signal-cli is updated; an old version stops working (three months). **Not checked:** whether Signal has ever blocked this program or an account using it.
-- **Not checked:** how long an idle linked device stays linked; what a linked device receives for message requests; attachment handling details; whether signal-cli keeps any message history in its data directory (the builder looks and the runbook says; if it does, the runbook adds a cleanup).
-- The bridge decrypts Robert's messages: whoever controls the machine can read and send as him until unlinked (section 5).
-- Messages arriving while the relay is down beyond signal-cli's 1000-event memory are lost; while the portal is down beyond 72 hours, dropped.
-- Verification of a send is the bridge's word, not a read-back from Signal.
+- **Not checked:** how long an idle linked device stays linked; how long Signal's servers hold messages for a device that is offline during a redeploy; what a linked device receives for message requests; whether signal-cli keeps any message history in its data directory (the builder of T-392 looks and the runbook says; if it does, the relay cleans it).
+- **A third supplier:** the hosting company can technically reach the volume with the keys (D-122, D-128); whether it encrypts volumes at rest is not checked.
+- **Cost:** the Railway estimate is the lead's, from other sites' price pages; the first bill confirms it.
+- The bridge decrypts Robert's messages: whoever controls the hosting account can read and send as him until unlinked (section 5).
+- Messages arriving while the relay's stream is down beyond signal-cli's 1000-event memory are lost; while the portal is down beyond 72 hours, dropped.
+- Verification of a send is signal-cli's answer, not a read-back from Signal.
 - Delivery receipts may be sent by signal-cli by itself (to be confirmed); read receipts never.
 - Legal: Signal's Terms say nothing of other clients; this use is personal, by the account holder, approved message by message.
 
 ## 18. Open decisions (in `docs/backlog.md`)
 
-- **D-122** keys on the bridge's disk (rule 4 conflict). Default: yes, as section 5.
+- **D-122** keys on the bridge's volume at the hosting company (rule 4 conflict). Default: yes, as section 5.
 - **D-123** keeping the text: (a) in the company's database, owner-only, policy flag, 90 days (default); (b) bridge only; (c) not kept. Sub-questions: retention days; text of disappearing messages with very short timers.
-- **D-124** which company the connection belongs to. Default: the company where Robert links it, proposed Pub K Group (approvals live, drafts stored, the holder of the group's shared tools); options: Nichols Capital; the Personal lane `P` (architecture 5.1, not enabled today: a new company to set up).
-- **D-125** how fresh the authenticator code must be for a Signal send. Default: 8 hours for the chosen company, as Teams and Monday (a settings value set by the operator file); the code default stays 5 minutes.
-- **D-126** first-version scope: groups in (default yes); reactions not shown (default); reply from the group page (default no: the group page opens the company page).
+- **D-124** which company the connection belongs to. Default Pub K Group; options Nichols Capital, the Personal lane `P` (not set up today).
+- **D-125** how fresh the authenticator code must be for a Signal send. Default: 8 hours for the chosen company, as Teams and Monday; the code default stays 5 minutes.
+- **D-126** first-version scope: groups in (default yes); reactions not shown (default); reply from the group page (default no).
+- **D-127** the ready-made REST wrapper (asked by Saurabh). The lead's default: not used (4.1).
+- **D-128** where the bridge runs: (a) Railway (default), (b) Render, (c) a virtual machine (not written up unless chosen).
 
 ## 19. Human items (in `docs/backlog.md`, "Needs human")
 
-H-126 (the bridge machine), H-127 (Robert's own yes and Saurabh's answers to D-122 and D-123), H-128 (the database parts before each merge), H-129 (install the bridge, pair, settings, Robert links, the hand check).
+H-126 (create the hosting account and the bridge service, click by click), H-127 (Robert's own yes and Saurabh's answers to D-122 and D-123), H-128 (the database parts before each merge), H-129 (the variables, the settings files, Robert links, the hand check, click by click).
 
 ## 20. Tasks
 
-Phase B21 in `docs/backlog.md`, in build order: T-389 (wire contract and fake signal-cli) → T-390 (relay: requests, link, send, contacts, health) → T-391 (relay: incoming events, queue, delivery) → T-392 (container files and runbook) → T-393 (settings, policy, tables, RLS, pgTAP) → T-394 (connector, fake bridge, Settings: bridge secrets, link, disconnect) → T-395 (webhook, ingest, purge and health jobs) → T-396 (the page, company and group, read side) → T-397 (sending: SQL, writer, reconciler, approvals module) → T-398 (sending: route and composer) → T-399 (go-live hand-over: operator files and runbook; needs H-126, H-127). Every build task runs with the fakes and needs no human item.
+Phase B21 in `docs/backlog.md`, in build order: T-389 (wire contract and fake signal-cli; done) → T-390 (relay: signed requests with secrets from variables, link, send, contacts, health, unlinked detection, supervisor, lock) → T-391 (relay: incoming events, queue, delivery) → T-392 (the one Dockerfile, the platform settings, the runbook) → T-393 (settings, policy, tables, RLS, pgTAP) → T-394 (connector, fake bridge, Settings: show-once bridge secrets, link, disconnect) → T-395 (webhook, ingest, purge and health jobs) → T-396 (the page, company and group, read side) → T-397 (sending: SQL, writer, reconciler, approvals module) → T-398 (sending: route and composer) → T-399 (go-live hand-over: operator files and runbook; needs H-126, H-127). Every build task runs with the fakes and needs no human item.
