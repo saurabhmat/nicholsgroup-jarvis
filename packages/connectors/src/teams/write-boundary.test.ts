@@ -52,12 +52,12 @@ describe("the Teams write path is reachable only from approvals", () => {
       .map(rel)
       .sort();
     expect(importers).toEqual(["packages/connectors/src/write/index.ts"]);
-    // the shared wiring (guard, token manager) is imported by the Teams index and the writer wiring only (T-394: the Signal settings entry has a wiring file of the same name, for its own folder)
+    // the shared wiring (guard, token manager) is imported by the Teams index and the writer wiring only (T-394, T-395: the Signal settings and jobs entries have a wiring file of the same name, for their own folder)
     const wiring = production()
       .filter((f) => /from "(\.\/|\.\.\/teams\/)wiring"/.test(text(f)))
       .map(rel)
       .sort();
-    expect(wiring).toEqual(["packages/connectors/src/signal/settings-entry.ts", "packages/connectors/src/teams/index.ts", "packages/connectors/src/teams/writer-entry.ts"]);
+    expect(wiring).toEqual(["packages/connectors/src/signal/jobs-entry.ts", "packages/connectors/src/signal/settings-entry.ts", "packages/connectors/src/teams/index.ts", "packages/connectors/src/teams/writer-entry.ts"]);
     // nothing outside approvals imports the write subpath (apps, other modules, jobs, tools)
     const importsWrite = production()
       .filter((f) => /(?:from|import\()\s*["']@nichols\/connectors\/write["']/.test(text(f)))
