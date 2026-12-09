@@ -1,18 +1,18 @@
 import "server-only";
 // `@nichols/connectors/signal-settings` (T-394): the narrow server-only surface Settings and the link routes need for Signal, and nothing else. apps/web does not import the Signal package as a whole
-// (it holds the guarded client and the secret reader). No function here sends a message.
+// (it holds the guarded client and the secret reader). No function here sends a message. `listSignalPeers` (T-398) reads the person's own contacts and groups for "New message".
 //   - `signalSettings(laneId)`: the company's Signal settings and version from ONE read (fails closed with a ConnectorError).
 //   - the link flow (start, poll, cancel, disconnect), the bridge secrets (create/replace, remove, status: through the signed-in person's own client) and Check now.
 import type { LaneId } from "@nichols/core";
 import { createSignalSecrets, removeSignalSecrets, signalSecretsStatus } from "./secrets";
-import { checkSignalBridge, settingsReader, signalLinks } from "./wiring";
+import { checkSignalBridge, listSignalPeers, settingsReader, signalLinks } from "./wiring";
 
 export const signalSettings = (laneId: LaneId) => settingsReader.read(laneId);
 export const startSignalLink = signalLinks.startLink;
 export const pollSignalLink = signalLinks.pollLink;
 export const cancelSignalLink = signalLinks.cancelLink;
 export const disconnectSignal = signalLinks.disconnect;
-export { checkSignalBridge, createSignalSecrets, removeSignalSecrets, signalSecretsStatus };
+export { checkSignalBridge, createSignalSecrets, listSignalPeers, removeSignalSecrets, signalSecretsStatus };
 
 export type { SignalSettingsView } from "./settings";
 export type { BridgeCheckResult } from "./health";

@@ -36,6 +36,8 @@ const clean = (v: unknown): string => (typeof v === "string" ? displayText(v) : 
 // ---------------------------------------------------------------- the rows
 export type SignalConversationRow = {
   id: string;
+  /** The person's own connection that holds the conversation (T-398: the composer's gates are the connection's). */
+  connectionId: string;
   group: boolean;
   /** The conversation's name as last received, cleaned; "" when unknown (the component says "Unknown contact"). */
   title: string;
@@ -65,7 +67,7 @@ export type SignalMessageRow = {
 };
 
 function conversationRow(r: Record<string, unknown>, nowMs: number): SignalConversationRow | null {
-  if (!isConversationId(r.id) || (r.kind !== "direct" && r.kind !== "group")) return null;
+  if (!isConversationId(r.id) || !isConversationId(r.connection_id) || (r.kind !== "direct" && r.kind !== "group")) return null;
   const at = iso(r.last_message_at);
   const kind = typeof r.preview_kind === "string" && KINDS.includes(r.preview_kind) ? (r.preview_kind as SignalKind) : null;
   let preview = "";
@@ -73,6 +75,7 @@ function conversationRow(r: Record<string, unknown>, nowMs: number): SignalConve
   else if (kind !== null) preview = SIGNAL_PREVIEW_TEXT[kind];
   return {
     id: r.id,
+    connectionId: r.connection_id,
     group: r.kind === "group",
     title: clean(r.title).trim(),
     at,
@@ -146,21 +149,30 @@ export async function readPageState(client: Db, laneId: string): Promise<SignalP
   return { keepsText: r.keeps_text === true, bridge };
 }
 
-export type OwnConnection = { id: string; status: "active" | "degraded" | "reconnect_required" | "other"; linkedAt: string | null };
+export type OwnConnection = { id: string; status: "active" | "degraded" | "reconnect_required" | "other"; linkedAt: string | null; /** `features.signal_send` of the connection (T-398). */ sendGranted: boolean };
 /** The person's OWN Signal connections in the company (the owner branch of RLS; the filter says so too). */
 export async function readOwnConnections(client: Db, laneId: string, userId: string): Promise<OwnConnection[]> {
   const { data, error } = await client
     .schema("core")
     .from("connections")
-    .select("id, status, created_at")
+    .select("id, status, created_at, features")
     .eq("lane_id", laneId)
     .eq("provider", "signal")
     .eq("owner_user_id", userId)
     .not("status", "in", "(pending,disconnected)")
     .order("created_at", { ascending: true });
   if (error || !Array.isArray(data)) throw new Error("signal connections unavailable");
-  return (data as { id?: unknown; status?: unknown; created_at?: unknown }[]).flatMap((r) =>
-    typeof r.id === "string" ? [{ id: r.id, status: r.status === "active" || r.status === "degraded" || r.status === "reconnect_required" ? r.status : ("other" as const), linkedAt: iso(r.created_at) }] : [],
+  return (data as { id?: unknown; status?: unknown; created_at?: unknown; features?: unknown }[]).flatMap((r) =>
+    typeof r.id === "string"
+      ? [
+          {
+            id: r.id,
+            status: r.status === "active" || r.status === "degraded" || r.status === "reconnect_required" ? r.status : ("other" as const),
+            linkedAt: iso(r.created_at),
+            sendGranted: typeof r.features === "object" && r.features !== null && (r.features as { signal_send?: unknown }).signal_send === true,
+          },
+        ]
+      : [],
   );
 }
 
@@ -171,7 +183,21 @@ export type SignalOpen = { id: string; title: string; group: boolean; messages: 
 
 export type SignalPageView =
   | { kind: "not_set_up" | "paused" | "not_kept" | "cannot_link" | "not_linked" | "unavailable" }
-  | { kind: "linked"; linkedAt: string | null; bands: SignalBand[]; conversations: SignalConversationRow[]; open: SignalOpen | null; /** The id asked for was not one of the person's own conversations. */ missing: boolean; stamp: string };
+  | {
+      kind: "linked";
+      linkedAt: string | null;
+      bands: SignalBand[];
+      conversations: SignalConversationRow[];
+      open: SignalOpen | null;
+      /** The id asked for was not one of the person's own conversations. */
+      missing: boolean;
+      stamp: string;
+      /** What the composer's gates need (T-398), all from the same reads: the person's connections, the company's `send` feature, the bridge reading. No secret, no name. */
+      send: SignalSendInputs;
+    };
+
+/** The page's own reads that decide whether the composer is drawn (lib/signal-send-gates.ts adds the approvals facts and the step-up). */
+export type SignalSendInputs = { connections: OwnConnection[]; laneSendFeature: boolean; bridge: SignalBridgeReading | null; keepsText: boolean };
 
 export type SignalTextsDeps = {
   guards: () => Promise<Pick<Guards, "requireLane" | "requireRole">>;
@@ -248,7 +274,16 @@ export async function signalPageWith(laneId: string, query: { conv?: unknown; pa
     const bands = bandsFor(mine, state.bridge, nowMs);
     const row = conv === null ? null : (conversations.find((c) => c.id === conv) ?? null);
     const open: SignalOpen | null = row !== null && opened !== null ? { id: row.id, title: row.title, group: row.group, messages: opened.messages, more: opened.more, pages } : null;
-    return { kind: "linked", linkedAt: mine[0]?.linkedAt ?? null, bands, conversations, open, missing: conv !== null && open === null, stamp: stampOf(conversations, open?.messages ?? []) };
+    return {
+      kind: "linked",
+      linkedAt: mine[0]?.linkedAt ?? null,
+      bands,
+      conversations,
+      open,
+      missing: conv !== null && open === null,
+      stamp: stampOf(conversations, open?.messages ?? []),
+      send: { connections: mine, laneSendFeature: settings.features.includes("send"), bridge: state.bridge, keepsText: state.keepsText },
+    };
   } catch (e) {
     if (e instanceof AuthError) {
       if (e.reason === "forbidden") return { kind: "not_set_up" };

@@ -37,3 +37,14 @@ export async function checkSignalBridge(laneId: LaneId): Promise<BridgeCheckResu
 }
 export const signalHealth = createSignalHealth({ client: signalClient, guard: (laneId, conn) => guard(laneId, conn) });
 export const signalHealthSkip = createSignalHealthSkip({ settings: settingsReader });
+
+/**
+ * The contacts and groups of the person's OWN Signal connection, read live from the bridge for "New message" (T-398). READ ONLY: the client has no send. The guard runs first inside each client call (lane brand,
+ * provider, the authoritative row, the company's `signal.enabled` and the `read` feature, and the row's owner = `actorUserId`), so another person's or another company's connection id is refused before any request.
+ */
+export async function listSignalPeers(laneId: LaneId, connectionId: string, actorUserId: string): Promise<{ contacts: Awaited<ReturnType<typeof signalClient.contacts>>; groups: Awaited<ReturnType<typeof signalClient.groups>> }> {
+  const conn = await connectionLoader.loadConnection(laneId, connectionId);
+  const contacts = await signalClient.contacts(laneId, conn, actorUserId);
+  const groups = await signalClient.groups(laneId, conn, actorUserId);
+  return { contacts, groups };
+}
