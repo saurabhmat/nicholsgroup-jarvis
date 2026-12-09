@@ -46,7 +46,7 @@ function approved(over: { text?: string; id?: string; lane?: string; approvedBy?
     payload_schema_version: SIGNAL_PAYLOAD_VERSION,
     approved_by: over.approvedBy ?? PERSON_A,
   };
-  const a: SignalApprovedAction = { ...base, payload_sha256: computePayloadSha256(base as never) };
+  const a = { ...base, payload_sha256: computePayloadSha256(base as never) } as unknown as SignalApprovedAction;
   if (over.recipient !== null) h.recipients.set(id, over.recipient === "group" ? { kind: "group", peerRef: GROUP_ID, title: "Example Group" } : { kind: "direct", peerRef: FAKE_LINKED_ACI, title: "Pat Example" });
   if (over.open !== false) h.openClaims.set(id, { hash: a.payload_sha256, approvedBy: a.approved_by });
   return a;

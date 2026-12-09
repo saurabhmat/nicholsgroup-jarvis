@@ -23,6 +23,7 @@ export function normalizeSignalText(raw: string): string {
   return raw.replace(/\r\n?/g, "\n").normalize("NFC").replace(/^[ \t\n]+|[ \t\n]+$/g, "");
 }
 
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 export type SignalTextProblem = "empty" | "too_long" | "invalid_characters";
 /**
  * Why a NORMALISED text cannot be sent, or null. 1 to 2,000 characters (the database counts code points; the wire schema counts UTF-16 units, so a text must satisfy both), no control character except
@@ -30,7 +31,7 @@ export type SignalTextProblem = "empty" | "too_long" | "invalid_characters";
  */
 export function signalTextProblem(text: string): SignalTextProblem | null {
   if (typeof text !== "string" || text.length === 0) return "empty";
-  if (!text.isWellFormed()) return "invalid_characters";
+  if (LONE_SURROGATE.test(text)) return "invalid_characters";
   for (let i = 0; i < text.length; i += 1) {
     const c = text.charCodeAt(i);
     if ((c < 0x20 && c !== 0x0a && c !== 0x09) || (c >= 0x7f && c <= 0x9f)) return "invalid_characters";
