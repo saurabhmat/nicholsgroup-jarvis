@@ -54,6 +54,12 @@ export const plugin = {
 
 export const CONNECTORS = ["packages/connectors"];
 export const AI = ["packages/ai"];
+/**
+ * T-389: the Signal bridge relay (services/signal-bridge) is a separate always-on service, not portal code. It talks to
+ * signal-cli on 127.0.0.1 and to the portal's own webhook, so its folder may use `node:http`, `node:https` and `fetch`
+ * (nothing else from CONNECTOR_ONLY). It holds no vendor SDK and no Supabase client (spec docs/specs/signal.md 4.2).
+ */
+export const SIGNAL_BRIDGE = ["services/signal-bridge"];
 export const APPROVALS = ["packages/modules/approvals"];
 /** The one route file T-288 adds for "Send = your approval" (spec 10.3: POST /api/lanes/<lane>/messages/send). Listed now so nothing else can name the Teams send entries. */
 export const TEAMS_SEND_ROUTE = "apps/web/app/api/lanes/[laneId]/messages/send/route.ts";
@@ -141,7 +147,7 @@ export const CONNECTOR_ONLY = [
 
 /** Pattern -> path prefixes that may import it (a deny list, second layer behind the dependency allow-list test). */
 export const VENDORS = {
-  ...Object.fromEntries(CONNECTOR_ONLY.map((pattern) => [pattern, CONNECTORS])),
+  ...Object.fromEntries(CONNECTOR_ONLY.map((pattern) => [pattern, ["http", "https"].includes(pattern) ? [...CONNECTORS, ...SIGNAL_BRIDGE] : CONNECTORS])),
   child_process: [...CONNECTORS, ...SCRIPTS],
   "@anthropic-ai/*": AI,
   "@composio/*": ["packages/connectors/src/composio"], // T-219: the Composio SDK, imported only by the Composio connector folder
@@ -320,7 +326,7 @@ export function nicholsConfig({ root }) {
       settings: { nichols: { root: rootPath } },
       rules: {
         "nichols/no-vendor-sdk": ["error", { vendors: VENDORS, typeImportsAllowed: TYPE_IMPORTS_ALLOWED, urlImportsAllow: CONNECTORS }],
-        "nichols/no-external-fetch": ["error", { allow: CONNECTORS }],
+        "nichols/no-external-fetch": ["error", { allow: [...CONNECTORS, ...SIGNAL_BRIDGE] }],
         "nichols/no-restricted-names": ["error", { names: RESTRICTED_NAMES }],
         "nichols/no-supabase-secret": ["error", { allowClient: LANE_ROUTER, allowEnvRead: CORE_ENV }],
         "nichols/no-server-secret-in-client": "error",
