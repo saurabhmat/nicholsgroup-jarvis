@@ -56,11 +56,12 @@ function textOf(v: unknown): string | null {
   return s.length > LIMITS.eventTextMax ? `${cut(s, LIMITS.eventTextMax)}${CUT_SUFFIX}` : s;
 }
 
-function groupOf(data: Rec): SignalConversation | undefined {
+/** undefined: no group fields; null: group fields present but unusable (the message is dropped, never made a direct one) */
+function groupOf(data: Rec): SignalConversation | undefined | null {
+  if (!present(data["groupInfo"])) return undefined;
   const info = rec(data["groupInfo"]);
-  if (info === undefined) return undefined;
-  const groupId = str(info["groupId"]);
-  if (groupId === undefined || !/^[A-Za-z0-9+/_-]{1,64}={0,2}$/.test(groupId)) return undefined;
+  const groupId = info === undefined ? undefined : str(info["groupId"]);
+  if (info === undefined || groupId === undefined || !/^[A-Za-z0-9+/_-]{1,64}={0,2}$/.test(groupId)) return null;
   const groupName = name(info["groupName"]);
   return groupName === null ? { kind: "group", group_id: groupId } : { kind: "group", group_id: groupId, group_name: groupName };
 }
@@ -187,6 +188,7 @@ function fromEnvelope(connectionId: string, envelope: Rec): SignalEvent | undefi
     const sent = rec(sync["sentMessage"]);
     if (sent === undefined) return undefined; // read sync, contacts sync, blocked list, ...: dropped
     const group = groupOf(sent);
+    if (group === null) return undefined;
     const destination = aciOf(sent["destinationUuid"]);
     const conversation: SignalConversation | undefined = group ?? (destination === undefined ? undefined : { kind: "direct", aci: destination });
     const edit = rec(sent["editMessage"]);
@@ -200,13 +202,17 @@ function fromEnvelope(connectionId: string, envelope: Rec): SignalEvent | undefi
   const editMessage = rec(envelope["editMessage"]);
   if (editMessage !== undefined) {
     const inner = rec(editMessage["dataMessage"]);
-    const conversation = (inner !== undefined ? groupOf(inner) : undefined) ?? { kind: "direct" as const, aci: sourceAci };
+    const group = inner !== undefined ? groupOf(inner) : undefined;
+    if (group === null) return undefined;
+    const conversation = group ?? { kind: "direct" as const, aci: sourceAci };
     return fromEdit(connectionId, editMessage, sourceAci, conversation, envelopeTs);
   }
 
   const data = rec(envelope["dataMessage"]);
   if (data === undefined) return undefined; // receipt, typing, story, call, or an unknown kind
-  const conversation: SignalConversation = groupOf(data) ?? { kind: "direct", aci: sourceAci };
+  const group = groupOf(data);
+  if (group === null) return undefined;
+  const conversation: SignalConversation = group ?? { kind: "direct", aci: sourceAci };
   return fromData(connectionId, data, { author: sourceAci, authorName }, conversation, envelopeTs, true);
 }
 
