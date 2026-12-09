@@ -4,7 +4,7 @@ import "server-only";
 import { approvalsDeps, signalStepUpWindow } from "@nichols/approvals/wire";
 import type { LaneId } from "@nichols/core";
 import { guards } from "./guards";
-import { signalSendViewsWith, type SignalSendDeps, type SignalSendFacts, type SignalSendView } from "./signal-send-gates";
+import { signalSendViewsWith, type SignalSendDeps, type SignalSendView } from "./signal-send-gates";
 import type { SignalSendInputs } from "./signal-texts";
 
 export const signalSendDeps: SignalSendDeps = {

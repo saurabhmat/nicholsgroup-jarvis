@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+/* eslint-disable @typescript-eslint/no-non-null-assertion -- tests index into data they just built */
 // T-398 (docs/specs/signal.md 10.3, 10.5, 10.6): the Signal composer at desktop (1280) and phone (375) width, the gates that replace it, and "New message", over a fake fetch (nothing is sent anywhere). Synthetic data only
 // (Alpha Co, example.test, made-up names). Covered: the one line under the box and no AI draft; the request is exactly four keys with the hash of the text shown; Sending… -> Sent / Sent to some members only /
 // Not sent (the text STAYS) / Outcome unknown (the text is NOT put back and not offered for a resend); the request id (made once per composed message, reused on a retry of the same text, renewed after a terminal answer or

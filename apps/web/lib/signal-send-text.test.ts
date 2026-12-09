@@ -63,7 +63,8 @@ describe("the browser's text rules are the server's", () => {
 
 describe("the wording", () => {
   it("has a fixed sentence for every gate the module can refuse at (except the step-up, handled apart) and for the route's own two bridge gates", () => {
-    const expected = [...SIGNAL_SEND_GATES].filter((g) => g !== "step_up_required").concat(["bridge_unreachable", "bridge_too_old"]);
+    const expected: string[] = [...SIGNAL_SEND_GATES].filter((g) => g !== "step_up_required");
+    expected.push("bridge_unreachable", "bridge_too_old");
     expect([...SIGNAL_GATE_CODES].sort()).toEqual(expected.sort());
     for (const g of SIGNAL_GATE_CODES) expect(SIGNAL_GATE_TEXT[g]).toMatch(/\S/);
   });

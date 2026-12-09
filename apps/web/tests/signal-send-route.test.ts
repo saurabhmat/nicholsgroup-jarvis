@@ -1,4 +1,5 @@
 // T-170 (security suite): listed in scripts/security-suite.json.
+/* eslint-disable @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-unused-vars, @typescript-eslint/no-dynamic-delete -- tests index into data they just built; fake signatures name the arguments they ignore */
 // T-398 (docs/specs/signal.md 10.3, 10.5, 10.6): the three routes behind the Signal composer, over fakes (a fake session, a fake database and a fake of the approvals entry; nothing is sent anywhere):
 //   POST texts/send      order of checks, the body's exactly four keys, the user from the SESSION, the browser's hash, the limits, each gate by name, each outcome, no text anywhere out of the request
 //   GET  texts/contacts  the person's own connection only, names cleaned, no number, no contact without an account id, capped
@@ -84,7 +85,7 @@ afterEach(() => vi.restoreAllMocks());
 describe("POST send: order of checks", () => {
   it("a cross-site request (another site, another origin, no origin) is refused before anything else", async () => {
     const t = build();
-    for (const headers of [{ "sec-fetch-site": "cross-site", origin: ORIGIN }, { origin: "https://evil.example.test" }, {}]) {
+    for (const headers of [{ "sec-fetch-site": "cross-site", origin: ORIGIN }, { origin: "https://evil.example.test" }, {}] as Record<string, string>[]) {
       const res = await t.routes.send(post(body(), headers), "AA");
       expect(res.status).toBe(403);
     }

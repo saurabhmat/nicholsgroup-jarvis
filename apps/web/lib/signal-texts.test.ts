@@ -270,7 +270,7 @@ describe("who sees whose conversations (row security, as the page uses it)", () 
 });
 
 describe("the bridge's state: quiet lines above the list, the kept messages stay readable", () => {
-  const conn = (status: "active" | "degraded" | "reconnect_required") => [{ id: C1, status, linkedAt: null }];
+  const conn = (status: "active" | "degraded" | "reconnect_required") => [{ id: C1, status, linkedAt: null, sendGranted: false }];
   const reading = (over: Partial<{ reachable: boolean; programReleasedOn: string | null; droppedTotal: number }> = {}) => ({ reachable: true, checkedAt: null, programReleasedOn: "2026-12-01", droppedTotal: 0, ...over });
 
   it("each band comes from a fixed rule", () => {
