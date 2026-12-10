@@ -27,7 +27,7 @@ describe("every caller of requireStepUp and every reader of the step-up time (T-
     const calls: string[] = [];
     for (const f of production()) {
       if (rel(f).startsWith("packages/eslint-plugin/")) continue;
-      for (const m of text(f).matchAll(/\.requireStepUp\(([^\n]*)\)/g)) calls.push(`${rel(f)}: ${m[1]}`);
+      for (const m of text(f).matchAll(/\.requireStepUp\(([^\n]*)\)/g)) calls.push(`${rel(f)}: ${m[1]}`.replace(/\); \/\/.*$/, "")); // a trailing comment on the call's line is not part of the call
     }
     expect(calls.sort()).toEqual(
       [
@@ -37,13 +37,22 @@ describe("every caller of requireStepUp and every reader of the step-up time (T-
         "apps/web/lib/monday-connection.ts: window",
         "apps/web/lib/monday-connection.ts: window",
         'apps/web/lib/teams-api.ts: await deps.send.window(laneId as LaneId), { window: "teams" }); // throws AuthError step_up_required -> 403 {error: "step_up_required"}',
+        // T-394 to T-398 (Signal; classified Dec 10, 2026 by the lead, missed when they merged). Settings: the bridge card's secrets and the "Your Signal" link/unlink take the company's
+        // approvals window (no option, default bound). Sending takes the Signal window (`approvals.signal_step_up_max_age_s`, D-125) with the Teams bounds (300 - 43,200), on purpose.
+        "apps/web/lib/signal-bridge-api.ts: await stepUpWindowOf(ctx.client, laneId)",
+        "apps/web/lib/signal-connection.ts: await stepUpWindowOf(client, laneId)",
+        "apps/web/lib/signal-connection.ts: await stepUpWindowOf(ctx.client, laneId)",
+        "apps/web/lib/signal-link-api.ts: await stepUpWindowOf(ctx.client, laneId)",
+        'apps/web/lib/signal-send-api.ts: await deps.window(laneId as LaneId), { window: "teams" }',
+        'apps/web/lib/signal-send-real.ts: await signalStepUpWindow(laneId as LaneId), { window: "teams" }',
       ].sort().map((c) => c.replace(/\); \/\/.*$/, "")),
     );
   });
 
   it("only the guard itself and the Teams route logic name the Teams window option; email code never does", () => {
     const named = production().filter((f) => /window:\s*"teams"/.test(text(f))).map(rel).filter((f) => !f.startsWith("packages/eslint-plugin/")).sort();
-    expect(named).toEqual(["apps/web/lib/teams-api.ts", "packages/core/src/auth/index.ts"]);
+    // T-397/T-398: the Signal send uses the same bounds (its own window, D-125), in its route logic and its real wiring; email code still never does.
+    expect(named).toEqual(["apps/web/lib/signal-send-api.ts", "apps/web/lib/signal-send-real.ts", "apps/web/lib/teams-api.ts", "packages/core/src/auth/index.ts"]);
   });
 
   it("the step-up time (`mfaVerifiedAt`) is read only by the guard and the session reader", () => {

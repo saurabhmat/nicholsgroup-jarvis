@@ -33,7 +33,7 @@ describe("Shell, group scope", () => {
       </Shell>,
     );
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Mail", "Teams", "Messages", "Calendar", "Finance", "Tasks", "Contacts"]);
+    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Messages", "Calendar", "Finance", "Tasks", "Contacts"]); // T-401: one "Messages" entry in place of Mail, Teams and Messages
     expect(refreshDot).not.toHaveBeenCalled();
     expect(screen.getAllByText("Settings, approvals and the assistant are in each company.")).toHaveLength(1);
   });
