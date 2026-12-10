@@ -90,7 +90,7 @@ describe("the placeholder of the layouts", () => {
     expect(mainLinks()).toEqual(["Home", "Messages", "Contacts"]);
     expect(document.querySelectorAll('[data-slot="nav-placeholder"]').length).toBeGreaterThan(0);
     first.unmount();
-    const pages: Promise<readonly NavKey[]> = Promise.resolve(["home", "inbox", "texts", "finance", "contacts"]);
+    const pages: Promise<readonly NavKey[]> = Promise.resolve(["home", "finance", "contacts"]);
     rememberGroupPages(pages);
     await act(async () => {
       await pages;
@@ -99,7 +99,7 @@ describe("the placeholder of the layouts", () => {
     await act(async () => {
       render(<ShellFallback />);
     });
-    expect(mainLinks()).toEqual(["Home", "Mail", "Messages", "Finance", "Contacts"]);
+    expect(mainLinks()).toEqual(["Home", "Messages", "Finance", "Contacts"]);
   });
 
   it("a person without the group view gets no remembered group shell; a company outside the list, or any other address, is never drawn", () => {

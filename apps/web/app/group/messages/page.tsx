@@ -1,21 +1,17 @@
-// Group Messages (T-315, spec 11.4): the merged chat list; T-375: a row opens the chat on the right of this page, in the company's own conversation pane. Reads `company`, `account` (T-372), `conn` and `chat` (T-375) only, each looked up in what the reads returned before use. Access is re-checked here on every request.
+// Group Messages (T-401): the one list of mail, Teams chats and Signal conversations, `/group/messages?source=&company=` (the open Teams chat or Signal conversation is in the address too, read by the pane). One of the group pages that
+// take `searchParams`: the list looks only at `source` and `company` (each looked up in what the reads returned) and the pane at the open item. Access is re-checked here on every request.
 import { Suspense } from "react";
 import { loadGroup } from "@/lib/group-page";
-import { readMessages } from "@/lib/group-home";
-import { GroupMessages } from "@/components/group-messages-page";
+import { startMessagesReads } from "@/lib/group-messages-reads";
+import { GroupMessagesAll } from "@/components/group-messages-all";
 import { CardSkeleton } from "@/components/page-skeleton";
-import { PageHeader } from "@nichols/ui";
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const group = await loadGroup();
-  // One chat-list read per member company, started now (each never rejects); the list waits for them inside its own boundary.
-  const results = readMessages(group);
+  await loadGroup();
+  const reads = await startMessagesReads(); // the three reads, started now (each never rejects); the list waits for them inside its own boundary
   return (
-    <div className="flex min-w-0 flex-col gap-4 lg:h-[calc(100dvh-4rem)] lg:min-h-[44rem]" data-testid="group-messages-page">
-      <PageHeader eyebrow={group.name} title="Teams" />
-      <Suspense fallback={<CardSkeleton />}>
-        <GroupMessages results={results} query={await searchParams} />
-      </Suspense>
-    </div>
+    <Suspense fallback={<CardSkeleton />}>
+      <GroupMessagesAll reads={reads} query={await searchParams} />
+    </Suspense>
   );
 }

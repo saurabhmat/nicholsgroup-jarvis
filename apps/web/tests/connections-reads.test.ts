@@ -48,6 +48,11 @@ const READS: Record<string, [Kind, number]> = {
   "packages/connectors/src/vault/loader.ts": ["by-id", 1],
   "packages/modules/approvals/src/server/wire.ts": ["filtered", 2], // one by id (the connection of an action), and T-382 `mondayEditingFacts`: .eq("provider", "monday"), active or degraded, ids only (never a token), to tell the page whether Monday is connected
   "packages/modules/briefing/src/jobs/index.ts": ["filtered", 1], // .in("provider", google, microsoft): who owns a mailbox
+  // T-394 to T-398 (Signal; classified Dec 10, 2026 by the lead, missed when they merged): every query names provider "signal" and the company; never a list of other providers.
+  "apps/web/lib/signal-connection.ts": ["filtered", 1], // the person's own Signal row for the Settings card (.eq provider signal, owner)
+  "apps/web/lib/signal-texts.ts": ["filtered", 1], // the person's own Signal rows for the Messages pages (.eq provider signal, owner)
+  "packages/connectors/src/signal/ingest-store.ts": ["filtered", 3], // the company's active Signal rows for a batch; one status change by id AND provider signal
+  "packages/connectors/src/signal/link-store.ts": ["filtered", 4], // a link: clear the person's pending row, insert/read/delete their own Signal row (provider signal)
 };
 const rel = (f: string) => relative(root, f);
 

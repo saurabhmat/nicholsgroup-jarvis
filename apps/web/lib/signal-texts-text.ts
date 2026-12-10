@@ -9,6 +9,9 @@ export const SIGNAL_PAGE_TEXT = {
   linkButton: "Link your Signal in Settings",
   cannotLink: "Signal is not available for your role in this company.",
   paused: "Signal is paused for this company.",
+  /** T-402: `show_in_company` is false. No company name here (rule 2): the link beside it says where. */
+  groupOnly: "Signal is shown on the group's Messages page.",
+  groupOnlyLink: "Open the group's Messages",
   noMessagesTitle: "No Signal messages yet",
   noMessagesBody: "Messages appear here from the day you linked",
   unavailable: "Signal messages could not be loaded just now. Reload the page in a minute.",

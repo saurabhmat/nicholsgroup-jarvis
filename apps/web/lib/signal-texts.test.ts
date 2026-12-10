@@ -472,3 +472,22 @@ describe("the page's reads fit the levels rule (one company check, the settings,
     expect(order.filter((o) => o.level === 3).map((o) => o.name).sort()).toEqual(["from:connections", "role", "rpc:signal_conversation_list", "rpc:signal_message_page", "rpc:signal_page_state"]);
   });
 });
+
+describe("T-402: show_in_company", () => {
+  it("false: the company's own page is the fixed 'group only' state and reads nothing more; the group pane's surface and the group list are not affected", async () => {
+    const off = { ...SETTINGS, showInCompany: false };
+    const company = await signalPageWith("AA", { conv: K1 }, deps(U_OWNER, { settings: off }));
+    expect(company.kind).toBe("group_only");
+    expect(world.calls).toEqual([]); // no conversation, no message, no connection was read
+    const group = await signalPageWith("AA", { conv: K1 }, deps(U_OWNER, { settings: off }), "group");
+    expect(group.kind).toBe("linked");
+    expect((await signalGroupWith("AA", deps(U_OWNER, { settings: off })))?.rows.length).toBeGreaterThan(0);
+  });
+  it("absent or true: no change for the company page", async () => {
+    expect((await signalPageWith("AA", {}, deps(U_OWNER))).kind).toBe("linked");
+    expect((await signalPageWith("AA", {}, deps(U_OWNER, { settings: { ...SETTINGS, showInCompany: true } }))).kind).toBe("linked");
+  });
+  it("a paused company (enabled false) keeps its own state", async () => {
+    expect((await signalPageWith("AA", {}, deps(U_OWNER, { settings: { ...SETTINGS, enabled: false, showInCompany: false } }))).kind).toBe("paused");
+  });
+});

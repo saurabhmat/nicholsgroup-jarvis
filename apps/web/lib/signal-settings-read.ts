@@ -16,5 +16,5 @@ export async function readSignalSettings(client: Db, laneId: string): Promise<Si
   const parsed = signalSchema.safeParse((config as { signal: unknown }).signal);
   if (!parsed.success) throw new Error("signal settings not valid");
   const s = parsed.data;
-  return { enabled: s.enabled, linkRoles: s.link_roles, maxAccounts: s.max_accounts_per_person, bridgeId: s.bridge.id, bridgeUrl: s.bridge.url, features: s.features, showInGroup: s.show_in_group };
+  return { enabled: s.enabled, linkRoles: s.link_roles, maxAccounts: s.max_accounts_per_person, bridgeId: s.bridge.id, bridgeUrl: s.bridge.url, features: s.features, showInGroup: s.show_in_group, showInCompany: s.show_in_company };
 }

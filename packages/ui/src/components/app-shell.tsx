@@ -1,6 +1,6 @@
 import { Suspense, use, type ReactNode } from "react";
 import { cn } from "../lib/utils";
-import { activeKeyFor, GROUP_BASE, GROUP_PAGES, menuEntries, menuGroupOf, menuKeyFor, MOBILE_TABS, navItem, pageHeading, scopeHref, type MenuGroupId, type NavKey, type NavScope } from "../lib/nav";
+import { activeKeyFor, GROUP_BASE, GROUP_MENU_PAGES, GROUP_MESSAGES_LABEL, GROUP_SIDE_MENU, groupMenuKey, menuEntries, menuGroupOf, menuKeyFor, MOBILE_TABS, navItem, pageHeading, scopeHref, type MenuGroupId, type NavKey, type NavScope } from "../lib/nav";
 import { TabIcon } from "./tab-icon";
 import { LaneSwitcher, type ShellGroupEntry, type ShellLane, type ShellLink } from "./lane-switcher";
 
@@ -82,17 +82,17 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
   // not focusable, the same size as the real entry), so nothing moves or changes width when the list arrives in the usual case. When the list says a page is not shown, its slot is removed (a jump only then).
   // The placeholder of the page being drawn is neutral, not selected: the list has not said that the module is shown, and a selected entry that then disappears would mislead. The rule "an entry is a link
   // only when a member shows the module" stays: a placeholder is never a link.
-  const optional = (key: NavKey) => scope.kind === "group" && GROUP_PAGES.includes(key) && !scope.pages.includes(key);
+  const optional = (key: NavKey) => scope.kind === "group" && GROUP_MENU_PAGES.includes(key) && !scope.pages.includes(key);
   const lanePending = (key: NavKey) => scope.kind === "lane" && key !== "home" && key !== "settings" && (pendingKeys ?? []).includes(key);
   const withLate = (render: (shown: (key: NavKey) => boolean, pending: (key: NavKey) => boolean) => ReactNode): ReactNode =>
     latePages && scope.kind === "group" ? (
-      <Suspense fallback={render(shownIn([...scope.pages, ...GROUP_PAGES]), optional)}>
+      <Suspense fallback={render(shownIn([...scope.pages, ...GROUP_MENU_PAGES]), optional)}>
         <Late promise={latePages} render={(late) => render(shownIn([...scope.pages, ...late]), () => false)} />
       </Suspense>
     ) : (
       render(shown, lanePending)
     );
-  const menuActive = menuKeyFor(active);
+  const menuActive = menuKeyFor(inGroup ? groupMenuKey(active) : active);
   // One side menu entry: a link, or (until the late list has settled) the placeholder of a page that may not be shown. Under a group it is indented one step (T-346).
   const leaf = (key: NavKey, pending: (key: NavKey) => boolean, nested: boolean): ReactNode => {
     if (pending(key)) return <div key={key} aria-hidden="true" data-slot="nav-placeholder" className={cn("rounded-control border-l-[3px] border-transparent px-3 py-2", nested && "pl-6")}><div className="h-5 w-2/3 animate-pulse rounded bg-sidebar-switcher" /></div>;
@@ -109,7 +109,7 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
           selected ? "border-sidebar-active-edge bg-sidebar-active font-semibold text-sidebar-strong" : "border-transparent",
         )}
       >
-        {item.label}
+        {inGroup && key === "messages" ? GROUP_MESSAGES_LABEL : item.label}
         {navAccessory?.(key, "menu")}
       </Link>
     );
@@ -117,8 +117,8 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
   // T-346, phone: on the list pages of a group (exactly /inbox, /messages, /texts; not /inbox/<id>) a switch at the top of the page moves between the group's pages.
   const base = scope.kind === "lane" ? `/${scope.laneId}` : GROUP_BASE;
   const pathParts = pathname.slice(base.length).split("/").filter(Boolean);
-  const switchGroup = pathParts.length === 1 ? menuGroupOf(active) : null;
-  const heading = pageHeading(active, firstName, now);
+  const switchGroup = pathParts.length === 1 && !inGroup ? menuGroupOf(active) : null; // T-401: the group has one Messages entry, so no switch
+  const heading = inGroup && (active === "inbox" || active === "messages" || active === "texts") ? { lead: GROUP_MESSAGES_LABEL } : pageHeading(active, firstName, now);
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
       <a
@@ -142,7 +142,7 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
         <LaneSwitcher lanes={lanes} currentLaneId={switcherLaneId} Link={Link} {...(switcherGroup ? { group: switcherGroup } : {})} />
         <nav aria-label="Main" className="flex flex-1 flex-col gap-1">
           {withLate((sh, pending) =>
-            menuEntries(sh).map((entry) => {
+            menuEntries(sh, inGroup ? GROUP_SIDE_MENU : undefined, !inGroup).map((entry) => {
               if (entry.kind === "item") return leaf(entry.key, pending, false);
               // T-346: a native disclosure; open while one of its pages is the active page. The person can open or close it; that lasts only while they stay on the page: the `key` carries the
               // active page, so every move to ANOTHER page remounts it in its default state (open exactly when one of its pages is active), while a query-only change (a Teams chat, a mail filter)
@@ -241,7 +241,7 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
           const selected = active === tab.key || (active !== null && active !== "more" && tab.covers.includes(active)) || (tab.key === "more" && active === "more");
           // A group tab opens the first of its pages that is shown (Mail when the company shows it) and is not still pending: until the late list has settled an optional page
           // (Mail, Teams) is a placeholder and never a link target (T-325), so the tab then opens the always-shown page; it moves to the first shown page when the list arrives.
-          const target = tab.group ? navItem(tab.covers.find((k) => sh(k) && !pending(k)) ?? (tab.key as NavKey)).segment : tab.segment;
+          const target = tab.group ? navItem(inGroup ? "messages" : (tab.covers.find((k) => sh(k) && !pending(k)) ?? (tab.key as NavKey))).segment : tab.segment; // T-401: the group has one Messages page
           return (
             <Link
               key={tab.key}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inboxHref, isGroupListPath, isGroupMailPath, isListPath, isMailPath, listPrevIs, listQueryOf, noteListPrev, dropListPrev } from "./inbox-links";
+import { inboxHref, isGroupItemOpen, isGroupListPath, isGroupMailPath, isListPath, isMailPath, listPrevIs, listQueryOf, noteListPrev, dropListPrev } from "./inbox-links";
 
 describe("inboxHref", () => {
   it("is the Jarvis thread route for the lane, with the id as one encoded segment", () => {
@@ -55,13 +55,22 @@ describe("isListPath", () => {
 });
 
 describe("the group forms (T-373)", () => {
-  it("isGroupMailPath: exactly /group/inbox/<CODE>/<id>", () => {
-    for (const p of ["/group/inbox/AA/m1", "/group/inbox/AA/m1?filter=unread", "/group/inbox/AA/a%2Fb", "/group/inbox/AA/m1/"]) expect(isGroupMailPath(p), p).toBe(true);
-    for (const p of ["/group/inbox", "/group/inbox?x=1", "/group/inbox/AA", "/group/inbox/AA/m1/x", "/group/messages/AA/m1", "/AA/inbox/m1", "/group", "/group/finance/AA/m1"]) expect(isGroupMailPath(p), p).toBe(false);
+  it("isGroupMailPath: exactly /group/inbox/<CODE>/<id> (T-401: and /group/messages/<CODE>/<id>)", () => {
+    for (const p of ["/group/inbox/AA/m1", "/group/inbox/AA/m1?filter=unread", "/group/inbox/AA/a%2Fb", "/group/inbox/AA/m1/", "/group/messages/AA/m1"]) expect(isGroupMailPath(p), p).toBe(true);
+    for (const p of ["/group/inbox", "/group/inbox?x=1", "/group/inbox/AA", "/group/inbox/AA/m1/x", "/group/messages", "/group/texts/AA/m1", "/AA/inbox/m1", "/group", "/group/finance/AA/m1"]) expect(isGroupMailPath(p), p).toBe(false);
   });
   it("isGroupListPath: the group's list only", () => {
-    for (const p of ["/group/inbox", "/group/inbox/", "/group/inbox?filter=unread"]) expect(isGroupListPath(p), p).toBe(true);
-    for (const p of ["/group/inbox/AA/m1", "/AA/inbox", "/group", "/group/messages"]) expect(isGroupListPath(p), p).toBe(false);
+    for (const p of ["/group/inbox", "/group/inbox/", "/group/inbox?filter=unread", "/group/messages", "/group/messages?source=signal"]) expect(isGroupListPath(p), p).toBe(true);
+    for (const p of ["/group/inbox/AA/m1", "/AA/inbox", "/group", "/group/texts", "/group/messages/AA/m1"]) expect(isGroupListPath(p), p).toBe(false);
+  });
+  it("T-401 isGroupItemOpen: a Teams pair or a Signal id in the address of /group/messages, by shape only", () => {
+    const q = (s: string) => new URLSearchParams(s);
+    expect(isGroupItemOpen("/group/messages", q("conn=c1&chat=k1"))).toBe(true);
+    expect(isGroupItemOpen("/group/messages", q("signal=abc&signal_company=AA"))).toBe(true);
+    expect(isGroupItemOpen("/group/messages", q("conn=c1"))).toBe(false);
+    expect(isGroupItemOpen("/group/messages", q("source=email"))).toBe(false);
+    expect(isGroupItemOpen("/group/inbox", q("signal=abc"))).toBe(false);
+    expect(isGroupItemOpen("/AA/messages", q("conn=c1&chat=k1"))).toBe(false);
   });
   it("every company case answers as before: the group forms never make a company address a mail or a list, and the company forms still refuse every /group address", () => {
     for (const p of ["/PKG/inbox", "/PKG/inbox/m1", "/PKG", "/PKG/inbox/a/b"]) {

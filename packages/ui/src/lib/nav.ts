@@ -51,11 +51,11 @@ export type MenuEntry = { kind: "item"; key: NavKey } | { kind: "group"; group: 
  * The entries to draw for the keys that are shown, in `order`: a group takes the place of its first child in the order; a group with no shown child is left out; a group keeps only its shown children
  * (in the group's own order). A key that is not shown is not drawn.
  */
-export function menuEntries(shown: (key: NavKey) => boolean, order: readonly NavKey[] = SIDE_MENU): MenuEntry[] {
+export function menuEntries(shown: (key: NavKey) => boolean, order: readonly NavKey[] = SIDE_MENU, grouped = true): MenuEntry[] {
   const out: MenuEntry[] = [];
   const done = new Set<MenuGroupId>();
   for (const key of order) {
-    const group = menuGroupOf(key);
+    const group = grouped ? menuGroupOf(key) : null;
     if (!group) {
       if (shown(key)) out.push({ kind: "item", key });
       continue;
@@ -66,6 +66,17 @@ export function menuEntries(shown: (key: NavKey) => boolean, order: readonly Nav
     if (children.length > 0) out.push({ kind: "group", group, children });
   }
   return out;
+}
+
+/** T-401: the group view's side menu: one "Messages" entry (the `messages` key, drawn with the label "Messages" and the address `/group/messages`) in place of Mail, Teams and Messages; no menu group. */
+export const GROUP_SIDE_MENU: readonly NavKey[] = SIDE_MENU.filter((k) => k !== "inbox" && k !== "texts");
+
+/** T-401: what the group menu and the group tabs call a page: the group's one Messages entry is the `messages` key. */
+export const GROUP_MESSAGES_LABEL = "Messages";
+
+/** T-401: in the group scope the three message pages (`/group/inbox`, `/group/messages`, `/group/texts`) all select the one "Messages" entry. */
+export function groupMenuKey(key: NavKey | "more" | null): NavKey | "more" | null {
+  return key === "inbox" || key === "texts" ? "messages" : key;
 }
 
 /** The group a key belongs to, or null. */
@@ -168,7 +179,7 @@ export function activeKey(laneId: string, pathname: string): NavKey | "more" | n
 export type NavScope = { kind: "lane"; laneId: string } | { kind: "group"; name: string; pages: readonly NavKey[] };
 
 /** The group scope for the shell and the More page: the one place the object is built. */
-export function groupScope(name: string, pages: readonly NavKey[] = GROUP_PAGES): NavScope {
+export function groupScope(name: string, pages: readonly NavKey[] = GROUP_MENU_PAGES): NavScope {
   return { kind: "group", name, pages };
 }
 
@@ -178,8 +189,14 @@ export const GROUP_BASE = "/group";
 /** The pages the group view has, in side menu order (the order of SIDE_MENU). Version 1: Home, Contacts; T-312 adds Calendar, T-315 Teams, T-313 Mail, T-314 Finance; T-379 Tasks (shown when a member has Monday enabled); T-346 adds the Messages placeholder. */
 export const GROUP_PAGES: readonly NavKey[] = ["home", "inbox", "messages", "texts", "calendar", "finance", "projects", "contacts"];
 
-/** T-325: the group pages that need no company module (always in the menu); the others are drawn once the modules of the companies are known. */
-export const GROUP_FIXED_PAGES: readonly NavKey[] = ["home", "texts", "contacts"];
+/**
+ * T-401 (Saurabh, Dec 10, 2026): the pages the group MENU offers: one "Messages" entry (`/group/messages`: mail, Teams and Signal in one list) in place of Mail, Teams and Messages. GROUP_PAGES above stays the list of valid
+ * addresses (`/group/inbox` and `/group/texts` are still pages, linked from Group Home, but have no menu entry).
+ */
+export const GROUP_MENU_PAGES: readonly NavKey[] = ["home", "messages", "calendar", "finance", "projects", "contacts"];
+
+/** T-325: the group pages that need no company module (always in the menu); the others are drawn once the modules of the companies are known. T-401: Messages is always shown (it holds Signal, which belongs to no module). */
+export const GROUP_FIXED_PAGES: readonly NavKey[] = ["home", "messages", "contacts"];
 
 /** The URL segments of the group's pages ("" = its Home), for the company switcher's "keep the page" rule. */
 export function groupSegments(pages: readonly NavKey[] = GROUP_PAGES): string[] {
@@ -197,15 +214,15 @@ const groupMailIdOk = (id: string): boolean => {
 
 /**
  * Whether `pathname` (a path under `/group`) is a page the group has: `/group` (with or without a trailing slash), `/group/more`, and one segment per entry of GROUP_PAGES
- * (`/group/contacts`); nothing deeper but `/group/inbox/<CODE>/<id>` (T-373). The proxy answers every other `/group/...` path with a 404 before anything renders. ONE source: GROUP_PAGES (the nav) plus "more".
+ * (`/group/contacts`); nothing deeper but `/group/inbox/<CODE>/<id>` (T-373) and `/group/messages/<CODE>/<id>` (T-401). The proxy answers every other `/group/...` path with a 404 before anything renders. ONE source: GROUP_PAGES (the nav) plus "more".
  */
 export function groupPathAllowed(pathname: string, pages: readonly NavKey[] = GROUP_PAGES): boolean {
   if (pathname !== GROUP_BASE && !pathname.startsWith(`${GROUP_BASE}/`)) return false;
   const rest = pathname.slice(GROUP_BASE.length).split("/").slice(1);
   if (rest.length > 0 && rest[rest.length - 1] === "") rest.pop(); // one trailing slash
   if (rest.length === 0) return true;
-  // T-373 (D-115): the ONE deeper form, the open mail in the group Mail pane: `/group/inbox/<CODE>/<id>`. Nothing else is deeper.
-  if (rest.length === 3) return rest[0] === "inbox" && GROUP_MAIL_CODE.test(rest[1] ?? "") && groupMailIdOk(rest[2] ?? "");
+  // T-373 (D-115): the deeper form, the open mail in the group Mail pane: `/group/inbox/<CODE>/<id>`; T-401: the same under the one Messages page, `/group/messages/<CODE>/<id>`. Nothing else is deeper.
+  if (rest.length === 3) return (rest[0] === "inbox" || rest[0] === "messages") && GROUP_MAIL_CODE.test(rest[1] ?? "") && groupMailIdOk(rest[2] ?? "");
   if (rest.length > 1) return false;
   const segment = rest[0] ?? "";
   return segment === "more" || (segment !== "" && groupSegments(pages).includes(segment));

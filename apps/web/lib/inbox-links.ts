@@ -13,16 +13,26 @@ export function isMailPath(pathname: string): boolean {
   return parts.length >= 3 && parts[0] !== "group" && parts[1] === "inbox";
 }
 
-/** T-373: whether an address is a mail OPEN in the GROUP Mail pane: `/group/inbox/<CODE>/<id>` (exactly four parts). The company forms above and below are unchanged. */
+/** T-373: whether an address is a mail OPEN in the GROUP Mail pane: `/group/inbox/<CODE>/<id>` (exactly four parts); T-401: or in the one Messages page, `/group/messages/<CODE>/<id>`. The company forms above and below are unchanged. */
 export function isGroupMailPath(pathname: string): boolean {
   const parts = pathname.split("?")[0]?.split("/").filter((p) => p !== "") ?? [];
-  return parts.length === 4 && parts[0] === "group" && parts[1] === "inbox";
+  return parts.length === 4 && parts[0] === "group" && (parts[1] === "inbox" || parts[1] === "messages");
 }
 
-/** T-373: whether an address is the group's Mail list itself (`/group/inbox`, with or without a query). */
+/** T-373: whether an address is the group's Mail list itself (`/group/inbox`, with or without a query); T-401: or the one Messages page (`/group/messages`). */
 export function isGroupListPath(pathname: string): boolean {
   const parts = pathname.split("?")[0]?.split("/").filter((p) => p !== "") ?? [];
-  return parts.length === 2 && parts[0] === "group" && parts[1] === "inbox";
+  return parts.length === 2 && parts[0] === "group" && (parts[1] === "inbox" || parts[1] === "messages");
+}
+
+/**
+ * T-401: whether the address of the group Messages page has a Teams chat (`conn` and `chat`) or a Signal conversation (`signal`) open. Only the SHAPE is looked at (the pane checks the values against what the reads returned):
+ * the frame uses it to give a phone the pane instead of the list.
+ */
+export function isGroupItemOpen(pathname: string, params: { get(name: string): string | null }): boolean {
+  const parts = pathname.split("?")[0]?.split("/").filter((p) => p !== "") ?? [];
+  if (!(parts.length === 2 && parts[0] === "group" && parts[1] === "messages")) return false;
+  return (params.get("conn") !== null && params.get("chat") !== null) || params.get("signal") !== null;
 }
 
 const LIST_FILTERS = new Set(["unread", "important"]);

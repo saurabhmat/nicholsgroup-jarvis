@@ -10,13 +10,18 @@ import { SIGNAL_ATTACHMENT_NOTE, SIGNAL_KIND_TEXT, SIGNAL_PAGE_TEXT } from "@/li
 import { conversationTitle } from "./signal-conversation-list";
 import { TimerIcon } from "./signal-icons";
 
-export function SignalConversation({ laneId, open }: { laneId: string; open: SignalOpen }) {
+/**
+ * `links` (T-401): the group Messages page draws this same conversation for a company's row; it gives where "back" goes and the address of "Load earlier" (a function of the page count). Default: the company's own page.
+ */
+export type SignalConversationLinks = { back: string; earlier: (pages: number) => string };
+
+export function SignalConversation({ laneId, open, links }: { laneId: string; open: SignalOpen; links?: SignalConversationLinks }) {
   const base = laneHref(laneId, "texts");
   const title = conversationTitle(open);
   return (
     <div data-testid="signal-conversation" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex items-center gap-3 border-b border-border px-4 py-2">
-        <Link href={base} prefetch={false} aria-label={SIGNAL_PAGE_TEXT.backToList} data-testid="signal-back" className="inline-flex min-h-11 min-w-11 items-center justify-center text-body font-medium text-primary lg:hidden">
+        <Link href={links?.back ?? base} prefetch={false} aria-label={SIGNAL_PAGE_TEXT.backToList} data-testid="signal-back" className="inline-flex min-h-11 min-w-11 items-center justify-center text-body font-medium text-primary lg:hidden">
           <span aria-hidden>←</span>
         </Link>
         <h2 dir="auto" data-testid="signal-conversation-title" className="min-w-0 truncate font-heading text-card-title font-semibold">
@@ -26,7 +31,7 @@ export function SignalConversation({ laneId, open }: { laneId: string; open: Sig
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
         {open.more ? (
           <div className="flex justify-center pb-3">
-            <Link href={`${base}?conv=${open.id}&pages=${open.pages + 1}`} prefetch={false} scroll={false} data-testid="signal-load-earlier" className="inline-flex min-h-11 items-center text-small font-medium text-primary underline underline-offset-2">
+            <Link href={links ? links.earlier(open.pages + 1) : `${base}?conv=${open.id}&pages=${open.pages + 1}`} prefetch={false} scroll={false} data-testid="signal-load-earlier" className="inline-flex min-h-11 items-center text-small font-medium text-primary underline underline-offset-2">
               {SIGNAL_PAGE_TEXT.loadEarlier}
             </Link>
           </div>

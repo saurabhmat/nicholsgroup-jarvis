@@ -3,10 +3,13 @@
 import { describe, expect, it, vi } from "vitest";
 
 const readMessages = vi.fn(() => []);
+const readSignal = vi.fn(() => []);
+const readInbox = vi.fn(() => ({ results: [] }));
 let release: (g: unknown) => void = () => undefined;
-vi.mock("@/lib/group-page", () => ({ loadGroup: () => new Promise((resolve) => (release = resolve)) }));
-vi.mock("@/lib/group-home", () => ({ readMessages }));
-vi.mock("@/components/group-messages-page", () => ({ GroupMessages: () => null }));
+const checked = new Promise((resolve) => (release = resolve)); // one answer for every call (the real check is memoised per request)
+vi.mock("@/lib/group-page", () => ({ loadGroup: () => checked }));
+vi.mock("@/lib/group-home", () => ({ readMessages, readSignal, readInbox }));
+vi.mock("@/components/group-messages-all", () => ({ GroupMessagesAll: () => null }));
 
 describe("group Messages: a link prefetch reads nothing", () => {
   it("with the group's access check still pending no reader is called; it is called once the check has answered", async () => {
@@ -16,6 +19,8 @@ describe("group Messages: a link prefetch reads nothing", () => {
     expect(readMessages).not.toHaveBeenCalled();
     release({ name: "Group", members: [] });
     await pending;
-    expect(readMessages).toHaveBeenCalledTimes(1);
+    expect(readMessages).toHaveBeenCalledTimes(1); // T-401: and the other two readers of the one page, once each
+    expect(readSignal).toHaveBeenCalledTimes(1);
+    expect(readInbox).toHaveBeenCalledTimes(1);
   });
 });

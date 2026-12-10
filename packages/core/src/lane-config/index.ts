@@ -292,6 +292,8 @@ export const signalSchema = z.strictObject({
     url: signalHttpsOrigin,
   }),
   show_in_group: z.boolean().default(true),
+  // T-402: false = the company's own Messages page (`/<CODE>/texts`) shows one line that Signal is on the group's Messages page, instead of the conversations. The group page and every gate are unchanged.
+  show_in_company: z.boolean().default(true),
 });
 export type SignalConfig = z.infer<typeof signalSchema>;
 

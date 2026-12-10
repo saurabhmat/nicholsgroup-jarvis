@@ -1,61 +1,36 @@
+// T-401: the address of the one Messages page. Every value counts only after it was looked up in what the reads returned.
 import { describe, expect, it } from "vitest";
-import { messagesAddress, messagesChoice, openChatOf } from "./group-messages-address";
+import { companyChoice, itemAsked, messagesAllAddress, openSignalOf, sourceChoice } from "./group-messages-address";
+import { mergeMessageItems, type MessageItem } from "./group-merge";
 
-const offers = [
-  { laneId: "AA", conns: ["c1", "c2"] },
-  { laneId: "BB", conns: ["c3"] },
-];
-
-describe("messagesChoice (T-372)", () => {
-  it("accepts an offered company and an account of it", () => {
-    expect(messagesChoice(offers, { company: "AA", account: "c2" })).toEqual({ company: "AA", account: "c2" });
-    expect(messagesChoice(offers, { account: "c3" })).toEqual({ company: null, account: "c3" });
+describe("group Messages address", () => {
+  it("source and company hold only when offered; anything else is all", () => {
+    expect(sourceChoice(["email", "signal"], { source: "signal" })).toBe("signal");
+    expect(sourceChoice(["email", "signal"], { source: "teams" })).toBeNull();
+    expect(sourceChoice(["email"], { source: ["email", "email"] })).toBeNull();
+    expect(companyChoice(["AA", "BB"], { company: "BB" })).toBe("BB");
+    expect(companyChoice(["AA", "BB"], { company: "bb" })).toBeNull();
   });
-  it("drops everything that was not offered", () => {
-    expect(messagesChoice(offers, { company: "ZZ", account: "nope" })).toEqual({ company: null, account: null });
-    expect(messagesChoice(offers, { company: "aa" })).toEqual({ company: null, account: null });
-    expect(messagesChoice(offers, { company: "<b>", account: "<script>" })).toEqual({ company: null, account: null });
+  it("the open Signal conversation is one returned row, exact on both values", () => {
+    const rows = [{ laneId: "AA", id: "s1" }, { laneId: "BB", id: "s2" }];
+    expect(openSignalOf(rows, { signal: "s2", signal_company: "BB" })).toEqual({ laneId: "BB", id: "s2" });
+    expect(openSignalOf(rows, { signal: "s2", signal_company: "AA" })).toBeNull();
+    expect(openSignalOf(rows, { signal: "s2" })).toBeNull();
   });
-  it("an account of another company than the chosen one is dropped", () => {
-    expect(messagesChoice(offers, { company: "AA", account: "c3" })).toEqual({ company: "AA", account: null });
+  it("itemAsked looks at the shape only", () => {
+    expect(itemAsked({ conn: "c", chat: "k" })).toBe(true);
+    expect(itemAsked({ signal: "x" })).toBe(true);
+    expect(itemAsked({ conn: "c" })).toBe(false);
+    expect(itemAsked({ source: "email" })).toBe(false);
   });
-  it("arrays and empty values are dropped", () => {
-    expect(messagesChoice(offers, { company: ["AA", "BB"], account: ["c1", "c2"] })).toEqual({ company: null, account: null });
-    expect(messagesChoice(offers, { company: "", account: "" })).toEqual({ company: null, account: null });
-    expect(messagesChoice(offers, {})).toEqual({ company: null, account: null });
+  it("addresses carry accepted values only", () => {
+    expect(messagesAllAddress("/group/messages", {})).toBe("/group/messages");
+    expect(messagesAllAddress("/group/messages", { source: "teams", company: "AA", conn: "c", chat: "k" })).toBe("/group/messages?source=teams&company=AA&conn=c&chat=k");
+    expect(messagesAllAddress("/group/messages", { conn: "c" })).toBe("/group/messages");
+    expect(messagesAllAddress("/group/messages", { signal: { laneId: "AA", id: "s1" }, pages: 3 })).toBe("/group/messages?signal=s1&signal_company=AA&pages=3");
   });
-});
-
-describe("messagesAddress (T-372)", () => {
-  it("builds from accepted values only", () => {
-    expect(messagesAddress("/group/messages", {})).toBe("/group/messages");
-    expect(messagesAddress("/group/messages", { company: "AA" })).toBe("/group/messages?company=AA");
-    expect(messagesAddress("/group/messages", { company: "AA", account: "c1" })).toBe("/group/messages?company=AA&account=c1");
-    expect(messagesAddress("/group/messages", { account: "c3" })).toBe("/group/messages?account=c3");
-  });
-});
-
-describe("openChatOf (T-375)", () => {
-  const rows = [
-    { laneId: "AA", conn: "c1", key: "k1" },
-    { laneId: "AA", conn: "c2", key: "k2" },
-    { laneId: "BB", conn: "c3", key: "k1" },
-  ];
-  it("opens a row's own (conn, chat) pair, and the company is the row's", () => {
-    expect(openChatOf(rows, { conn: "c1", chat: "k1" })).toEqual({ laneId: "AA", conn: "c1", chat: "k1" });
-    expect(openChatOf(rows, { conn: "c3", chat: "k1" })).toEqual({ laneId: "BB", conn: "c3", chat: "k1" }); // the same key in two companies: the connection says which row
-  });
-  it("opens nothing for an unknown connection, another person's, a non-member's, a key of no row, or a pair of two rows", () => {
-    for (const q of [{ conn: "zz", chat: "k1" }, { conn: "c1", chat: "k2" }, { conn: "c2", chat: "k1" }, { conn: "c1", chat: "nope" }, { conn: "c1" }, { chat: "k1" }, {}, { conn: "", chat: "" }, { conn: "<b>", chat: "<i>" }, { conn: ["c1"], chat: ["k1"] }, { conn: "C1", chat: "k1" }, { company: "AA", conn: "c1" }]) {
-      expect(openChatOf(rows, q), JSON.stringify(q)).toBeNull();
-    }
-  });
-  it("a code in the address is never the company: it is ignored", () => {
-    expect(openChatOf(rows, { company: "BB", lane: "BB", conn: "c1", chat: "k1" })).toEqual({ laneId: "AA", conn: "c1", chat: "k1" });
-  });
-  it("the address of an open chat carries the filters and the pair, and a half pair is dropped", () => {
-    expect(messagesAddress("/group/messages", { company: "AA", account: "c1", conn: "c1", chat: "k1" })).toBe("/group/messages?company=AA&account=c1&conn=c1&chat=k1");
-    expect(messagesAddress("/group/messages", { conn: "c1" })).toBe("/group/messages");
-    expect(messagesAddress("/group/messages", { chat: "k1" })).toBe("/group/messages");
+  it("the merge is newest first, a row with no time last, ties keep the given order", () => {
+    const item = (title: string, at: string | null): MessageItem => ({ source: "email", sourceLabel: "Email", company: { laneId: "AA", laneName: "Alpha Co" }, title, preview: "", at, when: "", unread: false, open: { kind: "email", messageId: title } });
+    expect(mergeMessageItems([item("a", null), item("b", "2026-12-01T00:00:00Z"), item("c", "2026-12-02T00:00:00Z"), item("d", "2026-12-01T00:00:00Z"), item("e", "not a time")]).map((i) => i.title)).toEqual(["c", "b", "d", "a", "e"]);
   });
 });

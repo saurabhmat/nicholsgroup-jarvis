@@ -75,3 +75,15 @@ async function PaneBody({ laneId, conn, chatKey, backHref }: { laneId: string; c
     <ChatsWorkspace laneId={laneId} state={state} searchParams={Promise.resolve({ conn, chat: chatKey })} backHref={backHref} />
   );
 }
+
+/**
+ * T-401: the same pane on the group's one Messages page, where the list is the layout's and this is the right pane only: the company page's own screen scope around `MessagesPane` (the scope reads the address for which chat has the screen).
+ * `laneId`, `conn` and `chatKey` come from a row the reads returned, as above.
+ */
+export function MessagesPaneAlone(props: { laneId: string; laneName: string; conn: string; chatKey: string; backHref: string }) {
+  return (
+    <MessagesScope chatConns={[props.conn]} accountIds={[]} laneId={props.laneId} className="flex min-h-0 min-w-0 flex-col p-3 sm:p-4">
+      <MessagesPane {...props} />
+    </MessagesScope>
+  );
+}

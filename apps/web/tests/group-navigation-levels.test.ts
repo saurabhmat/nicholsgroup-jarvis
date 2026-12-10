@@ -271,7 +271,7 @@ describe("group pages: levels of reads per open (T-325)", () => {
 });
 
 describe("group pages: the heading and the skeleton come before any company's data (T-325 acceptance 1)", () => {
-  it.each(GROUP_PAGES_UNDER_TEST.filter((p) => p[0] !== "Inbox, Still waiting" && p[0] !== "Inbox"))("%s: the page function returns its heading while NO company read has answered", async (_n, load, query) => {
+  it.each(GROUP_PAGES_UNDER_TEST.filter((p) => p[0] !== "Inbox, Still waiting" && p[0] !== "Inbox" && p[0] !== "Messages"))("%s: the page function returns its heading while NO company read has answered", async (_n, load, query) => {
     t.delay["rpc:inbox_messages"] = 80;
     t.delay["rpc:home_finance"] = 80;
     t.delay["rpc:calendar_events"] = 80;
@@ -289,6 +289,14 @@ describe("group pages: the heading and the skeleton come before any company's da
   it("Inbox (T-373): the heading is the layout's: it returns it, with the two panes, while NO company read has answered", async () => {
     t.delay["rpc:inbox_messages"] = 80;
     const { default: Layout } = await import("@/app/group/inbox/layout");
+    const tree = (await (Layout as (p: unknown) => Promise<ReactNode>)({ children: null, reader: null })) as ReactElement;
+    expect(t.finished.filter((n) => n.startsWith("rpc:") && n !== "rpc:").length).toBe(0);
+    expect(JSON.stringify(tree, (_k, v) => (typeof v === "function" ? undefined : v))).toMatch(/PageHeader|page-header|"title"/);
+  });
+
+  it("Messages (T-401): the heading is the layout's: it returns it, with the two panes, while NO company read has answered", async () => {
+    t.delay["rpc:inbox_messages"] = 80;
+    const { default: Layout } = await import("@/app/group/messages/layout");
     const tree = (await (Layout as (p: unknown) => Promise<ReactNode>)({ children: null, reader: null })) as ReactElement;
     expect(t.finished.filter((n) => n.startsWith("rpc:") && n !== "rpc:").length).toBe(0);
     expect(JSON.stringify(tree, (_k, v) => (typeof v === "function" ? undefined : v))).toMatch(/PageHeader|page-header|"title"/);
@@ -329,8 +337,8 @@ describe("group layout: the shell does not wait for the optional menu entries (T
     const shell = (await (suspense.type as (p: unknown) => Promise<ReactElement<{ latePages: Promise<string[]>; scope: { pages: string[] } }>>)(suspense.props));
     expect(performance.now() - started).toBeLessThan(100); // it did not wait the 120 ms the module list takes
     expect(t.finished).not.toContain("from:lane_config_current");
-    expect(shell.props.scope.pages).toEqual(["home", "texts", "contacts"]); // the fixed entries, at once
-    expect(await shell.props.latePages).toEqual(["home", "inbox", "texts", "finance", "contacts"]); // then the companies' own lists decide the rest (the one helper offeredGroupPages: the pages offered, in menu order)
+    expect(shell.props.scope.pages).toEqual(["home", "messages", "contacts"]); // the fixed entries, at once
+    expect(await shell.props.latePages).toEqual(["home", "finance", "contacts"]); // then the companies' own lists decide the rest (the one helper offeredGroupPages: the pages offered, in menu order)
   });
 
   it("the layout reads the module list ONCE per company, shared with the page's own read in the same request", async () => {

@@ -9,13 +9,13 @@ import { mailboxPreviewCss } from "@/lib/inbox-bar";
 import { useInboxScope } from "./inbox-open-context";
 import { InboxOpening } from "./inbox-opening";
 
-export function InboxFrame({ list, reader }: { list: ReactNode; reader: ReactNode }) {
+export function InboxFrame({ list, reader, itemOpen = false }: { list: ReactNode; reader: ReactNode; /** T-401: the group Messages page has a Teams chat or a Signal conversation open by its address (components/messages-query-frame.tsx). */ itemOpen?: boolean }) {
   // From the address, not from useSelectedLayoutSegment (it kept the old value after browser Back, which would leave the list hidden on the phone).
   const pathname = usePathname();
   const scope = useInboxScope();
   // T-365: a click on a row counts as "a mail is open" from the same frame (the phone shows the pane at once).
   const opening = scope?.opening ?? null;
-  const open = isMailPath(pathname) || isGroupMailPath(pathname) || opening !== null; // T-373: the group Mail page uses this frame too (`/group/inbox/<CODE>/<id>`)
+  const open = isMailPath(pathname) || isGroupMailPath(pathname) || itemOpen || opening !== null; // T-373: the group Mail page uses this frame too (`/group/inbox/<CODE>/<id>`)
   // T-365: a pressed filter narrows the rows already on screen (CSS only; it only HIDES). "Still waiting" is another list: nothing to narrow, and a waiting list is never narrowed.
   const pending = scope?.pending ?? null;
   const preview = pending && scope && scope.current.view !== "waiting" && pending.view !== "waiting" ? pending.view : null;
