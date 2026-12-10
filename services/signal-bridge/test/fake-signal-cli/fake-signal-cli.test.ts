@@ -307,6 +307,18 @@ describe("events (SSE)", () => {
     expect(text).toContain(":\n");
   });
 
+  it("a stream without ?account= carries only the accounts known when it opened (as signal-cli 0.14.11)", async () => {
+    const reading = readSse({}, "", (t) => t.includes("for a"));
+    await new Promise((r) => setTimeout(r, 100));
+    fake.addAccount({ ...accountB });
+    fake.emitReceive(accountB.aci, envelope("for b, linked after the stream opened", 1_800_000_000_001));
+    fake.emitReceive(accountA.aci, envelope("for a", 1_800_000_000_002));
+    expect(await reading).not.toContain("linked after the stream opened");
+    // a new stream knows account B and resends what it kept for it
+    const again = await readSse({ "Last-Event-ID": "1-0" }, "", (t) => t.includes("linked after the stream opened"));
+    expect(again).toContain("for b");
+  });
+
   it("an event with a line break in its payload is kept on one data line", async () => {
     fake.emitRaw(accountA.aci, "line one\nline two");
     const text = await readSse({ "Last-Event-ID": "0-0" }, "", (t) => t.includes("line two"));

@@ -43,6 +43,9 @@ export class EventStream {
   private lastUpAt: number;
   private sinceSave = 0;
   private opens = 0;
+  /** the response being read now (null between attempts) */
+  private current: { destroy(): unknown } | null = null;
+  private reopening = false;
 
   constructor(private readonly o: EventStreamOptions) {
     this.lastUpAt = o.clock.now();
@@ -54,6 +57,19 @@ export class EventStream {
 
   start(): void {
     if (this.loop === null) this.loop = this.run();
+  }
+
+  /**
+   * Closes the open stream so the loop opens a new one at once, from the saved position (nothing is skipped: signal-cli
+   * sends again what came after `Last-Event-ID`). Needed after a new account is linked: signal-cli fixes the accounts of
+   * `GET /api/v1/events` when the request arrives, so a stream opened before the link never carries the new account's
+   * messages (signal-cli 0.14.11, HttpServerHandler.handleEventsEndpoint). Not a failure: logged as `stream_reopen`.
+   */
+  reopen(): void {
+    if (this.stopped) return;
+    this.reopening = true;
+    if (this.current !== null) this.current.destroy();
+    else this.cancelWait?.();
   }
 
   async stop(): Promise<void> {
@@ -108,6 +124,13 @@ export class EventStream {
       }
       this.flush();
       if (this.stopped) break;
+      if (this.reopening) {
+        this.reopening = false;
+        delay = RECONNECT_MIN_MS;
+        this.lastUpAt = this.o.clock.now();
+        this.o.log.info("stream_reopen");
+        continue;
+      }
       if (gotData) delay = RECONNECT_MIN_MS;
       this.o.log.warn("stream_down", { retry_ms: delay });
       if (this.o.accounts.all().length > 0 && this.o.clock.now() - this.lastUpAt >= STREAM_DOWN_FATAL_MS) {
@@ -130,6 +153,7 @@ export class EventStream {
       cancelIdle = this.o.clock.after(IDLE_MS, () => void res.destroy());
     };
     arm();
+    this.current = res;
     const onAbort = (): void => void res.destroy();
     this.abort.signal.addEventListener("abort", onAbort, { once: true });
     try {
@@ -160,6 +184,7 @@ export class EventStream {
       /* cut, aborted or too long: the caller reconnects */
     } finally {
       cancelIdle();
+      this.current = null;
       this.abort.signal.removeEventListener("abort", onAbort);
     }
     return got;

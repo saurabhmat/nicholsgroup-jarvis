@@ -117,6 +117,8 @@ export async function startRelay(o: AppOptions): Promise<RelayApp> {
   const serves = o.config.lanes.size > 0;
   const lock = serves ? new InstanceLock(relayDir, clock) : null;
   const cli = new CliClient({ ...(o.cliPort === undefined ? {} : { port: o.cliPort }), ...(o.cliTimeoutMs === undefined ? {} : { timeoutMs: o.cliTimeoutMs }) });
+  // declared before the relay: the relay's onLinked seam reopens the stream (signal-cli fixes a stream's accounts when it opens)
+  let stream: EventStream | null = null;
   const relay = new Relay({
     accounts,
     records,
@@ -129,6 +131,10 @@ export async function startRelay(o: AppOptions): Promise<RelayApp> {
       onUnlinked: async (e) => {
         enqueueUnlinked(e.connection_id, e.lane, e.at);
         await o.seams?.onUnlinked?.(e);
+      },
+      onLinked: () => {
+        stream?.reopen();
+        o.seams?.onLinked?.();
       },
     },
     releasedOn: () => readReleasedOn(o.versionFile),
@@ -158,7 +164,6 @@ export async function startRelay(o: AppOptions): Promise<RelayApp> {
   log.info("relay_listening", { lanes: o.config.lanes.size, port });
 
   const stops: (() => void)[] = [];
-  let stream: EventStream | null = null;
   let supervisor: Supervisor | null = null;
   let closed = false;
 
