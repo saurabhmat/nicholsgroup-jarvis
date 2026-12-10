@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeKey, activeKeyIn, coveredByTab, GROUP_FIXED_PAGES, GROUP_PAGES, groupPagePaths, groupPathAllowed, greetingFor, homeHeading, laneHref, MENU_GROUPS, menuEntries, menuGroupOf, menuKeyFor, pageHeading, MOBILE_TABS, MORE_ITEMS, NAV_ITEMS, navItem, SETTINGS_PAGES, SIDE_MENU, type NavKey } from "./nav";
+import { activeKey, activeKeyIn, coveredByTab, GROUP_FIXED_PAGES, GROUP_MENU_PAGES, GROUP_PAGES, GROUP_SIDE_MENU, groupMenuKey, groupPagePaths, groupPathAllowed, greetingFor, homeHeading, laneHref, MENU_GROUPS, menuEntries, menuGroupOf, menuKeyFor, pageHeading, MOBILE_TABS, MORE_ITEMS, NAV_ITEMS, navItem, SETTINGS_PAGES, SIDE_MENU, type NavKey } from "./nav";
 
 describe("navigation data", () => {
   it("T-346: the side menu order is Home, Mail, Teams, Messages, Calendar, Claude, ChatGPT, Finance, Tasks, Contacts, Settings, with no hidden modules", () => {
@@ -188,7 +188,7 @@ describe("groupPathAllowed: the open mail of the group Mail pane (T-373)", () =>
       "/group/inbox/AA/a b",
       "/group/inbox/AA/a%",
       `/group/inbox/AA/${"a".repeat(1537)}`,
-      "/group/messages/AA/abc",
+      "/group/texts/AA/abc",
       "/group/finance/AA/abc",
       "/group/contacts/AA/abc",
       "/group/more/AA/abc",
@@ -207,7 +207,22 @@ describe("groupPathAllowed (the proxy's list for /group, from GROUP_PAGES plus M
     expect(groupPathAllowed("/group/projects", ["home", "contacts", "projects"])).toBe(true);
     expect(groupPagePaths()).toEqual(["/group", "/group/more", "/group/inbox", "/group/messages", "/group/texts", "/group/calendar", "/group/finance", "/group/projects", "/group/contacts"]);
     expect(GROUP_PAGES).toEqual(["home", "inbox", "messages", "texts", "calendar", "finance", "projects", "contacts"]);
-    expect(GROUP_FIXED_PAGES).toEqual(["home", "texts", "contacts"]);
+    expect(GROUP_FIXED_PAGES).toEqual(["home", "messages", "contacts"]);
+  });
+});
+
+describe("groupPathAllowed: the open mail of the one Messages page (T-401)", () => {
+  it("allows /group/messages/<CODE>/<id> exactly like /group/inbox/<CODE>/<id>, and nothing else deeper", () => {
+    for (const p of ["/group/messages/AA/abc", "/group/messages/AA/a%40b", "/group/messages/AA/abc/", "/group/inbox/AA/abc"]) expect(groupPathAllowed(p), p).toBe(true);
+    for (const p of ["/group/messages/aa/abc", "/group/messages/AA/%2e%2e", "/group/messages/AA/a%2Fb", "/group/messages/AA", "/group/messages/AA/abc/x", "/group/texts/AA/abc"]) expect(groupPathAllowed(p), p).toBe(false);
+  });
+  it("T-401: the group menu pages have one Messages entry; the three message addresses stay valid pages", () => {
+    expect(GROUP_MENU_PAGES).toEqual(["home", "messages", "calendar", "finance", "projects", "contacts"]);
+    expect(GROUP_SIDE_MENU).toEqual(["home", "messages", "calendar", "claude", "chatgpt", "finance", "projects", "contacts", "settings"]);
+    for (const p of ["/group/inbox", "/group/messages", "/group/texts"]) expect(groupPathAllowed(p, GROUP_PAGES), p).toBe(true);
+    expect(groupMenuKey("inbox")).toBe("messages");
+    expect(groupMenuKey("texts")).toBe("messages");
+    expect(groupMenuKey("calendar")).toBe("calendar");
   });
 });
 

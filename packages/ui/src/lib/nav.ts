@@ -179,7 +179,7 @@ export function activeKey(laneId: string, pathname: string): NavKey | "more" | n
 export type NavScope = { kind: "lane"; laneId: string } | { kind: "group"; name: string; pages: readonly NavKey[] };
 
 /** The group scope for the shell and the More page: the one place the object is built. */
-export function groupScope(name: string, pages: readonly NavKey[] = GROUP_PAGES): NavScope {
+export function groupScope(name: string, pages: readonly NavKey[] = GROUP_MENU_PAGES): NavScope {
   return { kind: "group", name, pages };
 }
 

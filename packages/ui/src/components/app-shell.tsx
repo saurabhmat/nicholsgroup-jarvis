@@ -241,7 +241,7 @@ export function AppShell({ brand, lanes, scope, group: groupProp, pathname, hidd
           const selected = active === tab.key || (active !== null && active !== "more" && tab.covers.includes(active)) || (tab.key === "more" && active === "more");
           // A group tab opens the first of its pages that is shown (Mail when the company shows it) and is not still pending: until the late list has settled an optional page
           // (Mail, Teams) is a placeholder and never a link target (T-325), so the tab then opens the always-shown page; it moves to the first shown page when the list arrives.
-          const target = tab.group ? navItem(tab.covers.find((k) => sh(k) && !pending(k)) ?? (tab.key as NavKey)).segment : tab.segment;
+          const target = tab.group ? navItem(inGroup ? "messages" : (tab.covers.find((k) => sh(k) && !pending(k)) ?? (tab.key as NavKey))).segment : tab.segment; // T-401: the group has one Messages page
           return (
             <Link
               key={tab.key}
