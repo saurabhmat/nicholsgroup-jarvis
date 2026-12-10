@@ -10,7 +10,7 @@ One image, built from the repository root: `docker build -f services/signal-brid
 
 - The version, the SHA-256 of the upstream release file and its release date are in `signal-cli.version` (currently 0.14.11). The build downloads exactly that file and stops if the checksum differs (`scripts/fetch-signal-cli.mjs`).
 - The volume is mounted by the platform at `/data`; the image has no `VOLUME` line. Nothing is published but the platform's `PORT`.
-- `railway.json` is the hosting settings file (builder, Dockerfile path, watch paths, health check, restart policy). `Dockerfile.dockerignore` keeps the build context small; the Dockerfile copies by name anyway.
+- `railway.json` records the hosting settings (builder, Dockerfile path, watch paths, health check, restart policy). Railway does not read it: its settings page says "Config as Code is deprecated" and new services cannot use a config file (seen December 10, 2026), so the same values are set in Railway's dashboard and variables (`RAILWAY_DOCKERFILE_PATH`, `PORT`), runbook steps 4 and 6. `Dockerfile.dockerignore` keeps the build context small; the Dockerfile copies by name anyway.
 - `bundle/` holds the build-stage tools (esbuild and zod) with a lock file; it is not a pnpm workspace package and nothing from it reaches the final image except the bundled code.
 
 ## Variables (names only; values are set in the hosting service, never in a file)
