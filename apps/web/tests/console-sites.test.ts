@@ -80,6 +80,7 @@ const REVIEWED = new Set([
   "apps/web/lib/job-failures.ts",
   "apps/web/lib/microsoft-disconnect.ts",
   "apps/web/lib/monday-connection.ts", // T-378: the class of an error only
+  "apps/web/lib/microsoft-own-apps.ts", // T-403: the class of an error only (never a message: the secret is a function argument)
   "apps/web/lib/news-run.ts",
   "apps/web/lib/reply.ts",
   "apps/web/lib/server-timing.ts",

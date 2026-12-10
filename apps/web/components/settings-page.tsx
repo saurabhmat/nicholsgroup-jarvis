@@ -15,6 +15,8 @@ import { microsoftSectionFor } from "@/lib/microsoft-connection";
 import { reconnectAccountOf, teamsSectionFor } from "@/lib/teams-connection";
 import { mondaySectionFor } from "@/lib/monday-connection";
 import { mondaySectionDeps } from "@/lib/monday-wiring";
+import { ownAppsSectionFor } from "@/lib/microsoft-own-apps";
+import { ownAppsDeps } from "@/lib/microsoft-own-apps-wiring";
 import { signalBridgeFor, yourSignalFor } from "@/lib/signal-connection";
 import { signalBridgeCardDeps, yourSignalDeps } from "@/lib/signal-wiring";
 import { availability, missingSettings } from "@/lib/composio-availability";
@@ -55,6 +57,7 @@ type Sections = {
   microsoft: Promise<Awaited<ReturnType<typeof microsoftSectionFor>>>;
   teams: Promise<Awaited<ReturnType<typeof teamsSectionFor>>>;
   monday: Promise<Awaited<ReturnType<typeof mondaySectionFor>>>;
+  ownApps: Promise<Awaited<ReturnType<typeof ownAppsSectionFor>>>;
   signalBridge: Promise<Awaited<ReturnType<typeof signalBridgeFor>>>;
   yourSignal: Promise<Awaited<ReturnType<typeof yourSignalFor>>>;
   composio: Promise<Awaited<ReturnType<typeof composioSectionFor>> | null>;
@@ -113,6 +116,8 @@ export async function SettingsPage({
     microsoft,
     teams,
     monday: started(timed("load.monday", async () => mondaySectionFor(laneId, await mondaySectionDeps(g)))),
+    // T-403: the card "This company's Microsoft apps" (owner and admin_technical, only when the company's settings name an app of its own); null for everyone else.
+    ownApps: started(timed("load.own_microsoft_apps", async () => ownAppsSectionFor(laneId, ownAppsDeps(g)))),
     // T-394: the two Signal cards (the bridge's secrets for owner and admin_technical; the person's own link). Each returns null when it is not for this person or this company.
     signalBridge: started(timed("load.signal_bridge", async () => signalBridgeFor(laneId, signalBridgeCardDeps(g)))),
     yourSignal: started(timed("load.your_signal", async () => yourSignalFor(laneId, yourSignalDeps(g)))),
@@ -272,11 +277,11 @@ async function Notices({ sections }: { sections: Sections }) {
 }
 
 async function ConnectionsSlot({ laneId, sections, tz, now }: { laneId: string; sections: Sections; tz: string; now: Date }) {
-  const [google, microsoft, teams, monday, signalBridge, yourSignal, quickbooks, composio, coverage, jobFailures] = await Promise.all([sections.google, sections.microsoft, sections.teams, sections.monday, sections.signalBridge, sections.yourSignal, sections.quickbooks, sections.composio, sections.coverage, sections.jobFailures]);
+  const [google, microsoft, teams, monday, signalBridge, yourSignal, ownApps, quickbooks, composio, coverage, jobFailures] = await Promise.all([sections.google, sections.microsoft, sections.teams, sections.monday, sections.signalBridge, sections.yourSignal, sections.ownApps, sections.quickbooks, sections.composio, sections.coverage, sections.jobFailures]);
   // The "not set up yet" card is not for this slot: a viewer with no provider row and no coverage row simply has no Connections section.
   const showCoverage = coverage.unavailable || coverage.items.length > 0;
-  if (!(google || microsoft || teams || monday || signalBridge || yourSignal || quickbooks || composio || showCoverage)) return null;
-  return <ConnectionsSection laneId={laneId} google={google} microsoft={microsoft} teams={teams} monday={monday} signalBridge={signalBridge} yourSignal={yourSignal} quickbooks={quickbooks} composio={composio} coverage={showCoverage ? coverage : null} jobFailures={jobFailures} tz={tz} now={now} />;
+  if (!(google || microsoft || teams || monday || signalBridge || yourSignal || ownApps || quickbooks || composio || showCoverage)) return null;
+  return <ConnectionsSection laneId={laneId} google={google} microsoft={microsoft} teams={teams} monday={monday} signalBridge={signalBridge} yourSignal={yourSignal} ownApps={ownApps} quickbooks={quickbooks} composio={composio} coverage={showCoverage ? coverage : null} jobFailures={jobFailures} tz={tz} now={now} />;
 }
 
 async function NewsSlot({ sections, tz, now }: { sections: Sections; tz: string; now: Date }) {

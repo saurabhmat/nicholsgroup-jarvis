@@ -304,6 +304,8 @@ describe("server actions inventory", () => {
     "group/combined-summary-actions.ts": /g\.listLanes\(\)/,
     // T-378: the Monday token actions; the guards are called inside lib/monday-connection.ts (checked next to this table).
     "[laneId]/monday-actions.ts": /createMondayActions\(\{\s*guards,/,
+    // T-403: the secret of a company's own Microsoft app; the guards are called inside lib/microsoft-own-apps.ts (checked next to this table).
+    "[laneId]/microsoft-app-actions.ts": /createOwnAppActions\(ownAppActionDeps\(guards,/,
     "[laneId]/news-actions.ts": /requireRole\(laneId as LaneId, \["owner"\]\)/,
     "mfa/actions.ts": /mfa\(\)/,
     "sign-in/actions.ts": /auth\(\)/,
@@ -313,6 +315,15 @@ describe("server actions inventory", () => {
   });
   it.each(Object.entries(ACTIONS))("%s uses its guard", (file, re) => {
     expect(src(join(APP, file))).toMatch(re);
+  });
+  it("T-403: the own Microsoft app secret action checks the lane shape, same origin, owner or admin_technical at AAL2 and a fresh step-up (no option) before it looks at the value, in lib/microsoft-own-apps.ts", () => {
+    const lib = strip(src("apps/web/lib/microsoft-own-apps.ts"));
+    const save = slice(lib, /async save\(/, /(?!)/); // to the end of the file: save is the last function
+    expect(save.indexOf("LANE.test(laneId)")).toBeGreaterThan(-1);
+    const order = ["LANE.test(laneId)", "deps.sameOrigin()", "g.requireRole(laneId as LaneId, [...OWN_APP_ROLES])", "g.requireStepUp(window)", "deps.isShape(secret)", "deps.store("].map((needle) => save.indexOf(needle));
+    expect(order.every((i) => i > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order); // each check comes before the next, and the value is not looked at before the step-up
+    expect(lib).toMatch(/OWN_APP_ROLES = \["owner", "admin_technical"\]/);
   });
   it("the Monday actions check same origin, owner or admin_technical, AAL2, the projects module and (for a token) a fresh step-up, in lib/monday-connection.ts", () => {
     const lib = strip(src("apps/web/lib/monday-connection.ts"));

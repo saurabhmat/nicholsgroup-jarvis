@@ -105,7 +105,7 @@ describe("the resolver: which app a company is served with", () => {
 describe("the Vault reader (service role, one function)", () => {
   const clientWith = (res: { data: unknown; error: { code?: string } | null }) => {
     const rpc = vi.fn(async () => res);
-    const clientFor = vi.fn(async (_laneId: LaneId) => ({ schema: () => ({ rpc }) }) as never);
+    const clientFor = vi.fn(async () => ({ schema: () => ({ rpc }) }) as never);
     return { rpc, clientFor, reader: createMicrosoftAppSecretReader(clientFor) };
   };
 
