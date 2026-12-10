@@ -68,7 +68,7 @@ export function menuEntries(shown: (key: NavKey) => boolean, order: readonly Nav
   return out;
 }
 
-/** T-401: the Nichols Group side menu: one "Messages" entry (the `messages` key, drawn with the label "Messages" and the address `/group/messages`) in place of Mail, Teams and Messages; no menu group. */
+/** T-401: the group view's side menu: one "Messages" entry (the `messages` key, drawn with the label "Messages" and the address `/group/messages`) in place of Mail, Teams and Messages; no menu group. */
 export const GROUP_SIDE_MENU: readonly NavKey[] = SIDE_MENU.filter((k) => k !== "inbox" && k !== "texts");
 
 /** T-401: what the group menu and the group tabs call a page: the group's one Messages entry is the `messages` key. */
