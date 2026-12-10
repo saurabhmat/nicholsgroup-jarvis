@@ -227,10 +227,15 @@ describe("group Messages placeholder (T-346, D-109 (a))", () => {
     expect(loadGroup).toHaveBeenCalled();
     expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Messages");
-    expect(container.textContent).toContain("Messages are not set up yet");
-    expect(container.textContent).toContain("Messages from a phone number, such as WhatsApp, will appear here once one is connected.");
+    // T-396: the page starts the Signal read (database only) and draws the list inside Suspense; with no company showing Signal the body is the placeholder.
+    expect(readSignal).toHaveBeenCalledTimes(1);
+    expect(readSignal.mock.calls[0]).toEqual([GROUP]);
     expect(readMessages).not.toHaveBeenCalled();
     expect(readBriefings).not.toHaveBeenCalled();
+    const { GroupSignal } = await import("./group-signal-page");
+    const { container: body } = render(await GroupSignal({ results: [] }));
+    expect(body.textContent).toContain("Messages are not set up yet");
+    expect(body.textContent).toContain("Messages from a phone number, such as WhatsApp, will appear here once one is connected.");
   });
 });
 
