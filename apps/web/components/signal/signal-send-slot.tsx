@@ -9,14 +9,14 @@ import { SignalComposer } from "./signal-composer";
 
 const settingsHref = (laneId: string): string => `${laneHref(laneId, "settings")}#connections`;
 
-export function SignalSendSlot({ laneId, conversationId, view }: { laneId: string; conversationId: string; view: SignalSendView | undefined }) {
+export function SignalSendSlot({ laneId, conversationId, view, returnTo }: { laneId: string; conversationId: string; view: SignalSendView | undefined; /** T-401: where the authenticator step comes back to (the group Messages page with this conversation open); default: the company's own page. */ returnTo?: string }) {
   if (view === undefined || view.kind === "none") return null;
-  if (view.kind === "ready") return <SignalComposer laneId={laneId} conversationId={conversationId} />;
+  if (view.kind === "ready") return <SignalComposer laneId={laneId} conversationId={conversationId} {...(returnTo ? { returnTo } : {})} />;
   const link = "inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-4 lg:min-h-8";
   return (
     <div data-testid="signal-send-off" data-reason={view.reason} className="border-t border-border bg-card px-4 py-3 text-body text-muted-foreground max-lg:sticky max-lg:bottom-0">
       {view.reason === "step_up" ? (
-        <Link href={`/mfa?reauth=1&next=${encodeURIComponent(`${laneHref(laneId, "texts")}?conv=${conversationId}`)}`} prefetch={false} data-testid="signal-unlock" className={link}>
+        <Link href={`/mfa?reauth=1&next=${encodeURIComponent(returnTo ?? `${laneHref(laneId, "texts")}?conv=${conversationId}`)}`} prefetch={false} data-testid="signal-unlock" className={link}>
           {SIGNAL_OFF_TEXT.step_up}
         </Link>
       ) : (

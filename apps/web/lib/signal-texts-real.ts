@@ -8,8 +8,8 @@ import { signalGroupWith, signalPageWith, type GroupSignalRead, type SignalPageV
 export const signalTextsDeps: SignalTextsDeps = { guards, settings: readSignalSettings };
 
 /** The company page's view for the signed-in person (`conv` and `pages` come from the address; both are validated inside). */
-export function signalPageFor(laneId: string, query: { conv?: unknown; pages?: unknown }): Promise<SignalPageView> {
-  return signalPageWith(laneId, query, signalTextsDeps);
+export function signalPageFor(laneId: string, query: { conv?: unknown; pages?: unknown }, surface: "company" | "group" = "company"): Promise<SignalPageView> {
+  return signalPageWith(laneId, query, signalTextsDeps, surface);
 }
 
 /** One company's conversations for the group list (null: silent). */

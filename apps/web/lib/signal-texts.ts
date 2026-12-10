@@ -182,7 +182,7 @@ export type SignalBand = { kind: "unlinked" | "unreachable" | "too_old" | "atten
 export type SignalOpen = { id: string; title: string; group: boolean; messages: SignalMessageRow[]; more: boolean; pages: number };
 
 export type SignalPageView =
-  | { kind: "not_set_up" | "paused" | "not_kept" | "cannot_link" | "not_linked" | "unavailable" }
+  | { kind: "not_set_up" | "paused" | "not_kept" | "cannot_link" | "not_linked" | "unavailable" | "group_only" }
   | {
       kind: "linked";
       linkedAt: string | null;
@@ -241,10 +241,10 @@ export function pagesOf(raw: unknown): number {
 }
 
 /**
- * The company page. Order: the company check (the person's session at AAL2 and membership), the company's `signal` settings, then in parallel the person's own connections, the policy and bridge state, the
+ * The company page (T-401: `surface: "group"` is the group Messages page's pane for one company's conversation; the one difference is that `show_in_company: false` does not hide it there). Order: the company check (the person's session at AAL2 and membership), the company's `signal` settings, then in parallel the person's own connections, the policy and bridge state, the
  * person's role for linking and the person's own conversation list and open conversation (row security answers nothing to anyone but the owner, so reading them early costs nothing and shows nothing extra).
  */
-export async function signalPageWith(laneId: string, query: { conv?: unknown; pages?: unknown }, deps: SignalTextsDeps): Promise<SignalPageView> {
+export async function signalPageWith(laneId: string, query: { conv?: unknown; pages?: unknown }, deps: SignalTextsDeps, surface: "company" | "group" = "company"): Promise<SignalPageView> {
   const nowMs = (deps.now ?? Date.now)();
   try {
     const g = await deps.guards();
@@ -252,6 +252,8 @@ export async function signalPageWith(laneId: string, query: { conv?: unknown; pa
     const client = ctx.client as Db;
     const settings = await deps.settings(client, laneId);
     if (settings === null) return { kind: "not_set_up" };
+    // T-402: `show_in_company: false` puts Signal on the group's Messages page only. The company's own page says so and reads nothing more; the group page's pane (`surface: "group"`) is not affected.
+    if (surface === "company" && settings.enabled && settings.showInCompany === false) return { kind: "group_only" };
     const conv = typeof query.conv === "string" && isConversationId(query.conv) ? query.conv : null;
     const pages = pagesOf(query.pages);
     const [mine, state, mayLink, conversations, opened] = await Promise.all([

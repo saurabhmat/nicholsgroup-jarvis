@@ -35,6 +35,7 @@ export const signalConfig = (patch: Partial<SignalConfig> = {}): SignalConfig =>
   link_roles: ["owner"],
   bridge: { id: "bridge-1", url: "https://bridge.example.test" },
   show_in_group: true,
+  show_in_company: true,
   ...patch,
 });
 

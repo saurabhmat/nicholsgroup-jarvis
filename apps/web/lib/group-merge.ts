@@ -622,3 +622,34 @@ export function pickCombined(results: readonly LaneResult<CombinedLaneRead>[]): 
     summaryAt: qual.map((q) => q.v.summaryAt).reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a)),
   };
 }
+
+// ---------------------------------------------------------------------------------------------------------------- One Messages list (T-401)
+
+/** What opens when a row is chosen: a mail (the path `/group/messages/<CODE>/<id>`), a Teams chat (`conn` + `chat`) or a Signal conversation (`signal` + the row's company). */
+export type MessageOpen = { kind: "email"; messageId: string } | { kind: "teams"; conn: string; chat: string } | { kind: "signal"; id: string };
+/** One row of the one list: where it came from (`source`, `sourceLabel`), whose it is (`company`: the READ's own, never the row's), and the parts the three sources have in common. */
+export type MessageItem = {
+  source: "email" | "teams" | "signal";
+  sourceLabel: string;
+  company: Company;
+  title: string;
+  preview: string;
+  /** ISO time used for the order only (null: no time, sorts last). */
+  at: string | null;
+  /** The time as the row shows it. */
+  when: string;
+  unread: boolean;
+  open: MessageOpen;
+};
+
+/** The three sources as ONE list, newest first. Ties keep the order given (email, Teams, Signal, then the company's place in the group). Pure: nothing is read, counted or stored. */
+export function mergeMessageItems(items: readonly MessageItem[]): MessageItem[] {
+  const ms = (i: MessageItem): number => {
+    const t = i.at === null ? Number.NaN : Date.parse(i.at);
+    return Number.isNaN(t) ? Number.NEGATIVE_INFINITY : t;
+  };
+  return items
+    .map((item, index) => ({ item, index, t: ms(item) }))
+    .sort((a, b) => (a.t === b.t ? a.index - b.index : b.t > a.t ? 1 : -1))
+    .map((x) => x.item);
+}

@@ -5,7 +5,7 @@
 // the lane check streams in the eyebrow and the page's own reads run inside Suspense, after one company check (T-276). Every state has a fixed text (rule 9: nothing from a message or a setting is a sentence).
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
-import { Alert, AlertDescription, cn, EmptyState, laneHref, navItem, PageHeader } from "@nichols/ui";
+import { Alert, AlertDescription, cn, EmptyState, GROUP_BASE, laneHref, navItem, PageHeader } from "@nichols/ui";
 import { LaneEyebrow, ModulePlaceholder } from "@/components/module-page";
 import { CardSkeleton } from "@/components/page-skeleton";
 import { signalPageFor } from "@/lib/signal-texts-real";
@@ -44,6 +44,7 @@ async function SignalTextsBody({ params, searchParams }: { params: Promise<{ lan
   return <SignalScreen laneId={laneId} view={view} sends={sends} />;
 }
 
+const GROUP_MESSAGES_HREF = `${GROUP_BASE}/messages`;
 const settingsHref = (laneId: string): string => `${laneHref(laneId, "settings")}#connections`;
 
 /** The page below the header for a given view (the tests render this directly). */
@@ -53,6 +54,20 @@ export function SignalScreen({ laneId, view, sends }: { laneId: string; view: Si
       return <ModulePlaceholder module="texts" />; // today's placeholder, unchanged
     case "paused":
       return <EmptyState title={SIGNAL_PAGE_TEXT.paused} />;
+    case "group_only":
+      // T-402: one fixed line and a link; no conversation is read or drawn, and neither the live updates nor the read marker run (they are drawn by `Linked` only).
+      return (
+        <div data-testid="signal-group-only">
+          <EmptyState
+            title={SIGNAL_PAGE_TEXT.groupOnly}
+            action={
+              <Link href={GROUP_MESSAGES_HREF} data-testid="signal-group-only-link" className="inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-4">
+                {SIGNAL_PAGE_TEXT.groupOnlyLink}
+              </Link>
+            }
+          />
+        </div>
+      );
     case "not_kept":
       return <EmptyState title={SIGNAL_PAGE_TEXT.notKept} />;
     case "cannot_link":

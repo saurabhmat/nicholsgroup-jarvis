@@ -22,6 +22,7 @@ describe("signal section (T-393)", () => {
       link_roles: ["owner"],
       bridge: { id: "bridge-1", url: "https://bridge.example.test" },
       show_in_group: true,
+      show_in_company: true,
     });
   });
   it("needs a bridge", () => {
@@ -33,11 +34,13 @@ describe("signal section (T-393)", () => {
     bad({ bridge: { id: "b", url: "https://bridge.example.test", extra: 1 } });
     bad(ok({ store_text: true }));
   });
-  it("enabled and show_in_group are booleans", () => {
+  it("enabled, show_in_group and show_in_company (T-402) are booleans", () => {
     good(ok({ enabled: true, show_in_group: false }));
+    good(ok({ show_in_company: false }));
     for (const v of ["true", 1, null]) {
       bad(ok({ enabled: v }));
       bad(ok({ show_in_group: v }));
+      bad(ok({ show_in_company: v }));
     }
   });
   it("features: read, send; send needs read; unique; not empty", () => {

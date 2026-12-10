@@ -48,7 +48,7 @@ function putDraft(laneId: string, conversationId: string, text: string): boolean
   }
 }
 
-export function SignalComposer({ laneId, conversationId }: { laneId: string; conversationId: string }) {
+export function SignalComposer({ laneId, conversationId, returnTo }: { laneId: string; conversationId: string; /** T-401: where the authenticator step comes back to; default: the company's own page with this conversation open. */ returnTo?: string }) {
   const router = useRouter();
   const [text, setText] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
@@ -106,7 +106,7 @@ export function SignalComposer({ laneId, conversationId }: { laneId: string; con
           return;
         case "stepup": {
           ids.current.delete(canonical); // the proposal was closed on the spot: the next press is a new one
-          const back = `/${laneId}/texts?conv=${conversationId}`;
+          const back = returnTo ?? `/${laneId}/texts?conv=${conversationId}`;
           if (!putDraft(laneId, conversationId, sentRaw)) {
             setPhase({ kind: "not_sent", reason: SIGNAL_COMPOSER_TEXT.cannotKeepText });
             say(SIGNAL_COMPOSER_TEXT.cannotKeepText);
@@ -127,7 +127,7 @@ export function SignalComposer({ laneId, conversationId }: { laneId: string; con
           return;
       }
     },
-    [router, say, laneId, conversationId],
+    [router, say, laneId, conversationId, returnTo],
   );
 
   const go = useCallback(async () => {
