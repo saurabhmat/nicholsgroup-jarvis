@@ -48,7 +48,10 @@ insert into reviewed_unguarded values
   ('core.lane_policies.cross_lane_summary_allowed', 'enum'),
   ('core.webhook_events.payload_hash', 'a hash'),
   ('fin.report_cache.params_hash', 'a hash'),
-  ('raw.source_records.payload_hash', 'a hash');
+  ('raw.source_records.payload_hash', 'a hash'),
+  ('comms.signal_messages.body', 'T-393: the text of a Signal message that the company''s policy allows to be kept (untrusted data typed by other people); never written to a log, audit row or error; not a credential this system stores, so a key-like string in a chat must not make ingest fail'),
+  ('comms.signal_conversations.title', 'T-393: a contact or group name as last received, at most 80 characters (untrusted data); a table check bounds it'),
+  ('comms.signal_bridge_health.last_error_code', 'T-393: a short code, a table check allows lower-case letters, digits and underscore only');
 
 -- Candidates: every json/jsonb column, and every text column whose name says it holds free text. Guard = a CHECK that calls the secret detectors or the connector-error shape.
 create temp table jcols on commit drop as

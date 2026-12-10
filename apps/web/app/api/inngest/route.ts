@@ -1,6 +1,6 @@
 // Inngest endpoint (T-037): Inngest calls this route to run the app's functions. Signed requests only, except with
 // the local Inngest dev server (APP_ENV=local); 503 when jobs are not configured (see @nichols/core/inngest).
-// conn.sync (T-038), token health (T-040), cal.ingest_delta (T-130), mail.ingest_delta and briefing.refresh (T-238), fin.sync QuickBooks (T-090), fin.qbo_reports (T-052), fin.qbo_normalize (T-056) and retention.purge (T-042) and brain.import_purge (T-210) are wired here: core cannot import connectors, so the route hands the connector job to the function.
+// conn.sync (T-038), token health (T-040), cal.ingest_delta (T-130), mail.ingest_delta and briefing.refresh (T-238), fin.sync QuickBooks (T-090), fin.qbo_reports (T-052), fin.qbo_normalize (T-056) and retention.purge (T-042), brain.import_purge (T-210), signal.purge and signal.health (T-395) are wired here: core cannot import connectors, so the route hands the connector job to the function.
 import {
   actionExpireFunction,
   actionReconcileFunction,
@@ -28,6 +28,8 @@ import {
   retentionPurgeFunctions,
   sendLaneEvent,
   shouldNormalizeAfterSync,
+  signalHealthFunctions,
+  signalPurgeFunction,
   withFailureTracking,
   shouldRefreshBriefingAfterSync,
 } from "@nichols/core/inngest";
@@ -37,6 +39,7 @@ import { BRAIN_RETENTION, createImportPurge } from "@nichols/brain/jobs";
 import { getServerEnv } from "@nichols/core/env/server";
 import { QBO_SYNC_ENTITIES, connSyncJob, isMicrosoftConnectionUsable, isQuickbooksConnectionUsable, listCalendarConnectionIds, listMailConnectionIds, listQuickbooksSyncConnectionIds, qboSyncIntervalHours } from "@nichols/connectors/sync";
 import { recordTeamsNotice } from "@nichols/connectors/teams-notices";
+import { purgeSignalLane, runSignalHealth } from "@nichols/connectors/signal-jobs";
 import { listHealthConnectionIds, listRenewConnectionIds, markReconnectNotified, subscriptionRenewJob, tokenHealthJob } from "@nichols/connectors/health";
 import { retentionPurgeJob, retentionRegistry } from "@nichols/connectors/retention";
 import { listQuickbooksConnectionIds, qboReportsJob } from "@nichols/connectors/reports";
@@ -198,6 +201,17 @@ const functionsFor = (inngest: Parameters<Parameters<typeof inngestRoute>[0]>[0]
   actionReconcileFunction(inngest, {
     enabledLanes: () => getServerEnv().ENABLED_LANES,
     reconcileLane: (laneId) => reconcileStuckLane(laneId as LaneId),
+  }),
+  // signal.purge (T-395): every 5 minutes, per company with a `signal` section: kept Signal text past its timer or retention, of disconnected connections, or of a company that stopped keeping text (SQL decides). Needs a sync of
+  // this function in Inngest Cloud after the deploy (backlog H-129).
+  signalPurgeFunction(inngest, {
+    purgeLane: (laneId) => purgeSignalLane(laneId as LaneId),
+    enabledLanes: () => getServerEnv().ENABLED_LANES,
+  }),
+  // signal.health (T-395): daily at 07:00 New York and on request (Check now runs the same function directly), per company with `signal.enabled`: the bridge's health, the connection status, content-free notices.
+  ...signalHealthFunctions(inngest, {
+    runLane: (laneId) => runSignalHealth(laneId as LaneId),
+    enabledLanes: () => getServerEnv().ENABLED_LANES,
   }),
   // brain.import_purge (T-210): hourly, deletes brain import candidates older than 23 h and closes stale imports, per lane.
   brainImportPurgeFunction(inngest, {

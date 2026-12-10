@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MONDAY_ACTION_TYPES } from "@nichols/connectors/monday-write-pure";
+import { SIGNAL_ACTION_TYPES } from "@nichols/connectors/signal-write-pure";
 import { ACTION_TYPES, EMAIL_ACTION_TYPES, QBO_DISCONNECT, TEAMS_ACTION_TYPES, WRITE_ROLES } from "./types";
 
 const repo = resolve(__dirname, "../../../../..");
@@ -38,13 +39,21 @@ const INERT_CLASSES: Record<string, string> = {
  */
 const MONDAY_TYPES: readonly string[] = MONDAY_ACTION_TYPES;
 
+/**
+ * T-397: the Signal action type is in the database's list and gated by the `signal_send` class, but is NOT in the generic registry either: a Signal send is the proposer's own one-step action
+ * (`sendSignalMessage`), never listed or approved by the generic approvals entries. Classified here on purpose.
+ */
+const SIGNAL_TYPES: readonly string[] = SIGNAL_ACTION_TYPES;
+
 /** Connector-side write constants that have no approvals action type (unreachable from the approval chain). */
 const WRITER_ONLY: Record<string, string> = { "google.revoke_grant": "googleWriter exists but act.is_allowed_type refuses the type: unreachable (F-03)" };
 
 describe("approval action type catalog", () => {
   it("the TypeScript registry equals the database's allowed types", () => {
     expect(dbTypes.length).toBeGreaterThan(0);
-    expect([...ACTION_TYPES, ...MONDAY_TYPES].sort()).toEqual([...dbTypes].sort());
+    expect([...ACTION_TYPES, ...MONDAY_TYPES, ...SIGNAL_TYPES].sort()).toEqual([...dbTypes].sort());
+    for (const t of SIGNAL_TYPES) expect(ACTION_TYPES as readonly string[], `${t} must stay out of the generic registry`).not.toContain(t);
+    expect(SIGNAL_TYPES).toEqual(["signal.message.send"]);
     for (const t of MONDAY_TYPES) expect(ACTION_TYPES as readonly string[], `${t} must stay out of the generic registry`).not.toContain(t);
     expect(MONDAY_TYPES).toHaveLength(6);
   });
@@ -56,6 +65,9 @@ describe("approval action type catalog", () => {
     // the Monday types are gated by their predicate and the `monday` class
     expect(typeAllowedSql).toContain("act.is_monday_type(p_type)");
     expect(mappedClasses.has("monday")).toBe(true);
+    // the Signal type is gated by its predicate and the `signal_send` class
+    expect(typeAllowedSql).toContain("act.is_signal_type(p_type)");
+    expect(mappedClasses.has("signal_send")).toBe(true);
   });
 
   it("every policy class is either checked by act.type_allowed or on the reviewed inert list; the inert list has no stale entry", () => {
@@ -96,6 +108,12 @@ describe("approval action type catalog", () => {
     for (const t of MONDAY_TYPES) expect(mondayWriter, t).toContain(`"${t}"`);
     expect(mondayReconcile).toContain("MONDAY_ACTION_OF_INTENT");
     expect(read("packages/modules/approvals/src/monday-intent.ts")).toContain("monday.comment.create");
+    // T-397: the Signal type is a writer type in the connector, is carried out by `executeApprovedSignal` and is decided by the Signal sweep handler.
+    for (const t of SIGNAL_TYPES) {
+      expect(read("packages/connectors/src/signal/write-pure.ts"), t).toContain(`"${t}"`);
+      expect(read("packages/modules/approvals/src/server/reconcile-signal.ts"), t).toContain(`"${t}"`);
+    }
+    expect(read("packages/modules/approvals/src/server/signal.ts")).toContain("executeApprovedSignal");
   });
 
   it("no allowed type name matches the deny list (payment, transfer, delete, permission ...) and nothing outside the registry is a writer type", () => {

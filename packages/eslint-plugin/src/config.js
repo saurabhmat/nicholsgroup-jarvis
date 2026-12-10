@@ -64,6 +64,7 @@ export const APPROVALS = ["packages/modules/approvals"];
 /** The one route file T-288 adds for "Send = your approval" (spec 10.3: POST /api/lanes/<lane>/messages/send). Listed now so nothing else can name the Teams send entries. */
 export const TEAMS_SEND_ROUTE = "apps/web/app/api/lanes/[laneId]/messages/send/route.ts";
 /** The one route file T-382 adds for a Monday edit (spec 9.3: POST /api/lanes/<lane>/tasks/edit). Listed now so nothing else can name `runMondayEdit`. */
+export const SIGNAL_SEND_ROUTE = "apps/web/app/api/lanes/[laneId]/texts/send/route.ts";
 export const MONDAY_EDIT_ROUTE = "apps/web/app/api/lanes/[laneId]/tasks/edit/route.ts";
 export const LANE_ROUTER = ["packages/core/src/lane-router"];
 export const CORE_ENV = ["packages/core/src/env"];
@@ -162,7 +163,7 @@ export const TYPE_IMPORTS_ALLOWED = [...Object.keys(DB_DRIVERS), "inngest"];
 
 /** Restricted names: where each may be used (see rules/no-restricted-names.js). */
 export const RESTRICTED_NAMES = {
-  executeWrite: { allow: [...APPROVALS, "packages/connectors/src/google/email-writer.test.ts", "packages/connectors/src/microsoft/email-writer.test.ts", "packages/connectors/src/teams/writer.test.ts", "packages/connectors/src/monday/writer.test.ts"], allowReexport: CONNECTORS, hint: "only the approvals package executes writes" },
+  executeWrite: { allow: [...APPROVALS, "packages/connectors/src/google/email-writer.test.ts", "packages/connectors/src/microsoft/email-writer.test.ts", "packages/connectors/src/teams/writer.test.ts", "packages/connectors/src/monday/writer.test.ts", "packages/connectors/src/signal/writer.test.ts"], allowReexport: CONNECTORS, hint: "only the approvals package executes writes" },
   // T-232 security review H1: the Gmail email writer and its write connection loader are for approvals only.
   googleEmailWriter: { allow: [...APPROVALS, "packages/connectors/src/google/index.ts", "packages/connectors/src/google/email-writer-boundary.test.ts"], allowReexport: CONNECTORS, hint: "only the approvals package sends email" },
   // T-262/T-263 review (security L5): the Microsoft email writer, the same as the Gmail one.
@@ -249,6 +250,30 @@ export const RESTRICTED_NAMES = {
     allowReexport: CONNECTORS,
     hint: "only the approvals package reconciles Monday edits",
   },
+  // T-397: the Signal writer (the ONE file that can call the bridge's send endpoint) and its reconciler read side (the relay's send record only) are built in the wiring file `signal/writer-entry.ts`, which only the
+  // write subpath re-exports to the approvals module. The builders are named by the writer files, the wiring and the test harness.
+  signalWriter: {
+    allow: [...APPROVALS, "packages/connectors/src/signal/writer-entry.ts", "packages/connectors/src/signal/write-boundary.test.ts"],
+    allowReexport: CONNECTORS,
+    hint: "only the approvals package sends Signal messages",
+  },
+  signalReconciler: {
+    allow: [...APPROVALS, "packages/connectors/src/signal/writer-entry.ts", "packages/connectors/src/signal/write-boundary.test.ts"],
+    allowReexport: CONNECTORS,
+    hint: "only the approvals package reconciles Signal messages",
+  },
+  createSignalWriter: {
+    allow: ["packages/connectors/src/signal/writer.ts", "packages/connectors/src/signal/writer-entry.ts", "packages/connectors/src/signal/test-harness.ts", "packages/connectors/src/signal/write-boundary.test.ts"],
+    allowReexport: [],
+    hint: "only the approvals-only Signal writer wiring (signal/writer-entry.ts) builds the writer",
+  },
+  createSignalReconciler: {
+    allow: ["packages/connectors/src/signal/reconciler.ts", "packages/connectors/src/signal/writer-entry.ts", "packages/connectors/src/signal/test-harness.ts", "packages/connectors/src/signal/write-boundary.test.ts"],
+    allowReexport: [],
+    hint: "only the approvals-only Signal writer wiring (signal/writer-entry.ts) builds the reconciler",
+  },
+  // T-397: the one user step of a Signal send (propose + approve + claim + ONE send + verify + record). The ONE caller outside the approvals package is the Signal send route (T-398).
+  sendSignalMessage: { allow: [...APPROVALS, SIGNAL_SEND_ROUTE], allowReexport: [], hint: "only the approvals package and the Signal send route (T-398) send a Signal message" },
   // T-381: the one user step of a Monday edit (propose + approve + claim + ONE write + read back). The ONE caller outside the approvals package is the Tasks edit route (T-382).
   runMondayEdit: { allow: [...APPROVALS, MONDAY_EDIT_ROUTE, "apps/web/tests/tasks-edit-e2e.test.ts"], allowReexport: [], hint: "only the approvals package and the Tasks edit route (T-382) edit Monday" },
   // T-286 review L3: the entries that propose and carry out a Teams send are called by the approvals package and, from T-288, by ONE route: the Messages send route. No other route, page, job or tool may name them.

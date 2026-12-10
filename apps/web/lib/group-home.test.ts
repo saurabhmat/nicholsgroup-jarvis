@@ -24,12 +24,13 @@ vi.mock("./finance-page", async (importActual) => ({ ...(await importActual<type
 vi.mock("./calendar-page", async (importActual) => ({ ...(await importActual<typeof import("./calendar-page")>()), calendarFor: (...a: unknown[]) => live.deps.calendarFor?.(...a) }));
 vi.mock("./teams-chats", async (importActual) => ({ ...(await importActual<typeof import("./teams-chats")>()), loadChatLists: (...a: unknown[]) => live.deps.loadChatLists?.(...a) }));
 vi.mock("./teams-connection", async (importActual) => ({ ...(await importActual<typeof import("./teams-connection")>()), teamsSectionFor: (...a: unknown[]) => live.deps.teamsSectionFor?.(...a) }));
+vi.mock("./signal-texts-real", () => ({ signalGroupFor: (...a: unknown[]) => live.deps.signalGroup?.(...a) }));
 vi.mock("./combined-summary", async (importActual) => ({ ...(await importActual<typeof import("./combined-summary")>()), combinedEligible: (...a: unknown[]) => live.deps.combinedEligible?.(...a), latestCombined: (...a: unknown[]) => live.deps.latestCombined?.(...a) }));
 import { dayWindow } from "@nichols/briefing/domain";
 import { eventsWindow } from "./briefing";
 import { AuthError } from "@nichols/core/auth";
 import type { LaneGate } from "./lane-modules";
-import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readCombined, readCombinedWith, countsForTasks, readFinancePage, readFinancePageWith, readGroupModules, readGroupModulesWith, readGroupTasks, readGroupTasksWith, offeredGroupPages, readInbox, readInboxWith, readMessages, readMessagesWith, settled, type GroupDeps, type GroupMember } from "./group-home";
+import { LANE_CODE, groupFirstName, groupFirstNameWith, hiddenLane, noAccessLane, okLane, perLane, readApprovals, readApprovalsWith, readBriefings, readBriefingsWith, readCalendars, readCalendarsWith, readCombined, readCombinedWith, countsForTasks, readFinancePage, readFinancePageWith, readGroupModules, readGroupModulesWith, readGroupTasks, readGroupTasksWith, offeredGroupPages, readInbox, readInboxWith, readMessages, readMessagesWith, readSignal, readSignalWith, settled, type GroupDeps, type GroupMember } from "./group-home";
 import { HOME_TZ } from "./home-tz";
 import { isLoadedGroup, loadGroup } from "./group-page";
 
@@ -1148,5 +1149,49 @@ describe("readCombined (public): once per member, for the object loadGroup retur
     expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "ok"], ["BB", "ok"]]);
     expect(eligibleCalls.map((c) => c[1])).toEqual(["AA", "BB"]);
     expect(() => readCombined({ members: g.members } as never)).toThrow(/loadGroup/);
+  });
+});
+
+// T-396: the person's own Signal conversations, once per member (database only: the one per-company read is `signalGroupFor`, never the bridge).
+describe("readSignalWith: the company's own Signal read once per member with that member's lane id", () => {
+  const read = (rows: string[] = ["Direct Friend"], unreachable = false) => ({ rows: rows.map((t, i) => ({ id: `00000000-0000-4000-8000-00000000000${i}`, group: false, title: t, at: "2026-12-09T14:50:00.000Z", time: "9:50 AM", unread: false, preview: "hi" })), unreachable });
+
+  it("signalGroup is called once per member with exactly that member's lane id and nothing else; never a lane outside the members, 'group', an array or undefined", async () => {
+    const calls: unknown[][] = [];
+    const { deps } = fakeDeps({ signalGroup: async (...a: unknown[]) => (calls.push(a), read()) } as Partial<GroupDeps>);
+    const out = await settled(readSignalWith(group, deps));
+    expect(calls).toEqual([["AA"], ["BB"]]);
+    expect(out.map((r) => [r.laneId, r.laneName, r.state])).toEqual([["AA", "First Co", "ok"], ["BB", "Second Co", "ok"]]);
+    for (const [arg] of calls) {
+      expect(arg).not.toBe("group");
+      expect(arg).not.toBe("CC");
+    }
+  });
+
+  it("a company that answers null is hidden (silent), a failing one is that company's 'unavailable' and never hides another, a refused one is 'no_access'", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deps } = fakeDeps({ signalGroup: async (laneId: string) => (laneId === "AA" ? null : read(["Beta Friend"])) } as Partial<GroupDeps>);
+    expect((await settled(readSignalWith(group, deps))).map((r) => [r.laneId, r.state])).toEqual([["AA", "hidden"], ["BB", "ok"]]);
+    const failing = fakeDeps({ signalGroup: async (laneId: string) => { if (laneId === "AA") throw new Error("CANARY-DB-MESSAGE"); if (laneId === "BB") throw new AuthError("forbidden"); return null; } } as Partial<GroupDeps>);
+    expect((await settled(readSignalWith(group, failing.deps))).map((r) => [r.laneId, r.state])).toEqual([["AA", "unavailable"], ["BB", "no_access"]]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("CANARY"); // the lane id, the section and the error name only
+  });
+
+  it("the company is attached after the answer: a row can never name another company", async () => {
+    const { deps } = fakeDeps({ signalGroup: async () => ({ ...read(), laneId: "BB", laneName: "Forged" }) } as Partial<GroupDeps>);
+    const out = await settled(readSignalWith({ members: group.members.slice(0, 1) }, deps));
+    expect(out.map((r) => [r.laneId, r.laneName])).toEqual([["AA", "First Co"]]);
+  });
+});
+
+describe("readSignal (public): once per member, for the object loadGroup returned", () => {
+  it("one Signal read per member through the real reader (faked loader), never CC; a hand-built group is refused", async () => {
+    const calls: unknown[][] = [];
+    const { deps } = fakeDeps({ signalGroup: async (...a: unknown[]) => (calls.push(a), null) } as Partial<GroupDeps>);
+    const g = await loadedGroup(deps);
+    const out = await settled(readSignal(g));
+    expect(out.map((r) => [r.laneId, r.state])).toEqual([["AA", "hidden"], ["BB", "hidden"]]);
+    expect(calls).toEqual([["AA"], ["BB"]]);
+    expect(() => readSignal({ members: g.members } as never)).toThrow(/loadGroup/);
   });
 });

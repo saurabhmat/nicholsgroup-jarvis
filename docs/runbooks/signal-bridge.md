@@ -4,7 +4,7 @@ For Saurabh. Every step is a click or a field with the exact text to type, and w
 
 What the bridge is: a small program that stays switched on in a hosting company's data centre. It is linked to Robert's Signal account like a second phone ("Nichols Portal" in his list of linked devices), and it passes his Signal messages to the portal and his replies back. We use Railway as the hosting company (decision D-128). Its steps are in the backlog as H-126 (account and service) and H-129 (go-live); this page has the same steps in the same order, with more detail.
 
-A note on labels. Railway changes its buttons from time to time. The labels "New Variable", "RAW Editor" (we never use it), "Seal" (in the three-dot menu of a variable), "Deploy" (the button for the changes waiting) and "Railway Config File" were read by the lead on Railway's own documentation on December 9, 2026. Every other label below is marked "(the lead confirms this label with you on the day)": if the page shows something different, stop and ask the lead before you click.
+A note on labels. Railway changes its buttons from time to time. The labels "New Variable", "RAW Editor" (we never use it), "Seal" (in the three-dot menu of a variable), "Deploy" (the button for the changes waiting) and "Railway Config File" were read by the lead on Railway's own documentation on December 9, 2026; "Deploy Latest Commit" (in the list that `Cmd+K`, or `Ctrl+K` on Windows, opens) and "Generate Domain" on December 10, 2026. Every other label below is marked "(the lead confirms this label with you on the day)": if the page shows something different, stop and ask the lead before you click.
 
 ## If something went wrong
 
@@ -31,14 +31,19 @@ Do this once. Part A is the account and the service (H-126). Part B is the secre
    - the service name: type `signal-bridge`
    - Source, Root Directory: leave it EMPTY. Do not type `services/signal-bridge` there; the build needs another folder as well.
    - Branch: `main`
-   - Railway Config File: type `/services/signal-bridge/railway.json` in full, with the `/` at the start. That file is in the repository and fills in everything else by itself (the Dockerfile, when to redeploy, the health check `/healthz`, restart on failure). Do not type those.
+   - Railway Config File: leave it EMPTY. Railway no longer lets a new service use a config file (its settings page says "Config as Code is deprecated"; seen December 10, 2026, and existing config files stop working on January 1, 2027). The file `/services/signal-bridge/railway.json` in the repository only records the values below; Railway does not read it.
+   - Deploy, Healthcheck Path: `/healthz`. Leave the healthcheck timeout at its default (300 seconds).
+   - Deploy, restart policy: "On Failure", at most 10 retries.
+   - Build, Watch Paths: two lines, `/services/signal-bridge/**` and `/packages/signal-wire/**` (so the bridge is rebuilt only when its own code changes, not on every change to the portal).
    - Never switch on "PR environments", and never add a replica.
 5. Add the volume: on the project page click "+ Create" (or right-click the empty space), then "Volume" (the lead confirms this label with you on the day). Attach it to `signal-bridge`. For the Mount Path type `/data`. Choose the smallest size (1 GB is plenty). The volume appears as a small box joined to the service.
-6. Click `signal-bridge`, then "Variables", then "New Variable" twice:
+6. Click `signal-bridge`, then "Variables", then "New Variable" four times:
+   - name `RAILWAY_DOCKERFILE_PATH`, value `/services/signal-bridge/Dockerfile` (tells Railway which build recipe to use; without it Railway guesses and the build fails with "No start command detected")
+   - name `PORT`, value `8080`
    - name `SIGNAL_BRIDGE_ID`, value `bridge-1`
    - name `PORTAL_ORIGIN`, value: the address you open the portal at, starting with `https://` and with nothing after the name (no `/` and no page)
    Do NOT create `SIGNAL_LANES` or any secret now: that is part B.
-7. Railway only notes these as changes waiting. Press "Deploy" at the top (nothing happens until you do). Wait until the deployment shows as active (a few minutes). If it shows as failed, tell the lead what the page says.
+7. Railway only notes these as changes waiting. Press "Deploy" at the top (nothing happens until you do). If no new deployment appears under "Deployments", press `Cmd+K` (`Ctrl+K` on Windows) and choose "Deploy Latest Commit". Never use "Redeploy": it builds the old code again. Wait until the deployment shows as active (a few minutes). If it shows as failed, tell the lead what the page says.
 8. Click "Settings", then "Networking", then "Generate Domain" (the lead confirms this label with you on the day). Railway shows an address ending in `.up.railway.app`. Open `https://` followed by that address and then `/healthz` in your browser. It shows `ok`. If it does not, wait a minute and reload.
 9. Tell the lead only that address. Not your Railway password, not a card number, not any variable value.
 
@@ -95,7 +100,7 @@ For another Railway account, another project or another hosting company. Never c
 - Never add a replica or raise the number of instances. Two copies with the same keys would fight and break the link.
 - Never switch on volume backups. An old copy of the keys is one more place they can leak from.
 - Never attach the volume to another service.
-- Never paste a secret anywhere except the Variables page of `signal-bridge`: not in the chat, an email, a note, a file or the portal's other pages.
+- Never paste a secret anywhere except the Variables page of `signal-bridge`: not in the chat, an email, a note, a file or the portal's other pages. Railway's own assistant may do the other steps for you (the volume, the plain variables, Deploy), but never give it a secret: type the two secrets into the Variables form yourself.
 - Never turn on a setting that makes the service reachable from other services or from outside beyond its one generated address.
 - Never delete the volume casually. Deleting it breaks the link; Robert would link again. If it was deleted by mistake, Railway's email link can restore it for 48 hours.
 

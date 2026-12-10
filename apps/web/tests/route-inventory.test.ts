@@ -63,6 +63,14 @@ const ROUTES: Record<string, Needs> = {
   "api/lanes/[laneId]/messages/read/route.ts": R({ via: [`${WEB_LIB}/teams-api.ts`], methods: ["POST"], origin: true }),
   "api/lanes/[laneId]/messages/send/route.ts": R({ via: [`${WEB_LIB}/teams-api.ts`], methods: ["POST"], origin: true, stepUp: true }),
   "api/lanes/[laneId]/route.ts": R({ via: [], methods: ["GET"], role: false }),
+  "api/lanes/[laneId]/texts/bridge/route.ts": R({ via: [`${WEB_LIB}/signal-bridge-api.ts`], methods: ["POST"], origin: true, stepUp: true }),
+  "api/lanes/[laneId]/texts/contacts/route.ts": R({ via: [`${WEB_LIB}/signal-send-api.ts`], methods: ["GET"], origin: true, role: false }),
+  "api/lanes/[laneId]/texts/link/route.ts": R({ via: [`${WEB_LIB}/signal-link-api.ts`], methods: ["GET", "POST"], origin: true, stepUp: true }),
+  // T-396: database only, the person's OWN Signal rows (row security); the company check is `requireLane` (AAL2 and membership); no role: every member of the company may open their own Messages.
+  "api/lanes/[laneId]/texts/read/route.ts": R({ via: [`${WEB_LIB}/signal-texts-api.ts`], methods: ["POST"], origin: true, role: false }),
+  "api/lanes/[laneId]/texts/send/route.ts": R({ via: [`${WEB_LIB}/signal-send-api.ts`], methods: ["POST"], origin: true, stepUp: true, role: false }),
+  "api/lanes/[laneId]/texts/start/route.ts": R({ via: [`${WEB_LIB}/signal-send-api.ts`], methods: ["POST"], origin: true, role: false }),
+  "api/lanes/[laneId]/texts/updates/route.ts": R({ via: [`${WEB_LIB}/signal-texts-api.ts`], methods: ["GET"], origin: true, role: false }),
   "api/lanes/[laneId]/sync-now/route.ts": R({ via: [`${WEB_LIB}/sync-now.ts`], methods: ["POST"], origin: true }),
   // T-378: the two read routes of the Tasks page. Session at AAL2 + membership by requireLane, the `projects` module and view and the owners-only dashboards inside lib/tasks-api.ts; no role guard (a view, not a role).
   // T-380: the portal route (ranks, task priorities, completed projects: the portal's own tables, not Monday). Same guards as the reads, then an owner of THAT company decided in `begin` from the database.
@@ -75,6 +83,7 @@ const ROUTES: Record<string, Needs> = {
   "api/session/step-up/route.ts": R({ via: [], methods: ["GET"], lane: false, role: false, stepUp: true }),
   "api/webhooks/[provider]/route.ts": R({ via: [`${CONN}/webhooks/handler.ts`], methods: ["POST"], session: false, aal2: false, lane: false, role: false, publicBecause: "provider signature (HMAC) is the credential; lane comes from the stored connection" }),
   "api/webhooks/microsoft/route.ts": R({ via: [`${CONN}/webhooks/microsoft.ts`], methods: ["POST"], session: false, aal2: false, lane: false, role: false, publicBecause: "per-subscription clientState; lane comes from the stored subscription" }),
+  "api/webhooks/signal/route.ts": R({ via: [`${CONN}/signal/webhook.ts`], methods: ["POST"], session: false, aal2: false, lane: false, role: false, publicBecause: "the bridge signs each request with the company's from_bridge secret (HMAC, time window, nonce); the company comes from the signed header and the stored connections" }),
   "auth/confirm/route.ts": R({ via: [], methods: ["GET"], session: false, aal2: false, lane: false, role: false, publicBecause: "e-mail link token hash (creates an AAL1 session only; MFA follows)" }),
 };
 
@@ -144,6 +153,13 @@ const PROOF: Record<string, string[]> = {
   "api/lanes/[laneId]/messages/send/route.ts": [`${W}/tests/teams-send-route.test.ts`],
   "api/lanes/[laneId]/route.ts": [`${W}/tests/guards.test.ts`, `${W}/tests/lane-page.test.ts`],
   "api/lanes/[laneId]/sync-now/route.ts": [`${W}/tests/sync-now.test.ts`],
+  "api/lanes/[laneId]/texts/bridge/route.ts": [`${W}/tests/signal-bridge-route.test.ts`],
+  "api/lanes/[laneId]/texts/contacts/route.ts": [`${W}/tests/signal-send-route.test.ts`],
+  "api/lanes/[laneId]/texts/link/route.ts": [`${W}/tests/signal-link-route.test.ts`],
+  "api/lanes/[laneId]/texts/read/route.ts": [`${W}/tests/signal-texts-route.test.ts`],
+  "api/lanes/[laneId]/texts/send/route.ts": [`${W}/tests/signal-send-route.test.ts`],
+  "api/lanes/[laneId]/texts/start/route.ts": [`${W}/tests/signal-send-route.test.ts`],
+  "api/lanes/[laneId]/texts/updates/route.ts": [`${W}/tests/signal-texts-route.test.ts`],
   "api/lanes/[laneId]/tasks/edit/route.ts": [`${W}/tests/tasks-edit-route.test.ts`, `${W}/tests/tasks-edit-e2e.test.ts`],
   "api/lanes/[laneId]/tasks/portal/route.ts": [`${W}/tests/tasks-portal-route.test.ts`],
   "api/lanes/[laneId]/tasks/snapshot/route.ts": [`${W}/tests/tasks-routes.test.ts`],
@@ -151,6 +167,7 @@ const PROOF: Record<string, string[]> = {
   "api/session/step-up/route.ts": [`${W}/tests/guards.test.ts`, "packages/core/src/auth/auth.test.ts"],
   "api/webhooks/[provider]/route.ts": [`${W}/tests/webhook-route.test.ts`, `${CONN}/webhooks/spoofing-catalog.test.ts`],
   "api/webhooks/microsoft/route.ts": [`${W}/tests/microsoft-webhook-route.test.ts`, `${CONN}/webhooks/spoofing-catalog.test.ts`],
+  "api/webhooks/signal/route.ts": [`${W}/tests/signal-webhook-route.test.ts`, `${CONN}/signal/webhook.test.ts`, `${CONN}/webhooks/spoofing-catalog.test.ts`],
   "auth/confirm/route.ts": ["packages/core/src/auth/actions.test.ts", `${W}/tests/proxy.test.ts`],
 };
 // Each claimed guard needs a test whose TITLE names that guard specifically (a title that merely says "403" or "forbidden" proves nothing about which guard).
@@ -272,7 +289,7 @@ describe("page.tsx inventory", () => {
       seen.add(file);
       const code = strip(readFileSync(file, "utf8"));
       if (/\bloadLane\s*\(/.test(code)) return true;
-      return [...code.matchAll(/from "@\/components\/([\w-]+)"/g)].some((m) => existsSync(join(COMPONENTS, `${m[1] ?? ""}.tsx`)) && reaches(join(COMPONENTS, `${m[1] ?? ""}.tsx`), seen));
+      return [...code.matchAll(/from "@\/components\/([\w\/-]+)"/g)].some((m) => existsSync(join(COMPONENTS, `${m[1] ?? ""}.tsx`)) && reaches(join(COMPONENTS, `${m[1] ?? ""}.tsx`), seen)); // T-396: a component in a folder (components/signal/...) is followed too
     };
     for (const f of lanePages) expect(reaches(join(APP, f)), f).toBe(true);
     expect(reaches(join(COMPONENTS, "module-page.tsx"))).toBe(true);

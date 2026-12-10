@@ -216,6 +216,8 @@ export const IMPORT_ALLOW: Readonly<Record<"fanout" | "merge" | "sections" | "ac
     "lib/teams-messages": ["messagesStateOf"],
     // T-322: the combined summary's two per-company reads (lib/combined-summary: reads only). Never `lib/combined-summary-run` (the run: model call, claims, saves).
     "lib/combined-summary": ["combinedEligible", "latestCombined"],
+    // T-396: the person's own Signal conversations of one company (the company Messages page's own read: database only, never the bridge).
+    "lib/signal-texts-real": ["signalGroupFor"],
   },
   // T-318: mergeSummaries is pure; it takes the display rules and the time wording company Home's summary uses (home-text, news-time) and the stale-data line.
   merge: { "@nichols/briefing/domain": ["attentionBand", "formatDateTimeIn", "sameInvitation", "staleDataLine"], "lib/home-text": ["fieldText", "sentencesText"], "lib/news-time": ["newsTime"] },
@@ -303,9 +305,9 @@ export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = {
  * The ONLY names a group file other than lib/group-home.ts may import (as values) from lib/group-home, with how many arguments each may be called with (A2, review M1). `realDeps` and `perLane` stay
  * inside the fan-out file; a deps override or the wider `group.lanes` cannot be passed from outside. Adding a name is a decision, not an edit.
  */
-export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1, readGroupTasks: 1 };
+export const GROUP_HOME_PUBLIC: Readonly<Record<string, number>> = { readBriefings: 2, readApprovals: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1, readGroupTasks: 1, readSignal: 1 };
 /** Identifiers no group file but the fan-out file may use at all. */
-export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith", "readGroupTasksWith"];
+export const FANOUT_ONLY_IDENTIFIERS: readonly string[] = ["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith", "readGroupTasksWith", "readSignalWith"];
 const FANOUT_FILE = "lib/group-home.ts";
 const isGroupHomeModule = (p: string) => p.replace(/\.(?:[cm]?[jt]sx?)$/, "") === "lib/group-home";
 
@@ -1192,6 +1194,7 @@ describe("the scanner catches each known evasion", () => {
       "lib/teams-connection": ["teamsSectionFor"],
       "lib/teams-messages": ["messagesStateOf"],
       "lib/combined-summary": ["combinedEligible", "latestCombined"],
+      "lib/signal-texts-real": ["signalGroupFor"],
     });
     expect(IMPORT_ALLOW.merge).toEqual({ "@nichols/briefing/domain": ["attentionBand", "formatDateTimeIn", "sameInvitation", "staleDataLine"], "lib/home-text": ["fieldText", "sentencesText"], "lib/news-time": ["newsTime"] });
     expect(IMPORT_ALLOW.sections).toEqual({});
@@ -1240,8 +1243,8 @@ describe("the scanner catches each known evasion", () => {
       "components/theme-toggle": ["ThemeToggle"],
       "app/sign-in/actions": ["signOut"],
     });
-    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1, readGroupTasks: 1 });
-    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith", "readGroupTasksWith"]);
+    expect(GROUP_HOME_PUBLIC).toEqual({ readBriefings: 2, readApprovals: 1, groupFirstName: 1, settled: 1, readCalendars: 2, readMessages: 1, readGroupModules: 1, readInbox: 2, readFinancePage: 2, offeredGroupPages: 2, readCombined: 1, readGroupTasks: 1, readSignal: 1 });
+    expect(FANOUT_ONLY_IDENTIFIERS).toEqual(["realDeps", "perLane", "groupFirstNameWith", "readBriefingsWith", "readApprovalsWith", "readCalendarsWith", "readMessagesWith", "readGroupModulesWith", "readInboxWith", "readFinancePageWith", "readCombinedWith", "readGroupTasksWith", "readSignalWith"]);
     expect(Object.keys(IMPORT_ALLOW.page).sort()).toEqual(["@nichols/ui", "app/sign-in/actions", "components/home-auto-refresh", "components/page-skeleton", "components/shell", "components/shell-fallback", "components/sign-out-form", "components/theme-toggle", "lib/brand", "lib/format-date", "lib/home-tz", "next/link", "next/navigation", "react"]);
     // only the fan-out kind imports a loader; no other kind lists one
     const LOADERS = ["briefingFor", "latestBriefing", "loadBriefing", "waitingCount", "homeFinanceFor", "homeFinanceDetailFor", "hasFinanceView", "laneGate", "firstNameFor", "homeFor", "inboxFor", "calendarFor", "guards"];

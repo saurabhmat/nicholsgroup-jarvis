@@ -83,6 +83,11 @@ const REVIEWED = new Set([
   "apps/web/lib/news-run.ts",
   "apps/web/lib/reply.ts",
   "apps/web/lib/server-timing.ts",
+  "apps/web/lib/signal-bridge-api.ts", // T-394: the class of an error only, never a message (a message could hold a secret)
+  "apps/web/lib/signal-link-api.ts", // T-394: the class of an error only, never a message (a message could hold the link address)
+  "apps/web/lib/signal-texts-api.ts", // T-396: the class of an error only, never a message (a message could hold a name or the text of a conversation)
+  "apps/web/lib/signal-send-api.ts", // T-398: the class of an error only, never a message (a message could hold the text being sent or the bridge's words); four sites, all name-only
+  "apps/web/lib/signal-texts.ts", // T-396: the class of an error only, never a message
   "apps/web/lib/sync-now.ts",
   "apps/web/lib/tasks-api.ts", // T-378: the class of an error only
   "apps/web/lib/teams-api.ts",
@@ -95,6 +100,7 @@ const REVIEWED = new Set([
   "packages/core/src/inngest/failure-tracking.ts",
   "packages/modules/approvals/src/server/email.ts",
   "packages/modules/approvals/src/server/monday.ts", // T-381: one line, ids only (lane and action)
+  "packages/modules/approvals/src/server/signal.ts", // T-397: one line, ids only (lane and action)
   "packages/modules/approvals/src/server/qbo.ts",
   "packages/modules/approvals/src/server/reconcile.ts",
   "packages/modules/approvals/src/server/teams.ts",
@@ -143,7 +149,9 @@ const MESSAGE = /\.message\b|\.stack\b|\.cause\b|\.body\b|\.headers\b/;
 const code = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
 /** Files that legitimately pass `console.info` as a default logger parameter (a reviewed injection point), listed with the reason. */
 const ALIAS_OK = new Set<string>([
-  "apps/web/lib/server-timing.ts", // `(line) => console.info(line)` default sink of the timing helper: names and durations only
+  "apps/web/lib/server-timing.ts",
+  "apps/web/lib/signal-bridge-api.ts", // T-394: the class of an error only, never a message (a message could hold a secret)
+  "apps/web/lib/signal-link-api.ts", // T-394: the class of an error only, never a message (a message could hold the link address) // `(line) => console.info(line)` default sink of the timing helper: names and durations only
   "packages/core/src/env/startup.ts", // `log = console.warn` default of warnUnconfiguredFeatures: the names of unconfigured features only
 ]);
 

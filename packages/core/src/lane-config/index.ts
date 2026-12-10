@@ -71,6 +71,8 @@ export const ACTION_TYPES = [
   "monday.item.create",
   "monday.subitem.create",
   "monday.comment.create",
+  // T-393 (docs/specs/signal.md 8.1, 10.1): one Signal text message. Known to the settings; the writer comes with T-397.
+  "signal.message.send",
   "notion.page",
 ] as const;
 
@@ -248,6 +250,50 @@ export const teamsSchema = z.strictObject({
 export type TeamsConfig = z.infer<typeof teamsSchema>;
 /** Only the `teams` key of a config, for the reader that must not depend on unrelated settings (other root keys are ignored). */
 export const teamsViewSchema = z.object({ teams: teamsSchema.optional() });
+
+/**
+ * Signal texts of a company (T-393, docs/specs/signal.md 8.1). Absent = Signal is off. Strict: an unknown key is malformed and the reader fails closed.
+ * `send` needs `read`; `bridge.id` is a slug (the same pattern as the wire contract's bridge id); `bridge.url` is an https origin only (no path, query, user or port 0).
+ * Whether text is kept is NOT here: it is `core.lane_policies.store_messenger_text` (an operator file), never a setting an agent writes.
+ */
+export const SIGNAL_FEATURES = ["read", "send"] as const;
+export type SignalFeature = (typeof SIGNAL_FEATURES)[number];
+export const SIGNAL_LINK_ROLES = ["owner", "admin_technical", "viewer"] as const;
+const signalHttpsOrigin = z
+  .string()
+  .min(9)
+  .max(200)
+  .refine((v) => {
+    try {
+      const u = new URL(v);
+      return u.protocol === "https:" && u.username === "" && u.password === "" && u.origin === v && u.hostname.includes(".");
+    } catch {
+      return false;
+    }
+  }, "must be an https origin (https://host, no path, query or user)");
+export const signalSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  features: z
+    .array(z.enum(SIGNAL_FEATURES))
+    .min(1)
+    .max(SIGNAL_FEATURES.length)
+    .refine((a) => new Set(a).size === a.length, "features must be unique")
+    .refine((a) => !a.includes("send") || a.includes("read"), "send needs read")
+    .default(["read"]),
+  max_accounts_per_person: z.int().min(1).max(2).default(1),
+  link_roles: z
+    .array(z.enum(SIGNAL_LINK_ROLES))
+    .min(1)
+    .max(SIGNAL_LINK_ROLES.length)
+    .refine((a) => new Set(a).size === a.length, "link_roles must be unique")
+    .default(["owner"]),
+  bridge: z.strictObject({
+    id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "bridge id must be a slug"),
+    url: signalHttpsOrigin,
+  }),
+  show_in_group: z.boolean().default(true),
+});
+export type SignalConfig = z.infer<typeof signalSchema>;
 
 /**
  * Monday.com boards of a lane (T-377, docs/specs/tasks-monday.md 5). Absent = the company has no Monday boards. Ids are digit strings
@@ -579,6 +625,8 @@ export const laneConfigSchema = z.strictObject({
       teams_step_up_max_age_s: z.int().min(300).max(43200).default(300),
       // T-377 (spec tasks-monday 5.3, P-3): the authenticator window for `monday.*` actions only. The database clamps to 300..43,200.
       monday_step_up_max_age_s: z.int().min(300).max(43200).default(300),
+      // T-393 (spec signal 8.1, D-125): the authenticator window for `signal.*` actions only. The database clamps to 300..43,200.
+      signal_step_up_max_age_s: z.int().min(300).max(43200).default(300),
       // `email.draft` is an alias of `email.save_draft`: a legacy-only key is copied over, and two different values are
       // refused, so approvals (which use email.save_draft) always see one expiry (T-211 review M1/L3).
       expire_after_hours: z
@@ -604,6 +652,8 @@ export const laneConfigSchema = z.strictObject({
   news: newsSchema,
   // T-377: absent = no Monday boards for the company.
   monday: mondaySchema.optional(),
+  // T-393 (spec signal 8.1): absent = Signal is off for the company.
+  signal: signalSchema.optional(),
   assistant: z
     .strictObject({
       messages_per_hour: z.int().min(1).max(1000).default(30),

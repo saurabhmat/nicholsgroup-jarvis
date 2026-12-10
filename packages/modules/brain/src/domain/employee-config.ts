@@ -7,8 +7,9 @@ import { ACTION_TYPES, KPI_IDS, email, hhmm, laneCode } from "@nichols/core/lane
 /**
  * T-377: the six `monday.*` write types belong to the Tasks page (spec tasks-monday 2.4: no AI access to tasks). They are in ACTION_TYPES (company
  * settings, approval expiry) but an AI employee can never be given them: the employee schema, the mapping table and ActionType below leave them out.
+ * T-393: `signal.message.send` is the same kind (spec signal 11: a person sends texts; no AI employee proposes them).
  */
-export const NON_EMPLOYEE_ACTION_TYPES = ["monday.item.update", "monday.item.move", "monday.item.archive", "monday.item.create", "monday.subitem.create", "monday.comment.create"] as const;
+export const NON_EMPLOYEE_ACTION_TYPES = ["monday.item.update", "monday.item.move", "monday.item.archive", "monday.item.create", "monday.subitem.create", "monday.comment.create", "signal.message.send"] as const;
 export type ActionType = Exclude<(typeof ACTION_TYPES)[number], (typeof NON_EMPLOYEE_ACTION_TYPES)[number]>;
 export const EMPLOYEE_ACTION_TYPES = ACTION_TYPES.filter((t): t is ActionType => !(NON_EMPLOYEE_ACTION_TYPES as readonly string[]).includes(t)) as [ActionType, ...ActionType[]];
 

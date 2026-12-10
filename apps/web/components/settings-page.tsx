@@ -15,6 +15,8 @@ import { microsoftSectionFor } from "@/lib/microsoft-connection";
 import { reconnectAccountOf, teamsSectionFor } from "@/lib/teams-connection";
 import { mondaySectionFor } from "@/lib/monday-connection";
 import { mondaySectionDeps } from "@/lib/monday-wiring";
+import { signalBridgeFor, yourSignalFor } from "@/lib/signal-connection";
+import { signalBridgeCardDeps, yourSignalDeps } from "@/lib/signal-wiring";
 import { availability, missingSettings } from "@/lib/composio-availability";
 import { composioSectionFor } from "@/lib/composio-connection";
 import { ConnectionsSection } from "./connections-section";
@@ -53,6 +55,8 @@ type Sections = {
   microsoft: Promise<Awaited<ReturnType<typeof microsoftSectionFor>>>;
   teams: Promise<Awaited<ReturnType<typeof teamsSectionFor>>>;
   monday: Promise<Awaited<ReturnType<typeof mondaySectionFor>>>;
+  signalBridge: Promise<Awaited<ReturnType<typeof signalBridgeFor>>>;
+  yourSignal: Promise<Awaited<ReturnType<typeof yourSignalFor>>>;
   composio: Promise<Awaited<ReturnType<typeof composioSectionFor>> | null>;
   brain: Promise<Awaited<ReturnType<typeof onboardingFor>> | null>;
   coverage: Promise<Awaited<ReturnType<typeof coverageFor>>>;
@@ -109,6 +113,9 @@ export async function SettingsPage({
     microsoft,
     teams,
     monday: started(timed("load.monday", async () => mondaySectionFor(laneId, await mondaySectionDeps(g)))),
+    // T-394: the two Signal cards (the bridge's secrets for owner and admin_technical; the person's own link). Each returns null when it is not for this person or this company.
+    signalBridge: started(timed("load.signal_bridge", async () => signalBridgeFor(laneId, signalBridgeCardDeps(g)))),
+    yourSignal: started(timed("load.your_signal", async () => yourSignalFor(laneId, yourSignalDeps(g)))),
     composio: started(
       timed("load.composio", async () => {
         const view = await composioSectionFor(g, laneId, availability, undefined, missingSettings);
@@ -265,11 +272,11 @@ async function Notices({ sections }: { sections: Sections }) {
 }
 
 async function ConnectionsSlot({ laneId, sections, tz, now }: { laneId: string; sections: Sections; tz: string; now: Date }) {
-  const [google, microsoft, teams, monday, quickbooks, composio, coverage, jobFailures] = await Promise.all([sections.google, sections.microsoft, sections.teams, sections.monday, sections.quickbooks, sections.composio, sections.coverage, sections.jobFailures]);
+  const [google, microsoft, teams, monday, signalBridge, yourSignal, quickbooks, composio, coverage, jobFailures] = await Promise.all([sections.google, sections.microsoft, sections.teams, sections.monday, sections.signalBridge, sections.yourSignal, sections.quickbooks, sections.composio, sections.coverage, sections.jobFailures]);
   // The "not set up yet" card is not for this slot: a viewer with no provider row and no coverage row simply has no Connections section.
   const showCoverage = coverage.unavailable || coverage.items.length > 0;
-  if (!(google || microsoft || teams || monday || quickbooks || composio || showCoverage)) return null;
-  return <ConnectionsSection laneId={laneId} google={google} microsoft={microsoft} teams={teams} monday={monday} quickbooks={quickbooks} composio={composio} coverage={showCoverage ? coverage : null} jobFailures={jobFailures} tz={tz} now={now} />;
+  if (!(google || microsoft || teams || monday || signalBridge || yourSignal || quickbooks || composio || showCoverage)) return null;
+  return <ConnectionsSection laneId={laneId} google={google} microsoft={microsoft} teams={teams} monday={monday} signalBridge={signalBridge} yourSignal={yourSignal} quickbooks={quickbooks} composio={composio} coverage={showCoverage ? coverage : null} jobFailures={jobFailures} tz={tz} now={now} />;
 }
 
 async function NewsSlot({ sections, tz, now }: { sections: Sections; tz: string; now: Date }) {

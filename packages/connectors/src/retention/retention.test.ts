@@ -4,7 +4,7 @@ import { createRetentionPurgeJob } from "./job";
 import { createRetentionRegistry } from "./registry";
 import { createRetentionStore, RetentionStoreError } from "./store";
 import { retentionSettingsFrom } from "./settings";
-import { defaultRetentionTables } from "./tables";
+import { SIGNAL_RETENTION, defaultRetentionTables } from "./tables";
 import type { RetentionDays, RetentionTable } from "./types";
 import type { ConnectorLogger } from "../log/index";
 
@@ -143,6 +143,7 @@ describe("default tables", () => {
       purgePushSubscriptions: vi.fn(async () => 6),
       purgeTeamsChatReads: vi.fn(async () => 2),
       purgeTeamsActivity: vi.fn(async () => 1),
+      purgeSignal: vi.fn(async () => 7),
     };
     const webhooks = { purge: vi.fn(async () => 4) };
     return { store, webhooks, registry: createRetentionRegistry(defaultRetentionTables({ store, webhooks })) };
@@ -159,6 +160,7 @@ describe("default tables", () => {
       "core.push_subscriptions:policy",
       "comms.teams_chat_reads:policy",
       "comms.teams_activity:policy",
+      "comms.signal_messages:policy",
     ]);
     const r = await createRetentionPurgeJob({ registry, settings: async () => ({ comms: 90, calendar: 120, conversations: 180, webhooks: 14 }), logger: silent() }).run("PKG");
     expect(store.purgeMessageIndex).toHaveBeenCalledWith("PKG", 90);
@@ -173,6 +175,8 @@ describe("default tables", () => {
     expect(store.purgeTeamsChatReads).toHaveBeenCalledWith("PKG");
     // T-289: the Teams notice times of disconnected connections; the job passes the lane only.
     expect(store.purgeTeamsActivity).toHaveBeenCalledWith("PKG");
+    // T-395: the kept Signal text and the empty conversations; decided in SQL, the job passes the lane only.
+    expect(store.purgeSignal).toHaveBeenCalledWith("PKG");
     expect(r.ok).toBe(true);
   });
 
@@ -225,6 +229,21 @@ describe("store", () => {
       { schema: "core", fn: "teams_chat_reads_purge", args: { p_lane: "PKG" } },
       { schema: "core", fn: "teams_activity_purge", args: { p_lane: "PKG" } },
     ]);
+  });
+
+  it("purgeSignal calls core.signal_purge with the company only and adds the two counts (T-395); anything else is an error", async () => {
+    const { calls, clientFor } = mkClient({ data: { messages: 4, conversations: 2 } });
+    expect(await createRetentionStore(clientFor).purgeSignal("PKG")).toBe(6);
+    expect(calls).toEqual([{ schema: "core", fn: "signal_purge", args: { p_lane: "PKG" } }]);
+    for (const data of [null, 5, { messages: "4", conversations: 1 }, { messages: -1, conversations: 1 }, { messages: 1 }]) await expect(createRetentionStore(mkClient({ data }).clientFor).purgeSignal("PKG")).rejects.toBeInstanceOf(RetentionStoreError);
+    await expect(createRetentionStore(mkClient({ error: { message: "db text", code: "42501" } }).clientFor).purgeSignal("PKG")).rejects.toBeInstanceOf(RetentionStoreError);
+  });
+
+  it("the Signal tables are in the catalog: messages purged, conversations and the health row declared (T-395)", () => {
+    const r = createRetentionRegistry(defaultRetentionTables({ store: { purgeSignal: vi.fn() } as never, webhooks: { purge: vi.fn() } }));
+    for (const d of SIGNAL_RETENTION) r.declare(d);
+    expect(r.declarations().map((d) => `${d.id}:${d.rule}`)).toEqual(["comms.signal_conversations:own_job", "comms.signal_bridge_health:until_deleted"]);
+    expect(r.list().map((t) => t.id)).toContain("comms.signal_messages");
   });
 
   it("an unexpected return value is an error, not a zero", async () => {

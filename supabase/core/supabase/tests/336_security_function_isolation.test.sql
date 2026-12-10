@@ -21,7 +21,8 @@ insert into core.memberships (lane_id, user_id, role, views) values ('APK', pg_t
 update core.lane_policies a set llm_allowed_categories = p.llm_allowed_categories, write_actions_allowed = p.write_actions_allowed, store_outbound_drafts = true
   from core.lane_policies p where p.lane_id = 'PKG' and a.lane_id = 'APK';
 insert into core.lane_config (lane_id, version, config)
-select 'APK', (select coalesce(max(version), 0) + 1 from core.lane_config where lane_id = 'APK'), config from core.lane_config where lane_id = 'PKG' order by version desc limit 1;
+-- T-393: `- 'monday'`: the seed's PKG settings hold Monday boards, and the lane_config guard (T-377) refuses the same boards in a second company, so a fresh reset made this copy fail
+select 'APK', (select coalesce(max(version), 0) + 1 from core.lane_config where lane_id = 'APK'), config - 'monday' from core.lane_config where lane_id = 'PKG' order by version desc limit 1;
 \ir helpers/seed_rows.psql
 
 create temp table no_subject_ok (sig text primary key, why text not null) on commit drop;
@@ -49,7 +50,8 @@ insert into self_writer values
   ('core.news_begin_refresh', 'reserves the caller''s lane news refresh budget (owner action on its own lane)'),
   ('core.briefing_save_own', 'saves the caller''s own briefing (one per owner and lane; too_soon on repeat)'),
   ('core.briefing_claim_combined', 'the caller''s own combined-summary claim (one per owner and lane; gated in SQL)'),
-  ('core.sync_now_claim', 'the caller''s own sync-now rate claim');
+  ('core.sync_now_claim', 'the caller''s own sync-now rate claim'),
+  ('core.signal_bridge_secrets_remove', 'T-394: deletes the bridge secrets of the lane the caller administers (owner or admin_technical); its only argument is the lane, so it carries no other person''s id and the second call of a pair finds nothing left; the lane, AAL1 and role probes still run on it');
 grant all on self_writer to public;
 
 create temp table fn on commit drop as
@@ -180,13 +182,13 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------- the catalog is classified
-select is((select count(*)::int from fn), 113, 'the catalog holds 113 functions callable by authenticated (a new one changes the count: it is probed automatically; update the figure on purpose)');
+select is((select count(*)::int from fn), 126, 'the catalog holds 126 functions callable by authenticated (a new one changes the count: it is probed automatically; update the figure on purpose)');
 select is((select coalesce(array_agg(name order by name), '{}') from fn where not has_lane and not has_user and sig not in (select sig from no_subject_ok)), '{}'::text[],
   'every callable function takes a lane or a user, or is on the reviewed list of pure helpers');
 select is((select coalesce(array_agg(sig order by sig), '{}') from no_subject_ok where sig not in (select sig from fn)), '{}'::text[], 'no stale entry on the reviewed helper list');
 select is((select count(*)::int from idmap where conn is null or tconn is null or act is null or imp is null or run is null or news is null or doc_path is null or thread is null), 0, 'the seed gave every (lane, person) real ids of every kind');
-select is((select count(*)::int from fn where has_lane) || ' lane functions, ' || (select count(*)::int from fn where has_user) || ' user functions, ' || (select count(*)::int from fn where not has_lane and not has_user) || ' pure helpers', '92 lane functions, 9 user functions, 16 pure helpers',
-  'functions exercised: 92 take a lane (all probed cross-lane, AAL1 and cross-user), 9 take a person (the person probe runs for all 9) and 16 take neither (reviewed pure helpers, listed above); 113 callable in all (a function may take both a lane and a person)');
+select is((select count(*)::int from fn where has_lane) || ' lane functions, ' || (select count(*)::int from fn where has_user) || ' user functions, ' || (select count(*)::int from fn where not has_lane and not has_user) || ' pure helpers', '105 lane functions, 10 user functions, 16 pure helpers',
+  'functions exercised: 105 take a lane (all probed cross-lane, AAL1 and cross-user), 10 take a person (the person probe runs for all 10) and 16 take neither (reviewed pure helpers, listed above); 126 callable in all (a function may take both a lane and a person)');
 
 -- ---------------------------------------------------------------- lane parameter
 select is(pg_temp.lane_probe('owner@example.test', 'aal2', 'APK', 'APK', 'admin'), '{}'::text[], 'CROSS-LANE: PKG-only owner at AAL2 asking for APK with real APK ids: the answer equals the missing-lane answer for every lane function, carries no APK id, changes no row');

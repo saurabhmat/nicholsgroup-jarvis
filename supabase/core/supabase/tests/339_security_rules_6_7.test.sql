@@ -20,6 +20,7 @@ insert into body_policy values
   ('act.proposed_actions.payload', 'the composed outbound text (email bodyText, Teams text): stored only if lane policy store_outbound_drafts, hashed, purged at every terminal state (payload_purged_at)'),
   ('raw.source_records.payload', 'provider records, service role only, body fields purged by the retention job (policy class)'),
   ('fin.report_cache.payload', 'QuickBooks report figures (no free text with digits runs: fin.report_cache_guard)'),
+  ('comms.signal_messages.body', 'T-393: Signal message text kept only while core.lane_policies.store_messenger_text is true, for messenger_text_retention_days, never for view-once; readable by the connection owner only (RLS), deleted on disconnect, purge and policy off (353)'),
   ('comms.message_index.summary', 'an AI summary stored only after the owner approved it (summary_approved_* check); never the body'),
   ('core.connector_api_errors.provider_message', 'a fixed or scrubbed provider message (error-log/scrub.ts)');
 create temp table body_cols on commit drop as
@@ -33,8 +34,9 @@ select is((select coalesce(array_agg(col order by col), '{}') from body_cols whe
   'every column that could hold a body (text, json or jsonb named body, content, html, snippet, payload, md, text, summary, message, raw ...) is classified with its governing policy');
 select is((select coalesce(array_agg(col order by col), '{}') from body_policy where col not in (select col from body_cols)), '{}'::text[], 'no stale entry in the body-column classification');
 select is((select coalesce(array_agg(n.nspname || '.' || c.relname || '.' || a.attname order by 1), '{}') from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
-           where n.nspname in ('comms','cal') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped and a.attname ~* '(body|html|snippet|preview|raw|content|transcript|full_text)'), '{}'::text[],
-  'the mail, chat and calendar tables have no body-shaped column at all (subject, sender, times and flags only)');
+           where n.nspname in ('comms','cal') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped and a.attname ~* '(body|html|snippet|preview|raw|content|transcript|full_text)'
+             and n.nspname || '.' || c.relname || '.' || a.attname <> 'comms.signal_messages.body'), '{}'::text[],
+  'the mail, chat and calendar tables have no body-shaped column at all (subject, sender, times and flags only); the one reviewed exception is comms.signal_messages.body (T-393), which is policy-gated and owner-only');
 
 -- Wider net for the mail, chat and calendar tables: EVERY text, json, jsonb and text[] column there is classified (whatever its name), so a new column such as `notes`
 -- cannot appear unnoticed. (337 also covers free-text columns anywhere by name.)
@@ -47,7 +49,12 @@ select c, 'message or event metadata: ids, addresses, names, subject, folder, la
   'comms.message_index.category','comms.message_index.cc_recipients','comms.message_index.classifier_model','comms.message_index.classifier_version','comms.message_index.folder',
   'comms.message_index.from_address','comms.message_index.from_name','comms.message_index.labels','comms.message_index.lane_id','comms.message_index.message_id',
   'comms.message_index.provider','comms.message_index.source_url','comms.message_index.subject','comms.message_index.summary','comms.message_index.thread_id','comms.message_index.to_recipients',
-  'comms.teams_activity.lane_id','comms.teams_chat_reads.chat_id','comms.teams_chat_reads.lane_id']) c;
+  'comms.teams_activity.lane_id','comms.teams_chat_reads.chat_id','comms.teams_chat_reads.lane_id',
+  'comms.signal_bridge_health.lane_id','comms.signal_bridge_health.last_error_code','comms.signal_bridge_health.program_version','comms.signal_conversations.kind','comms.signal_conversations.lane_id',
+  'comms.signal_conversations.peer_ref','comms.signal_conversations.title','comms.signal_messages.author','comms.signal_messages.author_name','comms.signal_messages.kind','comms.signal_messages.lane_id',
+  'comms.signal_messages.via']) c;
+-- the Signal message text (T-393) is classified separately, in body_policy above (policy-gated, owner-only); it is the one text column kept out of this list
+insert into mail_cols_ok values ('comms.signal_messages.body', 'T-393: policy-gated message text, classified in body_policy and tested in 353');
 select is((select coalesce(array_agg(n.nspname || '.' || c.relname || '.' || a.attname order by 1), '{}') from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
            where n.nspname in ('comms','cal') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped and a.atttypid in ('text'::regtype, 'jsonb'::regtype, 'json'::regtype, 'text[]'::regtype)
              and n.nspname || '.' || c.relname || '.' || a.attname not in (select col from mail_cols_ok)), '{}'::text[],

@@ -41,6 +41,9 @@ const RowSchema = BaseRowSchema.extend({ action_type: z.enum(["email.send", "ema
 /** T-381 (security review S3): a `monday.*` row. Monday edits are the proposer's own one-step action (proposed, approved and carried out inside `runMondayEdit`) and are NOT shown, approved or executed by the generic approvals list. */
 export const isMondayRaw = (raw: unknown): boolean => typeof raw === "object" && raw !== null && typeof (raw as { action_type?: unknown }).action_type === "string" && (raw as { action_type: string }).action_type.startsWith("monday.");
 
+/** T-397: a `signal.*` row. A Signal send is the person's own one-step action (proposed, approved and carried out inside `sendSignalMessage`) and is NOT shown, approved or executed by the generic approvals list. */
+export const isSignalRaw = (raw: unknown): boolean => typeof raw === "object" && raw !== null && typeof (raw as { action_type?: unknown }).action_type === "string" && (raw as { action_type: string }).action_type.startsWith("signal.");
+
 /** The fields every action row has, as the app names them (the action type is added by the caller: the generic types and the Monday types are read by different parsers). */
 function fieldsOf(r: z.infer<typeof BaseRowSchema>): Omit<ActionRow, "actionType"> {
   return {
@@ -93,7 +96,7 @@ export function firstRow(data: unknown): ActionRow {
  */
 export function rowsOf(data: unknown): ActionRow[] {
   if (!Array.isArray(data)) throw new ApprovalsError("unavailable");
-  return data.filter((r) => !isMondayRaw(r)).map(toRow);
+  return data.filter((r) => !isMondayRaw(r) && !isSignalRaw(r)).map(toRow);
 }
 
 const MondayRowSchema = BaseRowSchema.extend({ action_type: z.enum(["monday.item.update", "monday.item.move", "monday.item.archive", "monday.item.create", "monday.subitem.create", "monday.comment.create"]) });
@@ -106,6 +109,18 @@ export function toMondayRow(raw: unknown): MondayActionRow {
 }
 export function firstMondayRow(data: unknown): MondayActionRow {
   return toMondayRow(Array.isArray(data) ? data[0] : data);
+}
+
+const SignalRowSchema = BaseRowSchema.extend({ action_type: z.literal("signal.message.send") });
+/** A `signal.message.send` action row as `sendSignalMessage` and the Signal reconciler read it (and nothing else reads one). */
+export type SignalActionRow = Omit<ActionRow, "actionType"> & { actionType: "signal.message.send" };
+export function toSignalRow(raw: unknown): SignalActionRow {
+  const parsed = SignalRowSchema.safeParse(raw);
+  if (!parsed.success) throw new ApprovalsError("unavailable");
+  return { ...fieldsOf(parsed.data), actionType: parsed.data.action_type };
+}
+export function firstSignalRow(data: unknown): SignalActionRow {
+  return toSignalRow(Array.isArray(data) ? data[0] : data);
 }
 
 /** The JCS hash of a stored row's content, as defined in docs/specs/approvals.md §4 (the connector computes it the same way). */

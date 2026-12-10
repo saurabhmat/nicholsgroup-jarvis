@@ -78,8 +78,8 @@ create function pg_temp.blk() returns text language sql as $b$select $blk$  -- T
   end if;
 $blk$::text$b$;
 -- T-381 (changed on purpose): a later migration (20261218100000_monday_writes.sql) re-created act.insert_proposal with its additions between `-- T-381 begin` and `-- T-381 end` lines. They are removed here
--- first, so this proof keeps saying that the function is the previous definition plus the forward block and nothing else.
-create function pg_temp.src() returns text language sql as $$ select regexp_replace(prosrc, E'\n[ ]*-- T-381 begin\n((?!-- T-381 end)[\\s\\S])*-- T-381 end(?=\n)', '', 'g') from pg_proc where oid = 'act.insert_proposal(text, text, uuid, jsonb, jsonb, integer, text, text, jsonb, text, uuid, boolean, uuid)'::regprocedure $$;
+-- first (T-397, changed on purpose: migration 20261219140000_signal_writes.sql adds `-- T-397 begin` / `-- T-397 end` blocks the same way, removed here too), so this proof keeps saying that the function is the previous definition plus the forward block and nothing else.
+create function pg_temp.src() returns text language sql as $$ select regexp_replace(prosrc, E'\n[ ]*-- T-(381|397) begin\n((?!-- T-(381|397) end)[\\s\\S])*-- T-(381|397) end(?=\n)', '', 'g') from pg_proc where oid = 'act.insert_proposal(text, text, uuid, jsonb, jsonb, integer, text, text, jsonb, text, uuid, boolean, uuid)'::regprocedure $$;
 select is((length(pg_temp.src()) - length(replace(pg_temp.src(), pg_temp.blk(), ''))) / length(pg_temp.blk()), 1, 'the forward block is in act.insert_proposal exactly once');
 select is(md5(replace(pg_temp.src(), pg_temp.blk(), '')), '6b3bdf2c12e33e57c3ace23187bb703a', 'without the block the source is the previous definition (20261202100000_approvals_teams.sql), byte for byte');
 select ok((select not p.prosecdef and p.proconfig = array['search_path=""'] and p.proacl = array['postgres=X/postgres']::aclitem[] from pg_proc p where p.oid = 'act.insert_proposal(text, text, uuid, jsonb, jsonb, integer, text, text, jsonb, text, uuid, boolean, uuid)'::regprocedure),

@@ -6,8 +6,10 @@
 -- Real database, real roles and JWT claims; only the provider call is absent (the executors are tested per package with fakes).
 -- T-381 (changed on purpose): the six monday.* types are now allowed action types, so the matrix has a `monday` family (builder, expected outcomes with the gate names of spec 9.5:
 -- policy, not_connected, not_live) and the Monday step-up window (monday_step_up_max_age_s). Before T-381 this file asserted that exactly six types exist.
+-- T-397 (changed on purpose): signal.message.send is an allowed action type now, so the matrix has a `signal` family (builder, expected outcomes with the gate names of spec 10.2: policy, not_connected, not_live,
+-- and not_found for a person who does not own the Signal connection) and the Signal step-up window (signal_step_up_max_age_s). The matrix holds thirteen types (twelve before T-397).
 begin;
-select plan(34);
+select plan(35);
 \ir helpers/lane_rls.psql
 
 create function pg_temp.claims_amr(p_email text, p_aal text, p_at bigint) returns text language sql as $$
@@ -29,19 +31,24 @@ create function pg_temp.hash(p_n integer) returns text language sql as $$ select
 create function pg_temp.rid(p_n integer) returns text language sql as $$ select '5e11d0c0-0000-4000-8000-' || lpad(p_n::text, 12, '0'); $$;
 
 update core.lanes set enabled = true where code = 'APK';
-update core.lane_policies set store_outbound_drafts = true, write_actions_allowed = array['teams_send', 'email_send', 'email_draft', 'qbo_disconnect', 'monday'] where lane_id in ('PKG', 'APK');
+update core.lane_policies set store_outbound_drafts = true, write_actions_allowed = array['teams_send', 'email_send', 'email_draft', 'qbo_disconnect', 'monday', 'signal_send'], store_messenger_text = true where lane_id in ('PKG', 'APK');
 select pg_temp.cfg('PKG', 'approvals', '{"approvals_live": true}');
 select pg_temp.cfg('PKG', 'teams', '{"enabled": true, "features": ["chat_read", "chat_send", "channels_read", "channels_send"]}');
 -- T-381: one synthetic Monday board configured for PKG
+-- T-397: Signal is on for PKG with sending; one Signal connection of the owner and one conversation of it (synthetic ids)
+select pg_temp.cfg('PKG', 'signal', '{"enabled": true, "features": ["read", "send"]}');
 select pg_temp.cfg('PKG', 'monday', '{"enabled": true, "dashboards": [{"id": "main", "name": "Main", "sections": [{"title": "Active", "companies": [{"name": "Alpha Co", "boards": [{"id": "9000000001", "name": "Board 1"}]}]}]}]}');
 insert into core.connections (id, lane_id, provider, external_account_id, status, features, owner_user_id) values
   ('00000000-0000-4000-8000-000000033801', 'PKG', 'google', 'mx-owner@g.example.test', 'active', '{"gmail_compose": true}', pg_temp.uid('owner@example.test')),
   ('00000000-0000-4000-8000-000000033803', 'PKG', 'microsoft_teams', 'mx-owner@teams.example.test', 'active', '{"teams_chat_send": true, "teams_channels_send": true}', pg_temp.uid('owner@example.test')),
-  ('00000000-0000-4000-8000-000000033804', 'PKG', 'monday', 'mx-monday-user@example.test', 'active', '{}', null);
+  ('00000000-0000-4000-8000-000000033804', 'PKG', 'monday', 'mx-monday-user@example.test', 'active', '{}', null),
+  ('00000000-0000-4000-8000-000000033805', 'PKG', 'signal', '33333333-3333-4333-8333-333333333305', 'active', '{"signal_read": true, "signal_send": true}', pg_temp.uid('owner@example.test'));
+insert into comms.signal_conversations (id, lane_id, connection_id, kind, peer_ref, title) values
+  ('00000000-0000-4000-8000-000000033851', 'PKG', '00000000-0000-4000-8000-000000033805', 'direct', '33333333-3333-4333-8333-333333333351', 'Synthetic Friend');
 
 -- Builders: one per family of types. A type without a builder raises, and the "every type has a builder" assertion fails.
 create function pg_temp.family(p_type text) returns text language sql immutable as $$
-  select case when p_type like 'email.%' then 'email' when p_type = 'qbo.disconnect' then 'qbo' when p_type like 'teams.%' then 'teams' when p_type like 'monday.%' then 'monday' end;
+  select case when p_type like 'email.%' then 'email' when p_type = 'qbo.disconnect' then 'qbo' when p_type like 'teams.%' then 'teams' when p_type like 'monday.%' then 'monday' when p_type like 'signal.%' then 'signal' end;
 $$;
 create function pg_temp.build(p_type text) returns uuid language plpgsql as $$
 declare n integer := pg_temp.next_n(); v_conn uuid; v_target jsonb; v_payload jsonb; v_id uuid; v_ext text;
@@ -72,6 +79,10 @@ begin
         when 'monday.comment.create' then jsonb_build_object('text', 'Synthetic matrix comment', 'footer', 'Posted by owner@example.test via the portal')
         else jsonb_build_object('name', 'Synthetic matrix name')
       end;
+    when 'signal' then
+      v_conn := '00000000-0000-4000-8000-000000033805';
+      v_target := jsonb_build_object('conversation_id', '00000000-0000-4000-8000-000000033851', 'client_request_id', pg_temp.rid(n));
+      v_payload := jsonb_build_object('text', 'Synthetic matrix Signal message');
     when 'qbo' then
       v_conn := ('00000000-0000-4000-8000-000338' || lpad(n::text, 6, '0'))::uuid;
       v_ext := 'realm-matrix-' || n::text;
@@ -139,7 +150,7 @@ create function pg_temp.live_variant(p_v text) returns void language sql as $$
   from core.lane_config where lane_id = 'PKG' order by version desc limit 1;
 $$;
 create function pg_temp.classes(p_all boolean) returns void language sql as $$
-  update core.lane_policies set write_actions_allowed = case when p_all then array['teams_send', 'email_send', 'email_draft', 'qbo_disconnect', 'monday'] else '{}'::text[] end where lane_id = 'PKG';
+  update core.lane_policies set write_actions_allowed = case when p_all then array['teams_send', 'email_send', 'email_draft', 'qbo_disconnect', 'monday', 'signal_send'] else '{}'::text[] end where lane_id = 'PKG';
 $$;
 create function pg_temp.conn_of(p_id uuid) returns uuid language sql as $$ select connection_id from act.proposed_actions where id = p_id; $$;
 create function pg_temp.status_of(p_id uuid) returns text language sql as $$ select status from act.proposed_actions where id = p_id; $$;
@@ -241,8 +252,20 @@ begin
       perform pg_temp.cfg('PKG', 'approvals', '{"monday_step_up_max_age_s": "abc"}'); r := r || '|' || pg_temp.attempt(p_type, 200) || ',' || pg_temp.attempt(p_type, 400);
       perform pg_temp.cfg('PKG', 'approvals', '{"monday_step_up_max_age_s": "300"}');
       return r;
+    -- T-397: Signal has its own setting, with the same bounds (300 default and floor, 43,200 cap); neither the Teams nor the Monday window widens it
+    when 'window_signal' then
+      if pg_temp.family(p_type) <> 'signal' then return 'n/a'; end if;
+      r := pg_temp.attempt(p_type, 200) || ',' || pg_temp.attempt(p_type, 400);
+      perform pg_temp.cfg('PKG', 'approvals', '{"teams_step_up_max_age_s": "43200", "monday_step_up_max_age_s": "43200"}'); r := r || '|' || pg_temp.attempt(p_type, 400);
+      perform pg_temp.cfg('PKG', 'approvals', '{"teams_step_up_max_age_s": "300", "monday_step_up_max_age_s": "300"}');
+      perform pg_temp.cfg('PKG', 'approvals', '{"signal_step_up_max_age_s": "3600"}'); r := r || '|' || pg_temp.attempt(p_type, 3000) || ',' || pg_temp.attempt(p_type, 3700);
+      perform pg_temp.cfg('PKG', 'approvals', '{"signal_step_up_max_age_s": "99999"}'); r := r || '|' || pg_temp.attempt(p_type, 43000) || ',' || pg_temp.attempt(p_type, 44000);
+      perform pg_temp.cfg('PKG', 'approvals', '{"signal_step_up_max_age_s": "10"}'); r := r || '|' || pg_temp.attempt(p_type, 200) || ',' || pg_temp.attempt(p_type, 400);
+      perform pg_temp.cfg('PKG', 'approvals', '{"signal_step_up_max_age_s": "abc"}'); r := r || '|' || pg_temp.attempt(p_type, 200) || ',' || pg_temp.attempt(p_type, 400);
+      perform pg_temp.cfg('PKG', 'approvals', '{"signal_step_up_max_age_s": "300"}');
+      return r;
     when 'window_email' then
-      if pg_temp.family(p_type) in ('teams', 'monday') then return 'n/a'; end if;
+      if pg_temp.family(p_type) in ('teams', 'monday', 'signal') then return 'n/a'; end if;
       r := pg_temp.attempt(p_type, 200) || ',' || pg_temp.attempt(p_type, 400);
       perform pg_temp.cfg('PKG', 'approvals', '{"teams_step_up_max_age_s": "43200"}'); r := r || '|' || pg_temp.attempt(p_type, 400); -- the Teams window does not widen email or QuickBooks
       perform pg_temp.cfg('PKG', 'approvals', '{"teams_step_up_max_age_s": "300"}');
@@ -257,8 +280,8 @@ end $$;
 -- Types as the database defines them: act.is_allowed_type is CALLED over every `<prefix>.<verb>` a pattern could admit (see 334), so a type added by a
 -- list, a `like` pattern or a regex enters the matrix and fails below until it has a builder.
 create temp table db_types on commit drop as
-select t from (select p || '.' || v as t from unnest(array['email','qbo','teams','calendar','monday','notion','google','microsoft','quickbooks','stripe','gohighlevel','payment','transfer','file','doc','slack','task','project','contact','memory','brain','lane','user','approval','audit','secret','teams_send','email_send','email_draft','qbo_disconnect']) p
-  cross join unnest(array['send','save_draft','create','update','delete','post','reply','set_status','disconnect','revoke_grant','chat.send','channel.post','channel.reply','item.create','item.update','item.move','item.archive','subitem.create','comment.create','item.set_status','event.create','event.update','page.update','page.create','edit','forward','archive','draft','approve','execute','read','write','move','share','invite','remove','grant']) v) c
+select t from (select p || '.' || v as t from unnest(array['email','qbo','teams','calendar','monday','notion','google','microsoft','quickbooks','stripe','gohighlevel','payment','transfer','file','doc','slack','task','project','contact','memory','brain','lane','user','approval','audit','secret','teams_send','email_send','email_draft','qbo_disconnect','signal','signal_send']) p
+  cross join unnest(array['send','save_draft','create','update','delete','post','reply','set_status','disconnect','revoke_grant','chat.send','channel.post','channel.reply','item.create','item.update','item.move','item.archive','subitem.create','comment.create','item.set_status','message.send','event.create','event.update','page.update','page.create','edit','forward','archive','draft','approve','execute','read','write','move','share','invite','remove','grant']) v) c
 where act.is_allowed_type(t);
 grant all on db_types to public;
 -- expected[scenario, family] -> outcome; '*' means every family
@@ -271,12 +294,15 @@ insert into expected values
   ('live_off', '*', '22000 act: not_live|proposed'),
   ('class_removed', '*', '22000 act: type_not_allowed|proposed'),
   ('class_removed', 'monday', '22000 act: policy|proposed'),
+  ('class_removed', 'signal', '22000 act: policy|proposed'),
   ('conn_disconnected', '*', '22000 act: connection_not_enabled|proposed'),
   ('conn_disconnected', 'monday', '22000 act: not_connected|proposed'),
+  ('conn_disconnected', 'signal', '22000 act: not_connected|proposed'),
   ('expired', '*', '22000 act: expired'),
   ('wrong_person', 'email', '42704 act: not_found|proposed'),
   ('wrong_person', 'teams', '42704 act: not_found|proposed'),
   ('wrong_person', 'monday', '42704 act: not_found|proposed'),
+  ('wrong_person', 'signal', '42704 act: not_found|proposed'),
   ('wrong_person', 'qbo', '42501 act: the owner role in this lane is required|proposed'),
   ('other_lane_member', '*', '42704 act: not_found|proposed'),
   ('other_lane_nonmember', '*', '42501 act: the owner role in this lane is required|proposed'),
@@ -287,8 +313,10 @@ insert into expected values
   ('claim_live_off', '*', '22000 act: not_live|approved'),
   ('claim_class_removed', '*', '22000 act: type_not_allowed|approved'),
   ('claim_class_removed', 'monday', '22000 act: policy|approved'),
+  ('claim_class_removed', 'signal', '22000 act: policy|approved'),
   ('claim_conn_disconnected', '*', '22000 act: connection_not_enabled|approved'),
   ('claim_conn_disconnected', 'monday', '22000 act: not_connected|approved'),
+  ('claim_conn_disconnected', 'signal', '22000 act: not_connected|approved'),
   ('claim_approver_demoted', '*', '22000 act: approver_revoked|approved'),
   ('claim_expired', '*', 'ok|22000 act: expired|approved'),
   ('claim_other_lane', '*', 'ok|42704 act: not_found|approved|ok'),
@@ -313,19 +341,27 @@ insert into expected values
   ('live_yes', 'monday', 'ok|22000 act: not_live|22000 act: not_live|22000 act: not_live'),
   ('live_one', 'monday', 'ok|22000 act: not_live|22000 act: not_live|22000 act: not_live'),
   ('live_null', 'monday', 'ok|22000 act: not_live|22000 act: not_live|22000 act: not_live'),
+  ('live_missing_key', 'signal', 'ok|22000 act: not_live|22000 act: not_live|22000 act: not_live'),
+  ('live_missing_block', 'signal', 'ok|22000 act: not_live|22000 act: not_live|22000 act: not_live'),
+  ('live_yes', 'signal', 'ok|22000 act: not_live|22000 act: not_live|22000 act: not_live'),
+  ('live_one', 'signal', 'ok|22000 act: not_live|22000 act: not_live|22000 act: not_live'),
+  ('live_null', 'signal', 'ok|22000 act: not_live|22000 act: not_live|22000 act: not_live'),
 
   ('window_teams', 'teams', 'ok,refused|ok,refused|ok,refused|ok,refused|ok,refused'),
-  ('window_teams', 'email', 'n/a'), ('window_teams', 'qbo', 'n/a'), ('window_teams', 'monday', 'n/a'),
+  ('window_teams', 'email', 'n/a'), ('window_teams', 'qbo', 'n/a'), ('window_teams', 'monday', 'n/a'), ('window_teams', 'signal', 'n/a'),
   ('window_monday', 'monday', 'ok,refused|refused|ok,refused|ok,refused|ok,refused|ok,refused'),
-  ('window_monday', 'email', 'n/a'), ('window_monday', 'qbo', 'n/a'), ('window_monday', 'teams', 'n/a'),
-  ('window_email', 'teams', 'n/a'), ('window_email', 'monday', 'n/a'),
+  ('window_monday', 'email', 'n/a'), ('window_monday', 'qbo', 'n/a'), ('window_monday', 'teams', 'n/a'), ('window_monday', 'signal', 'n/a'),
+  ('window_signal', 'signal', 'ok,refused|refused|ok,refused|ok,refused|ok,refused|ok,refused'),
+  ('window_signal', 'email', 'n/a'), ('window_signal', 'qbo', 'n/a'), ('window_signal', 'teams', 'n/a'), ('window_signal', 'monday', 'n/a'),
+  ('window_email', 'teams', 'n/a'), ('window_email', 'monday', 'n/a'), ('window_email', 'signal', 'n/a'),
   ('window_email', 'email', 'ok,refused|refused|ok,refused|ok,refused'),
   ('window_email', 'qbo', 'ok,refused|refused|ok,refused|ok,refused');
 grant all on expected to public;
 
 select is((select coalesce(array_agg(t order by t), '{}') from db_types where pg_temp.family(t) is null), '{}'::text[], 'every allowed action type belongs to a family with a builder (a new type must be added to this matrix first)');
 -- T-381 (changed on purpose): the six monday.* types are allowed now, so the matrix holds twelve (it asserted six before)
-select is((select count(*)::int from db_types), 12, 'twelve allowed types are in the matrix (email.send, email.save_draft, qbo.disconnect, teams.chat.send, teams.channel.post, teams.channel.reply, monday.item.update, .move, .archive, .create, monday.subitem.create, monday.comment.create)');
+-- T-397 (changed on purpose): signal.message.send is allowed now, so the matrix holds thirteen
+select is((select count(*)::int from db_types), 13, 'thirteen allowed types are in the matrix (email.send, email.save_draft, qbo.disconnect, teams.chat.send, teams.channel.post, teams.channel.reply, monday.item.update, .move, .archive, .create, monday.subitem.create, monday.comment.create, signal.message.send)');
 
 -- SQLSTATE of "raise exception ... using errcode = 'P0001'" prints as P0001; normalise the codes the matrix writes down above.
 create function pg_temp.norm(p text) returns text language sql immutable as $$
@@ -376,8 +412,9 @@ select is(pg_temp.scenario_violations('claim_other_lane'), '{}'::text[], 'MATRIX
 select is(pg_temp.scenario_violations('claim_hash_recheck'), '{}'::text[], 'MATRIX if the stored hash were changed behind the trigger, the claim re-checks it and refuses (hash_mismatch) (every type)');
 select is(pg_temp.scenario_violations('window_teams'), '{}'::text[], 'MATRIX Teams step-up window: default 300 s, set 3,600, capped at 43,200, floor 300, nonsense falls back to 300 (Teams types)');
 select is(pg_temp.scenario_violations('window_monday'), '{}'::text[], 'MATRIX Monday step-up window (T-381): default 300 s, the Teams window does not widen it, set 3,600, capped at 43,200, floor 300, nonsense falls back to 300 (Monday types)');
+select is(pg_temp.scenario_violations('window_signal'), '{}'::text[], 'MATRIX Signal step-up window (T-397): default 300 s, the Teams and Monday windows do not widen it, set 3,600, capped at 43,200, floor 300, nonsense falls back to 300 (Signal type)');
 select is(pg_temp.scenario_violations('window_email'), '{}'::text[], 'MATRIX email and QuickBooks step-up window: default 300 s, the Teams window does not widen it, capped at 900, floor 30 (email and qbo types)');
-select is((select coalesce(array_agg(scn), '{}') from (select distinct scn from expected) x where scn not in ('live_missing_key','live_missing_block','live_yes','live_one','live_null','claim_expired','claim_other_lane','claim_hash_recheck','window_teams','window_monday','window_email','happy','bad_hash','no_step_up','aal1','live_off','class_removed','conn_disconnected','expired','wrong_person','other_lane_member','other_lane_nonmember','replay_approve','replay_claim','claim_unapproved','tamper_after_approval','claim_live_off','claim_class_removed','claim_conn_disconnected','claim_approver_demoted')), '{}'::text[], 'every expectation has a scenario run above');
+select is((select coalesce(array_agg(scn), '{}') from (select distinct scn from expected) x where scn not in ('live_missing_key','live_missing_block','live_yes','live_one','live_null','claim_expired','claim_other_lane','claim_hash_recheck','window_teams','window_monday','window_signal','window_email','happy','bad_hash','no_step_up','aal1','live_off','class_removed','conn_disconnected','expired','wrong_person','other_lane_member','other_lane_nonmember','replay_approve','replay_claim','claim_unapproved','tamper_after_approval','claim_live_off','claim_class_removed','claim_conn_disconnected','claim_approver_demoted')), '{}'::text[], 'every expectation has a scenario run above');
 
 -- F-10 (LOW, pinned with todo): the database reads the setting as TEXT (`->>`), so the JSON STRING "true" switches approvals on exactly as the boolean does. The app's own
 -- check is strict (`=== true`). The wanted behaviour is "only the JSON boolean true is live"; this todo turns into an unexpected pass the day it is fixed.

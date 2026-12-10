@@ -122,3 +122,5 @@ export function mondayEditingGate(facts: MondayEditingFacts, isOwner: boolean): 
 }
 /** The Monday step-up window of a lane config value: the same rule as the Teams window (`act.approve` reads both with `^[0-9]{1,5}$`, clamped 300..43,200, default 300). */
 export const mondayStepUpFromConfig = teamsStepUpFromConfig;
+/** The Signal step-up window of a lane config value (T-397): the same rule again (`act.approve` reads `approvals.signal_step_up_max_age_s` with `^[0-9]{1,5}$`, clamped 300..43,200, default 300). */
+export const signalStepUpFromConfig = teamsStepUpFromConfig;

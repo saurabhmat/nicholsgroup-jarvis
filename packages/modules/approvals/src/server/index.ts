@@ -24,7 +24,7 @@ export { proposeQboDisconnect, qboExternalId } from "./qbo";
 // T-286: propose a Teams message (the one-step send of T-288 builds on it). Execution is `approveAndExecuteTeamsAction` in `@nichols/approvals/wire`.
 export { buildTeamsSend, proposeTeamsAction } from "./teams";
 // T-288: the pure helpers the page and the route share (the gates by name, the text hash). `sendTeamsMessage` itself is in `@nichols/approvals/wire`.
-export { teamsChatSendGate, TEAMS_SEND_GATES, teamsStepUpFromConfig, mondayEditingGate, MONDAY_EDITING_GATES, mondayStepUpFromConfig } from "./capability";
+export { teamsChatSendGate, TEAMS_SEND_GATES, teamsStepUpFromConfig, signalStepUpFromConfig, mondayEditingGate, MONDAY_EDITING_GATES, mondayStepUpFromConfig } from "./capability";
 export type { TeamsSendGate, MondayEditingFacts, MondayEditingGate } from "./capability";
 export { TeamsSendRefusal, teamsSendFailureText, teamsTextHash } from "./teams-send";
 export type { SendTeamsInput, TeamsSendOutcome } from "./teams-send";
@@ -40,3 +40,7 @@ export { mondayEditFailureText, mondayReasonOf } from "./monday";
 export type { MondayEditInput } from "./monday";
 export { MONDAY_EDIT_REASONS, MONDAY_EDIT_STATUSES, MONDAY_REASON_TEXT, mondayReasonText } from "../monday-intent";
 export type { MondayEditReason, MondayEditResult, MondayEditStatus } from "../monday-intent";
+// T-397: Signal sending. The one user step `sendSignalMessage` is in `@nichols/approvals/wire` (the writer stays private to that file); these are the pure pieces the route (T-398) and the page share: the
+// text hash the route compares with the browser's, the gates by name, the fixed result and the reason of a failure code (its sentence is `signalFailureSentence` of `@nichols/connectors/signal-write-pure`).
+export { SIGNAL_SEND_GATES, signalGateOf, signalOutcomeOfFailure, signalSendInputSchema, signalTextHash } from "./signal";
+export type { SignalNotSentReason, SignalSendGate, SignalSendInput, SignalSendOutcome, SignalUnknownReason } from "./signal";

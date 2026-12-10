@@ -1,3 +1,5 @@
+-- T-397 (changed on purpose, Dec 2026): the one action type signal.message.send is allowed now, policy class `signal_send`, roles owner and admin_technical (as Teams: the owner check on the Signal connection is the gate); it
+-- joins the reviewed list, `signal_send` leaves the inert classes (it gates a type now: the stale-entry assertion would fail otherwise), and the names a Signal edit, delete, attachment or group action would have are refused as unbuilt.
 -- T-381 (changed on purpose, Dec 2026): the six monday.* action types (monday.item.update, .move, .archive, .create, monday.subitem.create, monday.comment.create) are allowed now, policy
 -- class `monday`, owner only; so they are on the reviewed list below, `monday` leaves the inert classes, and the names refused as unbuilt no longer include monday.item.create / .update.
 -- T-170 (security suite), area 6, database side. Catalog-driven: the set of action types is READ from the definition of act.is_allowed_type and
@@ -24,7 +26,9 @@ insert into reviewed_types values
   ('monday.item.archive', 'monday', array['owner'], 'monday'),
   ('monday.item.create', 'monday', array['owner'], 'monday'),
   ('monday.subitem.create', 'monday', array['owner'], 'monday'),
-  ('monday.comment.create', 'monday', array['owner'], 'monday');
+  ('monday.comment.create', 'monday', array['owner'], 'monday'),
+  -- T-397: Signal sends, owner or admin_technical (act.write_roles, as Teams), class signal_send
+  ('signal.message.send', 'signal_send', array['owner','admin_technical'], 'signal');
 -- Classes the lane policy accepts that no type uses: inert by construction (finding F-03); an entry here that becomes gated fails.
 create temp table inert_classes (c text primary key, why text not null) on commit drop;
 insert into inert_classes values
@@ -36,7 +40,7 @@ insert into inert_classes values
 create temp table cand on commit drop as
 select p || '.' || v as t from unnest(array['email','qbo','teams','calendar','monday','notion','google','microsoft','quickbooks','stripe','gohighlevel','payment','transfer','file','doc','slack','task','project','contact','memory','brain','lane','user','approval','audit','secret']
   || array(select distinct unnest(string_to_array(m[1], '_')) from regexp_matches((select pg_get_constraintdef(oid) from pg_constraint where conname = 'lane_policies_write_actions_allowed_check'), '''([a-z_]+)''', 'g') m)) p
-cross join unnest(array['send','save_draft','create','update','delete','post','reply','set_status','disconnect','revoke_grant','chat.send','channel.post','channel.reply','item.create','item.update','item.move','item.archive','subitem.create','comment.create','item.set_status','event.create','event.update','page.update','page.create','edit','forward','archive','draft','approve','execute','read','write','move','share','invite','remove','grant']) v;
+cross join unnest(array['send','save_draft','create','update','delete','post','reply','set_status','disconnect','revoke_grant','chat.send','message.send','channel.post','channel.reply','item.create','item.update','item.move','item.archive','subitem.create','comment.create','item.set_status','event.create','event.update','page.update','page.create','edit','forward','archive','draft','approve','execute','read','write','move','share','invite','remove','grant']) v;
 create temp table db_types on commit drop as select t from cand where act.is_allowed_type(t);
 create temp table db_classes on commit drop as
   select m[1] as c from regexp_matches(
@@ -94,7 +98,7 @@ set local role service_role;
 select is(pg_temp.refusal('email.save_draft'), 'accepted', 'control: an allowed type on this real connection is accepted');
 select is((select coalesce(array_agg(t || ' => ' || pg_temp.refusal(t) order by t), '{}') from unnest(array[
     'monday.item.set_status', 'monday.item.delete', 'monday.board.create', 'monday.comment.delete', 'notion.page.update', 'calendar.event.create', 'calendar.event.update',
-    'google.revoke_grant', 'qbo.post', 'qbo.delete', 'email.delete', 'email.forward', 'teams.chat.delete', 'teams.message.edit', 'payment.create', 'transfer.create']) t
+    'google.revoke_grant', 'qbo.post', 'qbo.delete', 'email.delete', 'email.forward', 'teams.chat.delete', 'teams.message.edit', 'signal.message.edit', 'signal.message.delete', 'signal.attachment.send', 'signal.group.create', 'signal.chat.send', 'payment.create', 'transfer.create']) t
   where pg_temp.refusal(t) is distinct from '42501 act: this action type is not allowed'), '{}'::text[],
   'types of unbuilt or forbidden writes are refused with exactly 42501 "act: this action type is not allowed" on a real connection (not by a later or unrelated error)');
 reset role;

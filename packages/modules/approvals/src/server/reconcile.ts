@@ -18,14 +18,15 @@
 // Type-dispatched: a handler per action type (email now; monday.com plugs in later by adding a handler).
 import type { LaneId } from "@nichols/core";
 import type { Audit } from "@nichols/core/audit";
-import { hashOfRow, isMondayRaw, toMondayRow, toRow } from "./rows";
+import { hashOfRow, isMondayRaw, isSignalRaw, toMondayRow, toRow, toSignalRow } from "./rows";
 import { toApprovalsError } from "./errors";
 import type { ActionRow, Rpc } from "./types";
 
 /** What a handler concluded about one stuck action. Codes are `[a-z][a-z0-9_]{0,63}`. */
 export type ReconcileDecision =
   | { kind: "verified"; externalId: string; outcome: "accepted" | "already_applied" }
-  | { kind: "failed"; code: string; outcome: "mismatch" | "outcome_unknown" }
+  /** `outcome: "sent"` (T-397): the text reached the conversation (a partial group send): the claim keeps "sent", which `act.reconcile_failed` accepts only after the claim recorded it. */
+  | { kind: "failed"; code: string; outcome: "mismatch" | "outcome_unknown" | "sent" }
   /** `sentUnverified`: the claim recorded the provider's id (the send was accepted) but the read-back cannot run. */
   | { kind: "undecided"; code: string; sentUnverified?: true };
 
@@ -73,7 +74,8 @@ export async function reconcileStuckActions(deps: ReconcileDeps, laneId: LaneId)
     let actionType = "unknown";
     try {
       // A `monday.*` row is read by its own parser (the generic row parser does not know the type); the handler casts nothing else.
-      const row = isMondayRaw(item.action) ? (toMondayRow(item.action) as unknown as ActionRow) : toRow(item.action);
+      // A `signal.*` row likewise (T-397).
+      const row = isMondayRaw(item.action) ? (toMondayRow(item.action) as unknown as ActionRow) : isSignalRaw(item.action) ? (toSignalRow(item.action) as unknown as ActionRow) : toRow(item.action);
       actionId = row.id;
       actionType = row.actionType;
       // The list is for this lane only; anything else is refused here too (cross-lane defence in depth).

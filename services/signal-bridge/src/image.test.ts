@@ -288,7 +288,7 @@ describe("no secret, real address or real id in these files", () => {
 
 describe("runbook agrees with H-126 and H-129", () => {
   it("uses the same names and the same order, and has no command line", () => {
-    for (const s of ["signal-bridge", "/services/signal-bridge/railway.json", "/data", "SIGNAL_BRIDGE_ID", "PORTAL_ORIGIN", "SIGNAL_LANES", "SIGNAL_LANE_<CODE>_TO_BRIDGE", "SIGNAL_LANE_<CODE>_FROM_BRIDGE", "New Variable", "Seal", "Deploy"]) {
+    for (const s of ["signal-bridge", "/services/signal-bridge/railway.json", "RAILWAY_DOCKERFILE_PATH", "/services/signal-bridge/Dockerfile", "/healthz", "/services/signal-bridge/**", "/packages/signal-wire/**", "/data", "SIGNAL_BRIDGE_ID", "PORTAL_ORIGIN", "SIGNAL_LANES", "SIGNAL_LANE_<CODE>_TO_BRIDGE", "SIGNAL_LANE_<CODE>_FROM_BRIDGE", "New Variable", "Seal", "Deploy"]) {
       expect(runbook, s).toContain(s);
     }
     const order = ["Generate Domain", "Create secrets", "Check now"].map((s) => runbook.indexOf(s));

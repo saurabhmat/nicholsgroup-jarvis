@@ -36,7 +36,11 @@
     "./monday-write-pure": "./src/monday/write-pure.ts",
     "./monday-discovery": "./src/monday/discovery.ts",
     "./monday-reader": "./src/monday/reader-entry.ts",
-    "./monday-settings": "./src/monday/settings-entry.ts"
+    "./monday-settings": "./src/monday/settings-entry.ts",
+    "./signal-settings": "./src/signal/settings-entry.ts",
+    "./signal-pure": "./src/signal/pure-entry.ts",
+    "./signal-jobs": "./src/signal/jobs-entry.ts",
+    "./signal-write-pure": "./src/signal/write-pure.ts"
   },
   "scripts": {
     "typecheck": "tsc -b",
@@ -46,6 +50,7 @@
   "dependencies": {
     "@composio/core": "0.27.0",
     "@nichols/core": "workspace:*",
+    "@nichols/signal-wire": "workspace:*",
     "server-only": "^0.0.1",
     "zod": "4.6.7"
   },
@@ -54,8 +59,8 @@
     "vitest": "5.0.5"
   },
   "peerDependencies": {
-    "vitest": "5.0.5",
-    "msw": "3.0.3"
+    "msw": "3.0.3",
+    "vitest": "5.0.5"
   },
   "peerDependenciesMeta": {
     "vitest": {

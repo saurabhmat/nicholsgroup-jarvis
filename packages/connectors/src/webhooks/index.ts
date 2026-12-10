@@ -3,7 +3,9 @@
 // /api/webhooks/[provider] route is a thin wrapper over `receiveWebhook`. Server-only.
 import { getServerEnv } from "@nichols/core/env/server";
 import { inngestAvailable, sendLaneEvent } from "@nichols/core/inngest";
-import { microsoftSubscriptionStore, webhookStore } from "../vault/index";
+import { createSignalWebhook } from "../signal/webhook";
+import { microsoftSubscriptionStore, signalIngestStore, signalSecretStore, webhookStore } from "../vault/index";
+import { sha256Hex } from "./crypto";
 import { createWebhookHandler } from "./handler";
 import { createMicrosoftNotificationHandler } from "./microsoft";
 import { WEBHOOK_PROVIDERS } from "./registry";
@@ -38,4 +40,17 @@ export const receiveMicrosoftNotification = createMicrosoftNotificationHandler({
   lanes: () => getServerEnv().ENABLED_LANES,
   enqueue: sendLaneEvent,
   jobsAvailable: () => getServerEnv().APP_ENV !== "preview" && inngestAvailable(),
+});
+
+/**
+ * `POST /api/webhooks/signal` (T-395): the Signal bridge's batches of incoming events, signed with the company's `from_bridge` secret (read from the Vault here, nowhere else). Writes rows only through
+ * `core.signal_ingest`; sends no Inngest event. See ../signal/webhook.ts.
+ */
+export const receiveSignalWebhook = createSignalWebhook({
+  lanes: () => getServerEnv().ENABLED_LANES,
+  secrets: signalSecretStore,
+  store: signalIngestStore,
+  // the shared nonce record: the event id is the nonce, the hash is the nonce's own (never the body)
+  nonceClaim: (laneId, connectionId, nonce) => webhookStore.claim(laneId, connectionId, "signal", { id: `nonce:${nonce}`, type: "signal.batch", payloadHash: sha256Hex(nonce) }),
+  nonceDone: (laneId, nonce, status) => webhookStore.mark(laneId, "signal", `nonce:${nonce}`, status),
 });

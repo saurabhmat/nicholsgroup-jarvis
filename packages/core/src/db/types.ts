@@ -119,14 +119,14 @@ isOneToOne: false
                   ]
                 },"connections": {
                   Row: {
-                    "account_identity": string | null,"cloud": string | null,"created_at": string,"created_by": string | null,"entra_object_id": string | null,"external_account_id": string,"features": NonNullable<Json>,"features_checked_at": string | null,"id": string,"lane_id": string,"last_error": Json | null,"last_error_stream": string | null,"last_sync_at": string | null,"owner_user_id": string | null,"provider": string,"reconnect_notified_at": string | null,"status": string,"tenant_id": string | null,"token_expires_at": string | null,"toolkit": string | null,"transport": string,"updated_at": string
+                    "account_identity": string | null,"cloud": string | null,"created_at": string,"created_by": string | null,"entra_object_id": string | null,"external_account_id": string,"features": NonNullable<Json>,"features_checked_at": string | null,"id": string,"lane_id": string,"last_error": Json | null,"last_error_stream": string | null,"last_sync_at": string | null,"owner_user_id": string | null,"provider": string,"reconnect_notified_at": string | null,"signal_number_hint": string | null,"status": string,"tenant_id": string | null,"token_expires_at": string | null,"toolkit": string | null,"transport": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "account_identity"?: string | null,"cloud"?: string | null,"created_at"?: string,"created_by"?: string | null,"entra_object_id"?: string | null,"external_account_id": string,"features"?: NonNullable<Json>,"features_checked_at"?: string | null,"id"?: string,"lane_id": string,"last_error"?: Json | null,"last_error_stream"?: string | null,"last_sync_at"?: string | null,"owner_user_id"?: string | null,"provider": string,"reconnect_notified_at"?: string | null,"status"?: string,"tenant_id"?: string | null,"token_expires_at"?: string | null,"toolkit"?: string | null,"transport"?: string,"updated_at"?: string
+                    "account_identity"?: string | null,"cloud"?: string | null,"created_at"?: string,"created_by"?: string | null,"entra_object_id"?: string | null,"external_account_id": string,"features"?: NonNullable<Json>,"features_checked_at"?: string | null,"id"?: string,"lane_id": string,"last_error"?: Json | null,"last_error_stream"?: string | null,"last_sync_at"?: string | null,"owner_user_id"?: string | null,"provider": string,"reconnect_notified_at"?: string | null,"signal_number_hint"?: string | null,"status"?: string,"tenant_id"?: string | null,"token_expires_at"?: string | null,"toolkit"?: string | null,"transport"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "account_identity"?: string | null,"cloud"?: string | null,"created_at"?: string,"created_by"?: string | null,"entra_object_id"?: string | null,"external_account_id"?: string,"features"?: NonNullable<Json>,"features_checked_at"?: string | null,"id"?: string,"lane_id"?: string,"last_error"?: Json | null,"last_error_stream"?: string | null,"last_sync_at"?: string | null,"owner_user_id"?: string | null,"provider"?: string,"reconnect_notified_at"?: string | null,"status"?: string,"tenant_id"?: string | null,"token_expires_at"?: string | null,"toolkit"?: string | null,"transport"?: string,"updated_at"?: string
+                    "account_identity"?: string | null,"cloud"?: string | null,"created_at"?: string,"created_by"?: string | null,"entra_object_id"?: string | null,"external_account_id"?: string,"features"?: NonNullable<Json>,"features_checked_at"?: string | null,"id"?: string,"lane_id"?: string,"last_error"?: Json | null,"last_error_stream"?: string | null,"last_sync_at"?: string | null,"owner_user_id"?: string | null,"provider"?: string,"reconnect_notified_at"?: string | null,"signal_number_hint"?: string | null,"status"?: string,"tenant_id"?: string | null,"token_expires_at"?: string | null,"toolkit"?: string | null,"transport"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -223,14 +223,14 @@ isOneToOne: false
                   ]
                 },"lane_policies": {
                   Row: {
-                    "created_at": string,"cross_lane_summary_allowed": string,"indexing_enabled": boolean,"lane_id": string,"llm_allowed_categories": (string)[],"retention_days": number,"store_content_bodies": boolean,"store_outbound_drafts": boolean,"updated_at": string,"write_actions_allowed": (string)[]
+                    "created_at": string,"cross_lane_summary_allowed": string,"indexing_enabled": boolean,"lane_id": string,"llm_allowed_categories": (string)[],"messenger_text_retention_days": number,"retention_days": number,"store_content_bodies": boolean,"store_messenger_text": boolean,"store_outbound_drafts": boolean,"updated_at": string,"write_actions_allowed": (string)[]
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"cross_lane_summary_allowed"?: string,"indexing_enabled"?: boolean,"lane_id": string,"llm_allowed_categories"?: (string)[],"retention_days"?: number,"store_content_bodies"?: boolean,"store_outbound_drafts"?: boolean,"updated_at"?: string,"write_actions_allowed"?: (string)[]
+                    "created_at"?: string,"cross_lane_summary_allowed"?: string,"indexing_enabled"?: boolean,"lane_id": string,"llm_allowed_categories"?: (string)[],"messenger_text_retention_days"?: number,"retention_days"?: number,"store_content_bodies"?: boolean,"store_messenger_text"?: boolean,"store_outbound_drafts"?: boolean,"updated_at"?: string,"write_actions_allowed"?: (string)[]
                   }
                   Update: {
-                    "created_at"?: string,"cross_lane_summary_allowed"?: string,"indexing_enabled"?: boolean,"lane_id"?: string,"llm_allowed_categories"?: (string)[],"retention_days"?: number,"store_content_bodies"?: boolean,"store_outbound_drafts"?: boolean,"updated_at"?: string,"write_actions_allowed"?: (string)[]
+                    "created_at"?: string,"cross_lane_summary_allowed"?: string,"indexing_enabled"?: boolean,"lane_id"?: string,"llm_allowed_categories"?: (string)[],"messenger_text_retention_days"?: number,"retention_days"?: number,"store_content_bodies"?: boolean,"store_messenger_text"?: boolean,"store_outbound_drafts"?: boolean,"updated_at"?: string,"write_actions_allowed"?: (string)[]
                   }
                   Relationships: [
                     {
@@ -349,6 +349,26 @@ isOneToOne: false
       referencedColumns: ["id","lane_id"]
     },{
       foreignKeyName: "push_subscriptions_lane_id_fkey"
+      columns: ["lane_id"]
+isOneToOne: false
+      referencedRelation: "lanes"
+      referencedColumns: ["code"]
+    }
+                  ]
+                },"signal_bridge_secrets": {
+                  Row: {
+                    "bridge_id": string,"created_at": string,"direction": string,"generation": string,"lane_id": string,"valid_until": string | null,"vault_secret_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "bridge_id": string,"created_at"?: string,"direction": string,"generation": string,"lane_id": string,"valid_until"?: string | null,"vault_secret_id": string
+                  }
+                  Update: {
+                    "bridge_id"?: string,"created_at"?: string,"direction"?: string,"generation"?: string,"lane_id"?: string,"valid_until"?: string | null,"vault_secret_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "signal_bridge_secrets_lane_id_fkey"
       columns: ["lane_id"]
 isOneToOne: false
       referencedRelation: "lanes"
@@ -1028,6 +1048,85 @@ isOneToOne: false
                            },
 "role_views":
 { Args: { "p_role": string }; Returns: (string)[]
+                           },
+"signal_account_limit":
+{ Args: { "p_lane": string }; Returns: number
+                           },
+"signal_action_recipient":
+{ Args: { "p_action": string,"p_lane": string }; Returns: {
+              "kind": string,"peer_ref": string,"title": string
+            }[]
+                           },
+"signal_actions_purge_connection":
+{ Args: { "p_connection": string,"p_lane": string }; Returns: number
+                           },
+"signal_bridge_health_get":
+{ Args: { "p_lane": string }; Returns: {
+              "checked_at": string,"dropped_total": number,"last_error_code": string,"program_released_on": string,"queue_pending": number,"reachable": boolean
+            }[]
+                           },
+"signal_bridge_health_put":
+{ Args: { "p_dropped_total": number,"p_lane": string,"p_last_error_code": string,"p_program_released_on": string,"p_program_version": string,"p_queue_pending": number,"p_reachable": boolean }; Returns: undefined
+                           },
+"signal_bridge_secret_store":
+{ Args: { "p_bridge_id": string,"p_from": string,"p_lane": string,"p_to": string }; Returns: undefined
+                           },
+"signal_bridge_secrets_forget_previous":
+{ Args: { "p_lane": string }; Returns: number
+                           },
+"signal_bridge_secrets_read":
+{ Args: { "p_lane": string }; Returns: {
+              "direction": string,"generation": string,"secret": string
+            }[]
+                           },
+"signal_bridge_secrets_remove":
+{ Args: { "p_lane": string }; Returns: number
+                           },
+"signal_bridge_secrets_status":
+{ Args: { "p_lane": string }; Returns: {
+              "bridge_id": string,"created_at": string,"has_secrets": boolean,"previous_valid_until": string
+            }[]
+                           },
+"signal_connection_ids":
+{ Args: { "p_lane"?: string,"p_uid": string }; Returns: (string)[]
+                           },
+"signal_connections_health":
+{ Args: { "p_lane": string }; Returns: {
+              "created_at": string,"features": Json,"features_checked_at": string,"id": string,"lane_id": string,"last_error": Json,"last_sync_at": string,"owner_user_id": string,"status": string,"updated_at": string
+            }[]
+                           },
+"signal_conversation_ensure":
+{ Args: { "p_connection": string,"p_kind": string,"p_lane": string,"p_peer": string,"p_title": string }; Returns: string
+                           },
+"signal_conversation_list":
+{ Args: { "p_lane": string,"p_limit"?: number }; Returns: {
+              "connection_id": string,"id": string,"kind": string,"last_message_at": string,"preview_from_self": boolean,"preview_kind": string,"preview_text": string,"preview_timed": boolean,"read_through": string,"title": string,"unread": boolean
+            }[]
+                           },
+"signal_disconnect":
+{ Args: { "p_connection": string,"p_lane": string }; Returns: Json
+                           },
+"signal_ingest":
+{ Args: { "p_connection": string,"p_events": Json,"p_lane": string }; Returns: Json
+                           },
+"signal_mark_read":
+{ Args: { "p_conversation": string,"p_lane": string,"p_read_through": string }; Returns: string
+                           },
+"signal_message_page":
+{ Args: { "p_conversation": string,"p_lane": string,"p_limit"?: number }; Returns: {
+              "attachment_count": number,"author_name": string,"body": string,"edited_at": string,"expires_at": string,"from_self": boolean,"id": string,"kind": string,"sent_at": string,"via": string
+            }[]
+                           },
+"signal_page_state":
+{ Args: { "p_lane": string }; Returns: {
+              "checked_at": string,"dropped_total": number,"keeps_text": boolean,"last_error_code": string,"program_released_on": string,"reachable": boolean
+            }[]
+                           },
+"signal_purge":
+{ Args: { "p_lane": string }; Returns: Json
+                           },
+"signal_record_sent":
+{ Args: { "p_action": string,"p_lane": string }; Returns: undefined
                            },
 "source_records_purge_bodies":
 { Args: { "p_lane": string }; Returns: number

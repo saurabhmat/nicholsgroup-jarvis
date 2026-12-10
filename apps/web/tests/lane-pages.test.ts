@@ -23,7 +23,7 @@ function reachesLoadLane(file: string, seen = new Set<string>()): boolean {
   const source = read(file);
   if (/\bloadLane\s*\(/.test(source)) return true;
   // Follow the page's own app components (for example ModulePage) one level at a time.
-  for (const m of source.matchAll(/from "@\/components\/([\w-]+)"/g)) {
+  for (const m of source.matchAll(/from "@\/components\/([\w\/-]+)"/g)) { // T-396: a component in a folder (components/signal/...) is followed too
     if (reachesLoadLane(join(COMPONENTS, `${m[1] ?? ""}.tsx`), seen)) return true;
   }
   return false;

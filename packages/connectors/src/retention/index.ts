@@ -4,9 +4,11 @@ import { laneConfigReader, retentionStore, webhookStore } from "../vault/index";
 import { createRetentionPurgeJob } from "./job";
 import { createRetentionRegistry } from "./registry";
 import { retentionSettingsFrom } from "./settings";
-import { defaultRetentionTables } from "./tables";
+import { SIGNAL_RETENTION, defaultRetentionTables } from "./tables";
 
 export const retentionRegistry = createRetentionRegistry(defaultRetentionTables({ store: retentionStore, webhooks: webhookStore }));
+
+for (const declaration of SIGNAL_RETENTION) retentionRegistry.declare(declaration);
 
 export const retentionPurgeJob = createRetentionPurgeJob({
   registry: retentionRegistry,

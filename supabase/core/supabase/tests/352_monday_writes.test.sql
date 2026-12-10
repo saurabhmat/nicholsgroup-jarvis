@@ -173,8 +173,9 @@ select is((select has_function_privilege('service_role', 'core.monday_actions_pu
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace where p.proname like 'monday\_%' and n.nspname in ('act', 'core') and p.proname not in ('monday_calls_add', 'monday_calls_today') and (p.proconfig is distinct from array['search_path=""'])), 0, 'every new Monday function has an empty search_path');
 
 -- ---------------------------------------------------------------- "only this changed": the source without the T-381 blocks is the previous definition, byte for byte
+-- T-397 (changed on purpose): migration 20261219140000_signal_writes.sql re-created these four functions again with its additions between `-- T-397 begin` and `-- T-397 end` lines; they are removed together with the T-381 blocks, so the md5 below still names the Teams-era definition.
 create function pg_temp.old_md5(p_proc regprocedure) returns text language sql as $$
-  select md5(regexp_replace(prosrc, E'\n[ ]*-- T-381 begin\n((?!-- T-381 end)[\\s\\S])*-- T-381 end(?=\n)', '', 'g')) from pg_proc where oid = p_proc;
+  select md5(regexp_replace(prosrc, E'\n[ ]*-- T-(381|397) begin\n((?!-- T-(381|397) end)[\\s\\S])*-- T-(381|397) end(?=\n)', '', 'g')) from pg_proc where oid = p_proc;
 $$;
 select is(pg_temp.old_md5('act.connection_ok(text, act.proposed_actions)'), '3eced3372d1e04eea270c487e384d719', 'act.connection_ok: without the Monday branch the source is the previous definition (20261202100000_approvals_teams.sql:158), byte for byte');
 select is(pg_temp.old_md5('act.approve(text, uuid, text)'), '5432080435ec70e5fa17a2409dca21fd', 'act.approve: without the Monday blocks the source is the previous definition (20261202100000_approvals_teams.sql:472), byte for byte');

@@ -3,6 +3,12 @@
 import { getLaneJobClient } from "@nichols/core/lane-router";
 import { createMondayCallStore } from "../monday/calls-store";
 import { createMondaySettingsReader } from "../monday/settings";
+import { createSignalSettingsReader } from "../signal/settings";
+import { createSignalSecretStore } from "../signal/secrets";
+import { createSignalLinkStore } from "../signal/link-store";
+import { createSignalIngestStore } from "../signal/ingest-store";
+import { createSignalActionsStore } from "../signal/actions-store";
+import { createSignalHealthStore } from "../signal/health-store";
 import { createConnectionStore } from "./connections";
 import { createLaneConfigReader } from "./lane-config";
 import { createActionClaimReader, createWritePolicyReader } from "./write-policy";
@@ -40,6 +46,16 @@ export const mondaySettingsReader = createMondaySettingsReader(getLaneJobClient)
 export const mondayCallStore = createMondayCallStore(getLaneJobClient);
 /** Closes a Monday connection's open write actions (content purged) on disconnect, and lists the ids another action recorded (T-381). */
 export const mondayActionsStore = createMondayActionsStore(getLaneJobClient);
+
+/** The Signal settings reader, the bridge secret reader (the ONLY reader of the bridge secrets, T-394), the link rows and the bridge health record, built here with the lane's job client. */
+export const signalSettingsReader = createSignalSettingsReader(getLaneJobClient);
+export const signalSecretStore = createSignalSecretStore(getLaneJobClient);
+export const signalLinkStore = createSignalLinkStore(getLaneJobClient);
+export const signalHealthStore = createSignalHealthStore(getLaneJobClient);
+/** The inbound webhook, the purge and the daily health job's database side (T-395). */
+export const signalIngestStore = createSignalIngestStore(getLaneJobClient);
+/** Closes a Signal connection's open send actions on Disconnect, and reads the recipient of an approved send for the approvals-only writer (T-397). */
+export const signalActionsStore = createSignalActionsStore(getLaneJobClient);
 
 export const { getToken, storeToken, rotateToken, revokeToken } = vault;
 
