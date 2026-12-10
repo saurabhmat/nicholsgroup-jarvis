@@ -91,6 +91,8 @@ Rules:
 
 One app registration (H-062), "Accounts in any organizational directory". Each company tenant grants it access once (by user consent or admin consent). The app never uses application permissions (no tenant-wide mailbox access); only delegated permissions, so the app sees only the mailbox of the person who signed in.
 
+**Amended Dec 10, 2026 (D-129 (b), T-403): a company may have its own apps.** Saurabh: "every Microsoft has got its own application ID. I think we should keep it that way to keep the things separate." A company whose settings name `microsoft.app_client_id` (mail and calendar) or `teams.app_client_id` (Teams) uses that app, registered single-tenant in its own tenant, with its client secret in the Vault (entered on the company's Settings page by an owner or technical administrator behind the authenticator step; never in a file, a chat or a log). Such a company never falls back to the portal's app: without a stored secret its connect is refused. Companies that name no app keep the portal's multi-tenant apps from the environment below. The redirect addresses are the portal's in both cases. Nichols Law is the first (H-131, H-132).
+
 ### 5.2 Environment
 
 | Variable | Use |

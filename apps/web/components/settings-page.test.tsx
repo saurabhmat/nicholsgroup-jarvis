@@ -77,6 +77,9 @@ vi.mock("@/lib/monday-wiring", () => ({ mondaySectionDeps: async () => ({}) }));
 // T-394: the two Signal card loaders (their own tests: lib/signal-connection.test.ts and components/signal-cards.test.tsx); not recorded in `m.started`.
 vi.mock("@/lib/signal-connection", () => ({ signalBridgeFor: async () => null, yourSignalFor: async () => null }));
 vi.mock("@/lib/signal-wiring", () => ({ signalBridgeCardDeps: () => ({}), yourSignalDeps: () => ({}) }));
+// T-403: the card "This company's Microsoft apps" loader (its own tests: lib/microsoft-own-apps.test.ts and components/microsoft-own-apps-card.test.tsx); not recorded in `m.started`.
+vi.mock("@/lib/microsoft-own-apps", () => ({ ownAppsSectionFor: async () => null }));
+vi.mock("@/lib/microsoft-own-apps-wiring", () => ({ ownAppsDeps: () => ({}) }));
 vi.mock("@/lib/composio-availability", () => ({ availability: () => ({}), missingSettings: () => ({}) }));
 vi.mock("@/lib/composio-connection", () => ({ composioSectionFor: (g: unknown) => loader("composio", () => m.composio)(g) }));
 vi.mock("@/lib/news-settings", () => ({ newsSectionFor: async () => { m.newsCalls += 1; return m.news; } }));

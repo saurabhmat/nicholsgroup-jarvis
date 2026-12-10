@@ -26,7 +26,7 @@ export type MicrosoftSectionView = GoogleSectionView & {
 
 type Db = Parameters<typeof loadMailSection>[0];
 type RoleGuards = Pick<Guards, "requireRole">;
-type Consent = (laneId: LaneId, settings: { cloud: string; tenantIds: readonly string[] }) => Promise<{ url: string | null; writes: boolean }>;
+type Consent = (laneId: LaneId, settings: { cloud: string; tenantIds: readonly string[]; appClientId?: string }) => Promise<{ url: string | null; writes: boolean }>;
 
 export const loadMicrosoftSection = (client: Db, laneId: string, userId?: string): Promise<GoogleSectionView> => loadMailSection(client, laneId, userId, "microsoft");
 

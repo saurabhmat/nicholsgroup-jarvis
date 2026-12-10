@@ -309,6 +309,26 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"microsoft_app_secrets": {
+                  Row: {
+                    "kind": string,"lane_id": string,"set_at": string,"set_by": string,"vault_secret_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "kind": string,"lane_id": string,"set_at"?: string,"set_by": string,"vault_secret_id": string
+                  }
+                  Update: {
+                    "kind"?: string,"lane_id"?: string,"set_at"?: string,"set_by"?: string,"vault_secret_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "microsoft_app_secrets_lane_id_fkey"
+      columns: ["lane_id"]
+isOneToOne: false
+      referencedRelation: "lanes"
+      referencedColumns: ["code"]
+    }
+                  ]
                 },"oauth_states": {
                   Row: {
                     "account_ref": string | null,"code_verifier": string,"created_at": string,"expires_at": string,"id": string,"lane_id": string,"provider": string,"redirect_uri": string,"state_hash": string,"toolkit": string | null,"user_id": string
@@ -966,6 +986,17 @@ isOneToOne: false
                            },
 "mfa_verification_attempt":
 { Args: { "event": Json }; Returns: Json
+                           },
+"microsoft_app_secret_read":
+{ Args: { "p_kind": string,"p_lane": string }; Returns: string
+                           },
+"microsoft_app_secret_store":
+{ Args: { "p_kind": string,"p_lane": string,"p_secret": string }; Returns: undefined
+                           },
+"microsoft_app_secrets_status":
+{ Args: { "p_lane": string }; Returns: {
+              "is_set": boolean,"kind": string,"set_at": string
+            }[]
                            },
 "monday_actions_purge_connection":
 { Args: { "p_connection": string,"p_lane": string }; Returns: number

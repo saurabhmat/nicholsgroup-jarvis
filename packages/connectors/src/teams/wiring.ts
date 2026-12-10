@@ -7,15 +7,30 @@ import { attentionEventId, connAttentionNeeded, sendLaneEvent } from "@nichols/c
 import { createApiErrorSink } from "../error-log/sink";
 import { classifyGraphFailure } from "../microsoft/errors";
 import { createReconnectRecorder } from "../quickbooks/reconnect";
-import { apiErrorStore, connectionLoader, getToken, laneConfigReader, reconnectStore, rotateToken, teamsIdentityReader } from "../vault/index";
+import type { LaneId } from "@nichols/core";
+import { createAppResolver } from "../microsoft/app";
+import { apiErrorStore, connectionLoader, getToken, laneConfigReader, microsoftAppSecretReader, reconnectStore, rotateToken, teamsIdentityReader } from "../vault/index";
 import { SecretValue } from "../vault/secret";
 import { createTeamsApi } from "./api";
 import { createTeamsGuard } from "./guard";
 import { createTeamsTokenManager } from "./token-manager";
 
-function client() {
-  const env = requireConnectorEnv("graph_teams");
-  return { clientId: env.GRAPH_TEAMS_CLIENT_ID, clientSecret: new SecretValue(env.GRAPH_TEAMS_CLIENT_SECRET) };
+/**
+ * The Teams app of a company (T-403, D-129): its own Entra app (`teams.app_client_id`) with ITS secret from the Vault, else the portal's Teams app from `GRAPH_TEAMS_*`. Used by the code exchange, the
+ * token refresh and the id_token audience check. A company that names an app and has no secret stored is refused, never given the portal's app (microsoft/app.ts). The mail app is never used here.
+ */
+export const teamsApp = createAppResolver({
+  kind: "teams",
+  appClientId: async (laneId) => (await laneConfigReader.teamsSettings(laneId))?.appClientId,
+  secret: (laneId, kind) => microsoftAppSecretReader.read(laneId, kind),
+  portal: () => {
+    const env = requireConnectorEnv("graph_teams");
+    return { clientId: env.GRAPH_TEAMS_CLIENT_ID, clientSecret: new SecretValue(env.GRAPH_TEAMS_CLIENT_SECRET), redirectUri: env.GRAPH_TEAMS_REDIRECT_URI };
+  },
+});
+async function client(laneId: LaneId) {
+  const { clientId, clientSecret } = await teamsApp(laneId);
+  return { clientId, clientSecret };
 }
 
 export const guard = createTeamsGuard({

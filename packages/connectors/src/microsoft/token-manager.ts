@@ -52,7 +52,8 @@ export type MicrosoftTokenManagerDeps = {
   /** The provider name in log lines. Default `microsoft`. */
   logProvider?: string;
   vault: Pick<TokenVault, "getToken" | "rotateToken">;
-  client: () => { clientId: string; clientSecret: SecretValue };
+  /** The app of the company served (T-403): its own Entra app and Vault secret when its settings name one, else the portal's. Throws a ConnectorError; never falls back. */
+  client: (laneId: LaneId) => { clientId: string; clientSecret: SecretValue } | Promise<{ clientId: string; clientSecret: SecretValue }>;
   /** Test hook: the HTTP client for the token host. The default is `createGraphHttp(.., "token")`, which enforces the host allow-list. */
   httpFor?: GraphHttpFor;
   now?: () => number;
@@ -123,7 +124,7 @@ export function createMicrosoftTokenManager(deps: MicrosoftTokenManagerDeps): Mi
 
   async function refresh(laneId: LaneId, g: TokenSubject, stored: StoredTokens): Promise<StoredTokens> {
     if (!isCloudSupported(g.cloud)) throw new ConnectorError({ kind: "unsupported_op", message: "This Microsoft cloud is not supported yet" });
-    const { clientId, clientSecret } = deps.client();
+    const { clientId, clientSecret } = await deps.client(laneId);
     const baseUrl = loginOriginFor(g.cloud);
     const http: HttpClient = deps.httpFor ? deps.httpFor(laneId, g.conn.id, baseUrl) : createGraphHttp({ baseUrl, laneId, connectionId: g.conn.id, ...(deps.logger ? { logger: deps.logger } : {}) }, g.cloud, "token");
     const child = log.child({ laneId, provider: deps.logProvider ?? "microsoft", connectionId: g.conn.id });

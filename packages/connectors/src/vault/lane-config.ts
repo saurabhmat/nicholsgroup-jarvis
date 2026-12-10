@@ -51,11 +51,14 @@ export interface LaneConfigReader {
 export type MailProvider = "google" | "microsoft";
 /** The lane's Teams settings (T-278). `enabled` false = the lane has the block but Teams is switched off. */
 export type TeamsSettings = { enabled: boolean; cloud: MicrosoftConfig["cloud"]; tenantIds: string[]; allowedDomains: string[]; features: TeamsFeature[];
-  /** T-294: how many Teams accounts one person may connect in the lane (1 - 5; default 1). */ maxAccountsPerPerson: number };
+  /** T-294: how many Teams accounts one person may connect in the lane (1 - 5; default 1). */ maxAccountsPerPerson: number;
+  /** T-403 (D-129): the company's own Teams Entra app (public Application ID); absent = the portal's app from the environment. */ appClientId?: string };
 export type MicrosoftSettings = {
   cloud: MicrosoftConfig["cloud"]; tenantIds: string[]; allowGcc: boolean; mailFolders: MicrosoftConfig["mail_folders"];
   /** Explicit raw Graph calendar ids for Microsoft connections (replaces the default selection), or null = the default selection (T-269). */
   calendarIds: string[] | null;
+  /** T-403 (D-129): the company's own mail Entra app (public Application ID); absent = the portal's app from the environment. */
+  appClientId?: string;
 };
 
 export type { PayrollSettings } from "../quickbooks/sync";
@@ -95,7 +98,7 @@ function readProviderView(config: unknown): { providers: MailProvider[]; microso
   return {
     providers: [...parsed.data.mail.providers],
     microsoft: m
-      ? { cloud: m.cloud, tenantIds: [...m.tenant_ids], allowGcc: m.allow_gcc, mailFolders: [...m.mail_folders], calendarIds: m.calendar_ids ? [...m.calendar_ids] : null }
+      ? { cloud: m.cloud, tenantIds: [...m.tenant_ids], allowGcc: m.allow_gcc, mailFolders: [...m.mail_folders], calendarIds: m.calendar_ids ? [...m.calendar_ids] : null, ...(m.app_client_id ? { appClientId: m.app_client_id } : {}) }
       : null,
   };
 }
@@ -104,7 +107,7 @@ function readTeamsView(config: unknown): TeamsSettings | null {
   const parsed = teamsViewSchema.safeParse(config === undefined || config === null ? {} : config);
   if (!parsed.success) throw new ConnectorError({ kind: "provider_error", message: "The lane's Teams settings are not valid" });
   const t = parsed.data.teams;
-  return t ? { enabled: t.enabled, cloud: t.cloud, tenantIds: [...t.tenant_ids], allowedDomains: [...t.allowed_domains], features: [...t.features], maxAccountsPerPerson: t.max_accounts_per_person } : null;
+  return t ? { enabled: t.enabled, cloud: t.cloud, tenantIds: [...t.tenant_ids], allowedDomains: [...t.allowed_domains], features: [...t.features], maxAccountsPerPerson: t.max_accounts_per_person, ...(t.app_client_id ? { appClientId: t.app_client_id } : {}) } : null;
 }
 
 export function createLaneConfigReader(clientFor: JobClientFor): LaneConfigReader {

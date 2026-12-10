@@ -36,6 +36,10 @@ describe("every caller of requireStepUp and every reader of the step-up time (T-
         // T-378: the Monday token form. The window is the company's `approvals.step_up_max_age_s` (30 - 900, default 300), read on the server; no option, so the default bound applies. The first call only decides whether the form is offered.
         "apps/web/lib/monday-connection.ts: window",
         "apps/web/lib/monday-connection.ts: window",
+        // T-403: the card "This company's Microsoft apps" (a company's own Entra app secrets). The window is the company's `approvals.step_up_max_age_s` (30 - 900, default 300), read on the server; no option, so the
+        // default bound applies. The first call only decides whether the form is offered; the second guards the save.
+        "apps/web/lib/microsoft-own-apps.ts: window",
+        "apps/web/lib/microsoft-own-apps.ts: window",
         'apps/web/lib/teams-api.ts: await deps.send.window(laneId as LaneId), { window: "teams" }); // throws AuthError step_up_required -> 403 {error: "step_up_required"}',
         // T-394 to T-398 (Signal; classified Dec 10, 2026 by the lead, missed when they merged). Settings: the bridge card's secrets and the "Your Signal" link/unlink take the company's
         // approvals window (no option, default bound). Sending takes the Signal window (`approvals.signal_step_up_max_age_s`, D-125) with the Teams bounds (300 - 43,200), on purpose.

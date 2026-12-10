@@ -59,7 +59,8 @@ insert into private_ok values
   ('core.ai_chat_rate', 'rate counter, definer code only'), ('core.ai_tool_rate', 'rate counter, definer code only'),
   ('core.connection_secrets', 'Vault references'), ('core.mfa_enrolment_state', 'MFA guard'), ('core.mfa_verification_attempts', 'MFA guard'),
   ('core.oauth_states', 'one-time OAuth state'), ('raw.source_records', 'provider payloads, service role only'),
-  ('core.signal_bridge_secrets', 'Vault references of the Signal bridge secrets (T-393), definer code only');
+  ('core.signal_bridge_secrets', 'Vault references of the Signal bridge secrets (T-393), definer code only'),
+  ('core.microsoft_app_secrets', 'Vault reference of the client secret of a company''s own Microsoft app (T-403), definer code only');
 grant all on private_ok to public;
 
 select is((select coalesce(array_agg(name order by name), '{}') from subject where not readable and name not in (select name from private_ok)), '{}'::text[],
@@ -69,8 +70,8 @@ select is((select coalesce(array_agg(name order by name), '{}') from subject whe
 select is((select coalesce(array_agg(name order by name), '{}') from ((select name from pin) union all (select name from private_ok)) x where name not in (select name from subject))
           || (select coalesce(array_agg(name order by name), '{}') from private_ok where name in (select name from subject where readable)), '{}'::text[],
   'no stale pin or private entry, and no private entry became readable');
-select is((select count(*) filter (where readable) || '+' || count(*) filter (where not readable) || '=' || count(*) from subject), '44+8=52',
-  'catalog count: 44 readable (43 tables and the view) + 8 private = 52 relations (T-393: three Signal tables readable, one private) in the app schemas (a change must be classified on purpose)');
+select is((select count(*) filter (where readable) || '+' || count(*) filter (where not readable) || '=' || count(*) from subject), '44+9=53',
+  'catalog count: 44 readable (43 tables and the view) + 9 private = 53 relations (T-393: three Signal tables readable, one private; T-403: one private) in the app schemas (a change must be classified on purpose)');
 
 -- ---------------------------------------------------------------- the oracle
 create function pg_temp.lanes_with(p_uid uuid, p_view text) returns text[] language sql as $$

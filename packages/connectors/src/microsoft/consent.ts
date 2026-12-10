@@ -64,8 +64,12 @@ export type MicrosoftConnectInfo = {
 };
 
 /** The link and the wording switch for a lane from its settings (one read, taken by the caller) over the app's client id and the lane's connect scopes. Any failure is no link. */
-export function createMicrosoftConnectInfo(deps: { client: () => { clientId: string; redirectUri: string }; scopesFor: (laneId: LaneId) => Promise<readonly string[]> }) {
-  return async function info(laneId: LaneId, settings: { cloud: string; tenantIds: readonly string[] }): Promise<MicrosoftConnectInfo> {
+/**
+ * T-403: `client` takes the company's own Application ID from its settings (public; the link needs no secret, so an administrator can approve the app before the secret is entered); with none it
+ * is the portal's app from the environment. It is never told the secret.
+ */
+export function createMicrosoftConnectInfo(deps: { client: (settings: { appClientId?: string }) => { clientId: string; redirectUri: string }; scopesFor: (laneId: LaneId) => Promise<readonly string[]> }) {
+  return async function info(laneId: LaneId, settings: { cloud: string; tenantIds: readonly string[]; appClientId?: string }): Promise<MicrosoftConnectInfo> {
     let scopes: readonly string[];
     try {
       scopes = await deps.scopesFor(laneId);
@@ -75,7 +79,7 @@ export function createMicrosoftConnectInfo(deps: { client: () => { clientId: str
     const writes = scopesAllowWrites(scopes);
     if (!isCloudSupported(settings.cloud)) return { url: null, writes };
     try {
-      const { clientId, redirectUri } = deps.client();
+      const { clientId, redirectUri } = deps.client(settings);
       return { url: buildAdminConsentUrl({ clientId, redirectUri, cloud: settings.cloud, tenantIds: settings.tenantIds, scopes, laneId }), writes };
     } catch {
       return { url: null, writes };
