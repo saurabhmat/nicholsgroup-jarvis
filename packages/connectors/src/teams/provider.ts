@@ -45,7 +45,8 @@ import type { TeamsIdentityWriter } from "./identity";
 export type TeamsClientConfig = { clientId: string; clientSecret: SecretValue; redirectUri: string };
 
 export type TeamsProviderDeps = {
-  client: () => TeamsClientConfig;
+  /** The app of the company served (T-403): its own Entra app and Vault secret when its settings name one, else the portal's Teams app. Throws a ConnectorError; never falls back. */
+  client: (laneId: LaneId) => TeamsClientConfig | Promise<TeamsClientConfig>;
   laneConfig: Pick<LaneConfigReader, "teamsSettings">;
   /** The tenant, cloud and object id already recorded on a connection row (a reconnect must come back to the same account). */
   identity: TeamsIdentityReader;
@@ -193,7 +194,11 @@ export function createTeamsOAuthProvider(deps: TeamsProviderDeps): OAuthProvider
       return loginEndpoints(lane.cloud, authorityFor(lane.tenantIds));
     },
     client() {
-      const c = deps.client();
+      // Never usable without a company: the flow calls `clientFor`.
+      throw new ConnectorError({ kind: "connection_unavailable", message: "The Teams app is chosen per company" });
+    },
+    async clientFor(laneId) {
+      const c = await deps.client(laneId);
       assertTeamsRedirectUri(c.redirectUri);
       return { clientId: c.clientId, clientSecret: c.clientSecret, redirectUri: c.redirectUri, tokenAuth: "post" };
     },
@@ -220,7 +225,7 @@ export function createTeamsOAuthProvider(deps: TeamsProviderDeps): OAuthProvider
       const requested = teamsScopesFor(lane.features);
       assertTeamsGrantedScopes(tokens.scope, requested);
       if (!tokens.refresh_token) throw new ConnectorError({ kind: "forbidden", message: "Microsoft issued no refresh token" });
-      const { clientId } = deps.client();
+      const { clientId } = await deps.client(laneId);
       let tenantId: string;
       try {
         tenantId = checkIdToken((tokens as { id_token?: unknown }).id_token, { cloud: lane.cloud, tenantIds: lane.tenantIds, clientId, nonce: nonce ?? "", now: now() }).tenantId;

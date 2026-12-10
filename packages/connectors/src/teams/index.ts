@@ -6,11 +6,10 @@ import "server-only";
 // NOT wired here, on purpose: the Graph write client and the message writer (built only in the approvals-only writer wiring file, exported through the write subpath for the approvals module; write-boundary.test.ts proves
 // nothing else builds them). The shared guard, token manager and read client live in ./wiring.ts. The chat reader (T-281) is wired below: GET only, for the signed-in owner. The notice subscription
 // (T-289, below) has its OWN client with an exact allow-list of the three subscription routes (create, renew, stop); it can reach no chat and no message, and only the renewal job calls it.
-import { EnvValidationError, describeEnvError, getGraphNotificationUrl, requireConnectorEnv } from "@nichols/core/env/server";
+import { EnvValidationError, describeEnvError, getGraphNotificationUrl } from "@nichols/core/env/server";
 import { ConnectorError } from "../contract/errors";
 import type { SubscriptionRenewer } from "../health/types";
 import { connectionLoader, laneConfigReader, microsoftSubscriptionStore, revokeToken, teamsActionsStore, teamsChatReadsStore, teamsIdentityReader, teamsIdentityWriter, teamsNoticesStore } from "../vault/index";
-import { SecretValue } from "../vault/secret";
 import { countOwnTeamsAccounts } from "./accounts";
 import { createTeamsDisconnect } from "./disconnect";
 import { createTeamsHealth, createTeamsHealthSkip } from "./health";
@@ -20,12 +19,10 @@ import { createTeamsImageReader } from "./images";
 import { createTeamsReader } from "./reader";
 import { createTeamsSubscriptionClient } from "./subscription-client";
 import { createTeamsSubscriptions } from "./subscriptions";
-import { errors, guard, teamsApi, tokens } from "./wiring";
+import { errors, guard, teamsApi, teamsApp, tokens } from "./wiring";
+import type { LaneId } from "@nichols/core";
 
-function connectClient(): TeamsClientConfig {
-  const env = requireConnectorEnv("graph_teams");
-  return { clientId: env.GRAPH_TEAMS_CLIENT_ID, clientSecret: new SecretValue(env.GRAPH_TEAMS_CLIENT_SECRET), redirectUri: env.GRAPH_TEAMS_REDIRECT_URI };
-}
+const connectClient = (laneId: LaneId): Promise<TeamsClientConfig> => teamsApp(laneId);
 
 /** The guarded, read-only Teams Graph client (GET only, exact path templates, a named actor on every call). Used by the health check now; the chat reader (T-281) next. */
 export { teamsApi };

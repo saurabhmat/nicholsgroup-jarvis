@@ -24,6 +24,20 @@ describe("teamsSettings", () => {
     }
   });
 
+  it("T-403: app_client_id (a lower-case UUID) is read as appClientId; absent it is not there at all (no change for a company without its own app); anything else fails closed", async () => {
+    const base = { enabled: true, tenant_ids: [T1], allowed_domains: ["teams.example.test"] };
+    const own = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    expect((await reader({ teams: { ...base, app_client_id: own } }).teamsSettings("PKG"))?.appClientId).toBe(own);
+    expect(Object.hasOwn((await reader({ teams: base }).teamsSettings("PKG")) ?? {}, "appClientId")).toBe(false);
+    for (const bad of ["", "not-a-uuid", own.toUpperCase(), 5, null]) {
+      await expect(reader({ teams: { ...base, app_client_id: bad } }).teamsSettings("PKG"), JSON.stringify(bad)).rejects.toMatchObject({ info: { kind: "provider_error" } });
+    }
+    const ms = reader({ mail: { providers: ["microsoft"] }, microsoft: { tenant_ids: [T1], app_client_id: own } });
+    expect((await ms.microsoftSettings("PKG"))?.appClientId).toBe(own);
+    expect((await ms.mailProviderSettings("PKG")).microsoft?.appClientId).toBe(own);
+    expect(Object.hasOwn((await reader({ mail: { providers: ["microsoft"] }, microsoft: { tenant_ids: [T1] } }).microsoftSettings("PKG")) ?? {}, "appClientId")).toBe(false);
+  });
+
   it("is null when the lane has no block, no config row, or a null config (Teams is not set up)", async () => {
     expect(await reader({ mail: { providers: ["google"] } }).teamsSettings("PKG")).toBeNull();
     expect(await reader(undefined).teamsSettings("PKG")).toBeNull();

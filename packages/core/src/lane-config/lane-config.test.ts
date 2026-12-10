@@ -363,6 +363,18 @@ describe("mail provider and Microsoft settings (T-250)", () => {
       expect(() => parseLaneConfig(msConfig({ microsoft: { tenant_ids: [T1, id] } }))).toThrow();
     }
   });
+  it("T-403: microsoft.app_client_id and teams.app_client_id are optional lower-case UUIDs; anything else is refused", () => {
+    const own = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    expect(parseLaneConfig(msConfig({ microsoft: { ...MS, app_client_id: own } })).microsoft?.app_client_id).toBe(own);
+    expect(parseLaneConfig(msConfig()).microsoft?.app_client_id).toBeUndefined();
+    const teams = { enabled: true, tenant_ids: [T1], allowed_domains: ["a.example.test"] };
+    expect(parseLaneConfig({ ...VALID, teams: { ...teams, app_client_id: own } }).teams?.app_client_id).toBe(own);
+    for (const bad of ["", "not-a-uuid", own.toUpperCase(), 5, null]) {
+      expect(() => parseLaneConfig(msConfig({ microsoft: { ...MS, app_client_id: bad } })), JSON.stringify(bad)).toThrow();
+      expect(() => parseLaneConfig({ ...VALID, teams: { ...teams, app_client_id: bad } }), JSON.stringify(bad)).toThrow();
+    }
+  });
+
   it("accepts microsoft with defaults: commercial, allow_gcc false, inbox and sentitems", () => {
     const c = parseLaneConfig(msConfig());
     expect(c.mail.providers).toEqual(["microsoft"]);

@@ -7,11 +7,13 @@ import { attentionEventId, connAttentionNeeded, sendLaneEvent } from "@nichols/c
 import { ConnectorError } from "../contract/errors";
 import { createApiErrorSink } from "../error-log/sink";
 import { createReconnectRecorder } from "../quickbooks/reconnect";
-import { actionClaimReader, apiErrorStore, calendarIndexStore, connectionLoader, getToken, laneConfigReader, mailIndexStore, microsoftIdentityReader, microsoftIdentityWriter, microsoftSubscriptionStore, reconnectStore, revokeToken, rotateToken, writePolicyReader } from "../vault/index";
+import { actionClaimReader, apiErrorStore, calendarIndexStore, connectionLoader, getToken, laneConfigReader, mailIndexStore, microsoftAppSecretReader, microsoftIdentityReader, microsoftIdentityWriter, microsoftSubscriptionStore, reconnectStore, revokeToken, rotateToken, writePolicyReader } from "../vault/index";
 import { SecretValue } from "../vault/secret";
 import { createCalendarSync } from "../comms/cal-sync";
 import { createMailSync } from "../comms/mail-sync";
+import type { LaneId } from "@nichols/core";
 import { createGraphApi } from "./api";
+import { createAppResolver } from "./app";
 import { createMicrosoftConnectInfo } from "./consent";
 import { createMicrosoftDisconnect } from "./disconnect";
 import { createMicrosoftEmailWriter, type MicrosoftEmailReconciler } from "./email-writer";
@@ -27,15 +29,24 @@ import { createMicrosoftMailProvider } from "./mail";
 import { createMicrosoftOAuthProvider, type MicrosoftClientConfig } from "./provider";
 import { createMicrosoftTokenManager } from "./token-manager";
 
-function client() {
-  const env = requireConnectorEnv("graph");
-  return { clientId: env.GRAPH_CLIENT_ID, clientSecret: new SecretValue(env.GRAPH_CLIENT_SECRET) };
-}
-
-function connectClient(): MicrosoftClientConfig {
-  const env = requireConnectorEnv("graph");
-  return { clientId: env.GRAPH_CLIENT_ID, clientSecret: new SecretValue(env.GRAPH_CLIENT_SECRET), redirectUri: env.GRAPH_REDIRECT_URI };
-}
+/**
+ * The mail app of a company (T-403, D-129): its own Entra app (`microsoft.app_client_id`) with ITS secret from the Vault, else the portal's app from `GRAPH_*`. Used by the code exchange, the token
+ * refresh and the id_token audience check. A company that names an app and has no secret stored is refused, never given the portal's app (microsoft/app.ts).
+ */
+const mailApp = createAppResolver({
+  kind: "microsoft",
+  appClientId: async (laneId) => (await laneConfigReader.microsoftSettings(laneId))?.appClientId,
+  secret: (laneId, kind) => microsoftAppSecretReader.read(laneId, kind),
+  portal: () => {
+    const env = requireConnectorEnv("graph");
+    return { clientId: env.GRAPH_CLIENT_ID, clientSecret: new SecretValue(env.GRAPH_CLIENT_SECRET), redirectUri: env.GRAPH_REDIRECT_URI };
+  },
+});
+const client = async (laneId: LaneId) => {
+  const { clientId, clientSecret } = await mailApp(laneId);
+  return { clientId, clientSecret };
+};
+const connectClient = (laneId: LaneId): Promise<MicrosoftClientConfig> => mailApp(laneId);
 
 const guard = createMicrosoftGuard({
   connections: { load: (laneId, id) => connectionLoader.loadConnection(laneId, id) },
@@ -113,9 +124,10 @@ export const microsoftOAuthProvider = createMicrosoftOAuthProvider({
 
 /** The admin consent link of a lane (T-257: public values only, client id and redirect URI, the lane's connect scopes; none when it cannot be built) and whether the connect asks for write scopes (same scope list). Not a connect, stores nothing. */
 export const microsoftConnectInfo = createMicrosoftConnectInfo({
-  client: () => {
+  // Public values only: the company's own Application ID when its settings name one (no secret needed for the link), else the portal's app.
+  client: (settings) => {
     const env = requireConnectorEnv("graph");
-    return { clientId: env.GRAPH_CLIENT_ID, redirectUri: env.GRAPH_REDIRECT_URI };
+    return { clientId: settings.appClientId ?? env.GRAPH_CLIENT_ID, redirectUri: env.GRAPH_REDIRECT_URI };
   },
   scopesFor: (laneId) => microsoftOAuthProvider.scopesFor?.(laneId) ?? Promise.resolve(microsoftOAuthProvider.scopes),
 });

@@ -4,6 +4,7 @@
 // (lane checked, compare-and-swap rotate). Every Vault read, every lane-config read and every request to the fake is counted, so a
 // "refused before any call" test can prove that nothing was read and nothing was sent, not only that an error was thrown.
 import { randomUUID } from "node:crypto";
+import type { LaneId } from "@nichols/core";
 import type { Audit, AuditEntry } from "@nichols/core/audit";
 import { ACCOUNT_IN_USE_MESSAGE, ConnectorError } from "../contract/errors";
 import { assertLaneBound, mintLaneBoundConnection, type LaneBoundConnection } from "../contract/lane-bound";
@@ -60,6 +61,8 @@ export type MicrosoftHarnessOptions = {
    */
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** T-403: which app a company is served with (token refresh and connect). Default: the portal's fake app for every company. */
+  app?: (laneId: LaneId) => Promise<{ clientId: string; clientSecret: SecretValue; redirectUri: string }>;
 };
 
 const defaultMicrosoft = (tenants: string[]): MicrosoftSettings => ({ cloud: "commercial", tenantIds: tenants, allowGcc: false, mailFolders: ["inbox", "sentitems"] as MicrosoftSettings["mailFolders"], calendarIds: null });
@@ -165,7 +168,10 @@ export function createMicrosoftHarness(options: MicrosoftHarnessOptions) {
     logger,
   });
 
-  const client = () => ({ clientId: FAKE_GRAPH_CLIENT_ID, clientSecret: new SecretValue(FAKE_GRAPH_CLIENT_SECRET) });
+  const client = async (laneId: LaneId) => {
+    const a = options.app ? await options.app(laneId) : { clientId: FAKE_GRAPH_CLIENT_ID, clientSecret: new SecretValue(FAKE_GRAPH_CLIENT_SECRET) };
+    return { clientId: a.clientId, clientSecret: a.clientSecret };
+  };
   // The HTTP client and its rate limiter run on a virtual clock: a pause advances it, so Retry-After and 4 requests/s cost no real time.
   let virtualNow = Date.now();
   const clock = { now: () => virtualNow, waits: [] as number[] };
@@ -281,7 +287,7 @@ export function createMicrosoftHarness(options: MicrosoftHarnessOptions) {
   };
   const fastOptions = { retryBaseMs: 1, retryMaxMs: 5, maxRetries: 1, sleep, now: clock.now, random: () => 0.5, logger } as const;
   const oauthProvider = createMicrosoftOAuthProvider({
-    client: () => ({ clientId: FAKE_GRAPH_CLIENT_ID, clientSecret: new SecretValue(FAKE_GRAPH_CLIENT_SECRET), redirectUri: HARNESS_REDIRECT }),
+    client: (laneId) => (options.app ? options.app(laneId) : { clientId: FAKE_GRAPH_CLIENT_ID, clientSecret: new SecretValue(FAKE_GRAPH_CLIENT_SECRET), redirectUri: HARNESS_REDIRECT }),
     laneConfig,
     identity: { async read(_laneId, id) { stats.identityReads += 1; return identities.get(id) ?? { tenantId: null, cloud: null }; } },
     identityWriter,

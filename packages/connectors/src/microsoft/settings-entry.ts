@@ -11,12 +11,12 @@ import { laneConfigReader } from "../vault/index";
 export { disconnectMicrosoft, microsoftConnectInfo } from "./index";
 
 /** What Settings draws from: Google enabled, and Microsoft enabled (in `mail.providers` AND a valid `microsoft` block) with the two settings the consent link needs. */
-export type MailProvidersOfLane = { google: boolean; microsoft: { cloud: string; tenantIds: string[] } | null };
+export type MailProvidersOfLane = { google: boolean; microsoft: { cloud: string; tenantIds: string[]; appClientId?: string } | null };
 
 export async function mailProvidersOf(laneId: LaneId): Promise<MailProvidersOfLane> {
   const settings = await laneConfigReader.mailProviderSettings(laneId); // the one read: both decisions come from it
   return {
     google: providerEnabledIn(settings, "google"),
-    microsoft: settings.microsoft && providerEnabledIn(settings, "microsoft") ? { cloud: settings.microsoft.cloud, tenantIds: [...settings.microsoft.tenantIds] } : null,
+    microsoft: settings.microsoft && providerEnabledIn(settings, "microsoft") ? { cloud: settings.microsoft.cloud, tenantIds: [...settings.microsoft.tenantIds], ...(settings.microsoft.appClientId ? { appClientId: settings.microsoft.appClientId } : {}) } : null,
   };
 }

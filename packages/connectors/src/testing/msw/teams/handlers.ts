@@ -108,7 +108,8 @@ export interface FakeTeams {
   accountFor(tenant: string, upn: string): FakeTeamsAccount | undefined;
 }
 
-export function createFakeTeams(): FakeTeams {
+/** `app`: the Entra app this fake accepts (default: the portal's fake Teams app). T-403 tests give it a company's own app; any other is answered `invalid_client`. */
+export function createFakeTeams(app: { clientId: string; clientSecret: string } = { clientId: FAKE_TEAMS_CLIENT_ID, clientSecret: FAKE_TEAMS_CLIENT_SECRET }): FakeTeams {
   const accounts = new Map<string, FakeTeamsAccount>();
   const byAccess = new Map<string, FakeTeamsAccount>();
   const byRefresh = new Map<string, FakeTeamsAccount>();
@@ -239,7 +240,7 @@ export function createFakeTeams(): FakeTeams {
         if (f.times !== undefined) f.times -= 1;
         return oauthError(f.status, f.error, f.codes);
       }
-      if (fields.client_id !== FAKE_TEAMS_CLIENT_ID || fields.client_secret !== FAKE_TEAMS_CLIENT_SECRET) return oauthError(401, "invalid_client", [7000215]);
+      if (fields.client_id !== app.clientId || fields.client_secret !== app.clientSecret) return oauthError(401, "invalid_client", [7000215]);
       if (fields.grant_type === "authorization_code") {
         const grant = codes.get(fields.code ?? "");
         if (!grant) return oauthError(400, "invalid_grant", [70000]);
@@ -250,7 +251,7 @@ export function createFakeTeams(): FakeTeams {
         if (!fields.redirect_uri || (grant.redirectUri !== undefined && fields.redirect_uri !== grant.redirectUri)) return oauthError(400, "invalid_grant", [50011]);
         const claims: Record<string, unknown> = {
           iss: `${LOGIN}/${who.tenant}/v2.0`,
-          aud: FAKE_TEAMS_CLIENT_ID,
+          aud: app.clientId,
           tid: who.tenant,
           oid: who.objectId,
           iat: Math.floor(Date.now() / 1000),

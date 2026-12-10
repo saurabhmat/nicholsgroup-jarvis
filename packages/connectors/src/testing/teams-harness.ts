@@ -4,6 +4,7 @@
 // per person per lane (D0024) and the identity set once. The lane config twin counts every read of anything but `teamsSettings`, so a test can prove the Teams paths never look at the
 // mail providers. Every Vault read, every config read and every request to the fake is counted, so a "refused before any call" test can prove that nothing was read and nothing was sent.
 import { randomUUID } from "node:crypto";
+import type { LaneId } from "@nichols/core";
 import type { Audit, AuditEntry } from "@nichols/core/audit";
 import type { TeamsFeature } from "@nichols/core/lane-config";
 import { ACCOUNT_IN_USE_MESSAGE, ConnectorError, TEAMS_ONE_ACCOUNT_MESSAGE } from "../contract/errors";
@@ -54,6 +55,8 @@ export type TeamsHarnessOptions = {
   now?: () => number;
   /** The redirect URI the Teams provider is configured with (default: the local callback). A wrong one is a configuration error at start. */
   redirectUri?: string;
+  /** T-403: which app a company is served with (token refresh and connect). Default: the portal's fake Teams app for every company. */
+  app?: (laneId: LaneId) => Promise<{ clientId: string; clientSecret: SecretValue; redirectUri: string }>;
 };
 
 export const defaultTeams = (patch: Partial<TeamsSettings> = {}): TeamsSettings => ({
@@ -172,7 +175,10 @@ export function createTeamsHarness(options: TeamsHarnessOptions) {
     messageFor: (info) => classifyGraphFailure(info).message,
     logger,
   });
-  const client = () => ({ clientId: FAKE_TEAMS_CLIENT_ID, clientSecret: new SecretValue(FAKE_TEAMS_CLIENT_SECRET) });
+  const client = async (laneId: LaneId) => {
+    const a = options.app ? await options.app(laneId) : { clientId: FAKE_TEAMS_CLIENT_ID, clientSecret: new SecretValue(FAKE_TEAMS_CLIENT_SECRET) };
+    return { clientId: a.clientId, clientSecret: a.clientSecret };
+  };
   // The HTTP client and its rate limiter run on a virtual clock: a pause advances it, so Retry-After and pacing cost no real time.
   let virtualNow = Date.now();
   const clock = { now: () => virtualNow, waits: [] as number[] };
@@ -295,7 +301,7 @@ export function createTeamsHarness(options: TeamsHarnessOptions) {
   };
   const fastOptions = { retryBaseMs: 1, retryMaxMs: 5, maxRetries: 1, sleep, now: clock.now, random: () => 0.5, logger } as const;
   const oauthProvider = createTeamsOAuthProvider({
-    client: () => ({ clientId: FAKE_TEAMS_CLIENT_ID, clientSecret: new SecretValue(FAKE_TEAMS_CLIENT_SECRET), redirectUri: options.redirectUri ?? TEAMS_HARNESS_REDIRECT }),
+    client: (laneId) => (options.app ? options.app(laneId) : { clientId: FAKE_TEAMS_CLIENT_ID, clientSecret: new SecretValue(FAKE_TEAMS_CLIENT_SECRET), redirectUri: options.redirectUri ?? TEAMS_HARNESS_REDIRECT }),
     laneConfig,
     identity: identityReader,
     identityWriter,

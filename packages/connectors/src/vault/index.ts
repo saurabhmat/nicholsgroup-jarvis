@@ -5,6 +5,7 @@ import { createMondayCallStore } from "../monday/calls-store";
 import { createMondaySettingsReader } from "../monday/settings";
 import { createSignalSettingsReader } from "../signal/settings";
 import { createSignalSecretStore } from "../signal/secrets";
+import { createMicrosoftAppSecretReader } from "../microsoft/app";
 import { createSignalLinkStore } from "../signal/link-store";
 import { createSignalIngestStore } from "../signal/ingest-store";
 import { createSignalActionsStore } from "../signal/actions-store";
@@ -50,6 +51,8 @@ export const mondayActionsStore = createMondayActionsStore(getLaneJobClient);
 /** The Signal settings reader, the bridge secret reader (the ONLY reader of the bridge secrets, T-394), the link rows and the bridge health record, built here with the lane's job client. */
 export const signalSettingsReader = createSignalSettingsReader(getLaneJobClient);
 export const signalSecretStore = createSignalSecretStore(getLaneJobClient);
+/** The ONLY reader of a company's own Microsoft app secrets (T-403): the lane job client and `core.microsoft_app_secret_read`; the secret leaves as a SecretValue and is never cached. */
+export const microsoftAppSecretReader = createMicrosoftAppSecretReader(getLaneJobClient);
 export const signalLinkStore = createSignalLinkStore(getLaneJobClient);
 export const signalHealthStore = createSignalHealthStore(getLaneJobClient);
 /** The inbound webhook, the purge and the daily health job's database side (T-395). */

@@ -678,7 +678,9 @@ describe("granted scopes (V-5)", () => {
 describe("provider wiring", () => {
   it("client secret in the body, the registered redirect path, the token host allow-list, and only /me on Graph", async () => {
     const { h } = setup();
-    expect(h.oauthProvider.client().tokenAuth).toBe("post");
+    expect((await h.oauthProvider.clientFor?.("PKG"))?.tokenAuth).toBe("post");
+    // T-403: the portal's app is never reachable without naming the company.
+    expect(() => h.oauthProvider.client()).toThrow(ConnectorError);
     expect(h.oauthProvider.slug).toBe("microsoft");
     expect(h.oauthProvider.scopes).toEqual(["openid", "offline_access", "User.Read", "Mail.Read", "Calendars.Read"]);
     expect(() => assertRedirectUri("http://localhost:3000/api/connect/microsoft/callback")).not.toThrow();

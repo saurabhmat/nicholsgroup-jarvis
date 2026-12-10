@@ -58,7 +58,8 @@ import { createGraphHttp } from "./http";
 export type MicrosoftClientConfig = { clientId: string; clientSecret: SecretValue; redirectUri: string };
 
 export type MicrosoftProviderDeps = {
-  client: () => MicrosoftClientConfig;
+  /** The app of the company served (T-403): its own Entra app and Vault secret when its settings name one, else the portal's. Throws a ConnectorError; never falls back. */
+  client: (laneId: LaneId) => MicrosoftClientConfig | Promise<MicrosoftClientConfig>;
   laneConfig: Pick<LaneConfigReader, "mailboxes" | "mailDomains" | "mailProviderSettings">;
   /** The tenant and cloud already recorded on a connection row (a reconnect must come back to the same tenant). */
   identity: MicrosoftIdentityReader;
@@ -225,7 +226,11 @@ export function createMicrosoftOAuthProvider(deps: MicrosoftProviderDeps): OAuth
       return loginEndpoints(lane.cloud, authorityFor(lane.tenantIds));
     },
     client() {
-      const c = deps.client();
+      // Never usable without a company: the flow calls `clientFor`.
+      throw new ConnectorError({ kind: "connection_unavailable", message: "The Microsoft app is chosen per company" });
+    },
+    async clientFor(laneId) {
+      const c = await deps.client(laneId);
       assertRedirectUri(c.redirectUri);
       return { clientId: c.clientId, clientSecret: c.clientSecret, redirectUri: c.redirectUri, tokenAuth: "post" };
     },
@@ -242,7 +247,7 @@ export function createMicrosoftOAuthProvider(deps: MicrosoftProviderDeps): OAuth
       assertGrantedScopes(tokens.scope, requested);
       if (!tokens.refresh_token) throw new ConnectorError({ kind: "forbidden", message: "Microsoft issued no refresh token" });
       const lane = await enabledSettings(laneId); // read again: the exchange took time
-      const { clientId } = deps.client();
+      const { clientId } = await deps.client(laneId);
       let tenantId: string;
       try {
         tenantId = checkIdToken((tokens as { id_token?: unknown }).id_token, { cloud: lane.cloud, tenantIds: lane.tenantIds, clientId, nonce: nonce ?? "", now: now() }).tenantId;

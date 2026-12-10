@@ -70,6 +70,11 @@ export interface OAuthProvider {
   endpoints(laneId: LaneId): Promise<{ authorization: string; token: string }>;
   /** Client credentials and the registered redirect URI, read from the connector env at call time. */
   client(): { clientId: string; clientSecret: SecretValue; redirectUri: string; tokenAuth: "basic" | "post" };
+  /**
+   * T-403: a provider whose company may have its OWN app (Microsoft mail, Teams) implements this and the flow calls it instead of `client()`: the company's app and Vault secret, or the portal's app when
+   * the company names none. Such a provider's `client()` always throws, so no path can reach an app without naming the company.
+   */
+  clientFor?(laneId: LaneId): Promise<{ clientId: string; clientSecret: SecretValue; redirectUri: string; tokenAuth: "basic" | "post" }>;
   /** Response header carrying the provider's transaction id (Intuit `intuit_tid`); logged for every call. */
   requestIdHeader?: string;
   /** Extra authorization parameters (e.g. Google `access_type=offline`, `prompt=consent`). */
@@ -253,7 +258,7 @@ export function createOAuthFlow(deps: OAuthFlowDeps) {
         bound = found;
       }
       if (p.accountCheck) await p.accountCheck({ laneId, userId, client, reconnect: bound ? { id: bound.id, status: bound.status } : null });
-      const { clientId, redirectUri } = p.client();
+      const { clientId, redirectUri } = await clientOf(p, laneId);
       const { authorization } = await p.endpoints(laneId);
       const url = new URL(authorization);
       if (url.protocol !== "https:") throw new ConnectorError({ kind: "provider_error", message: "Authorization endpoint must be https" });
@@ -440,6 +445,8 @@ export function createOAuthFlow(deps: OAuthFlowDeps) {
   }
 }
 
+const clientOf = (p: OAuthProvider, laneId: LaneId) => (p.clientFor ? p.clientFor(laneId) : Promise.resolve(p.client()));
+
 /**
  * Code → token set at the provider's token endpoint (form body; client authenticated by Basic or in the body). Shared
  * by the callback and by a connector's `connect` (T-050). Throws ConnectorError; every credential in the response is
@@ -458,7 +465,7 @@ export async function exchangeAuthorizationCode(
   if (tokenUrl.protocol !== "https:" || tokenUrl.search || tokenUrl.hash) {
     throw new ConnectorError({ kind: "provider_error", message: "Token endpoint must be an https URL without query" });
   }
-  const { clientId, clientSecret, tokenAuth } = p.client();
+  const { clientId, clientSecret, tokenAuth } = await clientOf(p, laneId);
   const form = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri });
   if (verifier !== undefined) form.set("code_verifier", verifier);
   if (tokenAuth === "post") {
