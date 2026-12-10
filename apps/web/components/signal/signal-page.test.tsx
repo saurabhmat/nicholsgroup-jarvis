@@ -397,3 +397,13 @@ describe("SignalReadMarker", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("T-402: the company's page when Signal is shown on the group's page only", () => {
+  it("one fixed line with a link to /group/messages; no list, no live updates, no read marker", () => {
+    const { container } = draw({ kind: "group_only" });
+    expect(screen.getByText(SIGNAL_PAGE_TEXT.groupOnly)).toBeTruthy();
+    expect(screen.getByTestId("signal-group-only-link").getAttribute("href")).toBe("/group/messages");
+    expect(container.querySelector('[data-testid="signal-linked"], [data-testid="signal-list"], textarea')).toBeNull();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+});
