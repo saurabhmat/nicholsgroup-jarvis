@@ -30,7 +30,8 @@ insert into private_table_ok values
   ('raw.source_records', 'raw provider payloads (T-039); only core.source_records_upsert'),
   ('core.ai_tool_rate', 'assistant tool-call rate counter (T-101); only core.ai_tool_gate'),
   ('core.ai_chat_rate', 'assistant chat-turn rate counter (T-105); only core.ai_chat_turn'),
-  ('core.signal_bridge_secrets', 'company -> Vault secret ids of the Signal bridge secrets (T-393); only core.signal_bridge_secret_store; never returns a secret');
+  ('core.signal_bridge_secrets', 'company -> Vault secret ids of the Signal bridge secrets (T-393); only core.signal_bridge_secret_store; never returns a secret'),
+  ('core.microsoft_app_secrets', 'company -> Vault secret id of the client secret of the company''s own Microsoft app (T-403); only core.microsoft_app_secret_*; never holds or returns a value');
 
 -- Tables whose SELECT policy is not the exact standard expression (reviewed by hand; each still requires aal2).
 create temp table custom_policy_ok (name text primary key, why text not null) on commit drop;
@@ -117,6 +118,9 @@ insert into security_definer_ok values
   ('core.signal_bridge_secrets_forget_previous', 'forgets the previous bridge secret pair once its 30 minutes are over (rows and Vault secrets); service_role only (T-394)'),
   ('core.signal_bridge_secrets_remove', 'owner or admin_technical of the company at AAL2 deletes both bridge secret pairs; audit names the bridge id only (T-394)'),
   ('core.signal_bridge_secrets_status', 'owner or admin_technical of the company at AAL2 reads whether secrets exist and when they were created; never a value (T-394)'),
+  ('core.microsoft_app_secret_store', 'owner or admin_technical of the company at AAL2 stores or replaces the client secret of the company''s own Microsoft app in the Vault; never returns the value (T-403)'),
+  ('core.microsoft_app_secrets_status', 'owner or admin_technical of the company at AAL2 reads whether each own-app secret is stored and since when; never a value (T-403)'),
+  ('core.microsoft_app_secret_read', 'the ONLY function that returns an own-app client secret; service_role only (the lane job client), like core.connection_token_read (T-403)'),
   ('act.action_rows_visible', 'policy helper: may the caller read an action''s history/claim rows (email: connection owner with own_mail; others: approvals view); a boolean (T-247)'),
   ('brief.briefings_guard', 'insert trigger: reply drafts only with store_outbound_drafts; lane enabled; owner holds the owner role and the briefing view (T-231c)'),
   ('core.briefing_coverage', 'Home coverage strip: answers only the caller''s comms/calendar views at aal2; connection facts, no tokens (T-231a)'),
@@ -267,6 +271,8 @@ insert into authenticated_exec_ok values
   ('core.signal_bridge_secret_store', 'stores the Signal bridge secrets in the Vault (definer): owner or admin_technical at aal2 checked inside; returns nothing (T-393)'),
   ('core.signal_bridge_secrets_remove', 'deletes the Signal bridge secrets of the company (definer): owner or admin_technical at aal2 checked inside; returns a count (T-394)'),
   ('core.signal_bridge_secrets_status', 'whether the company has Signal bridge secrets and since when (definer): owner or admin_technical at aal2 checked inside; no value (T-394)'),
+  ('core.microsoft_app_secret_store', 'stores the client secret of the company''s own Microsoft app in the Vault (definer): owner or admin_technical at aal2 checked inside; returns nothing (T-403)'),
+  ('core.microsoft_app_secrets_status', 'whether each own-app secret of the company is stored and since when (definer): owner or admin_technical at aal2 checked inside; no value (T-403)'),
   ('core.mail_reader', 'whose mailboxes a read covers: auth.uid(), or the named owner for service_role only (T-247)'),
   ('act.action_rows_visible', 'RLS helper of act.status_history / act.execution_claims (T-247)'),
   ('act.is_email_type', 'pure: p_type is an email.* action type (T-247)'),

@@ -210,6 +210,9 @@ export const microsoftSchema = z.strictObject({
     .max(5)
     .refine((a) => new Set(a).size === a.length, "calendar_ids must be unique")
     .optional(),
+  // T-403 (D-129): the Application (client) ID of this company's OWN Entra app for mail and calendar, a public value. Absent = the portal's app from the server environment.
+  // The client secret is never here: it is in the Vault (core.microsoft_app_secrets).
+  app_client_id: lowerUuid.optional(),
 });
 export type MicrosoftConfig = z.infer<typeof microsoftSchema>;
 
@@ -246,6 +249,8 @@ export const teamsSchema = z.strictObject({
   // T-294 (spec messages.md 22.1): how many Teams accounts one person may connect in this lane. Default 1 = today's behaviour until a human version raises it; 5 at most (every page view reads
   // one chat list per account). Strict like the rest of the block: an older deployment reads a config that has this key as malformed and pauses Teams, so the version that sets it is written after deploy.
   max_accounts_per_person: z.int().min(1).max(5).default(1),
+  // T-403 (D-129): the Application (client) ID of this company's OWN Entra app for Teams, a public value. Absent = the portal's Teams app from the server environment. The secret is in the Vault.
+  app_client_id: lowerUuid.optional(),
 });
 export type TeamsConfig = z.infer<typeof teamsSchema>;
 /** Only the `teams` key of a config, for the reader that must not depend on unrelated settings (other root keys are ignored). */
