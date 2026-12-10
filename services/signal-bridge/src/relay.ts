@@ -45,6 +45,8 @@ export type RelaySeams = {
   queueStats?: (lane: string) => { pending: number; oldest_at: string | null; dropped_total: number };
   lastEventAt?: (connectionId: string) => string | null;
   onUnlinked?: (e: { connection_id: string; lane: string; at: string }) => void | Promise<void>;
+  /** a new account was linked and stored: the event stream must be opened again to carry it (`EventStream.reopen`) */
+  onLinked?: () => void;
 };
 
 export type RelayOptions = {
@@ -186,6 +188,11 @@ export class Relay {
     attempt.aci = aci;
     if (number !== null) attempt.hint = number.slice(-2);
     this.o.log.info("link_finished", { lane: attempt.lane, connection_id: attempt.connection_id });
+    try {
+      this.o.seams?.onLinked?.();
+    } catch {
+      /* a hook must not undo a finished link */
+    }
   }
 
   private async removeLocal(account: string): Promise<boolean> {

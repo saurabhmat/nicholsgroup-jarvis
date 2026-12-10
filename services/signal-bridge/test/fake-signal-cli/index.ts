@@ -4,7 +4,9 @@
 //                        415 not application/json, 421 a Host header that is not the bound host, localhost, 127.0.0.1, ::1
 //   GET  /api/v1/events  Server-Sent Events: `id:<start time>-<n>`, `event:receive`, `data:<one line of JSON>`; the last
 //                        1000 events are kept; `Last-Event-ID` resumes (an unknown id sends every kept event); keep-alive
-//                        is a line holding only ":"; optional `?account=` (unknown account: 400)
+//                        is a line holding only ":"; optional `?account=` (unknown account: 400). Without `?account=` a
+//                        stream carries the accounts known WHEN IT OPENED and never one linked later (signal-cli 0.14.11,
+//                        HttpServerHandler.handleEventsEndpoint fixes the managers at the request; read Dec 10, 2026)
 //   GET  /api/v1/check   200 when running
 // Methods: startLink, finishLink, send, listContacts, listGroups, listAccounts, version, and deleteLocalAccountData (the
 // local data removal of spec 6.1). Any other method is recorded in `calls` and answered -32601, so a test can assert that
@@ -385,7 +387,8 @@ export class FakeSignalCli {
   private handleEvents(req: IncomingMessage, res: ServerResponse, url: URL): void {
     if (req.method !== "GET") return end(res, 405);
     const accountParam = url.searchParams.get("account");
-    let accounts: Set<string> | null = null;
+    // as signal-cli: the accounts of this stream are fixed now; an account linked later is not on it until a new stream
+    let accounts: Set<string> | null = new Set(this.accounts.keys());
     if (accountParam) {
       const a = this.find(accountParam);
       if (!a) return end(res, 400);

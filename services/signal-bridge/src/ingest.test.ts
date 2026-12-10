@@ -512,6 +512,16 @@ describe("the stream", () => {
     expect(s.h.fake.eventRequests.at(-1)?.lastEventId).toBe(lastId);
   });
 
+  it("a link made after the stream opened reopens the stream once; the new account's messages then arrive (Dec 10, 2026: none did before)", async () => {
+    const s = await setup(); // the relay starts with no account; the link comes after its stream opened
+    await until(() => s.h.logs.some((l) => l.includes('"event":"stream_reopen"')));
+    emit(s, msg("after the link"));
+    await pollAdvance(s.h, () => s.portal.acceptedIds.length === 1);
+    expect(s.h.logs.filter((l) => l.includes('"event":"stream_reopen"'))).toHaveLength(1);
+    expect(s.h.logs.some((l) => l.includes('"event":"stream_down"'))).toBe(false);
+    expect(s.h.fake.eventRequests.length).toBeGreaterThanOrEqual(2);
+  });
+
   it("an event of an account the relay does not know, and a line that is not JSON, are dropped without a trace of their content", async () => {
     const s = await setup();
     s.h.fake.addAccount({ aci: SYNTHETIC.accountB.aci, number: SYNTHETIC.accountB.number });
@@ -537,6 +547,7 @@ describe("orphan accounts (a link that finished after the relay stopped waiting)
     const fake = await startFakeSignalCli({ accounts: [{ number: SYNTHETIC.accountB.number, aci: SYNTHETIC.accountB.aci }] });
     const s = await setup({ fake, linked: false });
     await until(() => !fake.hasAccount(SYNTHETIC.accountB.aci));
+    await until(() => s.h.logs.some((l) => l.includes("orphan_account"))); // the line follows signal-cli's answer
     const call = fake.callsOf("deleteLocalAccountData")[0];
     expect(call?.params).toMatchObject({ ignoreRegistered: true });
     expect(fake.calls.map((c) => c.method)).not.toContain("unregister");

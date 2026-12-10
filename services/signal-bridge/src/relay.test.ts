@@ -8,6 +8,8 @@ import { harness, ids, link, until, type Harness } from "../test/helpers";
 import { AccountMap } from "./accounts";
 
 let h: Harness | null = null;
+/** signal-cli calls a request caused: `listAccounts` is the relay's own background read (each stream open, every 5 minutes, and the stream reopens after every link) */
+const callsBesidesListAccounts = () => (h?.fake.calls ?? []).filter((c) => c.method !== "listAccounts");
 afterEach(async () => {
   await h?.stop();
   h = null;
@@ -55,7 +57,7 @@ describe("every /v1 request is checked first (spec 16.1)", () => {
     expect((await h.call("PKG", "POST", "/v1/contacts", { connection_id: ids.conn1, pad: "x".repeat(300_000) })).status).toBe(413);
     expect((await h.call("PKG", "POST", "/v1/contacts", { connection_id: "nope" })).json).toEqual({ error: "bad_request" });
     expect((await h.call("PKG", "POST", "/v1/contacts", { connection_id: ids.conn1, extra: 1 })).json).toEqual({ error: "bad_request" });
-    expect(h.fake.calls).toHaveLength(0);
+    expect(callsBesidesListAccounts()).toHaveLength(0);
   });
 
   it("a request signed by company A naming company B's connection is 403 wrong_lane, before any signal-cli call (spec 16.2)", async () => {
@@ -74,7 +76,7 @@ describe("every /v1 request is checked first (spec 16.1)", () => {
       expect([r.status, r.json], path).toEqual([403, { error: "wrong_lane" }]);
     }
     expect((await h.call("PKG", "POST", "/v1/contacts", { connection_id: ids.conn3 })).json).toEqual({ error: "unknown_connection" });
-    expect(h.fake.calls).toHaveLength(0);
+    expect(callsBesidesListAccounts()).toHaveLength(0);
     // health shows only the signing company's connections
     const ph = (await h.call("PKG", "GET", "/v1/health")).json as { accounts: unknown[] };
     const nh = (await h.call("NC", "GET", "/v1/health")).json as { accounts: { connection_id: string }[] };
@@ -108,6 +110,8 @@ describe("link (spec 6.1)", () => {
     await until(async () => ((await h?.call("PKG", "POST", "/v1/link/status", { connection_id: ids.conn1, attempt_id: s.attempt_id }))?.json as { state: string }).state === "linked");
     const done = await h.call("PKG", "POST", "/v1/link/status", { connection_id: ids.conn1, attempt_id: s.attempt_id });
     expect(done.json).toEqual({ state: "linked", aci: SYNTHETIC.accountA.aci, number_hint: "00" });
+    // the finished link reopens the event stream once (signal-cli fixes a stream's accounts when it opens)
+    await until(() => (h?.logs.filter((l) => l.includes('"event":"stream_reopen"')).length ?? 0) === 1);
     expect(done.text).not.toContain("+1555");
     const file = join(h.dir, "relay", "accounts.json");
     expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -138,6 +142,7 @@ describe("link (spec 6.1)", () => {
     expect(h.fake.callsOf("deleteLocalAccountData")[0]?.params).toEqual({ account: SYNTHETIC.accountA.number, ignoreRegistered: true });
     expect((await h.call("PKG", "POST", "/v1/link/status", { connection_id: ids.conn1, attempt_id: s.attempt_id })).json).toEqual({ state: "expired" });
     expect(new AccountMap(join(h.dir, "relay")).get(ids.conn1)).toBeUndefined();
+    expect(h.logs.some((l) => l.includes('"event":"stream_reopen"'))).toBe(false); // nothing new to carry: the stream stays as it is
   });
 
   it("a failed link is `failed`; an unknown attempt reads as expired; the same account in a second connection is refused and left alone", async () => {
@@ -148,6 +153,7 @@ describe("link (spec 6.1)", () => {
     h.fake.failLink(s.link_uri);
     await until(async () => ((await h?.call("PKG", "POST", "/v1/link/status", { connection_id: ids.conn1, attempt_id: s.attempt_id }))?.json as { state: string }).state === "failed");
     expect((await h.call("PKG", "POST", "/v1/link/status", { connection_id: ids.conn1, attempt_id: "99999999-9999-4999-8999-999999999999" })).json).toEqual({ state: "expired" });
+    expect(h.logs.some((l) => l.includes('"event":"stream_reopen"'))).toBe(false);
 
     await link(h, "PKG", ids.conn2, acct());
     h.fake.prepareLink({ ...acct() });
@@ -329,7 +335,7 @@ describe("send once per action_id (spec 6.4)", () => {
       sendBody({ to: { kind: "direct", aci: "+15550142" } }),
     ];
     for (const b of bad) expect((await h.call("PKG", "POST", "/v1/send", b)).json).toEqual({ error: "bad_request" });
-    expect(h.fake.calls).toHaveLength(0);
+    expect(callsBesidesListAccounts()).toHaveLength(0);
   });
 });
 
@@ -383,7 +389,7 @@ describe("local unlink (spec 6.1)", () => {
     expect((await h.call("PKG", "POST", "/v1/unlink-local", { connection_id: ids.conn1 })).json).toEqual({ state: "removed" });
     expect(h.fake.callsOf("deleteLocalAccountData")).toHaveLength(1);
     expect(h.fake.callsOf("deleteLocalAccountData")[0]?.params).toEqual({ account: SYNTHETIC.accountA.number, ignoreRegistered: true });
-    expect(new Set(h.fake.calls.map((c) => c.method))).toEqual(new Set(["deleteLocalAccountData"]));
+    expect(new Set(callsBesidesListAccounts().map((c) => c.method))).toEqual(new Set(["deleteLocalAccountData"]));
     expect(h.fake.hasAccount(SYNTHETIC.accountA.aci)).toBe(false);
     expect((await h.call("PKG", "POST", "/v1/send", sendBody())).json).toEqual({ error: "unknown_connection" });
     expect((await h.call("PKG", "POST", "/v1/unlink-local", { connection_id: ids.conn1 })).json).toEqual({ state: "removed" }); // again: nothing known

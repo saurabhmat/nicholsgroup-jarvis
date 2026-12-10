@@ -192,6 +192,8 @@ export async function harness(
 
 /** Links `account` to `connectionId` for `lane` through the endpoints (the whole flow). */
 export async function link(h: Harness, lane: string, connectionId: string, account: { number: string; aci: string }): Promise<void> {
+  const count = (event: string): number => h.logs.filter((l) => l.includes(`"event":"${event}"`)).length;
+  const reopensBefore = count("stream_reopen");
   h.fake.switches.linkMode = "wait";
   h.fake.prepareLink({ ...account, contacts: [{ ...SYNTHETIC.contact }], groups: [{ id: SYNTHETIC.groupId, name: SYNTHETIC.groupName, members: [{ number: SYNTHETIC.contact.number, uuid: SYNTHETIC.contact.uuid }] }] });
   const start = await h.call(lane, "POST", "/v1/link/start", { connection_id: connectionId, device_name: "Nichols Portal" });
@@ -202,4 +204,7 @@ export async function link(h: Harness, lane: string, connectionId: string, accou
   await flush();
   h.fake.completeLink(uri);
   await until(async () => ((await h.call(lane, "POST", "/v1/link/status", { connection_id: connectionId, attempt_id: attempt })).json as { state: string }).state === "linked");
+  // the finished link reopens the event stream (signal-cli fixes a stream's accounts when it opens)
+  await until(() => count("stream_reopen") > reopensBefore);
+  await flush();
 }
