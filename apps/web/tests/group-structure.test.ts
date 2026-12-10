@@ -30,18 +30,23 @@ const GOOGLE_ENTRY = ["@nichols/connectors", "google"].join("/");
 
 /** T-373: the ONE group file that takes `params` (the lane code of an open mail). */
 export const READER_PAGE = "app/group/inbox/@reader/[laneId]/[messageId]/page.tsx";
+/** T-401: the open mail of the one Messages page: a copy of the reader page above with the `/group/messages` addresses. Every rule that names READER_PAGE names this one beside it. */
+export const READER_PAGE_MSG = "app/group/messages/@reader/[laneId]/[messageId]/page.tsx";
+export const READER_PAGES: readonly string[] = [READER_PAGE, READER_PAGE_MSG];
 /** T-373: the read part of the Mail pane, split from the compose part; the group view reaches it from the reader page ONLY (a group file never reaches message-page.tsx, mail-compose or reply). */
 export const MAIL_READ_FILE = "components/mail-read.tsx";
-export const MAIL_READ_REACH_ALLOW: Readonly<Record<string, readonly string[]>> = { [READER_PAGE]: ["MailRead"] };
+export const MAIL_READ_REACH_ALLOW: Readonly<Record<string, readonly string[]>> = { [READER_PAGE]: ["MailRead"], [READER_PAGE_MSG]: ["MailRead"] };
 /**
  * T-375 (D-116; Saurabh, Dec 6, 2026): the group Teams page draws the company's OWN conversation side with its own Send box, on the right of the list. Same shape as the Reply slot below: ONE new file (`components/chat-side-pane.tsx`, a non-group file)
  * is reached from the group Messages component, and from there the walk may take exactly the edges of PANE_REACH_ALLOW, down to the Send box (`messages-send`, `teams-send-view`: both stay on WRITE_MODULE_DENY) and the client part that holds
  * `MarkRead` (a POST to the company's own read-marker route; `markRead`, the database write, stays on WRITE_NAME_DENY and is never imported by anything reached). The roots are the group Messages page and its component only.
  */
 export const MESSAGES_PANE_FILE = "components/chat-side-pane.tsx";
-export const PANE_ROOTS: readonly string[] = ["app/group/messages/page.tsx", "components/group-messages-page.tsx"];
+// T-401: the one Messages page draws the same conversation pane for a Teams chat opened by query: its pane component and the reader page that draws it are roots too.
+export const PANE_ROOTS: readonly string[] = ["app/group/messages/page.tsx", "components/group-messages-page.tsx", "app/group/messages/@reader/page.tsx", "components/group-messages-pane.tsx"];
 export const PANE_REACH_ALLOW: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
   "components/group-messages-page.tsx": { [MESSAGES_PANE_FILE]: ["MessagesPane", "MessagesPaneEmpty", "MessagesPaneFrame"] },
+  "components/group-messages-pane.tsx": { [MESSAGES_PANE_FILE]: ["MessagesPaneAlone"] },
   [MESSAGES_PANE_FILE]: { "components/messages-chats.tsx": ["ChatsWorkspace", "ConversationSkeleton", "NoChatSelected", "PhoneBack"] },
   "components/messages-chats.tsx": {
     "components/messages-send.tsx": ["Composer", "SendScope"],
@@ -66,6 +71,7 @@ export const PANE_GATED_FILES: readonly string[] = [MESSAGES_PANE_FILE, "compone
 export const COMPOSE_SLOT_FILE = "components/compose-slot.tsx";
 export const COMPOSE_REACH_ALLOW: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
   [READER_PAGE]: { [COMPOSE_SLOT_FILE]: ["ComposeSlot", "composeModeOf"] },
+  [READER_PAGE_MSG]: { [COMPOSE_SLOT_FILE]: ["ComposeSlot", "composeModeOf"] },
   [COMPOSE_SLOT_FILE]: { "components/mail-compose.tsx": ["MailCompose"] },
   "components/mail-compose.tsx": {
     "lib/reply-client.ts": ["callApprovals", "errorText", "invalidAddresses", "mailStepUpHref", "splitAddresses"],
@@ -87,6 +93,10 @@ export const REQUEST_TOKEN_ALLOW: Readonly<Record<string, readonly string[]>> = 
   // (the access check's list) and only the member's own code goes on; no member, no mail (not found). The list's default page takes `searchParams` like the list page does (the same query, validated by the same reader).
   [READER_PAGE]: ["params", "searchParams"],
   "app/group/inbox/default.tsx": ["searchParams"],
+  // T-401: the one Messages page: the open mail's reader (a copy of the one above), the list's default page and the pane's page (the open Teams chat or Signal conversation, looked up in the reads' rows).
+  [READER_PAGE_MSG]: ["params", "searchParams"],
+  "app/group/messages/default.tsx": ["searchParams"],
+  "app/group/messages/@reader/page.tsx": ["searchParams"],
 };
 /** Pages under app/group that may take a prop besides `children`, by path, with the names. Only the group Calendar, Inbox and Finance pages, for `searchParams` (see REQUEST_TOKEN_ALLOW). */
 export const PAGE_PROP_ALLOW: Readonly<Record<string, readonly string[]>> = {
@@ -98,6 +108,11 @@ export const PAGE_PROP_ALLOW: Readonly<Record<string, readonly string[]>> = {
   [READER_PAGE]: ["params", "searchParams"],
   "app/group/inbox/default.tsx": ["searchParams"],
   "app/group/inbox/layout.tsx": ["reader"],
+  // T-401: the one Messages page: the same shapes.
+  [READER_PAGE_MSG]: ["params", "searchParams"],
+  "app/group/messages/default.tsx": ["searchParams"],
+  "app/group/messages/@reader/page.tsx": ["searchParams"],
+  "app/group/messages/layout.tsx": ["reader"],
 };
 /**
  * Connector entry points a file REACHED from a group file may import (T-315: the Messages chat list is a live Microsoft Graph read behind the company page's own loaders, `lib/teams-chats.ts`
@@ -294,6 +309,11 @@ export const IMPORT_ALLOW_FILE: Readonly<Record<string, Allow>> = {
   "components/group-inbox-page.tsx": { "components/selectable-row-link": ["SelectableRowLink"] },
   // T-379: the group Tasks page draws the ported Tasks app (a client component tree; it reaches no connector value, no approvals code, no server action and no write module: the reach walk below checks it).
   "components/group-tasks-page.tsx": { "components/tasks/tasks-app": ["TasksApp"] },
+  // T-401: the one Messages page: its list draws the Mail list's row link and the sender's name the way the company row does; its pane draws the company's Teams pane and Signal pane (see PANE_REACH_ALLOW); its layout draws the Mail page's frame (with the address's open item) and scope.
+  "components/group-messages-all.tsx": { "components/selectable-row-link": ["SelectableRowLink"], "@nichols/briefing/domain": ["senderLabel"] },
+  "components/group-messages-pane.tsx": { "components/chat-side-pane": ["MessagesPaneAlone"], "components/signal/signal-group-pane": ["SignalGroupPane"] },
+  "app/group/messages/layout.tsx": { "components/messages-query-frame": ["MessagesQueryFrame"], "components/inbox-scope": ["InboxScope"] },
+  [READER_PAGE_MSG]: { "components/module-gate": ["ModuleGate"], "components/mail-read": ["MailRead"], "components/inbox-settled": ["MailSettled"], "components/compose-slot": ["ComposeSlot", "composeModeOf"] },
   // T-373: the Mail layout draws the company Mail page's own two panes (the client frame and its scope).
   "app/group/inbox/layout.tsx": { "components/inbox-frame": ["InboxFrame"], "components/inbox-scope": ["InboxScope"] },
   // T-373: the reader page draws the company's own module gate and the READ part of the company pane and (T-374) the company's own Reply slot, split out as components/compose-slot.tsx (never message-page.tsx).
@@ -424,7 +444,7 @@ function resolveFile(rel: string, spec: string, read: (path: string) => string |
 const REPLY_TARGETS = new Set([...Object.values(REPLY_REACH_ALLOW), ...Object.values(COMPOSE_REACH_ALLOW), ...Object.values(PANE_REACH_ALLOW)].flatMap((m) => Object.keys(m)));
 /** T-374, T-375: the reach families beside the group Home reply chain: each has its own roots (where a walk may start), its own edges and the files (not write-named) it gates. The families never mix. */
 const FAMILIES: readonly { roots: readonly string[]; allow: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>; files: readonly string[] }[] = [
-  { roots: [READER_PAGE], allow: COMPOSE_REACH_ALLOW, files: [COMPOSE_SLOT_FILE] },
+  { roots: READER_PAGES, allow: COMPOSE_REACH_ALLOW, files: [COMPOSE_SLOT_FILE] },
   { roots: PANE_ROOTS, allow: PANE_REACH_ALLOW, files: PANE_GATED_FILES },
 ];
 
@@ -482,7 +502,7 @@ export function reachableForbidden(start: string, source: string, read: (path: s
       // T-373: the read part of the Mail pane is reached ONLY from the reader page (as its start), importing exactly `MailRead` (checked on EVERY import). Any other start, importer, name, namespace, default or re-export is reported.
       if (f.path === MAIL_READ_FILE) {
         const allowed = MAIL_READ_REACH_ALLOW[cur.path];
-        if (start !== READER_PAGE || allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
+        if (!READER_PAGES.includes(start) || allowed === undefined || imp.reexport === true || !imp.names.every((n) => allowed.includes(n))) {
           out.push([...cur.chain, f.path].join(" > "));
           continue;
         }
@@ -1271,6 +1291,10 @@ describe("the scanner catches each known evasion", () => {
       "components/group-messages-page.tsx": { "components/chat-side-pane": ["MessagesPane", "MessagesPaneEmpty", "MessagesPaneFrame"] },
       "components/group-inbox-page.tsx": { "components/selectable-row-link": ["SelectableRowLink"] },
       "components/group-tasks-page.tsx": { "components/tasks/tasks-app": ["TasksApp"] },
+      "components/group-messages-all.tsx": { "components/selectable-row-link": ["SelectableRowLink"], "@nichols/briefing/domain": ["senderLabel"] },
+      "components/group-messages-pane.tsx": { "components/chat-side-pane": ["MessagesPaneAlone"], "components/signal/signal-group-pane": ["SignalGroupPane"] },
+      "app/group/messages/layout.tsx": { "components/messages-query-frame": ["MessagesQueryFrame"], "components/inbox-scope": ["InboxScope"] },
+      [READER_PAGE_MSG]: { "components/module-gate": ["ModuleGate"], "components/mail-read": ["MailRead"], "components/inbox-settled": ["MailSettled"], "components/compose-slot": ["ComposeSlot", "composeModeOf"] },
       "app/group/inbox/layout.tsx": { "components/inbox-frame": ["InboxFrame"], "components/inbox-scope": ["InboxScope"] },
       [READER_PAGE]: { "components/module-gate": ["ModuleGate"], "components/mail-read": ["MailRead"], "components/inbox-settled": ["MailSettled"], "components/compose-slot": ["ComposeSlot", "composeModeOf"] },
     });
@@ -1287,14 +1311,15 @@ describe("the scanner catches each known evasion", () => {
   it("the allow-lists are pinned: request tokens and fetch are empty, the one company opener is the fan-out file", () => {
     // T-312, T-313, T-314: exactly three files read the address, and they are the only pages that take a prop besides children: Calendar (`view`, `date`), Inbox (`filter`, `view` and the member companies'
     // cursor keys `c.<CODE>`: the one place a lane code takes part in an address key, built from the access check's members) and Finance (`period`).
-    expect(REQUEST_TOKEN_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"], "app/group/messages/page.tsx": ["searchParams"], [READER_PAGE]: ["params", "searchParams"], "app/group/inbox/default.tsx": ["searchParams"] });
-    expect(PAGE_PROP_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"], "app/group/messages/page.tsx": ["searchParams"], [READER_PAGE]: ["params", "searchParams"], "app/group/inbox/default.tsx": ["searchParams"], "app/group/inbox/layout.tsx": ["reader"] });
+    expect(REQUEST_TOKEN_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"], "app/group/messages/page.tsx": ["searchParams"], [READER_PAGE]: ["params", "searchParams"], "app/group/inbox/default.tsx": ["searchParams"] , [READER_PAGE_MSG]: ["params", "searchParams"], "app/group/messages/default.tsx": ["searchParams"], "app/group/messages/@reader/page.tsx": ["searchParams"] });
+    expect(PAGE_PROP_ALLOW).toEqual({ "app/group/calendar/page.tsx": ["searchParams"], "app/group/inbox/page.tsx": ["searchParams"], "app/group/finance/page.tsx": ["searchParams"], "app/group/messages/page.tsx": ["searchParams"], [READER_PAGE]: ["params", "searchParams"], "app/group/inbox/default.tsx": ["searchParams"], "app/group/inbox/layout.tsx": ["reader"] , [READER_PAGE_MSG]: ["params", "searchParams"], "app/group/messages/default.tsx": ["searchParams"], "app/group/messages/@reader/page.tsx": ["searchParams"], "app/group/messages/layout.tsx": ["reader"] });
     // T-373: `params` is read by exactly ONE group file.
-    expect(Object.entries(REQUEST_TOKEN_ALLOW).filter(([, t]) => t.includes("params")).map(([f]) => f)).toEqual([READER_PAGE]);
-    expect(MAIL_READ_REACH_ALLOW).toEqual({ [READER_PAGE]: ["MailRead"] });
-    expect(PANE_ROOTS).toEqual(["app/group/messages/page.tsx", "components/group-messages-page.tsx"]);
+    expect(Object.entries(REQUEST_TOKEN_ALLOW).filter(([, t]) => t.includes("params")).map(([f]) => f)).toEqual(READER_PAGES); // T-401: the open mail's reader exists once under Mail and once under Messages
+    expect(MAIL_READ_REACH_ALLOW).toEqual({ [READER_PAGE]: ["MailRead"], [READER_PAGE_MSG]: ["MailRead"] });
+    expect(PANE_ROOTS).toEqual(["app/group/messages/page.tsx", "components/group-messages-page.tsx", "app/group/messages/@reader/page.tsx", "components/group-messages-pane.tsx"]);
     expect(PANE_REACH_ALLOW).toEqual({
       "components/group-messages-page.tsx": { "components/chat-side-pane.tsx": ["MessagesPane", "MessagesPaneEmpty", "MessagesPaneFrame"] },
+      "components/group-messages-pane.tsx": { "components/chat-side-pane.tsx": ["MessagesPaneAlone"] },
       "components/chat-side-pane.tsx": { "components/messages-chats.tsx": ["ChatsWorkspace", "ConversationSkeleton", "NoChatSelected", "PhoneBack"] },
       "components/messages-chats.tsx": { "components/messages-send.tsx": ["Composer", "SendScope"], "lib/teams-send-view.ts": ["loadSendView"], "components/messages-client.tsx": ["CallButtons", "ConversationMessages", "FocusConversation", "MarkRead", "MessagesRefresh"] },
       "components/messages-client.tsx": { "components/messages-send.tsx": ["PendingBubbles"] },
@@ -1305,6 +1330,7 @@ describe("the scanner catches each known evasion", () => {
     });
     expect(COMPOSE_REACH_ALLOW).toEqual({
       [READER_PAGE]: { "components/compose-slot.tsx": ["ComposeSlot", "composeModeOf"] },
+      [READER_PAGE_MSG]: { "components/compose-slot.tsx": ["ComposeSlot", "composeModeOf"] },
       "components/compose-slot.tsx": { "components/mail-compose.tsx": ["MailCompose"] },
       "components/mail-compose.tsx": { "lib/reply-client.ts": ["callApprovals", "errorText", "invalidAddresses", "mailStepUpHref", "splitAddresses"], "lib/mail-compose-drafts.ts": ["draftItem", "mailComposeDrafts"] },
     });
@@ -1741,7 +1767,7 @@ describe("pages, loading boundaries and the proxy's list cannot drift", () => {
     for (const r of real) expect(existsSync(join(WEB, r.replace(/page\.tsx$/, "loading.tsx"))), r).toBe(true);
   });
   it("T-373: the only slot pages are the Mail pane's three (empty pane, and the open mail, which has a loading boundary and an error boundary)", () => {
-    expect(slotPages.sort()).toEqual(["app/group/inbox/@reader/[laneId]/[messageId]/page.tsx", "app/group/inbox/@reader/page.tsx"]);
+    expect(slotPages.sort()).toEqual(["app/group/inbox/@reader/[laneId]/[messageId]/page.tsx", "app/group/inbox/@reader/page.tsx", READER_PAGE_MSG, "app/group/messages/@reader/page.tsx"]); // T-401: and the same two under Messages
     expect(existsSync(join(WEB, "app/group/inbox/@reader/[laneId]/[messageId]/loading.tsx"))).toBe(true);
     expect(existsSync(join(WEB, "app/group/inbox/@reader/[laneId]/[messageId]/error.tsx"))).toBe(true);
     expect(groupPathAllowed("/group/inbox/AA/abc")).toBe(true);

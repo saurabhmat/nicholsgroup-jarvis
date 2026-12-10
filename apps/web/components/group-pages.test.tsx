@@ -16,6 +16,7 @@ const readBriefings = vi.fn();
 const readApprovals = vi.fn();
 const readCalendars = vi.fn();
 const readMessages = vi.fn();
+const readSignal = vi.fn();
 const readGroupModules = vi.fn();
 const readInbox = vi.fn();
 const readFinancePage = vi.fn();
@@ -25,6 +26,7 @@ vi.mock("@/lib/group-home", async (importActual) => ({
   readApprovals: (...a: unknown[]) => readApprovals(...a),
   readCalendars: (...a: unknown[]) => readCalendars(...a),
   readMessages: (...a: unknown[]) => readMessages(...a),
+  readSignal: (...a: unknown[]) => readSignal(...a),
   readGroupModules: (...a: unknown[]) => readGroupModules(...a),
   readInbox: (...a: unknown[]) => readInbox(...a),
   readFinancePage: (...a: unknown[]) => readFinancePage(...a),
@@ -33,7 +35,7 @@ vi.mock("@/lib/group-home", async (importActual) => ({
 const calendarProps = vi.fn();
 const messagesProps = vi.fn();
 vi.mock("@/components/group-calendar-page", () => ({ GroupCalendar: (p: { read: unknown }) => (calendarProps(p), <section data-testid="stub-calendar" aria-label="Calendar" />) }));
-vi.mock("@/components/group-messages-page", () => ({ GroupMessages: (p: { results: unknown }) => (messagesProps(p), <section data-testid="stub-messages" aria-label="Mail" />) }));
+vi.mock("@/components/group-messages-all", () => ({ GroupMessagesAll: (p: { reads: unknown; query: unknown }) => (messagesProps(p), <section data-testid="stub-messages" aria-label="Messages" />) }));
 // The sections are async server components; here a stub records what each was given (each is tested on its own: group-home-*.test.tsx).
 // T-313 / T-314: the Inbox and Finance bodies are async server components, tested on their own (group-inbox-page.test.tsx, group-finance-page.test.tsx); here a stub records what each was given.
 const inboxProps = vi.fn();
@@ -78,6 +80,7 @@ beforeEach(() => {
   financeProps.mockClear();
   readCalendars.mockReset().mockReturnValue({ today: "2026-11-12", period: { view: "week", date: "2026-11-12", days: [] }, results: [] });
   readMessages.mockReset().mockReturnValue([]);
+  readSignal.mockReset().mockReturnValue([]);
   readBriefings.mockReset().mockImplementation((g: { members: { laneId: string; name: string }[] }) => g.members.map((m) => Promise.resolve({ laneId: m.laneId, laneName: m.name, state: "hidden" })));
 });
 
@@ -231,16 +234,19 @@ describe("group Messages placeholder (T-346, D-109 (a))", () => {
   });
 });
 
-describe("group Messages page (T-315)", () => {
-  it("starts one read per verified group, takes only the address's query (T-372), and draws the header and the list", async () => {
+describe("group Messages page (T-315, T-401: the one list of mail, Teams and Signal)", () => {
+  it("starts the three reads once for the verified group (Inbox with no address at all), takes only the address's query, and draws the list (the header is the layout's)", async () => {
     const { default: Page } = await import("../app/group/messages/page");
-    expect(Page.length).toBe(1); // T-372: one prop, `searchParams` (company and account, looked up); never a lane
-    const { container } = render(await Page({ searchParams: Promise.resolve({}) }));
+    expect(Page.length).toBe(1); // one prop, `searchParams` (source, company and the open item, each looked up); never a lane
+    render(await Page({ searchParams: Promise.resolve({ source: "teams" }) }));
     expect(readMessages).toHaveBeenCalledTimes(1);
     expect(readMessages.mock.calls[0]).toEqual([GROUP]);
-    expect(container.querySelector('[data-slot="page-eyebrow"]')?.textContent).toBe("Sample Group");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Teams");
+    expect(readSignal).toHaveBeenCalledTimes(1);
+    expect(readSignal.mock.calls[0]).toEqual([GROUP]);
+    expect(readInbox).toHaveBeenCalledTimes(1);
+    expect(readInbox.mock.calls[0]).toEqual([GROUP, {}]); // the first page of every company's Inbox: nothing of the address goes into the mail read
     expect(messagesProps).toHaveBeenCalledTimes(1);
+    expect(messagesProps.mock.calls[0]?.[0].query).toEqual({ source: "teams" });
   });
 });
 

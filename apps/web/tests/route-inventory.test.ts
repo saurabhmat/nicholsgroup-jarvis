@@ -272,7 +272,7 @@ describe("page.tsx inventory", () => {
     const others = pages.filter((f) => !f.startsWith("[laneId]/") && !f.startsWith("group/"));
     expect(others).toEqual(Object.keys(PUBLIC).sort());
     expect(lanePages.length).toBeGreaterThanOrEqual(16);
-    expect(groupPages).toEqual(["group/[...rest]/page.tsx", "group/calendar/page.tsx", "group/contacts/page.tsx", "group/finance/page.tsx", "group/inbox/@reader/[laneId]/[messageId]/page.tsx", "group/inbox/@reader/page.tsx", "group/inbox/page.tsx", "group/messages/page.tsx", "group/more/page.tsx", "group/page.tsx", "group/projects/page.tsx", "group/texts/page.tsx"]);
+    expect(groupPages).toEqual(["group/[...rest]/page.tsx", "group/calendar/page.tsx", "group/contacts/page.tsx", "group/finance/page.tsx", "group/inbox/@reader/[laneId]/[messageId]/page.tsx", "group/inbox/@reader/page.tsx", "group/inbox/page.tsx", "group/messages/@reader/[laneId]/[messageId]/page.tsx", "group/messages/@reader/page.tsx", "group/messages/page.tsx", "group/more/page.tsx", "group/page.tsx", "group/projects/page.tsx", "group/texts/page.tsx"]);
   });
   it("every group page CALLS loadGroup (the group layout is not re-rendered on client navigation) and the group layout does too", () => {
     for (const f of groupPages) expect(strip(readFileSync(join(APP, f), "utf8")), f).toMatch(/\bloadGroup\s*\(/);
